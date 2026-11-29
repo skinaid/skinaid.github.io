@@ -17,7 +17,7 @@ assets/js/home-render.js      — Нүүрний hero + «Зөвлөгөө» к�
 assets/js/firebase-config.js  — Firebase төслийн нийтийн тохиргоо, admin и-мэйлийн жагсаалт (UI-д), reCAPTCHA сайтын түлхүүр
 assets/js/app-check.js        — Firebase App Check (reCAPTCHA): сайт + admin хоёулаа Firestore-оос өмнө дуудна
 assets/js/backend.js          — Firestore-lite: захиалга бичих, settings/site + settings/catalog (+ нүүрэнд settings/home) унших
-                                (main.js `loadBackend()` хуудас ачаалагдсаны дараа сул үед эсвэл нөөц маягтад хүрэхэд импортлоно —
+                                (main.js `loadBackend()` хэрэглэгчийн эхний үйлдэл, нөөц маягтад хүрэх эсвэл load-аас 8 с-ийн дараа импортлоно —
                                 эхэнд БҮҮ ачаал: PageSpeed FCP 6+ с болдог)
 assets/js/booking.js          — Онлайн цаг захиалга: UB Beauty вэб сувгийн API (сул цаг → захиалга); доорх «Онлайн цаг захиалга»
 assets/js/ubbeauty-config.js  — UB Beauty API хаяг + НИЙТИЙН түлхүүр (pk_live_…). Нууц sk_ түлхүүр хэзээ ч энд биш
