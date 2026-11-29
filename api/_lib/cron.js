@@ -3,7 +3,8 @@
  * толгойг автоматаар илгээнэ. Хийх ажил (хугацааны төсөв ~55 с, maxDuration 60):
  *   1. Гацсан event-тэй яриа (retryAt өнгөрсөн) — webhook-ийн waitUntil тасарсан бол нөхнө
  *   2. Хадгалах хугацаа: event 30, ноорог 180, илгээсэн мессежийн бүртгэл 180, ai_runs 400, echo загвар 90, өдрийн тоологч 90,
- *      орхисон eval 7 хоног; мессеж 180;
+ *      орхисон eval 7 хоног; мессеж 180; чатаар хийсэн захиалгын бүртгэл 180 (нэр, утасгүй); орхигдсон захиалгын
+ *      урсгалын төлөв (нэр, сонголт) — хугацаа (30 мин; төлбөр хүлээж буй бол hold + 24 цаг) дуусмагц;
  *      ноорогоос үүссэн жишээ (`x_`) сүүлд засснаас хойш 180 хоног (200-аар хуудаслан, хугацаа дуустал)
  *   1б. UB Beauty → settings/catalog үнэ, хугацаа (ub-catalog-sync.js; UBBEAUTY_SECRET_KEY-гүй бол алгасна)
  *   3. messenger_status/main: lastCronAt, env «тохируулсан эсэх» (boolean), Meta token-ийн шалгалт (байвал)
@@ -50,8 +51,16 @@ export function createCronHandler(deps) {
           .then((r) => r.status + (r.reason ? `:${r.reason}` : r.changed ? `:${r.changed}` : ''))
           .catch((e) => { log(`[ub-catalog] алдаа: ${describeError(e)}`); return 'error'; })
         : 'skipped:time';
+      // Орхигдсон захиалгын урсгалын төлөв (нэр, сонгосон үйлчилгээ) — хугацаа дууссаныг арилгана. Урт цэвэрлэгээнээс ӨМНӨ,
+      // хуудаслан (нэр «ихэвчлэн нэг хоногийн дотор» устах амлалт хоцрогдолд идэгдэхгүй)
+      let cleared = 0;
+      for (let page = 50, guard = 0; page === 50 && guard < 40 && Date.now() < deadline - 3000; guard++) {
+        page = await rt.store.purgeBookingState(50);
+        cleared += page;
+      }
+      out.purged.bookingState = cleared;
       // Хуудаслан устгана (өдрийн хязгааргүй — хоцрогдол хуримтлагдахгүй), хугацаа дуустал
-      for (const c of [COL.events, COL.drafts, COL.runs, COL.echo, COL.usage, COL.status, COL.outbound]) {
+      for (const c of [COL.events, COL.drafts, COL.runs, COL.echo, COL.usage, COL.status, COL.outbound, COL.chatBookings]) {
         let n = 0;
         for (let page = 200; page === 200 && Date.now() < deadline - 3000;) {
           page = await rt.store.purgeExpired(c, 200);
@@ -66,6 +75,7 @@ export function createCronHandler(deps) {
       }
       out.purged.messages = msgs;
       if (Date.now() < deadline - 3000) out.purged.draftExamples = await rt.store.purgeDraftExamples(500);
+
       // Хямралын автомат зогсолт (үнэлгээ, алдааны дараалал, өдрийн зардал) — өдөрт нэг удаа ч шалгана
       if (rt.guard && Date.now() < deadline - 3000) {
         const c = await rt.guard.check({ ratings: true }).catch(() => null);

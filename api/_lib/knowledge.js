@@ -20,6 +20,7 @@ import { PAGES } from './generated/pages-knowledge.js';
 import { buildSocialCatalog } from './social/catalog-safe.js';
 import { catalogCoverage, kbServiceId } from './catalog-check.js';
 import { buildExamples } from './social/examples.js';
+import { ubLinkIds } from '../../assets/js/ub-catalog.js';
 
 /** Толгойг (4 read) хамгийн олондоо ийм давтамжтай шалгана */
 export const KNOWLEDGE_CHECK_MS = 60_000;
@@ -31,6 +32,18 @@ export const KNOWLEDGE_MEMO_MS = 30_000;
 export const KB_VOICE_ID = KB_IDS.voice;
 
 const str = (v) => (typeof v === 'string' ? v : '');
+
+/** settings/catalog → { каталогийн мөрийн id: UB Beauty-ийн үйлчилгээний id } (нуусан мөр, олон/холбоосгүй мөр орохгүй) */
+export function ubServiceIds(catalog) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const row of Array.isArray(catalog?.services) ? catalog.services : []) {
+    if (!row || row.hidden === true) continue;
+    const ids = ubLinkIds(row);
+    if (ids && ids.length === 1) out[row.id] = String(ids[0]).toLowerCase();
+  }
+  return out;
+}
 
 /** settings/site + settings/catalog → catalog-safe-ийн оролт (цэвэр функц) */
 export function knowledgeInput(site, catalog) {
@@ -123,6 +136,8 @@ export function buildKnowledge(docs, opt = {}) {
   return {
     catalog,
     coverage,
+    /** Чатаар цаг захиалах: каталогийн мөрийн id → UB Beauty-ийн үйлчилгээний id (нуугаагүй, яг нэг холбоостой мөр л) */
+    ubIds: ubServiceIds(docs.catalog),
     phone: clinicPhone(docs.site),
     /** Нийтийн имэйл — «Холбоо барих» мөрөнд код нэмнэ (LLM-д очихгүй) */
     email: clinicEmail(docs.site),

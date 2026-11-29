@@ -19,6 +19,7 @@ import { decideReply, parseProposal } from './social/policy.js';
 import { detectRiskSignals } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
+import { BOOK_QR, RESUME_QR } from './booking/flow.js';
 
 /** Захиалгын холбоос нэмэх сэдэв */
 const LINK_INTENTS = new Set(['booking', 'price', 'service_info', 'promotion']);
@@ -27,6 +28,20 @@ const CONTACT_INTENT = 'contact';
 const CONTACT_FACT = 'contact';
 /** Ноорогт харуулах контекстын мөр */
 const CONTEXT_TURNS = 6;
+/** Захиалгын урсгалын алхмын (LLM-гүй) ноорогийн тэмдэг — AI-ийн prompt-ийн хувилбар БИШ (хямралын үнэлгээнд тооцогдохгүй) */
+export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
+/** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
+const BUTTON_TEXT_MAX = 640;
+/** Хариуны иш татсан ГАНЦ үйлчилгээ → UB Beauty-ийн үйлчилгээний id (захиалгын урсгалд сануулга); үгүй / олон бол null */
+function ubIdFor(sourceIds, ubIds) {
+  const hit = new Set();
+  for (const id of sourceIds || []) {
+    const s = String(id);
+    if (s.startsWith('service:')) hit.add(s.slice(8));
+  }
+  const only = hit.size === 1 ? [...hit][0] : null;
+  return only && ubIds && typeof ubIds[only] === 'string' ? ubIds[only] : null;
+}
 
 /** Түр зуурын Claude алдаа — дахин оролдож болно */
 export const isRetryable = (code) => /^(?:timeout|network|api_(?:408|409|429|5\d\d))$/.test(String(code));
@@ -99,12 +114,27 @@ export function createAgent(deps) {
   /** Загвар (handoff, яаралтай, зураг) текст: амьд ярианд ботын анхны мессеж бол «Би … AI туслах» гэж танилцуулна */
   const templateText = (tpl, thread, live) => (live ? handoffMessage(tpl, { clinicName: CLINIC.name, withDisclosure: disclose(thread, true) }) : tpl);
   /** Илгээх санал (зөвхөн амьд ярианд, зөвхөн илгээж болох чиглэлд) — pipeline → outbound.js */
-  const sendFor = (live, route, text, kind = route === 'handoff' ? 'handoff' : 'reply', userText = '') => {
+  const sendFor = (live, route, text, kind = route === 'handoff' ? 'handoff' : 'reply', userText = '', extraQuick = []) => {
     if (!live || !text || (route !== 'auto_candidate' && route !== 'handoff')) return null;
     // AI-ийн хариуг эрсдэлийн шалгалт хийгдээгүй (хоосон) хэрэглэгчийн текст дээр хэзээ ч илгээхгүй
     if (kind === 'reply' && !String(userText).trim()) return null;
-    return { kind, text, quickReplies: kind === 'reply' ? [{ ...HUMAN_QUICK_REPLY }] : [] };
+    // extraQuick — чатаар цаг захиалах товч («Цаг захиалах» / «Захиалга руу буцах»); зөвхөн AI-ийн хариунд
+    return { kind, text, quickReplies: kind === 'reply' ? [...extraQuick.map((q) => ({ ...q })), { ...HUMAN_QUICK_REPLY }] : [] };
   };
+  /**
+   * Захиалгын алхмын текст: илгээх (`text`) ба хадгалагдах (`stored` — үйлчлүүлэгчийн нэргүй) хувилбар, ердийн тодруулгын
+   * дүрмээр. Товчтой загварт тодруулга багтахгүй бол (≤ 640) тодруулгагүй — буруу хэлбэр мессежийг бүхэлд нь унагана.
+   */
+  const flowTexts = (flow, thread) => {
+    let withDisclosure = disclose(thread, true);
+    const compose = (body) => composeBotReply(body, { clinicName: CLINIC.name, withDisclosure });
+    if (withDisclosure && flow.buttons && compose(flow.text).length > BUTTON_TEXT_MAX) withDisclosure = false;
+    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text) };
+  };
+  const flowSend = (flow, t) => ({
+    kind: flow.handoff ? 'handoff' : 'booking', text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
+    quickReplies: flow.quickReplies ?? [], ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
+  });
 
   /**
    * Мэдлэг + яриа → Claude → бодлого → ноорогийн талбарууд (replyDraft ба testDraft хуваалцана).
@@ -226,6 +256,36 @@ export function createAgent(deps) {
     },
 
     /**
+     * Чатаар цаг захиалах алхам (booking/engine.js-ийн үр дүн `flow`) — LLM-гүй ноорог. Илгээх санал = `send` (kind
+     * 'booking'; буцаан олголт г.м. ажилтанд шилжих бол 'handoff'); жинхэнэ илгээлт pipeline → sendGuarded.
+     * Ноорогт ХАДГАЛАГДАХ хувилбар (нэрийг «[нэр]» болгосон) бичигдэнэ; AI-ийн ноорогийн тоо, үнэлгээнд тооцогдохгүй.
+     * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
+     *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
+     *     onSent?: Record<string, any>, maskEventIds?: string[] } }} input
+     */
+    async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow }) {
+      const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
+      const base = baseDraft(psidHash, replyToEventId, turns, true);
+      const t = flowTexts(flow, thread);
+      const route = flow.handoff ? 'handoff' : 'auto_candidate';
+      const saved = await store.saveDraftEx({
+        replyToEventId,
+        eventStatus,
+        draft: withLabels({
+          ...base,
+          // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
+          ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
+          route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
+          reply: '', templateReply: null, wouldSend: t.stored, link: null, contact: null,
+          quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),
+          confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
+        }),
+        run: null,
+      });
+      return { route, finalized: true, draftId: saved.draftId, send: saved.created ? flowSend(flow, t) : null };
+    },
+
+    /**
      * Хэрэглэгчийн текстэд ноорог бичнэ. eventStatus-ийг ноорогтой НЭГ commit-д дуусгана (finalized: true).
      * Түр зуурын Claude алдаа (timeout, 429, 5xx) → { retry: true } — pipeline event-ийг дахин оролдоно.
      * `live` (амьд яриа) үед буцаах `send` = илгээх санал (auto_candidate → AI-ийн хариу; handoff → загвар текст; бусад → null).
@@ -233,7 +293,9 @@ export function createAgent(deps) {
      * @param {{ psidHash: string, replyToEventId: string, thread: Record<string, any>, eventStatus?: Record<string, string>,
      *   live?: boolean, batchText?: string[] }} input   batchText — энэ багцын хэрэглэгчийн мессежүүд (эрсдэлийн шалгалтад)
      */
-    async replyDraft({ psidHash, replyToEventId, thread, eventStatus, live = false, batchText = [] }) {
+    // flow — чатаар цаг захиалах hook ({ active, start(ubServiceId), resume() }; pipeline өгнө, зөвхөн захиалга асаалттай амьд
+    // ярианд): AI «цаг захиалах» гэж ангилсан аюулгүй хариуны ОРОНД урсгалын алхам илгээнэ. Байхгүй бол бүх зүйл хуучнаар.
+    async replyDraft({ psidHash, replyToEventId, thread, eventStatus, live = false, batchText = [], flow = null }) {
       const settings = await store.readSettings();
       if (!settings.active) return { skipped: 'inactive', finalized: false };
       const t0 = Date.now();
@@ -278,9 +340,25 @@ export function createAgent(deps) {
         await afterRun(run);
         return { error: g.code, retry: g.retry, finalized: !g.retry };
       }
-      const saved = await store.saveDraftEx({ draft: withLabels({ ...base, ...g.fields }), run: g.run, month, replyToEventId, eventStatus });
+      // Чатаар цаг захиалах: AI-ийн АЮУЛГҮЙ (auto_candidate) «цаг захиалах» хариуны оронд урсгалын алхам — шинээр эхлүүлэх
+      // (иш татсан ганц үйлчилгээг сануулгаар) эсвэл идэвхтэй урсгалын одоогийн алхам. Болохгүй бол (UB унасан, хугацаа бага)
+      // хуучнаар: AI-ийн хариу + сайтын холбоос.
+      const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
+      let fs = null;
+      if (bookingReply && g.fields.intent === 'booking' && String(base.userText).trim()) {
+        fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
+        if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
+      }
+      const ft = fs ? flowTexts(fs, thread) : null;
+      const fields = fs ? { ...g.fields, wouldSend: ft.stored, link: null, flowStart: true } : g.fields;
+      const saved = await store.saveDraftEx({ draft: withLabels({ ...base, ...fields }), run: g.run, month, replyToEventId, eventStatus });
       await afterRun(g.run);
-      const send = saved.created ? sendFor(live, g.fields.route, g.fields.wouldSend, undefined, base.userText) : null;
+      if (fs) {
+        return { route: fields.route, finalized: true, draftId: saved.draftId, send: saved.created ? flowSend(fs, ft) : null, threadFields: fs.always ?? {} };
+      }
+      // Ердийн хариуны доор: идэвхтэй урсгал руу буцах, эсвэл үнэ/үйлчилгээний хариунд «Цаг захиалах» товч
+      const extraQuick = bookingReply ? (flow.active ? [RESUME_QR] : LINK_INTENTS.has(g.fields.intent) ? [BOOK_QR] : []) : [];
+      const send = saved.created ? sendFor(live, g.fields.route, g.fields.wouldSend, undefined, base.userText, extraQuick) : null;
       if (g.status === 'fallback') return { route: 'handoff', reason: g.fields.reasons[0], finalized: true, draftId: saved.draftId, send };
       return { route: g.fields.route, simulatedBot: g.fields.route === 'auto_candidate', finalized: true, draftId: saved.draftId, send };
     },

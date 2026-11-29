@@ -13,6 +13,8 @@ import { createAgent } from './agent.js';
 import { createCrisisGuard } from './crisis.js';
 import { createPipeline } from './pipeline.js';
 import { createOutbound } from './outbound.js';
+import { createUbClient } from './booking/ub-client.js';
+import { createBookingEngine } from './booking/engine.js';
 import { metaConfig } from './social/meta-config.js';
 import { SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 
@@ -33,7 +35,9 @@ export function getRuntime(env = process.env) {
   const agent = createAgent({ store, knowledge, callClaude: createClaudeCaller(), env, guard });
   // Илгээх цор ганц зам — зөвхөн pipeline-д (webhook-ийн боловсруулалт); admin-ийн туршилт/eval, cron-д өгөхгүй
   const outbound = createOutbound({ store, env });
-  const pipeline = createPipeline({ store, agent, outbound, ownAppId: metaConfig(env).appId });
+  // Чатаар цаг захиалах — мөн зөвхөн pipeline-д (UB Beauty руу захиалга үүсгэх чадвар admin, cron, агентад очихгүй)
+  const booking = createBookingEngine({ ub: createUbClient({ env }), store });
+  const pipeline = createPipeline({ store, agent, outbound, booking, ownAppId: metaConfig(env).appId });
   cached = { store, pipeline, knowledge, agent, guard };
   return cached;
 }

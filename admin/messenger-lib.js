@@ -51,6 +51,7 @@ export const CONFIG_ITEMS = [
   ['metaAppId', 'Meta аппын id (META_APP_ID)'],
   ['metaPageId', 'SkinAid пэйжийн id (META_PAGE_ID)'],
   ['metaPageToken', 'Пэйжийн token (META_PAGE_TOKEN) — «Автомат» горимд хариу илгээхэд'],
+  ['ubKey', 'UB Beauty-ийн нууц түлхүүр (UBBEAUTY_SECRET_KEY) — үйлчилгээний жагсаалт, чатаар цаг захиалахад'],
 ];
 /** Өдрийн cron-ын пэйжийн token шалгалт (messenger_status/main.metaToken — api/_lib/cron.js) */
 export const META_TOKEN_TEXT = {
@@ -75,6 +76,8 @@ export function normalizeSettings(d) {
     // 'all'-оос бусад бүх утга = 'test' (fail-closed); жагсаалт: зөвхөн ярианы id, давхардалгүй, ≤ TEST_THREADS_MAX
     autoAudience: s.autoAudience === 'all' ? 'all' : 'test',
     testThreads: [...new Set((Array.isArray(s.testThreads) ? s.testThreads : []).filter(isThreadId))].slice(0, TEST_THREADS_MAX),
+    // Чатаар цаг захиалах: 'test' | 'all'-оос бусад бүх утга = 'off' (fail-closed) — settings-logic.js-тэй ИЖИЛ
+    chatBooking: s.chatBooking === 'test' || s.chatBooking === 'all' ? s.chatBooking : 'off',
   };
 }
 
@@ -101,7 +104,7 @@ export function sendBlocker(st) {
 
 /**
  * Firestore-д бичих тохиргооны талбар (lastAuditId/updatedAt/updatedBy-гүй) ба audit-ийн detail — ИЖИЛ объект.
- * Анхдагч утгыг (autoAudience 'test', хоосон testThreads) БИЧИХГҮЙ: rules шинэчлэгдээгүй (шинэ талбаргүй) байсан ч
+ * Анхдагч утгыг (autoAudience 'test', хоосон testThreads, chatBooking 'off') БИЧИХГҮЙ: rules шинэчлэгдээгүй (шинэ талбаргүй) байсан ч
  * «Яаралтай зогсоох» ба «Автомат» биш горимын хадгалалт татгалзагдахгүй; rules ба сервер байхгүйг анхдагчаар уншина.
  * @param {ReturnType<typeof normalizeSettings>} n  normalizeSettings-ийн гаралт
  */
@@ -109,6 +112,7 @@ export function settingsDoc(n) {
   const d = { mode: n.mode, killSwitch: n.killSwitch, monthlyRunCap: n.monthlyRunCap, monthlyCostCapUsd: n.monthlyCostCapUsd };
   if (n.autoAudience === 'all') d.autoAudience = 'all';
   if (n.testThreads.length) d.testThreads = [...n.testThreads];
+  if (n.chatBooking === 'test' || n.chatBooking === 'all') d.chatBooking = n.chatBooking;
   return d;
 }
 
@@ -130,6 +134,7 @@ export const SEND_REASON_TEXT = {
   mode: 'горим «Автомат» биш болсон',
   kill_switch: 'яаралтай зогсоолт асаалттай',
   audience: 'туршилтын акаунт биш',
+  booking_off: 'чатаар цаг захиалах унтраалттай',
   standby: 'яриаг өөр апп (Page Inbox) эзэмшиж байна',
   human_active: 'ажилтан энэ ярианд хариулж байна',
   window: '24 цагийн хариулах хугацаа дууссан',
@@ -151,7 +156,7 @@ export const SEND_REASON_TEXT = {
 };
 export const sendReasonText = (code) => SEND_REASON_TEXT[String(code ?? '')] || String(code ?? '');
 /** Илгээсэн мессежийн төрөл (өдрийн нэгтгэл sent.<төрөл> — api/_lib/outbound.js SEND_KINDS) */
-export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«ажилтанд дамжууллаа» мэдэгдэл', media: 'зураг/файлын мэдэгдэл' };
+export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«ажилтанд дамжууллаа» мэдэгдэл', media: 'зураг/файлын мэдэгдэл', booking: 'цаг захиалгын алхам' };
 
 /**
  * Ноорогийн илгээлтийн төлөв → { tone, text } (картын тэмдэг); илгээх оролдлого хийгээгүй (сүүдэр, хуучин ноорог) = null.

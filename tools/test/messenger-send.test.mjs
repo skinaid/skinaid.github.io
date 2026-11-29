@@ -325,7 +325,7 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   const r2 = await edge.outbound.sendGuarded(guarded(edge, { thread: { state: 'bot', lastUserAt: new Date(T0 - SEND_WINDOW_MS + 1000), sendDay: today, sendDayCount: THREAD_DAILY_SEND_MAX - 1 } }));
   assert.equal(r2.sent, true);
   assert.equal(r2.threadFields.sendDayCount, THREAD_DAILY_SEND_MAX);
-  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media']);
+  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking']);
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
 });
 
@@ -898,7 +898,7 @@ test('урсгал: ноорог өмнөх оролдлогоор аль хэд
   assert.equal(s.fake.read(`messenger_drafts/d_${evId.replace(/^e_/, '')}`).wouldSend, 'ХУУЧИН текст');
 });
 
-test('урсгал: ярианы өдрийн илгээх хязгаар (20) — хэтэрвэл илгээхгүй; Meta-ийн thread_owned → яриа human', async () => {
+test('урсгал: ярианы өдрийн илгээх хязгаар (40) — хэтэрвэл илгээхгүй; Meta-ийн thread_owned → яриа human', async () => {
   const s = setup();
   s.fake.seed(`messenger_threads/${HASH}`, { state: 'bot', humanSince: null, lastStaffAt: null, lastUserAt: new Date(T0 - 60_000), lastBotSentAt: new Date(T0 - 60_000), sendDay: ubDay(new Date(T0)), sendDayCount: THREAD_DAILY_SEND_MAX, lockUntil: null }, encodeFields);
   await s.post(body([msg('m_cap', 'Сайн байна уу')]));
