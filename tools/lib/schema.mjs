@@ -17,17 +17,13 @@ const compact = (o) => {
   return o;
 };
 
-import { offer, parsePrice, priceRange } from '../../deployment/offers.mjs';
+import { offer, offerGroups, nameAndPrice, parsePrice, priceRange } from '../../deployment/offers.mjs';
 export { parsePrice, priceRange };
 
 /** @param asset (path) => хувилбартай зам ('/assets/img/logo.png' → '/assets/img/logo.png?v=…'); build.mjs өгнө */
 export function clinicNode(site, catalog, asset = (p) => p) {
   const id = site.origin + '/#clinic';
-  const byCat = Object.entries(catalog.cats).map(([key, label]) => ({
-    '@type': 'OfferCatalog',
-    name: label,
-    itemListElement: catalog.treatments.filter((t) => t.c === key).map(offer),
-  })).filter((c) => c.itemListElement.length);
+  const byCat = offerGroups(catalog.cats, catalog.treatments);
   return compact({
     '@type': 'MedicalClinic',
     '@id': id,
@@ -219,6 +215,60 @@ export function hubGraph(site, ctx) {
         itemListElement: ctx.items.map((it, i) => ({ '@type': 'ListItem', position: i + 1, name: it.name, url: site.origin + it.path })),
       }] : []),
       breadcrumbNode(site, url, ctx.crumbs),
+    ],
+  };
+}
+
+/* ---------- Байнгын хуудсууд: /holboo-barih, /une (эмчийн хяналт шаардахгүй) ---------- */
+
+const siteRef = (site) => compact({ '@type': 'WebSite', '@id': site.origin + '/#website', url: site.origin + '/', name: site.name });
+
+/** Дэд хуудасны WebPage зангилаа: эмнэлгийг нүүрний /#clinic @id-аар заана (бүтэн зангилааг давхардуулахгүй) */
+function subPageNode(site, type, ctx, extra = {}) {
+  const clinic = { '@id': site.origin + '/#clinic' };
+  return compact({
+    '@type': type,
+    '@id': ctx.url + '#webpage',
+    url: ctx.url,
+    name: ctx.title,
+    description: ctx.description,
+    inLanguage: 'mn',
+    isPartOf: { '@id': site.origin + '/#website' },
+    publisher: clinic,
+    about: clinic,
+    breadcrumb: { '@id': ctx.url + '#breadcrumb' },
+    ...extra,
+  });
+}
+
+/** /holboo-barih: ContactPage + BreadcrumbList. @param ctx { url, title, description, crumbs, asset } */
+export function contactGraph(site, ctx) {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      siteRef(site),
+      clinicRefNode(site, ctx.asset),
+      subPageNode(site, 'ContactPage', ctx, { mainEntity: { '@id': site.origin + '/#clinic' } }),
+      breadcrumbNode(site, ctx.url, ctx.crumbs),
+    ],
+  };
+}
+
+/**
+ * /une: WebPage + OfferCatalog (нүүрний hasOfferCatalog-той ижил offer() хэлбэр; хуудсанд тайлбар харагддаггүй тул
+ * зөвхөн нэр, үнэ) + BreadcrumbList. Deploy-ийн bake (deployment/build.mjs) OfferCatalog-ийг Firestore-оор шинэчилнэ.
+ * @param ctx { url, title, description, crumbs, asset, name: каталогийн нэр }
+ */
+export function pricesGraph(site, catalog, ctx) {
+  const groups = offerGroups(catalog.cats, catalog.treatments, nameAndPrice);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      siteRef(site),
+      clinicRefNode(site, ctx.asset),
+      subPageNode(site, 'WebPage', ctx, groups.length ? { mainEntity: { '@id': ctx.url + '#catalog' } } : {}),
+      ...(groups.length ? [{ '@type': 'OfferCatalog', '@id': ctx.url + '#catalog', name: ctx.name, itemListElement: groups }] : []),
+      breadcrumbNode(site, ctx.url, ctx.crumbs),
     ],
   };
 }

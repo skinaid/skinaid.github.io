@@ -76,5 +76,6 @@
       .concat(Object.keys(cats || {}).map((k) => '<button type="button" class="chip" data-cat="' + esc(k) + '" aria-pressed="false">' + esc(cats[k]) + '</button>'));
   }
 
-  root.SKINAID_RENDER = { esc: esc, row: row, chips: chips, BOOK: BOOK };
+  // variants: /une-ийн үнийн хүснэгт (deployment/price-list.mjs) ч ижил цэвэрлэгчийг ашиглана
+  root.SKINAID_RENDER = { esc: esc, row: row, chips: chips, variants: variants, BOOK: BOOK };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,7 +10,7 @@ const groups = {
 const attrs = { map: 'Google Maps холбоос', position: 'Дараалал (0 бол нуух)', title: 'Тайлбар', src: 'Зураг', alt: 'Зургийн тайлбар', href: 'Холбоос', placeholder: 'Талбарын жишээ', content: 'Хайлтын мэдээлэл' };
 const shared = 'header.header,footer.footer,.drawer,.mobile-bar';
 const textLabels = { H1: 'Үндсэн гарчиг', H2: 'Гарчиг', H3: 'Дэд гарчиг', P: 'Тайлбар', A: 'Холбоосын нэр', BUTTON: 'Товчны нэр', TITLE: 'Хуудасны гарчиг' };
-const skip = 'script,style,svg,noscript,template,[data-home],#treatList,#treatChips,[data-site],[data-count],#faq .faq__item,[data-videos],#ub-done,#ub-alert,#ub-service,#ub-slots,.form__ok,.sr-only,[data-pack-count],[data-pack] h3,.pack__price strong';
+const skip = 'script,style,svg,noscript,template,[data-home],#treatList,#treatChips,#priceList,[data-site],[data-count],#faq .faq__item,[data-videos],#ub-done,#ub-alert,#ub-service,#ub-slots,.form__ok,.sr-only,[data-pack-count],[data-pack] h3,.pack__price strong';
 const htmlSpace = /[\t\n\r ]+/g;
 const clean = (s) => s.replace(htmlSpace, ' ').trim();
 function hash(value) {

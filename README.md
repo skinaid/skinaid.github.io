@@ -47,6 +47,10 @@ content/pipeline.mjs          — 14 эмчилгээний хуудасны т�
 content/pages/*.mjs           — ЗӨВХӨН эмчийн баталсан эмчилгээний хуудас (repo нийтэд нээлттэй!)
 content/doctors.mjs           — Хянагч эмч нар (нэр, цол, нэр гаргах зөвшөөрлийн огноо)
 content/hub.mjs               — /emchilgee жагсаалтын текст
+content/static-pages.mjs      — /holboo-barih (холбоо барих), /une (үнэ) хуудсын текст — эмчийн хяналт шаардахгүй
+holboo-barih/, une/           — Тэр хоёр хуудас (build үүсгэнэ — гараар бүү засаарай)
+deployment/                   — Vercel-ийн build (build.mjs: Firestore-ийн мэдээллийг статик HTML-д шингээх «bake»),
+                                price-list.mjs (/une-ийн хүснэгт), offers.mjs (JSON-LD үнэ), public-files.mjs (хуулагдах файлууд)
 content/drafts/, content/_work/ — Ноорог, судалгаа (.gitignore — commit хийхгүй)
 content/lastmod.json          — Хуудас бүрийн агуулга өөрчлөгдсөн огноо (build бичнэ, sitemap-ийн lastmod)
 ```
@@ -78,6 +82,11 @@ Build юу хийдэг вэ:
 - `content/pages/`-ийн баталсан хуудсуудаас `emchilgee/<slug>/index.html`, hub `emchilgee/index.html`, `admin/pages-status.js`,
   нүүрний мөр/карт/footer-ийн холбоос, хуучин Wix URL-ийн 308 redirect (`vercel.json`)-ийг үүсгэнэ.
 - `/assets/...` холбоос бүр болон JS module-ийн import-д агуулгын hash (`?v=8тэмдэгт`) тавина → `vercel.json` дахь `/assets/*` нэг жилийн `immutable` cache аюулгүй. `?v=`-г гараар өөрчлөх шаардлагагүй.
+- `content/site.mjs` `corePages`-ийн `render`-тэй хуудсуудыг (`/holboo-barih`, `/une`) `content/static-pages.mjs`-ийн текстээс
+  бүхлээр нь үүсгэнэ. `/holboo-barih`-ийн хаяг, утас, цаг, газрын зураг — `content/site.mjs`-ээс. `/une`-ийн хүснэгт —
+  `catalog-defaults.js`-ээс (нэр, хугацаа, үнэ; тайлбаргүй); production deploy дээр `deployment/build.mjs` түүнийг Firestore
+  `settings/catalog`-оор (нуусан үйлчилгээгүй) дахин зурна — admin-д үнэ өөрчилбөл дараагийн deploy-оор (өдөр бүр) шинэчлэгдэнэ.
+  **Шинэ хавтастай хуудас нэмбэл `deployment/public-files.mjs`-д заавал нэмнэ** (эс тэгвээс production дээр 404; `--check` шалгана).
 - `sitemap.xml`-ийг `content/site.mjs`-ийн хуудсын жагсаалтаас, `lastmod`-ийг агуулга өөрчлөгдсөн огноогоор бичнэ.
 - Шалгалт: title/description урт ба давхардал, canonical, h1 = 1, JSON-LD зөв (дотроо `<`-гүй), build тэмдэглэгээ нэг удаа,
   дотоод холбоос (href/src/srcset) git-д яг ийм бичлэгээр байгаа файлтай/redirect руу заагаагүй/ташуугүй, asset бүр

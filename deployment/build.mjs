@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { offer, priceRange } from './offers.mjs';
+import { offerGroups, nameAndPrice, priceRange } from './offers.mjs';
+import { priceListHTML, PRICE_LIST_ID } from './price-list.mjs';
+import { PUBLIC_FILES } from './public-files.mjs';
 import { JSDOM } from 'jsdom';
 import { createGcpAuth } from '../api/_lib/gcp-auth.js';
 import { createFirestore } from '../api/_lib/firestore.js';
@@ -51,6 +53,13 @@ function renderSettings(doc, records) {
     rows.innerHTML = services
       .map(item => browserGlobals.SKINAID_RENDER.row(item, browserGlobals.SKINAID_DEFAULTS.cats, { pages })).join('');
   }
+  // /une: үнийн хүснэгт — нүүрний жагсаалттай ижил (нуусан мөргүй) `services`-ээс, статик build-тэй ижил загвараар
+  const priceList = doc.getElementById(PRICE_LIST_ID);
+  if (priceList && services) {
+    priceList.innerHTML = priceListHTML(defaults.cats, services, {
+      variants: browserGlobals.SKINAID_RENDER.variants, hub: priceList.dataset.hub === '1',
+    });
+  }
   const hideFor = (el, key) => {
     if (!el) return;
     el.hidden = true;
@@ -89,15 +98,15 @@ function renderSettings(doc, records) {
   for (const element of doc.querySelectorAll('script[type="application/ld+json"]')) {
     const graph = JSON.parse(element.textContent);
     for (const node of graph['@graph'] || []) {
-      if (node['@type'] === 'WebPage' || node['@type'] === 'CollectionPage') {
+      if (['WebPage', 'CollectionPage', 'ContactPage'].includes(node['@type'])) {
         node.name = doc.title;
         node.description = doc.querySelector('meta[name="description"]')?.content || node.description;
       }
+      // /une-ийн үнийн каталог (дээд түвшний зангилаа): хуудсанд харагдах мөрүүдтэй ижил — нэр, үнэ
+      if (node['@type'] === 'OfferCatalog' && services) node.itemListElement = offerGroups(defaults.cats, services, nameAndPrice);
       if (node['@type'] === 'MedicalClinic') {
         if (node.hasOfferCatalog && services) {
-          const groups = Object.entries(defaults.cats).map(([id, name]) => ({
-            '@type': 'OfferCatalog', name, itemListElement: services.filter(row => row.c === id).map(offer),
-          })).filter(group => group.itemListElement.length);
+          const groups = offerGroups(defaults.cats, services);
           if (groups.length) node.hasOfferCatalog.itemListElement = groups;
           else delete node.hasOfferCatalog;
           const range = priceRange({ treatments: services, packages });
@@ -133,8 +142,7 @@ async function build() {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const out = join(root, 'dist');
   await mkdir(out, { recursive: true });
-  const publicFiles = ['assets', 'admin', 'privacy', 'emchilgee', 'index.html', '404.html', 'robots.txt', 'sitemap.xml', 'favicon.ico'];
-  for (const file of publicFiles) await cp(join(root, file), join(out, file), { recursive: true });
+  for (const file of PUBLIC_FILES) await cp(join(root, file), join(out, file), { recursive: true });
   if (process.env.VERCEL_ENV !== 'production') return;
   const auth = createGcpAuth();
   if (!auth.mode) throw new Error('Static content build requires the production Firestore reader.');
@@ -150,6 +158,7 @@ async function build() {
     const lastmod = url.querySelector('lastmod');
     const keys = ['public_content/' + pageKey(path), 'settings/site'];
     if (path === '/') keys.push('settings/home', 'settings/catalog');
+    if (path === '/une') keys.push('settings/catalog');
     for (const key of keys) {
       const time = records.get(key)?.updateTime;
       if (!time || !lastmod) continue;

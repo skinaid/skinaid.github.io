@@ -105,6 +105,8 @@ window.SKINAID_HOME_DATA = {
  "internalPaths": [
   "/",
   "/privacy",
+  "/holboo-barih",
+  "/une",
   "/emchilgee"
  ],
  "claimsAllow": [
