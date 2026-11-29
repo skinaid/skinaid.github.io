@@ -33,9 +33,10 @@ test('admin: normalizeSettings, parseCaps = серверийнх (ижил ор�
   const H = 'c'.repeat(64);
   for (const d of [null, {}, { mode: 'shadow' }, { mode: 'shadow', killSwitch: true }, { mode: 'x', killSwitch: 'y', monthlyRunCap: 5.5, monthlyCostCapUsd: 2000 }, { mode: 'shadow', monthlyRunCap: 10, monthlyCostCapUsd: 1.25 },
     { mode: 'auto' }, { mode: 'auto', autoAudience: 'all' }, { mode: 'auto', autoAudience: 'x', testThreads: [H, H, 'bad', 7] }, { mode: 'auto', testThreads: 'x' },
-    { mode: 'auto', killSwitch: true, autoAudience: 'all', testThreads: Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, '0')) }]) {
+    { mode: 'auto', killSwitch: true, autoAudience: 'all', testThreads: Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, '0')) },
+    { mode: 'auto', chatBooking: 'test', testThreads: [H] }, { mode: 'auto', autoAudience: 'all', chatBooking: 'all' }, { mode: 'auto', chatBooking: 'x' }, { mode: 'shadow', chatBooking: true }, { mode: 'auto', chatBooking: 'off' }]) {
     const s = serverNormalize(d);
-    assert.deepEqual(A.normalizeSettings(d), { mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: s.testThreads }, JSON.stringify(d));
+    assert.deepEqual(A.normalizeSettings(d), { mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: s.testThreads, chatBooking: s.chatBooking }, JSON.stringify(d));
     // «Амьд яриа»-ны тодорхойлолт admin ба серверт ИЖИЛ (тууз, картын тэмдэг худал хэлэхгүй)
     for (const t of [H, 'd'.repeat(64), 'bad']) assert.equal(A.isLiveThread(A.normalizeSettings(d), t), isLive(s, t), `${JSON.stringify(d)} ${t.slice(0, 3)}`);
   }
@@ -78,6 +79,13 @@ test('admin («Автомат»): бичих баримт — анхдагч ү�
   }
   assert.equal(A.settingsDoc(A.normalizeSettings({ mode: 'auto', autoAudience: 'all' })).autoAudience, 'all');
   assert.deepEqual(A.settingsDoc(A.normalizeSettings({ mode: 'auto', testThreads: [H] })).testThreads, [H]);
+  // Чатаар цаг захиалах: анхдагч ('off') бичигдэхгүй (хуучин rules-тэй зохицно); асаасан үед л бичигдэж, буцааж уншихад ижил
+  for (const [v, want] of [['off', undefined], ['x', undefined], ['test', 'test'], ['all', 'all']]) {
+    const doc = A.settingsDoc(A.normalizeSettings({ mode: 'auto', testThreads: [H], chatBooking: v }));
+    assert.equal(doc.chatBooking, want, v);
+    assert.equal(serverNormalize(doc).chatBooking, want ?? 'off');
+    for (const k of Object.keys(doc)) assert.ok(only.includes(k) && detailOnly.includes(k), `rules: ${k}`);
+  }
 });
 
 test('admin («Автомат»): сервер илгээж чадахгүй бол тууз худал хэлэхгүй (sendBlocker); амьд ярианы илгээгээгүй ноорог сүүдрээс ялгарна', () => {

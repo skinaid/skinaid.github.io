@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { COL } from '../../api/_lib/store.js';
-import { SOCIAL_AUDIENCES, SOCIAL_MODES, SOCIAL_RATINGS, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
+import { CHAT_BOOKING_MODES, SOCIAL_AUDIENCES, SOCIAL_MODES, SOCIAL_RATINGS, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { isLive, normalizeSettings, SOCIAL_CAP_LIMITS, THREAD_ID_RE } from '../../api/_lib/social/settings-logic.js';
 
 const RULES = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
@@ -34,7 +34,7 @@ test('rules: хаалт тэнцүү, нийтэлсэн #6/#7-ийн дүрэм
 });
 
 test('rules: серверийн collection бүр — admin уншина, client бичихгүй', () => {
-  for (const c of [COL.events, COL.runs, COL.usage, COL.status, COL.echo, COL.threads, COL.outbound]) {
+  for (const c of [COL.events, COL.runs, COL.usage, COL.status, COL.echo, COL.threads, COL.outbound, COL.chatBookings]) {
     const b = block(c);
     assert.match(b, /allow read: if isAdmin\(\);/, c);
     assert.match(b, /allow write: if false;/, c);
@@ -67,7 +67,10 @@ test('rules («Автомат»): үзэгчид, туршилтын акаун�
   assert.match(s, /validTestThreads\(incoming\(\)\.get\('testThreads', \[\]\)\)/);
   const only = list(s.match(/keys\(\)\.hasOnly\(\[([^\]]+)\]\)/)[1]);
   const all = list(s.match(/keys\(\)\.hasAll\(\[([^\]]+)\]\)/)[1]);
-  assert.deepEqual(only.filter((k) => !all.includes(k)).sort(), ['autoAudience', 'testThreads'], 'шинэ талбарууд зөвшөөрөгдсөн ч заавал биш');
+  assert.deepEqual(only.filter((k) => !all.includes(k)).sort(), ['autoAudience', 'chatBooking', 'testThreads'], 'шинэ талбарууд зөвшөөрөгдсөн ч заавал биш');
+  // Чатаар цаг захиалах: утгууд код-той ижил; байхгүй = 'off'
+  assert.deepEqual(list(s.match(/incoming\(\)\.get\('chatBooking', 'off'\) in \[([^\]]+)\]/)[1]), [...CHAT_BOOKING_MODES]);
+  assert.equal(normalizeSettings({ mode: 'auto', chatBooking: 'everyone' }).chatBooking, 'off');
   assert.deepEqual(all.sort(), ['killSwitch', 'lastAuditId', 'mode', 'monthlyCostCapUsd', 'monthlyRunCap', 'updatedAt', 'updatedBy']);
   // Туршилтын акаунт: дүрэмд ЗӨВХӨН бүтэц (жагсаалт, ≤ TEST_THREADS_MAX). Элемент бүрийг (64 hex) дүрэмд шалгахгүй —
   // Firestore нэг хүсэлтэд ≤ 1000 илэрхийлэл үнэлдэг (settings/home-д хэтэрч хадгалалт бүр татгалзагдсан, 2026-11-26);
@@ -84,7 +87,8 @@ test('rules («Автомат»): үзэгчид, туршилтын акаун�
   assert.ok(!/\[\d\]/.test(budget), 'индексээр задалсан шалгалт нэмэхгүй');
   assert.ok((budget.match(/messengerSettingsAfter\(\)/g) || []).length <= 9 && (budget.match(/messengerAudit\(/g) || []).length <= 4, 'getAfter дуудлага ≤ 10 / бичилт');
   const a = block(COL.audit);
-  assert.deepEqual(list(a.match(/detail\.keys\(\)\.hasOnly\(\[([^\]]+)\]\)/)[1]).sort(), ['autoAudience', 'killSwitch', 'mode', 'monthlyCostCapUsd', 'monthlyRunCap', 'testThreads']);
+  assert.deepEqual(list(a.match(/detail\.keys\(\)\.hasOnly\(\[([^\]]+)\]\)/)[1]).sort(), ['autoAudience', 'chatBooking', 'killSwitch', 'mode', 'monthlyCostCapUsd', 'monthlyRunCap', 'testThreads']);
+  assert.match(a, /detail\.get\('chatBooking', 'off'\) == messengerSettingsAfter\(\)\.get\('chatBooking', 'off'\)/);
   assert.match(a, /detail\.get\('autoAudience', 'test'\) == messengerSettingsAfter\(\)\.get\('autoAudience', 'test'\)/);
   assert.match(a, /detail\.get\('testThreads', \[\]\) == messengerSettingsAfter\(\)\.get\('testThreads', \[\]\)/);
   // Илгээсэн мессежийн бүртгэл: client хэзээ ч бичихгүй

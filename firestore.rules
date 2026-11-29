@@ -175,13 +175,15 @@ service cloud.firestore {
       allow read: if isAdmin();
       // Өөрчлөлт бүр ижил batch-д шинэ audit мөртэй (lastAuditId → messenger_audit, at == request.time).
       // autoAudience, testThreads — «Автомат» горимын үзэгчид; ЗААВАЛ БИШ (байхгүй = 'test', хоосон жагсаалт: хэнд ч илгээхгүй).
+      // chatBooking — чатаар цаг захиалах ('off' | 'test' | 'all'); ЗААВАЛ БИШ (байхгүй = 'off': захиалга хийхгүй).
       allow create, update: if isAdmin()
         && doc == 'main'
-        && incoming().keys().hasOnly(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'autoAudience', 'testThreads', 'lastAuditId', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'autoAudience', 'testThreads', 'chatBooking', 'lastAuditId', 'updatedAt', 'updatedBy'])
         && incoming().keys().hasAll(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'lastAuditId', 'updatedAt', 'updatedBy'])
         && incoming().mode in ['off', 'shadow', 'auto']
         && incoming().get('autoAudience', 'test') in ['test', 'all']
         && validTestThreads(incoming().get('testThreads', []))
+        && incoming().get('chatBooking', 'off') in ['off', 'test', 'all']
         && incoming().killSwitch is bool
         && incoming().monthlyRunCap is int && incoming().monthlyRunCap >= 0 && incoming().monthlyRunCap <= 100000
         && incoming().monthlyCostCapUsd is number && incoming().monthlyCostCapUsd >= 0 && incoming().monthlyCostCapUsd <= 1000
@@ -203,14 +205,15 @@ service cloud.firestore {
         && incoming().by == request.auth.token.email
         && incoming().at == request.time
         && incoming().detail is map
-        && incoming().detail.keys().hasOnly(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'autoAudience', 'testThreads'])
+        && incoming().detail.keys().hasOnly(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'autoAudience', 'testThreads', 'chatBooking'])
         && messengerSettingsAfter().lastAuditId == id
         && incoming().detail.get('mode', '') == messengerSettingsAfter().mode
         && incoming().detail.get('killSwitch', null) == messengerSettingsAfter().killSwitch
         && incoming().detail.get('monthlyRunCap', -1) == messengerSettingsAfter().monthlyRunCap
         && incoming().detail.get('monthlyCostCapUsd', -1) == messengerSettingsAfter().monthlyCostCapUsd
         && incoming().detail.get('autoAudience', 'test') == messengerSettingsAfter().get('autoAudience', 'test')
-        && incoming().detail.get('testThreads', []) == messengerSettingsAfter().get('testThreads', []);
+        && incoming().detail.get('testThreads', []) == messengerSettingsAfter().get('testThreads', [])
+        && incoming().detail.get('chatBooking', 'off') == messengerSettingsAfter().get('chatBooking', 'off');
       allow update, delete: if false;
     }
 
@@ -285,6 +288,11 @@ service cloud.firestore {
     }
     // «Автомат» горимд үйлчлүүлэгч рүү илгээсэн мессежийн бүртгэл — зөвхөн сервер бичнэ (api/_lib/outbound.js)
     match /messenger_outbound/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    // Чатаар хийсэн цаг захиалгын бүртгэл (нэр, утасгүй) — зөвхөн сервер бичнэ (api/_lib/booking/engine.js)
+    match /messenger_bookings/{id} {
       allow read: if isAdmin();
       allow write: if false;
     }

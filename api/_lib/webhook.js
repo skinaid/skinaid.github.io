@@ -21,6 +21,7 @@ import { verifyMetaSignature, verifyWebhookChallenge } from './social/meta-signa
 import { parseWebhook, psidHash } from './social/meta-events.js';
 import { configStatus } from './config.js';
 import { FirestoreError } from './firestore.js';
+import { eventDocId } from './store.js';
 import { WEBHOOK_BUDGET_MS } from './pipeline.js';
 import { describeError } from './errors.js';
 
@@ -93,7 +94,8 @@ export function createWebhookHandlers(deps) {
     } catch {
       return text('Bad request', 400);
     }
-    const { events } = parseWebhook(body);
+    // phones — мессежийн авч яваа утас (чатаар цаг захиалах): ЗӨВХӨН энэ хүсэлтийн санах ойд, хадгалахгүй, логлохгүй
+    const { events, phones } = parseWebhook(body);
     const ours = cfg.pageId ? events.filter((e) => e.pageId === cfg.pageId) : [];
     if (events.length && !cfg.pageId) log('[messenger] webhook: META_PAGE_ID тохируулаагүй — event хадгалсангүй');
     if (!ours.length) return text('OK', 200);
@@ -109,6 +111,8 @@ export function createWebhookHandlers(deps) {
     // pending хэвээр байж болно (аудит 2026-11-25)
     /** psidHash → PSID (зөвхөн энэ хүсэлтийн санах ойд; Firestore, лог руу хэзээ ч үгүй) */
     const threads = new Map();
+    /** event id → тэр мессежийн утас (зөвхөн энэ хүсэлтийн санах ойд; Firestore, лог руу хэзээ ч үгүй) */
+    const livePhones = new Map();
     try {
       const settings = await rt.store.readSettings();
       // Яаралтай зогсоолт (горим унтраагаагүй): мессежийн АГУУЛГЫГ ХАДГАЛАХГҮЙ (текст, хавсралт, referral — үйлчлүүлэгчийнх ч,
@@ -130,6 +134,8 @@ export function createWebhookHandlers(deps) {
         }
         await rt.store.createEvent(ev, h);
         threads.set(h, ev.psid);
+        const phone = phones.get(ev.eventKey);
+        if (phone) livePhones.set(eventDocId(ev.pageId, ev.eventKey), phone);
       }
       if (!threads.size) return text('OK', 200);
     } catch (e) {
@@ -147,9 +153,9 @@ export function createWebhookHandlers(deps) {
       try {
         const deadline = started + WEBHOOK_BUDGET_MS;
         if (heartbeat) await rt.store.patchStatus({ lastWebhookAt: now(), config: configStatus(env) });
-        for (const [h, recipient] of threads) await rt.pipeline.processThread(h, { deadline, recipient });
+        for (const [h, recipient] of threads) await rt.pipeline.processThread(h, { deadline, recipient, livePhones });
         // Гацсан яриа энэ webhook-ийн өөрийнх нь байвал (түгжээ завгүй байсан) хүлээн авагчтай нь нөхнө
-        await rt.pipeline.sweepStale({ maxThreads: 2, deadline, recipients: new Map([...threads].filter(([, p]) => p)) });
+        await rt.pipeline.sweepStale({ maxThreads: 2, deadline, recipients: new Map([...threads].filter(([, p]) => p)), livePhones });
       } catch (e) {
         log(`[messenger] webhook дараах боловсруулалт: ${describeError(e)}`);
       }

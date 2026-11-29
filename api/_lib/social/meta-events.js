@@ -1,5 +1,6 @@
 /**
- * Meta Messenger webhook-ийн payload → цэвэрлэсэн event — ЦЭВЭР модуль (import: node:crypto, ../guardrails.js).
+ * Meta Messenger webhook-ийн payload → цэвэрлэсэн event — ЦЭВЭР модуль (import: node:crypto, ../guardrails.js,
+ * ../booking/phone.js).
  * Эх сурвалж: skinaid/ubbeauty@1a43c95c src/lib/social/meta-events.ts (TS → JS, логик өөрчлөгдөөгүй).
  *
  * Хувийн мэдээллийн дүрэм:
@@ -8,9 +9,13 @@
  *   · Хавсралтын ЗӨВХӨН ТӨРӨЛ (image/video/audio/file/sticker) — Meta CDN-ийн URL, координат хадгалахгүй.
  *   · read / delivery / reaction / message_edit / optin-ийг алгасна.
  *   · `standby` (өөр апп/Page Inbox яриаг эзэмшиж байх үеийн) мессежийг тэмдэглэнэ.
+ *   · Чатаар цаг захиалах: хэрэглэгчийн мессежийн авч яваа ГАНЦ Монгол гар утсыг `parseWebhook`-ийн `phones`
+ *     (eventKey → дугаар) ТУСДАА буцаана — event объектод ОРОХГҮЙ, хаана ч хадгалагдахгүй, логлогдохгүй; зөвхөн тухайн
+ *     webhook-ийн хүсэлтийн санах ойд (webhook.js → pipeline → booking/engine.js → UB Beauty).
  */
 import { createHash, createHmac } from 'node:crypto';
 import { findPii, redactForLlm } from '../guardrails.js';
+import { pickLivePhone } from '../booking/phone.js';
 
 /**
  * @typedef {'message'|'attachment'|'echo'|'postback'|'referral'|'handover'} SocialEventKind
@@ -188,10 +193,16 @@ export function parseMessagingItem(item, pageId, standby) {
   return null;
 }
 
-/** `{ object: "page", entry: [...] }` → event-үүд (бусад object = хоосон) @returns {{ events: ParsedEvent[], skipped: number }} */
+/**
+ * `{ object: "page", entry: [...] }` → event-үүд (бусад object = хоосон). `phones` — eventKey → тэр мессежийн авч яваа
+ * Монгол гар утас (түүхий; ЗӨВХӨН санах ойд — дуудагч хадгалж, логлож болохгүй). Echo, standby мессежээс авахгүй.
+ * @returns {{ events: ParsedEvent[], skipped: number, phones: Map<string, string> }}
+ */
 export function parseWebhook(body) {
   const b = obj(body);
-  if (!b || b.object !== 'page' || !Array.isArray(b.entry)) return { events: [], skipped: 0 };
+  /** @type {Map<string, string>} */
+  const phones = new Map();
+  if (!b || b.object !== 'page' || !Array.isArray(b.entry)) return { events: [], skipped: 0, phones };
   const events = [];
   let skipped = 0;
   for (const e of b.entry.slice(0, 100)) {
@@ -206,10 +217,16 @@ export function parseWebhook(body) {
       if (!Array.isArray(list)) continue;
       for (const item of list.slice(0, 200)) {
         const ev = parseMessagingItem(item, pageId, standby);
-        if (ev) events.push(ev);
-        else skipped++;
+        if (ev) {
+          events.push(ev);
+          if (ev.kind === 'message' && !standby) {
+            const raw = obj(obj(item)?.message);
+            const phone = pickLivePhone(raw?.text, obj(raw?.quick_reply)?.payload);
+            if (phone) phones.set(ev.eventKey, phone);
+          }
+        } else skipped++;
       }
     }
   }
-  return { events, skipped };
+  return { events, skipped, phones };
 }
