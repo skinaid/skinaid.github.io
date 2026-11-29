@@ -323,7 +323,8 @@ async function saveRating(id) {
     // Энэ картын ДАРААХ үнэлээгүй ноорог руу фокус; байхгүй бол энэ картын гарчиг (фокус body руу унахгүй)
     const cards = $$('.ms-card', list);
     const at = cards.findIndex((c) => c.dataset.id === id);
-    const next = cards.slice(at + 1).find((c) => !c.classList.contains('is-rated'));
+    // Үнэлэх дараагийн карт (цаг захиалгын алхмын карт үнэлгээгүй — алгасна)
+    const next = cards.slice(at + 1).find((c) => !c.classList.contains('is-rated') && $('.ms-rate', c));
     const target = next ? $('.ms-rate input[type="radio"]', next) : elOf(id, '#msh-ID');
     if (target) target.focus();
     else meta.focus();
@@ -497,10 +498,11 @@ async function loadSettings() {
     savedBy = raw && typeof raw.updatedBy === 'string' ? raw.updatedBy : null;
     savedAuditId = raw && typeof raw.lastAuditId === 'string' ? raw.lastAuditId : null;
     loadedAt = Date.now();
+    // Серверийн төлвийг маягт дүүргэхээс ӨМНӨ: «Чатаар цаг захиалах»-ын анхааруулга (UB Beauty-ийн түлхүүр) түүнээс уншина
+    lastState = stSnap.exists() ? stSnap.data() : null;
     fill(saved);
     clearErrors(form);
     const u = usSnap.exists() ? usSnap.data() : {};
-    lastState = stSnap.exists() ? stSnap.data() : null;
     lastUsage = { runs: Number(u.runs) || 0, costMicroUsd: Number(u.costMicroUsd) || 0 };
     renderState(lastState, lastUsage, saved);
     renderBanner();

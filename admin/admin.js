@@ -15,7 +15,7 @@ import * as settings from './m-settings.js?v=8c489867';
 import * as home from './m-home.js?v=600ea41b';
 import * as catalog from './m-catalog.js?v=ec948af3';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=0767e6b7';
+import * as messenger from './m-messenger.js?v=dcc7a5e3';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
