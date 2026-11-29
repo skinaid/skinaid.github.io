@@ -5,7 +5,7 @@
  * шууд бичдэг — admin/m-messenger.js); `normalizeSettings` (сервер уншихад) нэмсэн. Хязгаар = firestore.rules-тэй
  * ИЖИЛ (tools/test/messenger-rules.test.mjs тулгана).
  */
-import { isSocialMode, TEST_THREADS_MAX } from './labels.js';
+import { CHAT_BOOKING_MODES, isSocialMode, TEST_THREADS_MAX } from './labels.js';
 
 export const SOCIAL_CAP_LIMITS = Object.freeze({ runsMax: 100_000, usdMax: 1000 });
 export const SOCIAL_DEFAULTS = Object.freeze({ mode: 'off', runs: 3000, usd: 50 });
@@ -30,9 +30,9 @@ export const isThreadId = (v) => typeof v === 'string' && THREAD_ID_RE.test(v);
  * Firestore-оос уншсан тохиргоо → аюулгүй утга. Баримт байхгүй / буруу = УНТРААЛТТАЙ (fail-closed).
  * @param {Record<string, unknown> | null | undefined} doc
  * `autoAudience`: 'all'-оос бусад бүх утга (байхгүй, буруу) = 'test' (fail-closed). `testThreads`: зөвхөн psidHash (64 hex),
- * давхардалгүй, ≤ TEST_THREADS_MAX.
+ * давхардалгүй, ≤ TEST_THREADS_MAX. `chatBooking`: 'test' | 'all'-оос бусад бүх утга (байхгүй, буруу) = 'off' (fail-closed).
  * @returns {{ mode: 'off'|'shadow'|'auto', killSwitch: boolean, monthlyRunCap: number, monthlyCostCapUsd: number,
- *   autoAudience: 'test'|'all', testThreads: string[], active: boolean }}
+ *   autoAudience: 'test'|'all', testThreads: string[], chatBooking: 'off'|'test'|'all', active: boolean }}
  */
 export function normalizeSettings(doc) {
   const d = doc && typeof doc === 'object' ? doc : {};
@@ -44,7 +44,8 @@ export function normalizeSettings(doc) {
   const monthlyCostCapUsd = capNum(d.monthlyCostCapUsd, SOCIAL_DEFAULTS.usd, SOCIAL_CAP_LIMITS.usdMax);
   const autoAudience = d.autoAudience === 'all' ? 'all' : 'test';
   const testThreads = [...new Set((Array.isArray(d.testThreads) ? d.testThreads : []).filter(isThreadId))].slice(0, TEST_THREADS_MAX);
-  return { mode, killSwitch, monthlyRunCap, monthlyCostCapUsd, autoAudience, testThreads, active: mode !== 'off' && !killSwitch };
+  const chatBooking = typeof d.chatBooking === 'string' && d.chatBooking !== 'off' && CHAT_BOOKING_MODES.includes(d.chatBooking) ? d.chatBooking : 'off';
+  return { mode, killSwitch, monthlyRunCap, monthlyCostCapUsd, autoAudience, testThreads, chatBooking, active: mode !== 'off' && !killSwitch };
 }
 
 /**
@@ -56,4 +57,16 @@ export function isLive(settings, psidHash) {
   if (!settings || settings.mode !== 'auto' || settings.killSwitch !== false) return false;
   if (settings.autoAudience === 'all') return true;
   return isThreadId(psidHash) && Array.isArray(settings.testThreads) && settings.testThreads.includes(psidHash);
+}
+
+/**
+ * Энэ ярианд ЧАТААР ЦАГ ЗАХИАЛЖ болох эсэх: яриа «амьд» (`isLive`) БА захиалга асаалттай — `all`, эсвэл `test` + туршилтын
+ * акаунт («Автомат» бүгдэд нээлттэй үед ч захиалгыг туршилтын акаунтаар хязгаарлаж болно). Бусад бүх утга = үгүй (fail-closed).
+ * @param {ReturnType<typeof normalizeSettings>} settings
+ * @param {string} psidHash
+ */
+export function bookingLive(settings, psidHash) {
+  if (!isLive(settings, psidHash)) return false;
+  if (settings.chatBooking === 'all') return true;
+  return settings.chatBooking === 'test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(psidHash);
 }

@@ -20,6 +20,10 @@ const SEND = 'api/_lib/social/meta-send.js';
 const OUTBOUND = 'api/_lib/outbound.js';
 const PIPELINE = 'api/_lib/pipeline.js';
 const RUNTIME = 'api/_lib/runtime.js';
+const UB_CLIENT = 'api/_lib/booking/ub-client.js';
+const ENGINE = 'api/_lib/booking/engine.js';
+const FLOW = 'api/_lib/booking/flow.js';
+const PHONE = 'api/_lib/booking/phone.js';
 /** Файл бүрийн харьцангуй import-ууд → api/-аас эхэлсэн зам */
 const localImports = (f) => [...src[f].matchAll(/(?:from\s+|import\()\s*['"](\.[^'"]+)['"]/g)]
   .map((m) => join(f, '..', m[1]).split('\\').join('/'));
@@ -86,11 +90,52 @@ test('архитектур: илгээх ЦОР ГАНЦ зам — meta-send.js
 test('архитектур: захиалгын (bookings) өгөгдөлд хүрэхгүй; PSID-г хадгалахгүй (psidHash л)', () => {
   for (const [f, s] of Object.entries(src)) {
     if (f.endsWith('guardrails.js')) continue;   // LLM_FORBIDDEN_SOURCES жагсаалт
+    // UB Beauty-ийн вэб сувгийн API-ийн зам (`…/bookings`) — ЗӨВХӨН ub-client.js-д (доорх тест хязгаарлана); Firestore-ийн
+    // хуучин `bookings` цуглуулга (сайтын маягтын хүсэлт: нэр, утас) биш
+    if (f === UB_CLIENT) continue;
     assert.ok(!/['"`/]bookings['"`/]/.test(s), `${f}: bookings collection`);
   }
   // store.js-д psid (hash-гүй) талбар бичигдэхгүй
   assert.ok(!/\bpsid\s*:/.test(src['api/_lib/store.js']));
   assert.ok(!/\.psid\b/.test(src['api/_lib/store.js']));
+});
+
+test('архитектур (чатаар цаг захиалах): UB Beauty-ийн захиалгын зам ЗӨВХӨН ub-client.js; engine илгээхгүй, хүлээн авагчийг мэдэхгүй; утас зөвхөн санах ойн замаар', () => {
+  const importers = (target) => API.filter((f) => localImports(f).includes(target));
+  // UB Beauty-ийн клиент: юу ч хадгалахгүй, юу ч илгээхгүй — store / firestore / outbound-ийг импортлохгүй
+  assert.match(src[UB_CLIENT], /\/bookings/);
+  assert.deepEqual(localImports(UB_CLIENT), ['api/_lib/ub-catalog-sync.js']);
+  assert.deepEqual(importers(UB_CLIENT).sort(), [ENGINE, RUNTIME].sort(), 'ub-client.js-ийг зөвхөн engine.js, runtime.js (холболт) импортолно');
+  assert.equal((src[UB_CLIENT].match(/X-Api-Key/g) || []).length, 1, 'түлхүүр ганц газар — толгойд');
+  assert.ok(!/Origin|console\./.test(src[UB_CLIENT]), 'Origin илгээхгүй, юу ч логлохгүй');
+  // Engine (UB Beauty-д захиалга үүсгэх чадвар) зөвхөн runtime.js-ээр холбогдож, ЗӨВХӨН pipeline-д очно — admin, cron, агентад үгүй
+  assert.deepEqual(importers(ENGINE), [RUNTIME]);
+  assert.match(src[RUNTIME], /createPipeline\(\{[^}]*\bbooking\b[^}]*\}\)/);
+  assert.ok(!/cached = \{[^}]*\b(?:booking|ub)\b/.test(src[RUNTIME]), 'engine-ийг runtime-ын бусад хэрэглэгчид ил гаргахгүй');
+  for (const f of ['api/_lib/agent.js', 'api/_lib/admin-api.js', 'api/_lib/cron.js', 'api/_lib/crisis.js', 'api/_lib/eval.js', 'api/_lib/knowledge.js', 'api/_lib/store.js', 'api/admin.js', 'api/cron/daily.js']) {
+    assert.ok(!/createBookingEngine|createUbClient|ub-client|booking\/engine/.test(src[f]), `${f}: захиалгын engine / UB клиент`);
+  }
+  // Агент захиалгаас зөвхөн цэвэр тогтмол (товчны нэр) авна
+  assert.deepEqual(localImports('api/_lib/agent.js').filter((p) => p.includes('/booking/')), [FLOW]);
+  // booking/*: илгээх зам, хүлээн авагч (PSID), UB-ийн хариуны хориотой талбар байхгүй
+  for (const f of [UB_CLIENT, ENGINE, FLOW, PHONE]) {
+    assert.ok(!/recipient|\bpsid\b|sendGuarded|createOutbound|createMetaSender|meta-send|outbound\.js/.test(src[f]), `${f}: илгээх зам / хүлээн авагч`);
+    assert.ok(!/internal_price|qr_image|qr_text|deeplinks|\.customer\b|allow_duplicate/.test(src[f]), `${f}: авах / илгээх ёсгүй талбар`);
+  }
+  assert.deepEqual(localImports(FLOW).sort(), ['api/_lib/social/disclosure.js', 'api/_lib/social/intents.js'], 'flow.js цэвэр (I/O-гүй)');
+  assert.deepEqual(localImports(PHONE), ['api/_lib/guardrails.js']);
+  // Утас: webhook-ийн санах ой → pipeline → engine → ub-client. Өөр хаана ч (хадгалалт, агент, admin, cron) үгүй
+  const PHONE_PATH = new Set(['api/_lib/webhook.js', PIPELINE, ENGINE]);
+  for (const [f, s] of Object.entries(src)) if (!PHONE_PATH.has(f)) assert.ok(!/livePhone/.test(s), `${f}: livePhone`);
+  assert.ok(!/phone/i.test(src['api/_lib/store.js']), 'store.js утас хүлээж авахгүй (хадгалахгүй)');
+  assert.ok(!/\bphone\b/i.test(src['api/_lib/agent.js'].replace(/k\.phone|phone: k\.phone|\(phone\)|clinicPhone|, phone\b|phone = ''|phone = \(await knowledge\.load\(\)\)\.phone/g, '')), 'агент үйлчлүүлэгчийн утсыг мэдэхгүй (эмнэлгийн утас л)');
+  // Гаж нөлөөний өмнөх хаалт: preflight-ийг зөвхөн pipeline дуудаж engine-д closure-оор өгнө
+  for (const [f, s] of Object.entries(src)) if (![OUTBOUND, PIPELINE, ENGINE].includes(f)) assert.ok(!/\bpreflight\b/.test(s), `${f}: preflight`);
+  assert.ok(src[ENGINE].indexOf('await preflight()') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ preflight');
+  assert.ok(src[ENGINE].indexOf('store.reserveBookingPost(') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ таг');
+  assert.ok(src[ENGINE].indexOf('store.saveChatBooking(') > src[ENGINE].indexOf('ub.createBooking('));
+  // Cron UB Beauty-ийн захиалгын API-г дуудахгүй (зөвхөн төлөв цэвэрлэнэ)
+  assert.match(src['api/_lib/cron.js'], /purgeBookingState\(/);
 });
 
 test('архитектур: SDK/сангийн import — Anthropic зөвхөн claude.js, GCP зөвхөн gcp-auth.js, @vercel/functions зөвхөн entry', () => {

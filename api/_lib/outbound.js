@@ -20,10 +20,21 @@
  *      хариулсан (echo түгжээ хүлээгээд pending үлдсэн), эсвэл яриаг өөр апп авсан бол → 'human_active' (ажилтны дээгүүр
  *      хариулахгүй). Meta-ийн автомат хариу (≤ 8 с), манай ботын өөрийн echo саад биш.
  *   6. Таг: ярианд УБ өдөрт ≤ THREAD_DAILY_SEND_MAX; нийт өдөрт ≤ DAILY_SEND_MAX (гогцоо, халдлагын таслуур).
- *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media.
+ *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media | booking (чатаар цаг захиалах алхам —
+ *      нэмж `bookingLive`: захиалга асаалттай, үзэгчид таарсан; үгүй бол 'booking_off'). Мессежийн ХЭЛБЭР (quick reply ≤ 13,
+ *      гарчиг ≤ 20, товчтой загварын текст ≤ 640, ≤ 3 товч — meta-send.js buildMessage) эзэмшихээс ӨМНӨ шалгагдана: буруу
+ *      хэлбэр event-ийн ганц хариуг «идэхгүй».
  *   8. Энэ event-д өмнө илгээгээгүй: `messenger_outbound/o_<event>`-ийг exists=false-оор эзэмшинэ (давтан webhook, retry,
  *      зэрэг инстанс → 'duplicate'). Эзэмшсэний дараа функц тасарвал ДАХИН ИЛГЭЭХГҮЙ — хамгийн ихдээ нэг удаа.
  * Graph-ийн алдаа (token, цонх, thread эзэмшил, хязгаар, сүлжээ) = failed, дахин оролдохгүй. `thread_owned` → яриаг хүнд.
+ *
+ * `preflight()` — 1–6-р нөхцөлийг (эзэмшилт, илгээлт, БИЧИЛТГҮЙ) урьдчилан шалгана: чатаар цаг захиалахад UB Beauty руу
+ * захиалга үүсгэхээс ӨМНӨ pipeline дуудна — зогсоолт асаалттай, ажилтан оролцсон, хуучирсан мессеж дээр үйлчлүүлэгчид
+ * хэзээ ч хүрэхгүй hold үүсгэхгүй. sendGuarded-тэй НЭГ шалгалтын функц хуваалцана (зөрөхгүй).
+ *
+ * `storeText` — хадгалагдах хувилбар (үйлчлүүлэгчийн нэрийг «[нэр]» болгосон): бүртгэл, ярианы түүхэнд `text`-ийн оронд
+ * бичигдэнэ; үйлчлүүлэгч `text`-ийг авна. `threadFieldsOnSent` — ЗӨВХӨН амжилттай илгээсэн үед thread-д бичих талбар
+ * (захиалгын дараагийн алхмын төлөв): илгээгээгүй бол төлөв урагшлахгүй — үйлчлүүлэгчийн харсантай үргэлж таарна.
  *
  * Ярианы төлөв (`threadFields`: сүүлд илгээсэн мөч, өдрийн тоо, хамгийн сүүлд хариулсан мессежийн мөч; ажилтанд шилжүүлсэн
  * мэдэгдэл бол `human`) үр дүнгийн commit-д thread-д бичигдэнэ (store.finishOutbound — pipeline-ий түгжээ тайлах бичилт
@@ -35,16 +46,16 @@ import { eventDocId, ubDay } from './store.js';
 import { classifyEchoWhy, echoFingerprint } from './social/conversation-logic.js';
 import { MetaApiError } from './social/meta-client.js';
 import { metaConfig } from './social/meta-config.js';
-import { createMetaSender } from './social/meta-send.js';
-import { isLive, isThreadId } from './social/settings-logic.js';
+import { buildMessage, createMetaSender } from './social/meta-send.js';
+import { bookingLive, isLive, isThreadId } from './social/settings-logic.js';
 
 /** Meta-ийн 24 цагийн цонхноос 30 минутын нөөцтэй */
 export const SEND_WINDOW_MS = 23.5 * 3600_000;
 /** Нэг ярианд УБ өдөрт илгээх дээд тоо */
-export const THREAD_DAILY_SEND_MAX = 20;
+export const THREAD_DAILY_SEND_MAX = 40;
 /** Нийт өдөрт илгээх оролдлогын дээд тоо (таслуур) */
 export const DAILY_SEND_MAX = 500;
-export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media']);
+export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media', 'booking']);
 export const SEND_TEXT_MAX = 2000;
 /** Хариулж буй хэрэглэгчийн мессеж үүнээс хуучин бол илгээхгүй (хожимдсон хариу төөрөгдүүлнэ — ажилтан хариулна) */
 export const MAX_REPLY_AGE_MS = 15 * 60_000;
@@ -61,7 +72,7 @@ const asDate = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : nul
 
 /**
  * @param {{ store: ReturnType<import('./store.js').createStore>, env?: Record<string, string|undefined>,
- *   send?: (input: { recipientId: string, text: string, quickReplies?: { title: string, payload: string }[] }) => Promise<{ mid: string|null }>,
+ *   send?: (input: { recipientId: string, text: string, quickReplies?: object[], buttons?: object[] }) => Promise<{ mid: string|null }>,
  *   now?: () => Date, log?: (m: string) => void }} deps   send — тест тарина; анхдагч = META_PAGE_TOKEN-оор meta-send.js
  */
 export function createOutbound(deps) {
@@ -91,11 +102,80 @@ export function createOutbound(deps) {
   }
 
   /**
-   * @param {{ psidHash: string, recipient?: string|null, eventId: string, draftId: string, kind: string, text: string,
-   *   quickReplies?: { title: string, payload: string }[], thread?: Record<string, any>|null, standby?: boolean,
+   * 1–6-р нөхцөл (хүлээн авагч, тохиргоо, горим/зогсоолт/үзэгчид, эзэмшил, төлөв, цонх, шинэ эсэх, ярианы таг) — БИЧИЛТГҮЙ.
+   * sendGuarded ба preflight хуваалцана.
+   * @returns {Promise<{ ok: false, reason: string } | { ok: true, recipient: string, cfg: ReturnType<typeof metaConfig>,
+   *   lastUserAt: Date|null, answeredAt: Date, today: string, threadCount: number }>}
+   */
+  async function gate(input, t) {
+    const no = (reason) => ({ ok: /** @type {const} */ (false), reason });
+    const recipient = typeof input.recipient === 'string' ? input.recipient : '';
+    if (!PSID_RE.test(recipient)) return no('no_recipient');
+    const cfg = metaConfig(env);
+    if (!deps.send && !cfg.pageToken) return no('not_configured');
+    if (!cfg.appId || !cfg.pageId) return no('not_configured');
+
+    const settings = await store.readSettings();
+    if (settings.mode !== 'auto') return no('mode');
+    if (settings.killSwitch !== false) return no('kill_switch');
+    if (!isThreadId(input.psidHash) || !isLive(settings, input.psidHash)) return no('audience');
+    // Захиалгын алхам: «Чатаар цаг захиалах» асаалттай, энэ ярианд зөвшөөрөгдсөн үед л (Claude/UB бодож байх хооронд унтраасан бол явахгүй)
+    if (input.kind === 'booking' && !bookingLive(settings, input.psidHash)) return no('booking_off');
+
+    if (input.standby === true) return no('standby');
+    const thread = input.thread && typeof input.thread === 'object' ? input.thread : {};
+    if (thread.state !== 'bot') return no('human_active');
+    const lastUserAt = asDate(thread.lastUserAt);
+    const age = lastUserAt ? t.getTime() - lastUserAt.getTime() : Infinity;
+    if (!(age >= -5 * 60_000 && age < SEND_WINDOW_MS)) return no('window');
+
+    // Хариулж буй мессеж шинэ эсэх: хуучин (дахин хүргэсэн webhook), эсвэл ботын аль хэдийн хариулснаас ӨМНӨХ мессеж биш
+    const answeredAt = asDate(input.answeredAt) ?? lastUserAt;
+    const answeredAge = t.getTime() - answeredAt.getTime();
+    const lastAnsweredAt = asDate(thread.lastAnsweredAt);
+    if (answeredAge > MAX_REPLY_AGE_MS || (lastAnsweredAt && answeredAt.getTime() < lastAnsweredAt.getTime())) return no('stale');
+
+    const today = ubDay(t);
+    const threadCount = thread.sendDay === today ? Number(thread.sendDayCount) || 0 : 0;
+    if (threadCount >= THREAD_DAILY_SEND_MAX) return no('thread_cap');
+    return { ok: /** @type {const} */ (true), recipient, cfg, lastUserAt, answeredAt, today, threadCount };
+  }
+
+  /** Ажилтан оролцсон эсэх (5б) + нийт өдрийн таг (6) — БИЧИЛТГҮЙ; gate-ийн дараа */
+  async function lateGate(input, g, t) {
+    // Claude бодож байх хооронд ажилтан хариулсан / яриаг өөр апп авсан эсэх (тэдний event түгжээ хүлээгээд pending үлдсэн)
+    if (await staffStepped(input.psidHash, g.cfg.appId, g.lastUserAt)) return 'human_active';
+    if ((await store.readDaySendClaims(t)) >= DAILY_SEND_MAX) return 'day_cap';
+    return null;
+  }
+
+  /**
+   * Илгээхийн өмнөх бүх нөхцөлийг (текст, эзэмшилтээс бусад) урьдчилан шалгана — юу ч бичихгүй, юу ч илгээхгүй.
+   * @param {{ psidHash: string, recipient?: string|null, kind: string, thread?: Record<string, any>|null, standby?: boolean,
    *   answeredAt?: Date|null }} input
+   * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
+   */
+  async function preflight(input) {
+    try {
+      if (!SEND_KINDS.includes(input.kind)) return { ok: false, reason: 'invalid_text' };
+      const t = now();
+      const g = await gate(input, t);
+      if (!g.ok) return { ok: false, reason: g.reason };
+      const late = await lateGate(input, g, t);
+      return late ? { ok: false, reason: late } : { ok: true };
+    } catch (e) {
+      log(`[messenger] илгээхийн өмнөх шалгалтын алдаа: ${describeError(e)}`);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  /**
+   * @param {{ psidHash: string, recipient?: string|null, eventId: string, draftId: string, kind: string, text: string,
+   *   storeText?: string|null, quickReplies?: object[], buttons?: object[]|null, thread?: Record<string, any>|null,
+   *   standby?: boolean, answeredAt?: Date|null, threadFieldsOnSent?: Record<string, any>|null }} input
    *   thread — planBatch-ийн дараах төлөв (state, lastUserAt, sendDay, sendDayCount); answeredAt — хариулж буй хэрэглэгчийн
-   *   мессежийн мөч (ботын мөрийн логик байрлал)
+   *   мессежийн мөч (ботын мөрийн логик байрлал); quickReplies — { title, payload } | { type: 'phone' };
+   *   storeText — хадгалагдах хувилбар; threadFieldsOnSent — зөвхөн амжилттай илгээсэн үед thread-д бичих талбар
    * @returns {Promise<{ sent: true, threadFields: Record<string, any> }
    *   | { sent: false, reason: string, threadFields: Record<string, any> }>}
    */
@@ -108,43 +188,23 @@ export function createOutbound(deps) {
       return { sent: /** @type {const} */ (false), reason, threadFields: {} };
     };
     try {
-      const recipient = typeof input.recipient === 'string' ? input.recipient : '';
-      if (!PSID_RE.test(recipient)) return await skip('no_recipient');
-      const cfg = metaConfig(env);
-      if (!deps.send && !cfg.pageToken) return await skip('not_configured');
-      if (!cfg.appId || !cfg.pageId) return await skip('not_configured');
-
-      const settings = await store.readSettings();
-      if (settings.mode !== 'auto') return await skip('mode');
-      if (settings.killSwitch !== false) return await skip('kill_switch');
-      if (!isThreadId(psidHash) || !isLive(settings, psidHash)) return await skip('audience');
-
-      if (input.standby === true) return await skip('standby');
-      const thread = input.thread && typeof input.thread === 'object' ? input.thread : {};
-      if (thread.state !== 'bot') return await skip('human_active');
-      const lastUserAt = asDate(thread.lastUserAt);
-      const age = lastUserAt ? t.getTime() - lastUserAt.getTime() : Infinity;
-      if (!(age >= -5 * 60_000 && age < SEND_WINDOW_MS)) return await skip('window');
-
-      // Хариулж буй мессеж шинэ эсэх: хуучин (дахин хүргэсэн webhook), эсвэл ботын аль хэдийн хариулснаас ӨМНӨХ мессеж биш
-      const answeredAt = asDate(input.answeredAt) ?? lastUserAt;
-      const answeredAge = t.getTime() - answeredAt.getTime();
-      const lastAnsweredAt = asDate(thread.lastAnsweredAt);
-      if (answeredAge > MAX_REPLY_AGE_MS || (lastAnsweredAt && answeredAt.getTime() < lastAnsweredAt.getTime())) return await skip('stale');
-
-      const today = ubDay(t);
-      const threadCount = thread.sendDay === today ? Number(thread.sendDayCount) || 0 : 0;
-      if (threadCount >= THREAD_DAILY_SEND_MAX) return await skip('thread_cap');
+      const g = await gate(input, t);
+      if (!g.ok) return await skip(g.reason);
+      const { recipient, cfg, answeredAt, today, threadCount } = g;
 
       const text = typeof input.text === 'string' ? input.text.trim() : '';
       if (!SEND_KINDS.includes(kind) || !text || text.length > SEND_TEXT_MAX || PLACEHOLDER_RE.test(text)) return await skip('invalid_text');
+      // Мессежийн хэлбэр — эзэмшихээс ӨМНӨ: буруу хэлбэр Graph руу явахгүй ч эзэмшилтийг (event-ийн ганц хариу) идэх ёсгүй
+      const quickReplies = input.quickReplies ?? [];
+      const buttons = Array.isArray(input.buttons) && input.buttons.length ? input.buttons : null;
+      if (!buildMessage({ text, quickReplies, ...(buttons ? { buttons } : {}) })) return await skip('invalid_text');
+      // Хадгалагдах хувилбар (үйлчлүүлэгчийн нэргүй) — байхгүй бол илгээсэн текст
+      const stored = typeof input.storeText === 'string' && input.storeText.trim() ? input.storeText.trim().slice(0, SEND_TEXT_MAX) : text;
 
-      // Claude бодож байх хооронд ажилтан хариулсан / яриаг өөр апп авсан эсэх (тэдний event түгжээ хүлээгээд pending үлдсэн)
-      if (await staffStepped(psidHash, cfg.appId, lastUserAt)) return await skip('human_active');
+      const late = await lateGate(input, g, t);
+      if (late) return await skip(late);
 
-      if ((await store.readDaySendClaims(t)) >= DAILY_SEND_MAX) return await skip('day_cap');
-
-      const claim = await store.claimOutbound({ eventId, psidHash, draftId, kind, text });
+      const claim = await store.claimOutbound({ eventId, psidHash, draftId, kind, text: stored });
       // Аль хэдийн эзэмшсэн — өмнөх оролдлогын төлөвийг (sent / sending) ДАРАХГҮЙ: ноорогт юу ч бичихгүй
       if (!claim.ok) return { sent: false, reason: 'duplicate', threadFields: {} };
 
@@ -152,7 +212,7 @@ export function createOutbound(deps) {
       /** @type {{ kind: string, code?: number|null, subcode?: number|null } | null} */
       let error = null;
       try {
-        ({ mid } = await send({ recipientId: recipient, text, quickReplies: input.quickReplies ?? [] }));
+        ({ mid } = await send({ recipientId: recipient, text, quickReplies, ...(buttons ? { buttons } : {}) }));
       } catch (e) {
         error = e instanceof MetaApiError ? { kind: e.kind, code: e.code, subcode: e.subcode } : { kind: 'error' };
         log(`[messenger] илгээлт амжилтгүй: ${error.kind}${error.code ? ` (${error.code}${error.subcode ? `/${error.subcode}` : ''})` : ''}`);
@@ -161,11 +221,13 @@ export function createOutbound(deps) {
       // Meta-ийн mid-г хадгалахгүй — зөвхөн ботын мөрийн id (hash; echo-гийн event id-тай ижил). Meta mid буцаагаагүй бол
       // (ховор) бүртгэлийн id-аас: ярианы түүхэнд ботын хариу заавал үлдэнэ (эс бөгөөс дараагийн хариу хуучин асуултыг давтана)
       const botMessage = ok
-        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(text).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(text)), at: new Date(answeredAt.getTime() + 1) }
+        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1) }
         : null;
-      /** Ярианы төлөв: амжилттай → тоолуур, хариулсан мөч (+ ажилтанд шилжүүлсэн мэдэгдэл бол хүнд); thread_owned → хүнд */
+      /** Ярианы төлөв: амжилттай → тоолуур, хариулсан мөч, дуудагчийн `threadFieldsOnSent` (захиалгын дараагийн алхам)
+       *  (+ ажилтанд шилжүүлсэн мэдэгдэл бол хүнд — үргэлж давна); thread_owned → хүнд */
+      const onSent = input.threadFieldsOnSent && typeof input.threadFieldsOnSent === 'object' ? input.threadFieldsOnSent : {};
       const threadFields = ok
-        ? { lastBotSentAt: t, sendDay: today, sendDayCount: threadCount + 1, lastAnsweredAt: answeredAt, ...(HUMAN_KINDS.has(kind) ? { state: 'human', humanSince: t, lastBotSentAt: null } : {}) }
+        ? { lastBotSentAt: t, sendDay: today, sendDayCount: threadCount + 1, lastAnsweredAt: answeredAt, ...onSent, ...(HUMAN_KINDS.has(kind) ? { state: 'human', humanSince: t, lastBotSentAt: null } : {}) }
         : error.kind === 'thread_owned' ? { state: 'human', humanSince: t } : {};
       const started = Date.now();
       for (let i = 1; i <= FINISH_ATTEMPTS; i++) {
@@ -189,5 +251,5 @@ export function createOutbound(deps) {
     }
   }
 
-  return { sendGuarded };
+  return { sendGuarded, preflight };
 }

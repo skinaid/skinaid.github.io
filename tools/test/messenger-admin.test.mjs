@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as A from '../../admin/messenger-lib.js';
-import { SEND_REASON_TEXT, SEND_STATUSES, SOCIAL_AUDIENCE_TEXT, SOCIAL_AUDIENCES, SOCIAL_MODE_TEXT, SOCIAL_MODES, SOCIAL_RATING_TEXT, SOCIAL_RATINGS, SOCIAL_ROUTES, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
-import { isLive, normalizeSettings as serverNormalize, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
+import { SEND_REASON_TEXT, SEND_STATUSES, SOCIAL_AUDIENCE_TEXT, SOCIAL_AUDIENCES, SOCIAL_MODE_TEXT, SOCIAL_MODES, SOCIAL_RATING_TEXT, SOCIAL_RATINGS, SOCIAL_ROUTES, TEST_THREADS_MAX, CHAT_BOOKING_MODES } from '../../api/_lib/social/labels.js';
+import { bookingLive, isLive, normalizeSettings as serverNormalize, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { SEND_KINDS } from '../../api/_lib/outbound.js';
 import { configStatus } from '../../api/_lib/config.js';
 import { ubMonth as serverMonth } from '../../api/_lib/store.js';
@@ -33,9 +33,10 @@ test('admin: normalizeSettings, parseCaps = серверийнх (ижил ор�
   const H = 'c'.repeat(64);
   for (const d of [null, {}, { mode: 'shadow' }, { mode: 'shadow', killSwitch: true }, { mode: 'x', killSwitch: 'y', monthlyRunCap: 5.5, monthlyCostCapUsd: 2000 }, { mode: 'shadow', monthlyRunCap: 10, monthlyCostCapUsd: 1.25 },
     { mode: 'auto' }, { mode: 'auto', autoAudience: 'all' }, { mode: 'auto', autoAudience: 'x', testThreads: [H, H, 'bad', 7] }, { mode: 'auto', testThreads: 'x' },
-    { mode: 'auto', killSwitch: true, autoAudience: 'all', testThreads: Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, '0')) }]) {
+    { mode: 'auto', killSwitch: true, autoAudience: 'all', testThreads: Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(64, '0')) },
+    { mode: 'auto', chatBooking: 'test', testThreads: [H] }, { mode: 'auto', autoAudience: 'all', chatBooking: 'all' }, { mode: 'auto', chatBooking: 'x' }, { mode: 'shadow', chatBooking: true }, { mode: 'auto', chatBooking: 'off' }]) {
     const s = serverNormalize(d);
-    assert.deepEqual(A.normalizeSettings(d), { mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: s.testThreads }, JSON.stringify(d));
+    assert.deepEqual(A.normalizeSettings(d), { mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: s.testThreads, chatBooking: s.chatBooking }, JSON.stringify(d));
     // «Амьд яриа»-ны тодорхойлолт admin ба серверт ИЖИЛ (тууз, картын тэмдэг худал хэлэхгүй)
     for (const t of [H, 'd'.repeat(64), 'bad']) assert.equal(A.isLiveThread(A.normalizeSettings(d), t), isLive(s, t), `${JSON.stringify(d)} ${t.slice(0, 3)}`);
   }
@@ -78,6 +79,13 @@ test('admin («Автомат»): бичих баримт — анхдагч ү�
   }
   assert.equal(A.settingsDoc(A.normalizeSettings({ mode: 'auto', autoAudience: 'all' })).autoAudience, 'all');
   assert.deepEqual(A.settingsDoc(A.normalizeSettings({ mode: 'auto', testThreads: [H] })).testThreads, [H]);
+  // Чатаар цаг захиалах: анхдагч ('off') бичигдэхгүй (хуучин rules-тэй зохицно); асаасан үед л бичигдэж, буцааж уншихад ижил
+  for (const [v, want] of [['off', undefined], ['x', undefined], ['test', 'test'], ['all', 'all']]) {
+    const doc = A.settingsDoc(A.normalizeSettings({ mode: 'auto', testThreads: [H], chatBooking: v }));
+    assert.equal(doc.chatBooking, want, v);
+    assert.equal(serverNormalize(doc).chatBooking, want ?? 'off');
+    for (const k of Object.keys(doc)) assert.ok(only.includes(k) && detailOnly.includes(k), `rules: ${k}`);
+  }
 });
 
 test('admin («Автомат»): сервер илгээж чадахгүй бол тууз худал хэлэхгүй (sendBlocker); амьд ярианы илгээгээгүй ноорог сүүдрээс ялгарна', () => {
@@ -399,4 +407,41 @@ test('холбоо барих (admin): «contact» ишийн нэр; код н�
   const msg = src('m-messenger.js');
   assert.match(msg, /!d\.wouldSend && d\.contact \?[^\n]*\$\{esc\(d\.contact\)\}/);
   assert.ok(!/\$\{d\.contact\}|\$\{r\.contact\}/.test(msg + train), 'мөр esc()-ээр');
+});
+
+test('admin (чатаар цаг захиалах): сонголт = сервер; «захиалга амьд» тодорхойлолт ижил; алхмын ноорог үнэлгээнд орохгүй; «Тойм»-ын тоо, бүртгэлийн төлөв', () => {
+  assert.deepEqual(A.CHAT_BOOKINGS.map((b) => b.key), [...CHAT_BOOKING_MODES]);
+  const H = 'c'.repeat(64);
+  const other = 'd'.repeat(64);
+  for (const d of [{ mode: 'auto', testThreads: [H], chatBooking: 'test' }, { mode: 'auto', autoAudience: 'all', chatBooking: 'test', testThreads: [H] }, { mode: 'auto', autoAudience: 'all', chatBooking: 'all' },
+    { mode: 'auto', testThreads: [H], chatBooking: 'all' }, { mode: 'auto', testThreads: [H] }, { mode: 'shadow', chatBooking: 'all' }, { mode: 'auto', killSwitch: true, autoAudience: 'all', chatBooking: 'all' }, null]) {
+    for (const t of [H, other, 'bad']) assert.equal(A.isBookingLiveThread(A.normalizeSettings(d), t), bookingLive(serverNormalize(d), t), `${JSON.stringify(d)} ${t.slice(0, 3)}`);
+  }
+  // Ноорогийн шүүлт: алхмын ноорог (flow) «Үнэлээгүй», «Автомат боломжтой»-д орохгүй; өөрийн шүүлттэй
+  const ds = [{ route: 'auto_candidate', rating: null }, { route: 'auto_candidate', rating: null, flow: { step: 'day' } }, { route: 'handoff', rating: null, flow: { step: 'pay' } }, { route: 'auto_candidate', flowStart: true }];
+  assert.deepEqual(['all', 'unrated', 'auto', 'handoff', 'flow'].map((f) => ds.filter((d) => A.draftMatches(d, f)).length), [4, 2, 2, 1, 2]);
+  assert.ok(A.FILTERS.some((f) => f.key === 'flow'));
+  assert.equal(A.isFlowDraft({ flow: 'x' }), false);
+  for (const step of ['cat', 'svc', 'confirmSvc', 'day', 'staff', 'time', 'name', 'phone', 'pay', 'done', 'end']) assert.ok(A.FLOW_STEP_TEXT[step], step);
+  // Өдрийн нэгтгэл: захиалгын тоо, алхмын мессеж
+  const agg = A.aggregateDays({ '2026-12-01': { drafts: 2, flowSteps: 9, booking: { created: 1, paid: 1 } }, '2026-12-02': { flowSteps: 3, booking: { created: 2, expired: 1 } } }, ['2026-12-01', '2026-12-02']);
+  assert.deepEqual([agg.totals.flowSteps, agg.totals.booking, agg.totals.drafts], [12, { created: 3, paid: 1, expired: 1 }, 2]);
+  assert.deepEqual(A.aggregateDays({}, ['2026-12-01']).totals.booking, {});
+  // Бүртгэлийн төлөв
+  const st = (r) => A.bookingStatusText(r).text;
+  const future = new Date(Date.now() + 600_000);
+  const past = new Date(Date.now() - 600_000);
+  assert.equal(st({ status: 'pending_payment', payStatus: 'pending', holdUntil: future }), 'Төлбөр хүлээж байна');
+  assert.equal(st({ status: 'pending_payment', payStatus: 'pending', holdUntil: { toDate: () => past } }), 'Хугацаа өнгөрсөн — UB Beauty-ээс шалгана уу');
+  assert.equal(st({ status: 'confirmed', payStatus: 'paid' }), 'Төлөгдсөн, баталгаажсан');
+  assert.equal(st({ status: 'confirmed', payStatus: null }), 'Баталгаажсан');
+  assert.equal(st({ status: 'pending_confirmation', payStatus: null }), 'Эмнэлэг баталгаажуулна');
+  assert.equal(st({ status: 'cancelled', payStatus: 'cancelled' }), 'Төлөөгүй — цаг чөлөөлөгдсөн');
+  assert.equal(st({ status: 'cancelled', payStatus: 'paid' }), 'Цуцлагдсан — төлбөр буцаах');
+  assert.equal(st({ status: 'cancelled', payStatus: 'refund_required' }), 'Цуцлагдсан — төлбөр буцаах');
+  assert.equal(st(null), 'Төлбөр хүлээж байна');
+  // Admin-ий маягт тохиргоог БҮТНЭЭР нь дахин бичдэг — chatBooking-ийг орхивол хадгалах бүрд унтарна
+  const ui = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  assert.equal((ui.match(/testThreads: saved \? \[\.\.\.saved\.testThreads\] : \[\], chatBooking: v\.booking \}/g) || []).length, 2, 'asSettings ба save хоёулаа chatBooking-тэй');
+  assert.match(ui, /input\[name="ms-book"\]/);
 });

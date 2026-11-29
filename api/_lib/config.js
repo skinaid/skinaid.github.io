@@ -4,6 +4,7 @@
  * Variables-д тавина (README «Messenger AI»).
  */
 import { metaConfig } from './social/meta-config.js';
+import { ubSyncConfig } from './ub-catalog-sync.js';
 
 export const FIREBASE_PROJECT_ID = 'skinaid-mn';
 
@@ -51,6 +52,8 @@ export function configStatus(env = process.env) {
     psidSalt: Boolean(m.psidKey),
     anthropicKey: anthropicConfigured(env),
     cronSecret: Boolean(cronSecret(env)),
+    // UB Beauty-ийн нууц түлхүүр (каталогийн синк, чатаар цаг захиалах) — зөв хэлбэртэй эсэх л
+    ubKey: Boolean(ubSyncConfig(env).key),
     serverAuth: g.mode ?? 'none',
   };
 }

@@ -37,6 +37,11 @@ export const SOCIAL_AUDIENCE_TEXT = Object.freeze({
 });
 /** Туршилтын акаунтын дээд тоо (firestore.rules, admin/messenger-lib.js-тэй ИЖИЛ) */
 export const TEST_THREADS_MAX = 10;
+/**
+ * Чатаар цаг захиалах (messenger_settings/main.chatBooking; firestore.rules, admin/messenger-lib.js-тэй ИЖИЛ). Анхдагч = off.
+ * `test` — «Автомат» бүгдэд нээлттэй үед ч захиалга зөвхөн туршилтын акаунтад.
+ */
+export const CHAT_BOOKING_MODES = Object.freeze(['off', 'test', 'all']);
 export const socialModeText = (mode) => SOCIAL_MODE_TEXT[mode]?.label ?? String(mode);
 
 /** Код шийдсэн чиглэл */
@@ -62,6 +67,8 @@ export const SOCIAL_RATING_TEXT = Object.freeze({ good: 'Зөв', edited: 'За�
 
 /** Бодлогын шалтгааны код → ажилтанд харагдах тайлбар */
 export const SOCIAL_REASON_TEXT = Object.freeze({
+  // Чатаар цаг захиалах: кодын алхам (LLM-гүй) — api/_lib/booking/flow.js
+  booking_flow: 'Цаг захиалгын алхам (AI-гүй)',
   human_active: 'Ажилтан энэ ярианд хариулж байна',
   intent_human: 'Сэдэв нь үргэлж хүнд очдог',
   signal: 'Текстэд эрсдэлийн дохио илэрсэн',
@@ -111,6 +118,7 @@ export const SEND_REASON_TEXT = Object.freeze({
   mode: 'горим «Автомат» биш болсон',
   kill_switch: 'яаралтай зогсоолт асаалттай',
   audience: 'туршилтын акаунт биш',
+  booking_off: 'чатаар цаг захиалах унтраалттай',
   standby: 'яриаг өөр апп (Page Inbox) эзэмшиж байна',
   human_active: 'ажилтан энэ ярианд хариулж байна',
   window: '24 цагийн хариулах хугацаа дууссан',

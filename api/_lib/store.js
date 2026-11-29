@@ -6,6 +6,7 @@
  *
  * Хувийн мэдээлэл: PSID хаана ч хадгалагдахгүй (зөвхөн psidHash = doc id). Текст ЗӨВХӨН нууцалсан (meta-events.js).
  * Захиалгын (`bookings`) collection-д энэ код ХЭЗЭЭ Ч хүрэхгүй (tools/test/messenger-architecture.test.mjs).
+ * Чатаар хийсэн захиалгын бүртгэл (`messenger_bookings`) — нэр, утасгүй; утас хаана ч хадгалагдахгүй.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { deleteWrite, FirestoreError, setWrite, transforms } from './firestore.js';
@@ -26,6 +27,9 @@ export const COL = Object.freeze({
   examples: 'messenger_examples',
   // «Автомат» горимд үйлчлүүлэгч рүү илгээсэн мессежийн бүртгэл (зөвхөн outbound.js sendGuarded бичнэ; id = o_<хариулсан event>)
   outbound: 'messenger_outbound',
+  // Чатаар хийсэн цаг захиалгын бүртгэл (зөвхөн booking/engine.js бичнэ; id = mb_<ref>; НЭР, УТАСГҮЙ — UB Beauty-ийн захиалгын id,
+  // үйлчилгээ, цаг, төлөв л). Хуучин `bookings` (сайтын маягтын хүсэлт) collection-оос ТУСДАА.
+  chatBookings: 'messenger_bookings',
 });
 /** messenger_kb-ийн тусгай баримт: `voice` = брэнд дуу хоолой; `_rev` = мэдлэг/жишээ өөрчлөгдсөн тэмдэг (admin нэг batch-д бичнэ) */
 export const KB_IDS = Object.freeze({ voice: 'voice', rev: '_rev' });
@@ -62,7 +66,7 @@ function evalUsageWrites(runs, month, t) {
 }
 
 /** Хадгалах хугацаа (хоног) — README «Messenger AI»-тай ижил */
-export const RETENTION_DAYS = Object.freeze({ events: 30, messages: 180, drafts: 180, runs: 400, echo: 90, outbound: 180 });
+export const RETENTION_DAYS = Object.freeze({ events: 30, messages: 180, drafts: 180, runs: 400, echo: 90, outbound: 180, chatBookings: 180 });
 /** Шинэ event-ийг энэ хугацааны дотор боловсруулаагүй бол «гацсан» гэж үзэж дараагийн webhook/cron нөхнө */
 export const RETRY_AFTER_MS = 2 * 60_000;
 /** Ярианы түгжээ (нэг ярианы event-үүдийг нэг л инстанс дараалан боловсруулна) */
@@ -77,11 +81,22 @@ export const outboundDocId = (eventId) => `o_${String(eventId ?? '').replace(/^e
 const EVENT_ID_RE = /^e_[0-9a-f]{40}$/;
 const DRAFT_ID_RE = /^d_[0-9a-f]{32,40}$/;
 const newId = (prefix) => `${prefix}_${randomUUID().replace(/-/g, '')}`;
+/** Чатын захиалгын бүртгэлийн богино нэр (товчны payload-д орно — зөвхөн үсэг: safeCode тоон дарааллыг хаядаг) */
+const BOOKING_REF_RE = /^[a-z]{12}$/;
+/** Бүртгэлд зөвшөөрсөн талбар (нэр, утас, төлбөрийн холбоос ХЭЗЭЭ Ч үгүй) */
+const BOOKING_RECORD_KEYS = Object.freeze(['bookingId', 'serviceId', 'serviceName', 'doctorId', 'doctorName', 'date', 'label', 'start', 'mode', 'status', 'payStatus', 'amount', 'holdUntil']);
+const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
 const asDate = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
 
 /** Улаанбаатарын цагаар сар («2026-11») — сарын тагийн түлхүүр */
 export function ubMonth(date) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ulaanbaatar', year: 'numeric', month: '2-digit' }).format(date).slice(0, 7);
+}
+
+/** Улаанбаатарын цагаар цаг («00»–«23») — цагийн тоологчийн түлхүүр */
+export function ubHour(date) {
+  const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ulaanbaatar', hour: '2-digit', hourCycle: 'h23' }).format(date);
+  return h.padStart(2, '0').slice(0, 2);
 }
 
 /** Улаанбаатарын цагаар өдөр («2026-11-25») — өдрийн тоологчийн түлхүүр (messenger_usage/<өдөр>) */
@@ -373,6 +388,14 @@ export function createStore(fs, opt = {}) {
       const exp = new Date(t.getTime() + RETENTION_DAYS.messages * DAY);
       const writes = [];
       for (const m of plan.messages) {
+        // Манай ботын илгээсэн мессежийн echo (finishOutbound мөрийг аль хэдийн бичсэн — `own`): хадгалсан текстийг ХЭЗЭЭ Ч
+        // дарахгүй. Хадгалсан нь «хадгалагдах хувилбар» (захиалгын хураангуйд нэрийн оронд «[нэр]»), echo нь бүтэн текст
+        // (нэртэй) эсвэл хоосон (товчтой загвар) — аль алинаар нь дарвал нэр хадгалагдана / хураангуй алга болно (аудит)
+        if (m.own) {
+          const keep = { role: m.role, sentAt: m.sentAt, expireAt: exp, own: true, ...(m.echoWhy ? { echoWhy: m.echoWhy } : {}) };
+          writes.push(setWrite(`${threadPath(psidHash)}/${COL.messages}/${m.eventId}`, keep, { mask: Object.keys(keep) }));
+          continue;
+        }
         writes.push(setWrite(`${threadPath(psidHash)}/${COL.messages}/${m.eventId}`, {
           role: m.role, kind: m.kind, text: m.text, attachments: m.attachments, textHash: m.textHash, sentAt: m.sentAt, expireAt: exp,
           ...(m.echoWhy ? { echoWhy: m.echoWhy } : {}),
@@ -680,7 +703,8 @@ export function createStore(fs, opt = {}) {
       }
       // «Тойм»-ын өдрийн нэгтгэл (энэ commit-д — функц тасарвал давхар тоологдохгүй)
       const stats = [];
-      if (draft) stats.push(['drafts', 1], [`routes.${statKey(draft.route)}`, 1], [`intents.${statKey(draft.intent)}`, 1]);
+      // Захиалгын урсгалын алхам (LLM-гүй, `flow`) — AI-ийн ноорогийн тоо, чиглэл, сэдвийн үзүүлэлтийг хөөргөхгүй: тусдаа тоолно
+      if (draft) stats.push(...(draft.flow ? [['flowSteps', 1]] : [['drafts', 1], [`routes.${statKey(draft.route)}`, 1], [`intents.${statKey(draft.intent)}`, 1]]));
       if (run) {
         stats.push([`runs.${statKey(run.status)}`, 1]);
         if (run.billable) {
@@ -792,6 +816,123 @@ export function createStore(fs, opt = {}) {
         // Ноорог байхгүй (exists=true → NOT_FOUND) — тэмдэглэх зүйл алга
         if (!(e instanceof FirestoreError && (e.isPrecondition || e.isNotFound))) throw e;
       }
+    },
+
+    /* ---------- Чатаар цаг захиалах (booking/engine.js) — утас ХЭЗЭЭ Ч ирэхгүй, хадгалагдахгүй ---------- */
+
+    /**
+     * Захиалга UB Beauty-д үүссэний ДАРАА, илгээхээс ӨМНӨ — НЭГ commit: бүртгэл (`messenger_bookings/mb_<ref>`), ярианы
+     * захиалгын төлөв (bookingId, hold — мессеж хүрээгүй байсан ч «Төлбөр шалгах» хариулж чадна), өдрийн нэгтгэл.
+     * @param {{ psidHash: string, ref: string, record: Record<string, any>, threadBooking: Record<string, any>|null, bkExpireAt?: Date|null }} p
+     */
+    async saveChatBooking({ psidHash, ref, record, threadBooking, bkExpireAt = null }) {
+      if (!BOOKING_REF_RE.test(String(ref))) throw new Error('booking_bad_ref');
+      const t = now();
+      await fs.commit([
+        setWrite(`${COL.chatBookings}/mb_${ref}`, {
+          ...pick(record, BOOKING_RECORD_KEYS), threadId: psidHash, createdAt: t, updatedAt: t, expireAt: new Date(t.getTime() + RETENTION_DAYS.chatBookings * DAY),
+        }),
+        setWrite(threadPath(psidHash), { booking: threadBooking ?? null, bkExpireAt: bkExpireAt ?? null, updatedAt: t }, { mask: ['booking', 'bkExpireAt', 'updatedAt'], exists: true }),
+        this.dayStatsWrite(t, [['booking.created', 1]]),
+      ]);
+    },
+
+    /** @returns {Promise<(Record<string, any> & { ref: string }) | null>} */
+    async readChatBooking(ref) {
+      if (!BOOKING_REF_RE.test(String(ref))) return null;
+      const d = await fs.get(`${COL.chatBookings}/mb_${ref}`);
+      return d ? { ...d.data, ref } : null;
+    },
+
+    /** Төлөв шинэчлэх (төлөгдсөн, хугацаа дууссан…) + өдрийн нэгтгэл (`stat`). Бүртгэл байхгүй бол юу ч хийхгүй. */
+    async patchChatBooking(ref, fields, stat = '') {
+      if (!BOOKING_REF_RE.test(String(ref))) return;
+      const t = now();
+      const data = { ...pick(fields, ['status', 'payStatus', 'amount']), updatedAt: t };
+      const writes = [setWrite(`${COL.chatBookings}/mb_${ref}`, data, { mask: Object.keys(data), exists: true })];
+      if (stat) writes.push(this.dayStatsWrite(t, [[`booking.${statKey(stat)}`, 1]]));
+      try {
+        await fs.commit(writes);
+      } catch (e) {
+        if (!(e instanceof FirestoreError && (e.isPrecondition || e.isNotFound))) throw e;
+      }
+    },
+
+    /**
+     * UB Beauty руу захиалга үүсгэх оролдлогын ӨМНӨ тоолно: ярианд УБ өдөрт ≤ threadMax (дуудагч ярианы түгжээг эзэмшинэ),
+     * бүх ярианд УБ цагт ≤ hourMax (UB Beauty түлхүүр тутамд цагт 20 оролдлого зөвшөөрдөг — алдаатай, давтсан ч тоологдоно).
+     * Өдрийн баримтыг updateTime precondition-оор атомаар (≤ 4 оролдлого).
+     * UB Beauty-ийн цонх эхний оролдлогоос 3600 с үргэлжилдэг (цагийн зааг дээр биш) тул ОДООГИЙН + ӨМНӨХ цагийн нийлбэрийг
+     * hourMax-тай тулгана (ямар ч 3600 с хоёроос илүү цагийг хамрахгүй). `eventId` — ижил мессежийн дахин оролдлого (бүртгэл
+     * бичигдээгүй → retry) хоёр дахь удаа тоологдохгүй, тагт тулж захиалгаа алдахгүй.
+     * @returns {Promise<{ ok: true, threadFields: { bkDay: string, bkPosts: number, bkPostEvent: string|null } } | { ok: false, reason: 'thread_cap'|'hour_cap'|'busy' }>}
+     */
+    async reserveBookingPost({ psidHash, thread, eventId = null, threadMax = 3, hourMax = 16, hourOnly = false }) {
+      const t = now();
+      const day = ubDay(t);
+      const count = thread?.bkDay === day ? Number(thread.bkPosts) || 0 : 0;
+      const ev = EVENT_ID_RE.test(String(eventId)) ? String(eventId) : null;
+      // hourOnly — ижил захиалгын ХОЁР дахь POST (үхсэн захиалгын дараа шинэ түлхүүрээр): UB Beauty оролдлого бүрийг тоолдог тул
+      // цагийн тоонд орно, ярианы өдрийн тоонд орохгүй
+      if (!hourOnly && ev && thread?.bkDay === day && thread.bkPostEvent === ev) return { ok: true, threadFields: { bkDay: day, bkPosts: count, bkPostEvent: ev } };
+      if (!hourOnly && count >= threadMax) return { ok: false, reason: 'thread_cap' };
+      const field = `bkPosts_${ubHour(t)}`;
+      const dayPath = `${COL.usage}/${day}`;
+      const before = new Date(t.getTime() - 3600_000);
+      const prevField = `bkPosts_${ubHour(before)}`;
+      const prevPath = `${COL.usage}/${ubDay(before)}`;
+      for (let i = 0; i < 4; i++) {
+        const d = await fs.get(dayPath);
+        const prevDoc = prevPath === dayPath ? d : await fs.get(prevPath);
+        if ((Number(d?.data?.[field]) || 0) + (Number(prevDoc?.data?.[prevField]) || 0) >= hourMax) return { ok: false, reason: 'hour_cap' };
+        try {
+          await fs.commit([
+            setWrite(dayPath, { day, updatedAt: t, expireAt: new Date(t.getTime() + DAY_DOC_DAYS * DAY) }, {
+              mask: ['day', 'updatedAt', 'expireAt'],
+              transforms: [transforms.increment(field, 1)],
+              ...(d ? { updateTime: d.updateTime } : { exists: false }),
+            }),
+            ...(hourOnly ? [] : [setWrite(threadPath(psidHash), { bkDay: day, bkPosts: count + 1, bkPostEvent: ev }, { mask: ['bkDay', 'bkPosts', 'bkPostEvent'] })]),
+          ]);
+          return { ok: true, threadFields: hourOnly ? {} : { bkDay: day, bkPosts: count + 1, bkPostEvent: ev } };
+        } catch (e) {
+          if (!(e instanceof FirestoreError && e.isPrecondition)) throw e;
+        }
+      }
+      return { ok: false, reason: 'busy' };
+    },
+
+    /**
+     * Үйлчлүүлэгчийн НЭРЭЭ бичсэн мессеж: хадгалсан текстийг «[нэр]» болгоно — ярианы мөр ба event баримт хоёуланд
+     * (нэр зөвхөн захиалгын төлөвт, захиалга дуустал).
+     */
+    async maskUserMessage(psidHash, eventId, text = '[нэр]') {
+      if (!EVENT_ID_RE.test(String(eventId))) return;
+      const ev = await fs.get(`${COL.events}/${eventId}`);
+      const writes = [setWrite(`${threadPath(psidHash)}/${COL.messages}/${eventId}`, { text, textHash: null }, { mask: ['text', 'textHash'], exists: true })];
+      const payload = ev?.data?.payload;
+      if (payload && typeof payload === 'object') writes.push(setWrite(`${COL.events}/${eventId}`, { payload: { ...payload, text } }, { mask: ['payload'], exists: true }));
+      try {
+        await fs.commit(writes);
+      } catch (e) {
+        if (!(e instanceof FirestoreError && (e.isPrecondition || e.isNotFound))) throw e;
+      }
+    },
+
+    /** Орхигдсон захиалгын төлөв (нэр, сонгосон үйлчилгээ) — хугацаа (`bkExpireAt`) дууссан яриануудаас арилгана (cron) */
+    async purgeBookingState(limit = 50) {
+      const threads = await fs.query({ collection: COL.threads, where: [['bkExpireAt', '<=', now()]], orderBy: [['bkExpireAt', 'asc']], limit });
+      let cleared = 0;
+      for (const th of threads) {
+        try {
+          await fs.commit([setWrite(th.path, { booking: null, bkExpireAt: null }, { mask: ['booking', 'bkExpireAt'], updateTime: th.updateTime })]);
+          cleared++;
+        } catch (e) {
+          // Зэрэг боловсруулалт яриаг шинэчилсэн — маргааш дахин
+          if (!(e instanceof FirestoreError && e.isPrecondition)) throw e;
+        }
+      }
+      return cleared;
     },
 
     /** Хадгалах хугацаа дууссан баримтуудыг устгана (нэг collection, ≤ limit) */

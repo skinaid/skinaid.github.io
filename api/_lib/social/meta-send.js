@@ -8,6 +8,9 @@
  *   · `messaging_type: RESPONSE` — хэрэглэгчийн мессежээс хойш 24 цагийн дотор (сурталчилгаа, дагаж мессеж ХОРИОТОЙ).
  *   · Текст ≤ 2000; quick reply ≤ 13 (гарчиг ≤ 20, payload ≤ 1000); товчтой загвар (button template): текст ≤ 640,
  *     ≤ 3 товч (https холбоос эсвэл postback, гарчиг ≤ 20).
+ *   · Quick reply-ийн хоёр л хэлбэр: `{ title, payload }` (текст) ба `{ type: 'phone' }` — Meta-ийн «утасны дугаараа илгээх»
+ *     товч (`content_type: user_phone_number`; гарчиг, payload-ыг Meta өөрөө тавина — хэрэглэгчийн профайлд дугаар байхгүй
+ *     бол товч харагдахгүй). 13-ын тоонд орно. Өөр `type` = буруу хэлбэр.
  *   · sender_action (typing/mark_seen), thread control, broadcast ЭНД БАЙХГҮЙ (хориотой хэвээр).
  *
  * Нууц: Page token ЗӨВХӨН `Authorization: Bearer` толгойд — URL, лог, алдааны мессежид хэзээ ч үгүй. PSID, текстийг
@@ -21,12 +24,25 @@ const PSID_RE = /^[0-9]{5,30}$/;
 const invalid = () => new MetaApiError('invalid', 0, null, null, META_ERROR_TEXT.invalid);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** @param {unknown} list @returns {{ content_type: 'text', title: string, payload: string }[] | null} null = буруу хэлбэр */
+/**
+ * @typedef {{ title: string, payload: string } | { type: 'phone' }} QuickReply  текст товч | «утасны дугаараа илгээх» товч
+ */
+
+/**
+ * @param {unknown} list
+ * @returns {({ content_type: 'text', title: string, payload: string } | { content_type: 'user_phone_number' })[] | null} null = буруу хэлбэр
+ */
 function quickReplyList(list) {
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list) || list.length > SEND_LIMITS.quickReplies) return null;
   const out = [];
   for (const q of list) {
+    if (q?.type === 'phone') {
+      out.push({ content_type: /** @type {const} */ ('user_phone_number') });
+      continue;
+    }
+    // Танихгүй төрөл (email г.м.) — таамаглаж текст товч болгохгүй
+    if (q?.type !== undefined) return null;
     const title = str(q?.title);
     const payload = str(q?.payload);
     if (!title || title.length > SEND_LIMITS.quickReplyTitle || !payload || payload.length > SEND_LIMITS.payload) return null;
@@ -57,7 +73,7 @@ function buttonList(list) {
 
 /**
  * Илгээх `message` объект (буруу хэлбэр = null — Graph руу хэзээ ч явахгүй).
- * @param {{ text: string, quickReplies?: { title: string, payload: string }[], buttons?: object[] }} m
+ * @param {{ text: string, quickReplies?: QuickReply[], buttons?: object[] }} m
  */
 export function buildMessage(m) {
   const text = str(m?.text);
@@ -75,7 +91,7 @@ export function buildMessage(m) {
 
 /**
  * @param {{ pageToken: string, fetchImpl?: typeof fetch, timeoutMs?: number }} opts
- * @returns {{ send(input: { recipientId: string, text: string, quickReplies?: { title: string, payload: string }[], buttons?: object[] }): Promise<{ mid: string|null }> }}
+ * @returns {{ send(input: { recipientId: string, text: string, quickReplies?: QuickReply[], buttons?: object[] }): Promise<{ mid: string|null }> }}
  */
 export function createMetaSender(opts) {
   const fetchImpl = opts.fetchImpl ?? fetch;

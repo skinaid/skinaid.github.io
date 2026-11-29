@@ -397,7 +397,7 @@ test('тохиргоо: таг хязгаар, анхдагч; Firestore-ийн 
   assert.equal(parseSocialCaps(String(SOCIAL_CAP_LIMITS.runsMax + 1), '1'), null);
   assert.equal(parseSocialCaps('1', '1001'), null);
   assert.equal(parseSocialCaps('-1', '1'), null);
-  assert.deepEqual(normalizeSettings(null), { mode: 'off', killSwitch: false, monthlyRunCap: 3000, monthlyCostCapUsd: 50, autoAudience: 'test', testThreads: [], active: false });
+  assert.deepEqual(normalizeSettings(null), { mode: 'off', killSwitch: false, monthlyRunCap: 3000, monthlyCostCapUsd: 50, autoAudience: 'test', testThreads: [], chatBooking: 'off', active: false });
   assert.equal(normalizeSettings({ mode: 'shadow' }).active, true);
   assert.equal(normalizeSettings({ mode: 'shadow', killSwitch: true }).active, false);
   assert.equal(normalizeSettings({ mode: 'shadow', killSwitch: 'yes' }).active, false, 'буруу төрөл = зогсоосон');
