@@ -51,6 +51,14 @@ export function createCronHandler(deps) {
           .then((r) => r.status + (r.reason ? `:${r.reason}` : r.changed ? `:${r.changed}` : ''))
           .catch((e) => { log(`[ub-catalog] алдаа: ${describeError(e)}`); return 'error'; })
         : 'skipped:time';
+      // Орхигдсон захиалгын урсгалын төлөв (нэр, сонгосон үйлчилгээ) — хугацаа дууссаныг арилгана. Урт цэвэрлэгээнээс ӨМНӨ,
+      // хуудаслан (нэр «ихэвчлэн нэг хоногийн дотор» устах амлалт хоцрогдолд идэгдэхгүй)
+      let cleared = 0;
+      for (let page = 50, guard = 0; page === 50 && guard < 40 && Date.now() < deadline - 3000; guard++) {
+        page = await rt.store.purgeBookingState(50);
+        cleared += page;
+      }
+      out.purged.bookingState = cleared;
       // Хуудаслан устгана (өдрийн хязгааргүй — хоцрогдол хуримтлагдахгүй), хугацаа дуустал
       for (const c of [COL.events, COL.drafts, COL.runs, COL.echo, COL.usage, COL.status, COL.outbound, COL.chatBookings]) {
         let n = 0;
@@ -67,8 +75,7 @@ export function createCronHandler(deps) {
       }
       out.purged.messages = msgs;
       if (Date.now() < deadline - 3000) out.purged.draftExamples = await rt.store.purgeDraftExamples(500);
-      // Орхигдсон захиалгын урсгалын төлөв (нэр, сонгосон үйлчилгээ) — хугацаа дууссаныг арилгана
-      if (Date.now() < deadline - 3000) out.purged.bookingState = await rt.store.purgeBookingState(50);
+
       // Хямралын автомат зогсолт (үнэлгээ, алдааны дараалал, өдрийн зардал) — өдөрт нэг удаа ч шалгана
       if (rt.guard && Date.now() < deadline - 3000) {
         const c = await rt.guard.check({ ratings: true }).catch(() => null);

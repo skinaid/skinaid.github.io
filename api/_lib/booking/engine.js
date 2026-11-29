@@ -260,6 +260,9 @@ export function createBookingEngine(deps) {
       view = await ub.createBooking({ key, ...args });
       // Ижил түлхүүрийн хуучин (үхсэн) захиалга буцсан — гинжин шинэ түлхүүрээр нэг удаа
       if (!view.created && isDead(view) && deadline - clock() >= FLOW_MIN_MS.retry) {
+        // Хоёр дахь POST ч UB Beauty-ийн цагийн тагт тоологдоно — цагийн тоонд нэмж, таг хүрсэн бол дараа дахин
+        const again = await store.reserveBookingPost({ psidHash, thread, hourOnly: true });
+        if (!again.ok) throw new UbError('NETWORK');
         key = nextIdemKey(key, view.id);
         view = await ub.createBooking({ key, ...args });
       }
@@ -272,11 +275,13 @@ export function createBookingEngine(deps) {
     }
 
     const ref = token(12);
+    // Hold дуусах мөч: UB Beauty өгөөгүй бол 15 минут (бүртгэл ба төлөв хоёуланд ижил — admin «хугацаа өнгөрсөн»-ийг зөв харуулна)
+    const hold = view.payment ? (view.payment.holdUntil ?? new Date(now().getTime() + 15 * 60_000)) : null;
     const info = { serviceName: view.serviceName || state.svc.name, date: view.date || state.date, label: view.label || state.slot.label };
     const record = {
       bookingId: view.id, serviceId: state.svc.id, serviceName: info.serviceName, doctorId: view.doctorId ?? state.slot.doctorId ?? null,
       doctorName: view.doctorName ?? state.slot.doctorName ?? null, date: info.date, label: info.label, start: view.start || state.slot.start,
-      mode: clinic.mode, status: view.status, payStatus: view.payment?.status ?? null, amount: view.payment?.amount ?? null, holdUntil: view.payment?.holdUntil ?? null,
+      mode: clinic.mode, status: view.status, payStatus: view.payment?.status ?? null, amount: view.payment?.amount ?? null, holdUntil: hold,
     };
     const maskedPhone = maskPhone(phone);
     if (view.status === 'pending_payment' && view.payment) {
@@ -284,7 +289,7 @@ export function createBookingEngine(deps) {
       // Төлбөр хүлээх төлөв — НЭРГҮЙ (нэр зөвхөн захиалга үүстэл); мессеж хүрээгүй ч «Төлбөр шалгах» хариулж чадна
       const next = {
         v: F.FLOW_VERSION, flowId: state.flowId, step: 'pay', token: token(), options: [], page: 0, ref, bookingId: view.id,
-        holdUntil: view.payment.holdUntil ?? new Date(t.getTime() + 15 * 60_000), info, startedAt: state.startedAt ?? t, updatedAt: t,
+        holdUntil: hold, info, startedAt: state.startedAt ?? t, updatedAt: t,
       };
       const bkExpireAt = F.expiryOf(next, t);
       await store.saveChatBooking({ psidHash, ref, record, threadBooking: next, bkExpireAt });
@@ -348,6 +353,9 @@ export function createBookingEngine(deps) {
       if (state.step === 'name') {
         const name = F.parseName(text);
         if (name) return showSummary({ ...state, name });
+        // Нэрийн алхамд бичсэн бусад бичвэр нэр агуулж болзошгүй («миний овог …») — AI руу ЯВУУЛАХГҮЙ, хадгалалтад «[нэр]»
+        // (handle нууцална): дахин асууна. Асуулттай бол «Ажилтантай ярих».
+        return showName(state, F.NOTICE.nameRetry);
       }
       if (state.step === 'phone') {
         const phone = normalizeMnMobile(livePhone);
@@ -444,26 +452,31 @@ export function createBookingEngine(deps) {
 
     /**
      * @param {{ psidHash: string, thread: Record<string, any>, event: { id: string, payload: Record<string, any> },
-     *   batch?: { texts: string[], codes: (string|null)[] }, livePhone?: string|null, deadline: number,
+     *   batch?: { texts: string[], codes: (string|null)[], events?: { id: string, text: string, code: string|null }[] }, livePhone?: string|null, deadline: number,
      *   preflight: () => Promise<{ ok: boolean, reason?: string }> }} input
      *   batch — энэ багцын БҮХ хариулаагүй хэрэглэгчийн мессеж (сүүлийнх = event); livePhone — ЗӨВХӨН event-ийн авч ирсэн утас
      */
     async handle(input) {
       const code = input.event?.payload?.quick_reply || input.event?.payload?.postback || '';
       const text = String(input.event?.payload?.text ?? '').trim();
-      // Нэрээ бичсэн мессеж (нэрийн алхамд) — ҮР ДҮНГЭЭС ҮЛ ХАМААРАН хадгалалтад «[нэр]» болно: UB унасан, хугацаа дууссан
-      // урсгал, хойшлуулалт ч ялгаагүй (эс бөгөөс нэр мессеж, event, ноорогт үлдэж Claude руу очно — аудит 2026-11-29)
-      const nameEvent = input.thread?.booking?.step === 'name' && !code && F.parseName(text) ? input.event.id : null;
-      const mark = (r) => (nameEvent ? { ...r, maskEventId: nameEvent } : r);
+      // НЭРИЙН АЛХАМД бичсэн мессеж бүр (энэ багцын бүгд — «Бат», «Болд» гэж хоёр хуваасан, «миний нэр …» гэх мэт) —
+      // ҮР ДҮНГЭЭС ҮЛ ХАМААРАН хадгалалтад «[нэр]» болно: UB унасан, хугацаа дууссан урсгал, хойшлуулалт, AI зам ч ялгаагүй
+      // (эс бөгөөс нэр мессеж, event, ноорогт үлдэж Claude руу очно — аудит 2026-11-29). Эрсдэлийн дохиотой бичвэр («нүүр
+      // хавдаад байна», «ажилтантай ярих») нэр биш — ажилтан уншихын тулд нууцлахгүй.
+      const atName = input.thread?.booking?.step === 'name';
+      const batchEvents = input.batch?.events ?? [{ id: input.event?.id, text, code }];
+      const maskIds = atName ? batchEvents.filter((e) => e && e.id && !e.code && String(e.text ?? '').trim() && !detectRiskSignals(String(e.text)).length).map((e) => e.id) : [];
+      const mark = (r) => (maskIds.length ? { ...r, maskEventIds: maskIds } : r);
+      const pass = () => mark({ type: /** @type {const} */ ('pass'), always: {} });
       if (input.deadline - clock() < FLOW_MIN_MS.step) return mark({ type: /** @type {const} */ ('defer') });
       const texts = input.batch?.texts ?? [];
       const codes = input.batch?.codes ?? [];
       // Эрсдэлтэй сэдэв (гаж нөлөө, гомдол, «ажилтантай ярих»…) → ердийн AI зам шийднэ (ажилтанд шилжвэл урсгал цуцлагдана)
-      if (detectRiskSignals(texts.join('\n')).length) return { type: /** @type {const} */ ('pass'), always: {} };
+      if (detectRiskSignals(texts.join('\n')).length) return pass();
       // Багцад товч биш өөр мессеж хамт ирсэн (асуулт + товч) — асуултыг алгасахгүй: AI хариулна
-      if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return { type: /** @type {const} */ ('pass'), always: {} };
+      if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return pass();
       // Текстгүй, товчгүй мессеж (зураг г.м. багцын сүүлд ирсэн) — урсгалын оролт биш
-      if (!code && !text) return { type: /** @type {const} */ ('pass'), always: {} };
+      if (!code && !text) return pass();
       const state = F.isActive(input.thread?.booking, now()) ? input.thread.booking : null;
       try {
         return mark(await step(input));
