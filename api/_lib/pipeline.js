@@ -149,7 +149,7 @@ export function createPipeline(deps) {
     if (plan.conversation.state !== 'bot' && thread.booking) Object.assign(base, BOOKING_CLEAR);
     // Энэ багцын ХАРИУЛААГҮЙ хэрэглэгчийн мессежүүд — эрсдэлийн дохионы оролтод заавал орно (дараалал алдагдсан ч);
     // ажилтны аль хэдийн хариулсан мессеж орохгүй
-    const batchText = plan.unanswered ?? [];
+    let batchText = plan.unanswered ?? [];
     const ctx = { psidHash, recipient, plan, nextThread, events, actions, batchText };
     // «Ажилтанд дамжууллаа» нөөц хариу ЗӨВХӨН хүлээн авагчтай (webhook) үед: мэдэгдлийг үйлчлүүлэгчид хүргэж чадахгүй
     // нөхөлтөд (cron) яриаг хүнд шилжүүлээд ботыг 12 цаг дуугүй болгохгүй — хуучнаар дахин оролдоно
@@ -167,13 +167,24 @@ export function createPipeline(deps) {
           const users = events.filter((e) => e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
           const fr = await booking.handle({
             psidHash, thread: nextThread, event: replyTo, deadline,
-            batch: { texts: batchText, codes: users.map((e) => e.payload.quick_reply || e.payload.postback || null) },
+            batch: {
+              texts: batchText,
+              codes: users.map((e) => e.payload.quick_reply || e.payload.postback || null),
+              events: users.map((e) => ({ id: e.id, text: String(e.payload.text ?? ''), code: e.payload.quick_reply || e.payload.postback || null })),
+            },
             // Утас — ЗӨВХӨН хариулж буй мессежийнх (өөр мессежийн дугаартай хэзээ ч хослуулахгүй)
             livePhone: livePhones?.get(replyTo.id) ?? null,
             preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
           });
-          // Үйлчлүүлэгчийн нэрээ бичсэн мөр — үр дүн ямар ч байсан (алдаа, хойшлуулалт) хадгалсан текстийг «[нэр]» болгоно
-          if (fr.maskEventId) await store.maskUserMessage(psidHash, fr.maskEventId);
+          // Нэрийн алхамд бичсэн мөрүүд — үр дүн ямар ч байсан (алдаа, хойшлуулалт, AI зам) хадгалсан текстийг «[нэр]» болгоно;
+          // агентад өгөх багцын текстээс ч арилгана (ноорогийн userText-д нэр үлдэхгүй)
+          const maskIds = Array.isArray(fr.maskEventIds) ? fr.maskEventIds : [];
+          if (maskIds.length) {
+            for (const id of maskIds) await store.maskUserMessage(psidHash, id);
+            const hidden = new Set(users.filter((e) => maskIds.includes(e.id)).map((e) => e.payload.text));
+            batchText = batchText.map((x) => (hidden.has(x) ? '[нэр]' : x));
+            ctx.batchText = batchText;
+          }
           if (fr.type === 'defer') {
             actions.push('deadline');
             return { release: { ...base }, stop: true };

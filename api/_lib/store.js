@@ -867,13 +867,15 @@ export function createStore(fs, opt = {}) {
      * бичигдээгүй → retry) хоёр дахь удаа тоологдохгүй, тагт тулж захиалгаа алдахгүй.
      * @returns {Promise<{ ok: true, threadFields: { bkDay: string, bkPosts: number, bkPostEvent: string|null } } | { ok: false, reason: 'thread_cap'|'hour_cap'|'busy' }>}
      */
-    async reserveBookingPost({ psidHash, thread, eventId = null, threadMax = 3, hourMax = 16 }) {
+    async reserveBookingPost({ psidHash, thread, eventId = null, threadMax = 3, hourMax = 16, hourOnly = false }) {
       const t = now();
       const day = ubDay(t);
       const count = thread?.bkDay === day ? Number(thread.bkPosts) || 0 : 0;
       const ev = EVENT_ID_RE.test(String(eventId)) ? String(eventId) : null;
-      if (ev && thread?.bkDay === day && thread.bkPostEvent === ev) return { ok: true, threadFields: { bkDay: day, bkPosts: count, bkPostEvent: ev } };
-      if (count >= threadMax) return { ok: false, reason: 'thread_cap' };
+      // hourOnly — ижил захиалгын ХОЁР дахь POST (үхсэн захиалгын дараа шинэ түлхүүрээр): UB Beauty оролдлого бүрийг тоолдог тул
+      // цагийн тоонд орно, ярианы өдрийн тоонд орохгүй
+      if (!hourOnly && ev && thread?.bkDay === day && thread.bkPostEvent === ev) return { ok: true, threadFields: { bkDay: day, bkPosts: count, bkPostEvent: ev } };
+      if (!hourOnly && count >= threadMax) return { ok: false, reason: 'thread_cap' };
       const field = `bkPosts_${ubHour(t)}`;
       const dayPath = `${COL.usage}/${day}`;
       const before = new Date(t.getTime() - 3600_000);
@@ -890,9 +892,9 @@ export function createStore(fs, opt = {}) {
               transforms: [transforms.increment(field, 1)],
               ...(d ? { updateTime: d.updateTime } : { exists: false }),
             }),
-            setWrite(threadPath(psidHash), { bkDay: day, bkPosts: count + 1, bkPostEvent: ev }, { mask: ['bkDay', 'bkPosts', 'bkPostEvent'] }),
+            ...(hourOnly ? [] : [setWrite(threadPath(psidHash), { bkDay: day, bkPosts: count + 1, bkPostEvent: ev }, { mask: ['bkDay', 'bkPosts', 'bkPostEvent'] })]),
           ]);
-          return { ok: true, threadFields: { bkDay: day, bkPosts: count + 1, bkPostEvent: ev } };
+          return { ok: true, threadFields: hourOnly ? {} : { bkDay: day, bkPosts: count + 1, bkPostEvent: ev } };
         } catch (e) {
           if (!(e instanceof FirestoreError && e.isPrecondition)) throw e;
         }

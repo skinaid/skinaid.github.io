@@ -39,6 +39,7 @@ const HUMAN_QR = HUMAN_QUICK_REPLY;
 const VERBS = new Set(['x', 'b', 'm', 's', 'y', 'o', 't']);
 const PRIVACY_URL = 'https://www.skinaid.mn/privacy#messenger';
 const NAME_MASK = '[нэр]';
+const PHONE_MASK = '[утас]';
 
 const A = 'abcdefghijklmnopqrstuvwxyz';
 /** Зөвхөн жижиг латин үсэг (payload-д цифр оруулахгүй) */
@@ -132,7 +133,11 @@ const NOT_NAME = new Set(['сайн', 'байна', 'уу', 'үү', 'вэ', 'б�
  * цифр, асуултын тэмдэг, «[утас]», мэндчилгээ/асуух үг, эрсдэлийн дохиотой текст — нэр БИШ (ердийн AI замд очно).
  */
 export function parseName(text) {
-  const s = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  // «Миний нэр Бат Болд», «Намайг Бат гэдэг», «Бат Болд байна» → «Бат Болд»
+  const s = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:миний\s+нэр(?:ийг)?|нэр(?:ийг)?\s*[:-]?|намайг|би)\s+/iu, '')
+    .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
+    .trim();
   if (s.length < 2 || s.length > 60) return null;
   if (!/^\p{L}[\p{L} .-]*$/u.test(s)) return null;
   const words = s.split(' ');
@@ -327,7 +332,9 @@ export function renderPayment(info, pay, { ref, maskedPhone = '', clinicPhone = 
     ...(maskedPhone ? [`Утас: ${maskedPhone}`] : []),
     pay?.url ? 'Төлсний дараа «Төлбөр шалгах»-ыг дарна уу.' : `Төлбөрийн холбоос үүссэнгүй — эмнэлэгтэй холбогдоно уу: ${clinicPhone}`,
   ].join('\n');
-  return { text: cap(text, MSG_LIMITS.buttonText), quickReplies: [], buttons: payButtons(ref, pay?.url ?? null) };
+  // Хадгалагдах хувилбарт далдалсан дугаар ч үлдэхгүй («Утас: [утас]») — утас хаана ч хадгалагдахгүй гэсэн амлалт
+  const sent = cap(text, MSG_LIMITS.buttonText);
+  return { text: sent, ...(maskedPhone ? { storeText: sent.split(maskedPhone).join(PHONE_MASK) } : {}), quickReplies: [], buttons: payButtons(ref, pay?.url ?? null) };
 }
 
 /** Урьдчилгаагүй горимын үр дүн: баталгаажсан / хүсэлт бүртгэгдсэн */
@@ -336,7 +343,7 @@ export function renderResult(info, status, { maskedPhone = '', clinicPhone = '' 
   const text = status === 'pending_confirmation'
     ? `Хүсэлтийг хүлээн авлаа: ${when(info)}.${phone} Эмнэлгийн ажилтан баталгаажуулж тантай холбогдоно.`
     : `Таны цаг баталгаажлаа: ${when(info)}.${phone} Өөрчлөх, цуцлах бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}.`;
-  return msg(text, [HUMAN_QR]);
+  return msg(text, [HUMAN_QR], maskedPhone ? { storeText: cap(text).split(maskedPhone).join(PHONE_MASK) } : {});
 }
 
 /**
@@ -368,7 +375,7 @@ export const NOTICE = Object.freeze({
   phoneRetry: 'Дугаарыг хүлээж авч чадсангүй. Монголын 8 оронтой гар утасны дугаараа дахин илгээнэ үү.',
   noSlotsDay: 'Энэ өдрийн сул цаг дууслаа. Өөр өдөр сонгоно уу.',
   noMoreDays: 'Үүнээс хойших өдрүүдэд онлайнаар захиалах боломжгүй. Доорх өдрүүдээс сонгоно уу.',
-  nameRetry: 'Нэрээ үсгээр бичнэ үү (жишээ нь: Бат Болд).',
+  nameRetry: 'Нэрээ үсгээр бичнэ үү (жишээ нь: Бат Болд). Асуух зүйл байвал «Ажилтантай ярих» гэж бичнэ үү.',
 });
 
 /** Урсгалыг хаадаг мэдэгдэл (төлөв арилна) */

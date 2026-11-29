@@ -261,7 +261,7 @@ export function createAgent(deps) {
      * Ноорогт ХАДГАЛАГДАХ хувилбар (нэрийг «[нэр]» болгосон) бичигдэнэ; AI-ийн ноорогийн тоо, үнэлгээнд тооцогдохгүй.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
-     *     onSent?: Record<string, any>, maskEventId?: string } }} input
+     *     onSent?: Record<string, any>, maskEventIds?: string[] } }} input
      */
     async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow }) {
       const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
@@ -274,7 +274,7 @@ export function createAgent(deps) {
         draft: withLabels({
           ...base,
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
-          ...(flow.maskEventId ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
+          ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
           route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
           reply: '', templateReply: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),

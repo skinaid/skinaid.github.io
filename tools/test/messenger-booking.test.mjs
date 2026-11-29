@@ -564,6 +564,8 @@ test('урсгал: утасны алхам — дугааргүй / гадаа�
   assert.equal(b.ub.posts().length, 0);
   assert.equal(b.thread().booking.step, 'name');
   assert.ok(!b.dump().includes(PHONE));
+  assert.ok(!b.dump().includes(NAME), 'багцын эхний мессеж (нэр) ч нууцлагдана');
+  assert.ok(!JSON.stringify(b.claudeCalls).includes(NAME), 'нэр Claude руу очоогүй');
 
   // Хуучирсан (15 минутаас өмнөх) утасны мессеж дахин хүргэгдсэн — preflight унана: UB руу захиалга явахгүй, юу ч илгээхгүй
   const o = setup();
@@ -856,4 +858,77 @@ test('урсгал: төлбөр хүлээж байх үеийн асуулта
   assert.equal(new Set(n.ub.posts().map((p) => p.headers['idempotency-key'])).size, 1, 'гурван оролдлого бүгд ижил түлхүүрээр');
   assert.deepEqual([n.ub.bookings.size, n.records()[0].bookingId], [1, id]);
   assertNoLeak(n, [NAME]);
+});
+
+test('нууцлал (2-р шалгалт): нэрийн алхамд бичсэн БҮХ бичвэр «[нэр]» — «миний нэр …», асуулт, хоёр хуваасан нэр, эрсдэлтэй бичвэртэй хамт; далдалсан утас ч хадгалагдахгүй', async () => {
+  const toName = async (s) => { await say(s, 'Цаг захиалмаар байна'); await tap(s, '1'); await tap(s, '1'); await tap(s, '12/01 Мя'); await tap(s, '14:00'); };
+  // «Миний нэр Бат Болд» → нэрийг ялгаж авна; хадгалалтад «[нэр]»
+  const s = setup();
+  await toName(s);
+  const sum = await say(s, 'Миний нэр Бат Болд');
+  assert.match(sum.text, /• Нэр: Бат Болд/);
+  assert.equal(s.thread().booking.name, NAME);
+  assert.ok(!stored(s).includes(NAME));
+  for (const [raw, want] of [['Намайг Бат гэдэг', 'Бат'], ['Бат Болд байна', 'Бат Болд'], ['нэр: Б.Бат-Эрдэнэ', 'Б.Бат-Эрдэнэ'], ['Би Болд', 'Болд'], ['Биндэръяа', 'Биндэръяа']]) assert.equal(F.parseName(raw), want, raw);
+  // Утасны дараа: илгээсэн мессежид далдалсан дугаар, хадгалалтад «[утас]»
+  const pay = await say(s, PHONE);
+  assert.ok(pay.text.includes('Утас: 99****33'));
+  assert.ok(!s.dump().includes('99****33'), 'далдалсан дугаар хадгалагдсан');
+  assert.ok(s.messages().some((m) => m.role === 'bot' && m.text.includes('Утас: [утас]')));
+  assertNoLeak(s, [NAME]);
+
+  // Нэрийн алхамд асуулт бичсэн — AI руу явахгүй (нэр агуулж болзошгүй), хадгалалтад «[нэр]», нэрээ дахин асууна
+  const q = setup();
+  await toName(q);
+  const re = await say(q, 'Миний овог Дорж, цаг хэд болох вэ');
+  assert.match(re.text, /^Нэрээ үсгээр бичнэ үү \(жишээ нь: Бат Болд\)\. Асуух зүйл байвал «Ажилтантай ярих» гэж бичнэ үү\.\n\nЗахиалгад бичих овог нэрээ бичнэ үү/);
+  assert.equal(q.claudeCalls.length, 1);
+  assert.equal(q.thread().booking.step, 'name');
+  assert.ok(!q.dump().includes('Дорж'));
+  // «Ажилтантай ярих» → ажилтанд (нууцлахгүй — ажилтан уншина)
+  q.claude = () => claudeOk({ intent: 'human_request', needs_human: true, reply: '' });
+  await say(q, 'Ажилтантай ярих');
+  assert.deepEqual([q.thread().state, q.thread().booking], ['human', null]);
+
+  // Нэрээ хоёр мессежээр («Бат», «Болд») + эрсдэлтэй бичвэр нэг багцад → ажилтанд; нэрийн мөрүүд нууцлагдсан, эрсдэлтэй бичвэр хэвээр
+  const r = setup();
+  await toName(r);
+  r.claude = () => claudeOk({ intent: 'side_effect', needs_human: true, reply: '' });
+  r.advance(3000);
+  const now = r.clock().getTime();
+  await r.post(body([item(r, 'Батболд', { ts: now - 3000 }), item(r, 'Доржийн', { ts: now - 2000 }), item(r, 'Нүүр хавдаад байна', { ts: now - 1000 })]));
+  assert.equal(r.thread().state, 'human');
+  assert.ok(!r.dump().includes('Батболд') && !r.dump().includes('Доржийн'), 'нэрийн мөр хадгалагдсан');
+  assert.ok(!JSON.stringify(r.claudeCalls).includes('Батболд'));
+  assert.ok(r.messages().some((m) => m.text === 'Нүүр хавдаад байна'), 'эрсдэлтэй бичвэрийг ажилтан уншина');
+  assert.match(r.drafts().at(-1).userText, /Нүүр хавдаад байна/);
+});
+
+test('таг (2-р шалгалт): үхсэн захиалгын дараах хоёр дахь POST цагийн тоонд орно; hold-ийн хугацаа бүртгэлд үргэлж байна', async () => {
+  const s = setup();
+  await toSummary(s);
+  // UB-д захиалга үүссэн ч хариу ирээгүй → 16 минутын дараа (hold дууссан) дугаараа дахин илгээнэ: ижил түлхүүр үхсэн
+  // захиалгыг буцаана → гинжин шинэ түлхүүрээр ХОЁР дахь POST → шинэ захиалга
+  s.ub.failNext({ match: (m, p) => m === 'POST' && p === '/bookings', after: true });
+  await say(s, PHONE);
+  s.advance(16 * 60_000);
+  const ok = await say(s, PHONE);
+  assert.match(ok.text, /^Цаг түр хадгалагдлаа/);
+  const keys = s.ub.posts().map((p) => p.headers['idempotency-key']);
+  assert.deepEqual([keys.length, keys[0] === keys[1], keys[1] === keys[2], s.ub.bookings.size], [3, true, false, 2]);
+  const day = s.fake.read('messenger_usage/2026-12-01');
+  assert.equal(day.bkPosts_10, 3, 'гурван POST бүгд цагийн тоонд (UB Beauty оролдлого бүрийг тоолдог)');
+  assert.equal(s.thread().bkPosts, 2, 'ярианы өдрийн тоонд мессеж бүр нэг');
+  assert.ok(s.records()[0].holdUntil instanceof Date);
+  assertNoLeak(s, [NAME]);
+  // Цагийн таг дүүрсэн үед хоёр дахь POST хийхгүй — «дахин илгээнэ үү»
+  const c = setup();
+  await toSummary(c);
+  c.ub.failNext({ match: (m, p) => m === 'POST' && p === '/bookings', after: true });
+  await say(c, PHONE);
+  c.advance(16 * 60_000);
+  c.fake.seed('messenger_usage/2026-12-01', { ...c.fake.read('messenger_usage/2026-12-01'), bkPosts_10: 15 }, encodeFields);
+  const wait = await say(c, PHONE);
+  assert.match(wait.text, /^Холболтын алдаа гарлаа\. Утасны дугаараа дахин илгээнэ үү/);
+  assert.equal(c.ub.posts().length, 2, 'цагийн таг хүрсэн — гинжин POST хийгээгүй');
 });
