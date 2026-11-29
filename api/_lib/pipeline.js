@@ -15,12 +15,19 @@
  *   · ажилтанд шилжүүлсэн (handoff, зураг) бол яриаг `human` болгоно — бот 12 цаг (ажилтан хариулбал түүнээс хойш) чимээгүй.
  * Бусад бүх ярианд сүүдэр хэвээр: ноорог л, юу ч илгээхгүй. `recipient` (PSID) зөвхөн webhook-оос санах ойгоор ирнэ —
  * хадгалахгүй, логлохгүй; cron / гацсан event-ийн нөхөлтөд байхгүй тул тэнд хэзээ ч илгээхгүй.
+ *
+ * Чатаар цаг захиалах (`deps.booking` — booking/engine.js; байхгүй = унтраалттай): амьд ярианд захиалгын товч (`BK:`) дарсан
+ * эсвэл урсгал идэвхтэй бол агентын салааны ЭХЭНД (Claude-ийн тоо, хугацааны шалгалтаас өмнө) engine шийднэ — LLM-гүй
+ * ноорог (agent.flowDraft) → sendGuarded (kind 'booking'). Дараагийн алхмын төлөв ЗӨВХӨН илгээгдсэн үед бичигдэнэ
+ * (`threadFieldsOnSent`). Утас (`livePhones`: event id → дугаар) PSID-тэй адил зөвхөн санах ойгоор, хариулж буй event-ийнх л.
+ * Ажилтан оролцсон / ажилтанд шилжүүлсэн бол урсгал цуцлагдана.
  */
 import { FirestoreError } from './firestore.js';
 import { describeError } from './errors.js';
 import { MAX_ATTEMPTS, ubDay } from './store.js';
 import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, echoFingerprint, planBatch } from './social/conversation-logic.js';
 import { isLive } from './social/settings-logic.js';
+import { isActive as bookingActive } from './booking/flow.js';
 
 export const ROUNDS_MAX = 6;
 /** Claude-ийг дуудахад шаардлагатай үлдэгдэл хугацаа (Claude timeout 25 с + Firestore) */
@@ -40,6 +47,8 @@ export const RETRY_PAUSE_MS = 1000;
 export const THREAD_DAILY_AGENT_MAX = 40;
 /** Webhook-ийн waitUntil-ийн төсөв (maxDuration 60 с) */
 export const WEBHOOK_BUDGET_MS = 50_000;
+/** Захиалгын урсгал цуцлагдахад thread-ээс арилгах талбар */
+const BOOKING_CLEAR = Object.freeze({ booking: null, bkExpireAt: null });
 
 /** Алдааны код (мессежийн агуулга, текстийг логлохгүй) */
 function errorCode(e) {
@@ -51,12 +60,15 @@ const asDate = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : nul
 /**
  * @param {{ store: ReturnType<import('./store.js').createStore>, agent: ReturnType<import('./agent.js').createAgent>,
  *   outbound?: ReturnType<import('./outbound.js').createOutbound> | null,
+ *   booking?: ReturnType<import('./booking/engine.js').createBookingEngine> | null,
  *   ownAppId: string|null, now?: () => Date, log?: (m: string) => void, sleep?: (ms: number) => Promise<void>,
  *   clock?: () => number }} deps   clock — хугацааны төсөвт (тест тарьна); outbound байхгүй = хэзээ ч илгээхгүй (сүүдэр)
  */
 export function createPipeline(deps) {
   const { store, agent } = deps;
   const outbound = deps.outbound ?? null;
+  /** Чатаар цаг захиалах engine — байхгүй бол бүх зүйл хуучнаар */
+  const booking = deps.booking ?? null;
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((m) => console.warn(m));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -75,6 +87,10 @@ export function createPipeline(deps) {
         res = await outbound.sendGuarded({
           psidHash, recipient, eventId: plan.action.replyToEventId, draftId: r.draftId, kind: r.send.kind, text: r.send.text,
           quickReplies: r.send.quickReplies, thread: nextThread, standby: plan.action.standby === true, answeredAt: replyTo?.eventTime ?? null,
+          // Захиалгын алхам: товч, хадгалагдах хувилбар (нэргүй), зөвхөн илгээгдсэн үед бичих дараагийн төлөв
+          ...(r.send.buttons ? { buttons: r.send.buttons } : {}),
+          ...(r.send.storeText ? { storeText: r.send.storeText } : {}),
+          ...(r.send.onSent ? { threadFieldsOnSent: r.send.onSent } : {}),
         });
       } catch (e) {
         log(`[messenger] илгээх замын алдаа: ${describeError(e)}`);
@@ -85,7 +101,8 @@ export function createPipeline(deps) {
     }
     // Ажилтанд шилжүүлсэн (эрсдэлтэй сэдэв, зураг, таг, AI татгалзсан/алдаа): мэдэгдэл хүрсэн эсэхээс үл хамааран бот энэ
     // ярианд чимээгүй болно — ажилтан хариулах хүртэл (эсвэл 12 цаг). Зөвхөн стикер (quiet) бол шилжүүлэхгүй.
-    if (r.route === 'handoff' && !r.quiet) Object.assign(fields, { state: 'human', humanSince: now(), lastBotSentAt: null });
+    // Захиалгын урсгал байсан бол цуцлагдана (ажилтан үргэлжлүүлнэ)
+    if (r.route === 'handoff' && !r.quiet) Object.assign(fields, { state: 'human', humanSince: now(), lastBotSentAt: null }, nextThread?.booking ? BOOKING_CLEAR : {});
     return fields;
   }
 
@@ -99,7 +116,7 @@ export function createPipeline(deps) {
   /**
    * Нэг тойрог. Буцаах: { release } — түгжээ тайлахад thread-д бичих нэмэлт талбар; { stop } — энэ удаад зогсох.
    */
-  async function handle(psidHash, thread, events, actions, deadline, recipient, round) {
+  async function handle(psidHash, thread, events, actions, deadline, recipient, round, livePhones) {
     const settings = await store.readSettings();
     // Яаралтай зогсоолт (горим унтраагаагүй): webhook зөвхөн пэйжийн echo / handover-ыг (текстгүй) хадгалдаг — төлвийг л
     // шинэчилнэ (ажилтан хариулсан эсэх), ямар ч үйлдэл хийхгүй. Дахин асаахад бот ажилтны яриа руу орж ирэхгүй (аудит).
@@ -128,6 +145,8 @@ export function createPipeline(deps) {
     const nextThread = { ...thread, ...plan.conversation };
     // Ажилтан оролцож байгаа ярианд ботын «сүүлд илгээсэн» мөчийг арилгана — бот буцаж ирэхдээ дахин танилцуулна
     const base = plan.conversation.state !== 'bot' && thread.lastBotSentAt ? { lastBotSentAt: null } : {};
+    // Ажилтан энэ ярианд оролцсон — захиалгын урсгал цуцлагдана (ажилтан үргэлжлүүлнэ)
+    if (plan.conversation.state !== 'bot' && thread.booking) Object.assign(base, BOOKING_CLEAR);
     // Энэ багцын ХАРИУЛААГҮЙ хэрэглэгчийн мессежүүд — эрсдэлийн дохионы оролтод заавал орно (дараалал алдагдсан ч);
     // ажилтны аль хэдийн хариулсан мессеж орохгүй
     const batchText = plan.unanswered ?? [];
@@ -137,6 +156,48 @@ export function createPipeline(deps) {
     const canFallback = live && Boolean(recipient);
 
     if (plan.action.type === 'agent') {
+      // --- Чатаар цаг захиалах: Claude-ийн тоо, хугацааны шалгалтаас ӨМНӨ (алхам хурдан, LLM-гүй) ---
+      const replyTo = events.find((e) => e.id === plan.action.replyToEventId) ?? null;
+      const bookingOn = Boolean(booking) && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true && booking.enabled(settings, psidHash);
+      /** Агентад өгөх hook — ЭНЭ дуудлагын closure (агент engine-ийг эзэмшихгүй; admin-ийн туршилтад хэзээ ч очихгүй) */
+      let flow = null;
+      if (bookingOn) {
+        if (booking.engaged(nextThread, replyTo, now())) {
+          const users = events.filter((e) => e.kind === 'message' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
+          const fr = await booking.handle({
+            psidHash, thread: nextThread, event: replyTo, deadline,
+            batch: { texts: batchText, codes: users.map((e) => e.payload.quick_reply || e.payload.postback || null) },
+            // Утас — ЗӨВХӨН хариулж буй мессежийнх (өөр мессежийн дугаартай хэзээ ч хослуулахгүй)
+            livePhone: livePhones?.get(replyTo.id) ?? null,
+            preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
+          });
+          if (fr.type === 'defer') {
+            actions.push('deadline');
+            return { release: { ...base }, stop: true };
+          }
+          if (fr.type === 'drop') {
+            await store.finishEvents(plan.eventStatus);
+            actions.push('flow_blocked');
+            return { release: { ...base, ...fr.always } };
+          }
+          if (fr.type === 'reply') {
+            // Үйлчлүүлэгчийн нэрээ бичсэн мөр — хадгалсан текстийг «[нэр]» болгоно (ноорог түүнээс уншина)
+            if (fr.maskEventId) await store.maskUserMessage(psidHash, fr.maskEventId);
+            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr });
+            actions.push(`flow_${fr.step}`);
+            return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r })) } };
+          }
+          // 'pass' — ердийн AI зам хариулна (урсгалын төлөв хэвээр, эсвэл engine арилгасан)
+          Object.assign(base, fr.always);
+        }
+        const th = { ...nextThread, ...base };
+        flow = {
+          active: bookingActive(th.booking, now()),
+          start: (ubServiceId) => booking.start({ psidHash, thread: th, ubServiceId, deadline }),
+          resume: () => booking.resume({ psidHash, thread: th, deadline }),
+        };
+      }
+
       const today = ubDay(now());
       const count = thread.agentDay === today ? Number(thread.agentDayCount) || 0 : 0;
       const minMs = live ? AGENT_MIN_LIVE_MS : AGENT_MIN_MS;
@@ -152,7 +213,7 @@ export function createPipeline(deps) {
         actions.push('deadline');
         return { release: { ...base }, stop: true };
       }
-      const r = await agent.replyDraft({ psidHash, replyToEventId: plan.action.replyToEventId, thread: nextThread, eventStatus: plan.eventStatus, live, batchText });
+      const r = await agent.replyDraft({ psidHash, replyToEventId: plan.action.replyToEventId, thread: nextThread, eventStatus: plan.eventStatus, live, batchText, ...(flow ? { flow } : {}) });
       actions.push(r.route || r.skipped || r.error || 'agent');
       const counted = { ...base, agentDay: today, agentDayCount: count + 1 };
       if (r.retry) {
@@ -174,6 +235,8 @@ export function createPipeline(deps) {
       }
       if (!r.finalized) await store.finishEvents(plan.eventStatus);
       const release = r.skipped ? { ...base } : counted;
+      // Агент захиалгын урсгалыг эхлүүлсэн үеийн нэмэлт талбар (deliver-ийн өмнө — ажилтанд шилжүүлбэл тэр нь давна)
+      if (r.threadFields) Object.assign(release, r.threadFields);
       // Амьд ярианд Claude засагдахгүй алдаа өгсөн / түлхүүр тохируулаагүй (ноорог бичигдээгүй) → «ажилтанд дамжууллаа»
       if (canFallback && (r.error || r.skipped === 'not_configured')) Object.assign(release, await fallback({ ...ctx, reason: 'ai_error', eventStatus: undefined }));
       else if (live) Object.assign(release, await deliver({ ...ctx, r }));
@@ -231,6 +294,8 @@ export function createPipeline(deps) {
     const deadline = opt.deadline ?? clock() + WEBHOOK_BUDGET_MS;
     const actions = [];
     const recipient = opt.recipient ?? null;
+    /** event id → тэр мессежийн утас (чатаар цаг захиалах) — зөвхөн webhook-оос, санах ойд; хадгалахгүй, логлохгүй */
+    const livePhones = opt.livePhones ?? null;
     /** Энэ дуудлагын дотор хийсэн шууд дахин оролдлого (Claude-ийн түр алдаа ЭСВЭЛ боловсруулалтын алдаа) — НИЙТ ≤ 1:
      *  нэг мессежид нэг webhook-т Claude ≤ 2 удаа дуудагдана */
     const state = { again: 0 };
@@ -245,7 +310,7 @@ export function createPipeline(deps) {
         events = await store.pendingEvents(psidHash);
         if (!events.length) stop = { rounds: round, actions };
         else {
-          const r = await handle(psidHash, thread, events, actions, deadline, recipient, state);
+          const r = await handle(psidHash, thread, events, actions, deadline, recipient, state, livePhones);
           release = r.release;
           if (r.stop) stop = { rounds: round + 1, actions };
         }
@@ -284,7 +349,7 @@ export function createPipeline(deps) {
     for (const h of threads.slice(0, max)) {
       if (clock() > deadline - AGENT_MIN_MS) break;
       const recipient = opt.recipients?.get(h) ?? null;
-      if (recipient) await processThread(h, { deadline, recipient });
+      if (recipient) await processThread(h, { deadline, recipient, livePhones: opt.livePhones ?? null });
       else await processThread(h, { deadline });
       done++;
     }

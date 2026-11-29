@@ -30,11 +30,16 @@ export function pickLivePhone(rawText, rawQuickReplyPayload) {
   const hits = findPii(rawText).filter((h) => h.kind === 'phone');
   if (!hits.length) return null;
   const found = new Set();
+  let rest = rawText.normalize('NFKC');
   for (const h of hits) {
     const p = normalizeMnMobile(h.match);
     if (!p) return null;
     found.add(p);
+    rest = rest.split(h.match).join(' ');
   }
+  // Олдсон дугаараас гадна өөр урт тоо (хоёр дахь дугаар утасны regex-ийн заагт таарахгүй үлддэг — «99112233 88112233») байвал
+  // аль нь болохыг таамаглахгүй
+  if ((rest.match(/\d/g) || []).length > 2) return null;
   return found.size === 1 ? [...found][0] : null;
 }
 

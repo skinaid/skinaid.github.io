@@ -890,11 +890,18 @@ export function createStore(fs, opt = {}) {
       return { ok: false, reason: 'busy' };
     },
 
-    /** Үйлчлүүлэгчийн НЭРЭЭ бичсэн мөр: хадгалсан текстийг «[нэр]» болгоно (нэр зөвхөн захиалгын төлөвт, захиалга дуустал) */
+    /**
+     * Үйлчлүүлэгчийн НЭРЭЭ бичсэн мессеж: хадгалсан текстийг «[нэр]» болгоно — ярианы мөр ба event баримт хоёуланд
+     * (нэр зөвхөн захиалгын төлөвт, захиалга дуустал).
+     */
     async maskUserMessage(psidHash, eventId, text = '[нэр]') {
       if (!EVENT_ID_RE.test(String(eventId))) return;
+      const ev = await fs.get(`${COL.events}/${eventId}`);
+      const writes = [setWrite(`${threadPath(psidHash)}/${COL.messages}/${eventId}`, { text, textHash: null }, { mask: ['text', 'textHash'], exists: true })];
+      const payload = ev?.data?.payload;
+      if (payload && typeof payload === 'object') writes.push(setWrite(`${COL.events}/${eventId}`, { payload: { ...payload, text } }, { mask: ['payload'], exists: true }));
       try {
-        await fs.commit([setWrite(`${threadPath(psidHash)}/${COL.messages}/${eventId}`, { text, textHash: null }, { mask: ['text', 'textHash'], exists: true })]);
+        await fs.commit(writes);
       } catch (e) {
         if (!(e instanceof FirestoreError && (e.isPrecondition || e.isNotFound))) throw e;
       }

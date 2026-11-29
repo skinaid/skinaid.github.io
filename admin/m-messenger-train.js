@@ -20,8 +20,8 @@ import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-} from './messenger-lib.js?v=3d191f40';
-import { api, apiMsg } from './messenger-api.js?v=51b2e3b7';
+} from './messenger-lib.js?v=10bc3680';
+import { api, apiMsg } from './messenger-api.js?v=ae6aad0b';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');

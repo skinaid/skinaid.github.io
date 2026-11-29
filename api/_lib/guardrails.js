@@ -46,6 +46,8 @@ const PII_ORDER = [
   ['number', LONG_NUMBER_RE, '[дугаар]'],
 ];
 
+/** Илрүүлэх / нуух давталтын тоо */
+const PII_PASSES = 2;
 /** Бүтэн өргөнтэй цифр/үсэг («９９１１…») → энгийн (NFKC) — нуухаас өмнө */
 const norm = (text) => String(text ?? '').normalize('NFKC');
 
@@ -54,9 +56,13 @@ export function findPii(text) {
   let s = norm(text);
   /** @type {PiiHit[]} */
   const hits = [];
-  for (const [kind, re] of PII_ORDER) {
-    for (const m of s.matchAll(re)) hits.push({ kind, match: m[0] });
-    s = s.replace(re, (m) => ' '.repeat(m.length));
+  // Хоёр удаа: зэрэгцээ хоёр дугаарын («99112233 88112233») эхнийх нь эхний давталтад «араас нь цифр үргэлжилсэн» гэж
+  // алгасагддаг — хоёр дахь нь нуугдсаны дараа л баригдана (2026-11-29: эхний дугаар ил үлддэг байсан)
+  for (let pass = 0; pass < PII_PASSES; pass++) {
+    for (const [kind, re] of PII_ORDER) {
+      for (const m of s.matchAll(re)) hits.push({ kind, match: m[0] });
+      s = s.replace(re, (m) => ' '.repeat(m.length));
+    }
   }
   return hits;
 }
@@ -74,7 +80,8 @@ export function assertNoPii(value) {
 /** Чөлөөт текстээс хувийн мэдээллийг нууна (утас → [утас], имэйл → [имэйл], РД → [РД], данс/карт → [дугаар]) */
 export function redactForLlm(text) {
   let s = norm(text);
-  for (const [, re, label] of PII_ORDER) s = s.replace(re, label);
+  // Хоёр удаа (findPii-тай ижил шалтгаан): шошго цифргүй тул давталт аль хэдийн нуусныг өөрчлөхгүй
+  for (let pass = 0; pass < PII_PASSES; pass++) for (const [, re, label] of PII_ORDER) s = s.replace(re, label);
   return s;
 }
 
