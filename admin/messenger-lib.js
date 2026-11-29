@@ -81,6 +81,43 @@ export function normalizeSettings(d) {
   };
 }
 
+/**
+ * Чатаар цаг захиалах (messenger_settings/main.chatBooking; api/_lib/social/labels.js CHAT_BOOKING_MODES-тэй ИЖИЛ).
+ * Зөвхөн «Автомат» горимд утгатай: AI шууд хариулдаг ярианд л захиалга хийнэ.
+ */
+export const CHAT_BOOKINGS = [
+  { key: 'off', label: 'Унтраалттай', hint: 'AI цаг захиалахгүй — сайтын «Цаг захиалах» холбоосыг л өгнө.' },
+  { key: 'test', label: 'Зөвхөн туршилтын акаунт', hint: 'Туршилтын акаунтад л чатаар цаг захиална. Анхаар: жинхэнэ захиалга UB Beauty-ийн календарьт үүснэ.' },
+  { key: 'all', label: 'AI шууд хариулдаг бүх хүн', hint: 'AI шууд хариулдаг үйлчлүүлэгч бүрд чатаар цаг захиалж өгнө (сул цаг, QPay урьдчилгаа — сайттай ижил).' },
+];
+/** Захиалгын урсгалын алхам (ноорогийн `flow.step`) → нэр */
+export const FLOW_STEP_TEXT = {
+  cat: 'ангилал', svc: 'үйлчилгээ', confirmSvc: 'үйлчилгээ баталгаажуулах', day: 'өдөр', staff: 'мэргэжилтэн', time: 'цаг', name: 'нэр',
+  phone: 'хураангуй, утас', pay: 'төлбөр', done: 'үр дүн', end: 'төгсгөл',
+};
+/** Захиалгын урсгалын алхмын ноорог (AI-гүй, кодын текст) — үнэлэхгүй */
+export const isFlowDraft = (d) => Boolean(d && d.flow && typeof d.flow === 'object');
+/** Чатын захиалгын бүртгэлийн төлөв (messenger_bookings: status + payStatus) → { tone, text } */
+export function bookingStatusText(r) {
+  const s = r && r.status;
+  const p = r && r.payStatus;
+  if (p === 'refund_required' || (s === 'cancelled' && p === 'paid')) return { tone: 'warn', text: 'Цуцлагдсан — төлбөр буцаах' };
+  if (s === 'confirmed' || p === 'paid') return { tone: 'ok', text: p === 'paid' ? 'Төлөгдсөн, баталгаажсан' : 'Баталгаажсан' };
+  if (s === 'pending_confirmation') return { tone: 'info', text: 'Эмнэлэг баталгаажуулна' };
+  if (s === 'cancelled' || p === 'expired' || p === 'cancelled') return { tone: 'muted', text: 'Төлөөгүй — цаг чөлөөлөгдсөн' };
+  // Төлбөр хүлээж буй: бот өөрөө шалгадаггүй (үйлчлүүлэгч «Төлбөр шалгах» дарахад л шинэчлэгдэнэ) — hold өнгөрсөн бол тодорхойгүй
+  const hold = r && r.holdUntil && typeof r.holdUntil.toDate === 'function' ? r.holdUntil.toDate() : r && r.holdUntil instanceof Date ? r.holdUntil : null;
+  if (hold && hold.getTime() < Date.now()) return { tone: 'muted', text: 'Хугацаа өнгөрсөн — UB Beauty-ээс шалгана уу' };
+  return { tone: 'info', text: 'Төлбөр хүлээж байна' };
+}
+
+/** Энэ ярианд чатаар цаг захиалах эсэх — api/_lib/social/settings-logic.js bookingLive-тэй ИЖИЛ */
+export function isBookingLiveThread(settings, threadId) {
+  if (!isLiveThread(settings, threadId)) return false;
+  if (settings.chatBooking === 'all') return true;
+  return settings.chatBooking === 'test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(threadId);
+}
+
 /** Бот энэ ярианд ШУУД хариулах эсэх — api/_lib/social/settings-logic.js isLive-тэй ИЖИЛ */
 export function isLiveThread(settings, threadId) {
   if (!settings || settings.mode !== 'auto' || settings.killSwitch !== false) return false;
@@ -198,16 +235,18 @@ export function ubMonth(ms = Date.now()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ulaanbaatar', year: 'numeric', month: '2-digit' }).format(new Date(ms)).slice(0, 7);
 }
 
-/** Ноорогийн шүүлт: all | unrated | handoff | auto */
+/** Ноорогийн шүүлт: all | unrated | handoff | auto | flow. Захиалгын алхам (AI-гүй) үнэлгээ, «Автомат боломжтой»-д орохгүй. */
 export const FILTERS = [
   { key: 'all', label: 'Бүгд' },
   { key: 'unrated', label: 'Үнэлээгүй' },
   { key: 'auto', label: 'Автомат боломжтой' },
   { key: 'handoff', label: 'Ажилтанд шилжүүлэх' },
+  { key: 'flow', label: 'Цаг захиалгын алхам' },
 ];
 export function draftMatches(d, filter) {
-  if (filter === 'unrated') return !d.rating;
-  if (filter === 'auto') return d.route === 'auto_candidate';
+  if (filter === 'flow') return isFlowDraft(d);
+  if (filter === 'unrated') return !d.rating && !isFlowDraft(d);
+  if (filter === 'auto') return d.route === 'auto_candidate' && !isFlowDraft(d);
   if (filter === 'handoff') return d.route === 'handoff';
   return true;
 }
@@ -481,14 +520,15 @@ export function lastDays(n, nowMs = Date.now()) {
 const addMap = (into, m) => { for (const [k, v] of Object.entries(m && typeof m === 'object' ? m : {})) into[k] = (into[k] || 0) + (Number(v) || 0); };
 /** Өдрийн баримтууд (id → data) → нийт ба өдөр бүрийн ноорог */
 export function aggregateDays(byDay, days) {
-  const t = { drafts: 0, routes: {}, intents: {}, runs: {}, echo: {}, sent: {}, sendSkip: {}, sendFail: {}, costMicroUsd: 0, adminCostMicroUsd: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, tests: 0, evals: 0 };
+  const t = { drafts: 0, routes: {}, intents: {}, runs: {}, echo: {}, sent: {}, sendSkip: {}, sendFail: {}, booking: {}, costMicroUsd: 0, adminCostMicroUsd: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, tests: 0, evals: 0, flowSteps: 0 };
   const series = [];
   for (const day of days) {
     const d = byDay[day] || {};
     series.push({ day, drafts: Number(d.drafts) || 0 });
     t.drafts += Number(d.drafts) || 0;
-    for (const k of ['routes', 'intents', 'runs', 'echo', 'sent', 'sendSkip', 'sendFail']) addMap(t[k], d[k]);
-    for (const k of ['costMicroUsd', 'adminCostMicroUsd', 'inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'tests', 'evals']) t[k] += Number(d[k]) || 0;
+    // booking — чатаар цаг захиалах (created / paid / expired / refund; api/_lib/store.js saveChatBooking, patchChatBooking)
+    for (const k of ['routes', 'intents', 'runs', 'echo', 'sent', 'sendSkip', 'sendFail', 'booking']) addMap(t[k], d[k]);
+    for (const k of ['costMicroUsd', 'adminCostMicroUsd', 'inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'tests', 'evals', 'flowSteps']) t[k] += Number(d[k]) || 0;
   }
   const denom = t.cacheReadTokens + t.inputTokens + t.cacheWriteTokens;
   t.cacheHit = denom ? t.cacheReadTokens / denom : null;

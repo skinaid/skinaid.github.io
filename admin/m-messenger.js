@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus } from './ui.js?v=46f0448f';
-import { MODES, AUDIENCES, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=10bc3680';
-import * as training from './m-messenger-train.js?v=f8837d55';
-import * as overview from './m-messenger-overview.js?v=8395a53f';
-import { api } from './messenger-api.js?v=ae6aad0b';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=f1b6cdfb';
+import * as training from './m-messenger-train.js?v=dfa20e43';
+import * as overview from './m-messenger-overview.js?v=4d798088';
+import { api } from './messenger-api.js?v=abb093a7';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -118,7 +118,23 @@ function sendRow(d) {
   return `<div class="ms-sendline">${b ? `<span class="ms-tone ms-tone--${b.tone}">${esc(b.text)}</span>` : ''}${tag}${btn}</div>`;
 }
 
+/** Цаг захиалгын алхмын ноорог (AI-гүй, кодын текст): үнэлгээгүй, жишээ болгохгүй — юу илгээснийг л харуулна */
+function flowCardHtml(d) {
+  const id = esc(d.id);
+  return `<article class="ms-card ms-card--flow" data-id="${id}" aria-labelledby="msh-${id}">
+    <header class="ms-card__head">
+      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Цаг захиалгын алхам</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}</h2>
+      <span class="muted">${esc(fmtDate(d.createdAt))}</span>
+    </header>
+    <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : '<em class="muted">(товч дарсан)</em>'}</p></div>
+    ${d.wouldSend ? `<div class="ms-block ms-block--send"><span class="ms-label">${d.sendStatus === 'sent' ? 'Үйлчлүүлэгчид илгээсэн текст' : 'Илгээх байсан текст'}</span><p class="ms-text">${esc(d.wouldSend)}</p></div>` : ''}
+    ${sendRow(d)}
+    <p class="ms-why">AI-гүй, урьдчилан бичсэн алхам — үнэлэх шаардлагагүй. Үйлчлүүлэгчийн нэр «[нэр]», утас «[утас]» гэж хадгалагдана.</p>
+  </article>`;
+}
+
 function cardHtml(d) {
+  if (isFlowDraft(d)) return flowCardHtml(d);
   const id = esc(d.id);
   const l = d.labels || {};
   const tone = ROUTE_TONE[d.route] || 'muted';
@@ -324,16 +340,21 @@ async function saveRating(id) {
 /* ---------- Тохиргоо ---------- */
 $('#msModes').innerHTML = MODES.map((m) => `<label class="ms-mode"><input type="radio" name="ms-mode" value="${m.key}"> <span><strong>${esc(m.label)}</strong><small>${esc(m.hint)}</small></span></label>`).join('');
 $('#msAudiences').innerHTML = AUDIENCES.map((a) => `<label class="ms-mode"><input type="radio" name="ms-aud" value="${a.key}"> <span><strong>${esc(a.label)}</strong><small>${esc(a.hint)}</small></span></label>`).join('');
+$('#msBookings').innerHTML = CHAT_BOOKINGS.map((b) => `<label class="ms-mode"><input type="radio" name="ms-book" value="${b.key}"> <span><strong>${esc(b.label)}</strong><small>${esc(b.hint)}</small></span></label>`).join('');
 const audBox = $('#msAudience'), audWarn = $('#msAudWarn'), ttList = $('#msTestThreads'), ttStatus = $('#msTestStatus');
+const bookBox = $('#msBooking'), bookWarn = $('#msBookWarn');
 
 const readForm = () => {
   const mode = ($('input[name="ms-mode"]:checked', form) || {}).value || 'off';
   // Үзэгчдийн сонголт зөвхөн «Автомат» сонгосон үед харагдана — нуугдсан үед ХАДГАЛСАН утгыг л авна (харагдахгүй
   // сонголт чимээгүй хадгалагдахгүй)
   const picked = ($('input[name="ms-aud"]:checked', form) || {}).value === 'all' ? 'all' : 'test';
+  const book = ($('input[name="ms-book"]:checked', form) || {}).value;
   return {
     mode,
     audience: mode === 'auto' ? picked : (saved ? saved.autoAudience : 'test'),
+    // Чатаар цаг захиалах — мөн «Автомат» сонгосон үед л харагдана; нуугдсан үед хадгалсан утга
+    booking: mode === 'auto' ? (book === 'test' || book === 'all' ? book : 'off') : (saved ? saved.chatBooking : 'off'),
     killSwitch: $('#ms-kill').checked,
     runs: $('#ms-runs').value,
     usd: $('#ms-usd').value,
@@ -352,10 +373,22 @@ function syncAudience() {
       : n ? '' : 'Туршилтын акаунт алга — хадгалсан ч AI хэнд ч шууд хариулахгүй. Доорх «Туршилтын акаунт» хэсгийн зааврыг үзнэ үү.';
   audWarn.textContent = msg;
   audWarn.hidden = !msg;
+  // Чатаар цаг захиалах: «Автомат» горимд л; нуугдахад хадгалсан утга руу буцна
+  bookBox.hidden = !auto;
+  if (!auto) $$('input[name="ms-book"]', form).forEach((r) => { r.checked = r.value === (saved ? saved.chatBooking : 'off'); });
+  const ubKey = Boolean(lastState && lastState.config && lastState.config.ubKey === true);
+  const bmsg = !auto || v.booking === 'off' ? ''
+    : !ubKey ? 'Серверт UB Beauty-ийн нууц түлхүүр (UBBEAUTY_SECRET_KEY) тохируулаагүй — асаасан ч AI чатаар захиалахгүй, сайтын холбоосыг л өгнө. «Серверийн төлөв» хэсгийг үзнэ үү.'
+      : v.booking === 'test' && !n ? 'Туршилтын акаунт алга — хадгалсан ч хэнд ч чатаар захиалга хийхгүй.'
+        : v.booking === 'all' && v.audience !== 'all' ? 'AI одоогоор зөвхөн туршилтын акаунтад шууд хариулдаг тул чатаар захиалга ч тэдэнд л ажиллана.'
+          : '';
+  bookWarn.textContent = bmsg;
+  bookWarn.hidden = !bmsg;
 }
 const fill = (s) => {
   $$('input[name="ms-mode"]', form).forEach((r) => { r.checked = r.value === s.mode; });
   $$('input[name="ms-aud"]', form).forEach((r) => { r.checked = r.value === s.autoAudience; });
+  $$('input[name="ms-book"]', form).forEach((r) => { r.checked = r.value === s.chatBooking; });
   $('#ms-kill').checked = s.killSwitch;
   $('#ms-runs').value = String(s.monthlyRunCap);
   $('#ms-usd').value = String(s.monthlyCostCapUsd);
@@ -365,7 +398,7 @@ const fill = (s) => {
  *  Талбарын дараалал = normalizeSettings (settingsDirty JSON-оор харьцуулна). */
 const asSettings = (v) => {
   const caps = parseCaps(v.runs, v.usd);
-  return caps.error ? null : { mode: v.mode, killSwitch: v.killSwitch, monthlyRunCap: caps.runs, monthlyCostCapUsd: caps.usd, autoAudience: v.audience, testThreads: saved ? [...saved.testThreads] : [] };
+  return caps.error ? null : { mode: v.mode, killSwitch: v.killSwitch, monthlyRunCap: caps.runs, monthlyCostCapUsd: caps.usd, autoAudience: v.audience, testThreads: saved ? [...saved.testThreads] : [], chatBooking: v.booking };
 };
 const settingsDirty = () => {
   if (!ready || !saved) return false;
@@ -631,7 +664,7 @@ async function save() {
     return;
   }
   clearErrors(form);
-  const next = { mode: v.mode, killSwitch: v.killSwitch, monthlyRunCap: caps.runs, monthlyCostCapUsd: caps.usd, autoAudience: v.audience, testThreads: saved ? [...saved.testThreads] : [] };
+  const next = { mode: v.mode, killSwitch: v.killSwitch, monthlyRunCap: caps.runs, monthlyCostCapUsd: caps.usd, autoAudience: v.audience, testThreads: saved ? [...saved.testThreads] : [], chatBooking: v.booking };
   // «Автомат» асаах, эсвэл бүх үйлчлүүлэгчид нээх — үйлчлүүлэгч рүү жинхэнэ мессеж явна: баталгаажуулна
   // «Асаалттай» = горим «Автомат» БА яаралтай зогсоолтгүй: зогсоолтыг унтрааж дахин асаах нь ч мөн адил баталгаажна
   const wasAuto = Boolean(saved && saved.mode === 'auto' && !saved.killSwitch);
@@ -655,6 +688,23 @@ async function save() {
       body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. Ноорогийн картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
         'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «ажилтанд дамжууллаа» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
       confirm: '«Автомат» асаах', cancel: 'Болих', safe: true,
+    }))) return;
+  }
+  // Чатаар цаг захиалахыг асаах / өргөтгөх — жинхэнэ захиалга UB Beauty-ийн календарьт үүснэ: баталгаажуулна
+  const wasBook = saved && saved.mode === 'auto' && !saved.killSwitch ? saved.chatBooking : 'off';
+  const willBook = willAuto ? next.chatBooking : 'off';
+  if (willBook === 'all' && wasBook !== 'all') {
+    if (!(await dialog({
+      title: 'Чатаар цаг захиалахыг AI шууд хариулдаг бүх хүнд нээх үү?',
+      body: ['Хадгалмагц AI үйлчлүүлэгчийн хүсэлтээр цагийг Messenger дотор захиалж, QPay-ийн урьдчилгааны холбоос илгээнэ. Захиалга бүр UB Beauty-ийн календарьт шууд үүснэ.'],
+      list: ['Туршилтын акаунтаар бүтэн захиалга хийж, UB Beauty-д зөв харагдсан', 'UB Beauty → Вэб суваг: горим, QPay, үйлчлүүлэгчид SMS илгээх тохиргоог шалгасан', 'Ресепшн «Messenger AI туслахаар захиалсан» тэмдэглэлтэй захиалгыг мэддэг болсон'],
+      confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
+    }))) return;
+  } else if (willBook === 'test' && wasBook === 'off') {
+    if (!(await dialog({
+      title: 'Чатаар цаг захиалахыг туршилтын акаунтад асаах уу?',
+      body: ['AI туршилтын акаунтын хүсэлтээр цагийг Messenger дотор захиална. Анхаар: туршилтын захиалга ч UB Beauty-ийн ЖИНХЭНЭ календарьт үүсэж, цагийг 15 минут барина (төлөөгүй бол өөрөө чөлөөлөгдөнө).', 'Утасны дугаарыг манай тал хадгалахгүй — зөвхөн захиалга үүсгэх мөчид UB Beauty руу дамжуулна.'],
+      confirm: 'Асаах', cancel: 'Болих', safe: true,
     }))) return;
   }
   if (!session.user || saving || !ready) return;
@@ -719,7 +769,7 @@ btnStop.addEventListener('click', stopNow);
 
 form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
 form.addEventListener('input', (e) => { clearFieldError(e.target); refreshDirty(); });
-form.addEventListener('change', (e) => { if (e.target.matches('input[name="ms-mode"], input[name="ms-aud"]')) syncAudience(); refreshDirty(); });
+form.addEventListener('change', (e) => { if (e.target.matches('input[name="ms-mode"], input[name="ms-aud"], input[name="ms-book"]')) syncAudience(); refreshDirty(); });
 // Хадгалах мөр: тохиргоог хадгална; хадгалаагүй үнэлгээ байвал тэр карт руу аваачна (үнэлгээ карт бүр дээрээ хадгалагдана).
 // isDirty нь үнэлгээг ч тооцно — гарах/хаахад анхааруулга гарна.
 registerForm('messenger', {
