@@ -444,8 +444,10 @@
   /* ---------- Firebase (backend.js): хуудас зурагдсаны ДАРАА ачаална ----------
      backend.js нь Firebase, App Check (reCAPTCHA Enterprise)-ийг ачаалж settings/site, settings/catalog-ийг уншина
      (дээрх applySettings). Эхэнд <script type="module">-оор ачаалахад анхны зурагдалт эдгээр скриптийн ард хоцорч
-     PageSpeed-ийн гар утасны FCP 6+ с болж байсан (2026-11-25; /privacy — backend-гүй — 0.9 с). Тиймээс зөвхөн нүүрэнд
-     (#bookForm байгаа үед) `load`-ын дараа сул үед, эсвэл нөөц маягтад хүрэхэд л ачаална. Замын ?v=-г build тавина. */
+     PageSpeed-ийн гар утасны FCP 6+ с болж байсан (2026-11-25; /privacy — backend-гүй — 0.9 с). `load`-ын дараа шууд
+     ачаалахад reCAPTCHA-ийн урт ажил эхний ачааллын үед үлдэж компьютерийн TBT 300 ms (оноо 85) байсан (2026-11-29).
+     Тиймээс зөвхөн нүүрэнд (#bookForm байгаа үед) хэрэглэгчийн эхний үйлдэл (гүйлгэх, дарах, товч), нөөц маягтад хүрэх,
+     эсвэл `load`-аас 8 с-ийн дараа (сул үед) — аль түрүүлсэнд ачаална. Замын ?v=-г build тавина. */
   let backendPromise = null;
   const loadBackend = () => {
     if (!backendPromise) {
@@ -456,9 +458,15 @@
     return backendPromise;
   };
   if ($('#bookForm')) {
-    const whenIdle = () => (window.requestIdleCallback ? window.requestIdleCallback(() => loadBackend(), { timeout: 3000 }) : setTimeout(loadBackend, 2000));
-    if (document.readyState === 'complete') whenIdle(); else window.addEventListener('load', whenIdle, { once: true });
-    $('#bookForm').addEventListener('focusin', () => loadBackend(), { once: true });
+    const FIRST_INPUT = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'];
+    const kick = () => {
+      FIRST_INPUT.forEach((ev) => window.removeEventListener(ev, kick));
+      loadBackend();
+    };
+    FIRST_INPUT.forEach((ev) => window.addEventListener(ev, kick, { passive: true, once: true }));
+    const later = () => setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(kick, { timeout: 2000 }) : kick()), 8000);
+    if (document.readyState === 'complete') later(); else window.addEventListener('load', later, { once: true });
+    $('#bookForm').addEventListener('focusin', kick, { once: true });
   }
 
   /* ---------- Booking form: Firestore-д бичнэ, бүтэлгүйтвэл сувгуудын panel ---------- */
