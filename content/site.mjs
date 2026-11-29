@@ -27,9 +27,16 @@ export const site = {
   // эзэмшигчгүй). Эзэмшигч профайлаа баталгаажуулж pin-ийг зөөвөл энд болон index.html-ийн газрын зургийг шинэчилнэ.
   geo: { latitude: 47.9221462, longitude: 106.9041337 },
   hasMap: 'https://maps.google.com/?cid=3087328456326780587',
-  // Эзэмшигч бодит цагийг баталгаажуулсны дараа бөглөнө. Жишээ:
-  // [{ days: ['Monday','Tuesday','Wednesday','Thursday','Friday'], opens: '10:00', closes: '19:00' }]
-  openingHours: null,
+  // Ажлын цаг — эзэмшигч 2026-11-29-нд баталгаажуулсан: 7 хоногийн өдөр бүр 09:00–19:00, цайны цаг 12:00–13:00
+  // (JSON-LD-д цайны цагийг завсарлага болгон хоёр завсраар бичнэ: 09:00–12:00, 13:00–19:00).
+  // openingHours → JSON-LD (openingHoursSpecification); hoursText → index.html-ийн data-site="hours" мөр (build --check тулгана).
+  // Цаг өөрчлөгдвөл ГУРВАН газар зэрэг шинэчилнэ: энэ хоёр мөр, index.html-ийн мөр, мөн /admin/ → Тохиргоо → «Ажлын цаг»
+  // (settings/site.hours — сайтын харагдах текст болон Messenger AI-ийн мэдлэг тэндээс уншина).
+  openingHours: [
+    { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], opens: '09:00', closes: '12:00' },
+    { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], opens: '13:00', closes: '19:00' },
+  ],
+  hoursText: 'Өдөр бүр 09:00–19:00 (цайны цаг 12:00–13:00)',
   // priceRange: catalog-defaults.js-ийн үйлчилгээ + багцын үнээс tools/lib/schema.mjs priceRange() тооцно
   currenciesAccepted: 'MNT',
   paymentAccepted: 'Storepay, Pocket',
