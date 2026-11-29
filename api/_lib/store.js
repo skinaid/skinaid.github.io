@@ -388,9 +388,10 @@ export function createStore(fs, opt = {}) {
       const exp = new Date(t.getTime() + RETENTION_DAYS.messages * DAY);
       const writes = [];
       for (const m of plan.messages) {
-        // Манай ботын ТОВЧТОЙ мессежийн echo текстгүй ирдэг (загвар = хавсралт) — finishOutbound-ийн бичсэн мөрийн текстийг
-        // хоосноор ДАРАХГҮЙ: эс бөгөөс захиалгын хураангуй ярианы түүхээс алга болно
-        if (m.own && !m.text) {
+        // Манай ботын илгээсэн мессежийн echo (finishOutbound мөрийг аль хэдийн бичсэн — `own`): хадгалсан текстийг ХЭЗЭЭ Ч
+        // дарахгүй. Хадгалсан нь «хадгалагдах хувилбар» (захиалгын хураангуйд нэрийн оронд «[нэр]»), echo нь бүтэн текст
+        // (нэртэй) эсвэл хоосон (товчтой загвар) — аль алинаар нь дарвал нэр хадгалагдана / хураангуй алга болно (аудит)
+        if (m.own) {
           const keep = { role: m.role, sentAt: m.sentAt, expireAt: exp, own: true, ...(m.echoWhy ? { echoWhy: m.echoWhy } : {}) };
           writes.push(setWrite(`${threadPath(psidHash)}/${COL.messages}/${m.eventId}`, keep, { mask: Object.keys(keep) }));
           continue;
@@ -861,18 +862,27 @@ export function createStore(fs, opt = {}) {
      * UB Beauty руу захиалга үүсгэх оролдлогын ӨМНӨ тоолно: ярианд УБ өдөрт ≤ threadMax (дуудагч ярианы түгжээг эзэмшинэ),
      * бүх ярианд УБ цагт ≤ hourMax (UB Beauty түлхүүр тутамд цагт 20 оролдлого зөвшөөрдөг — алдаатай, давтсан ч тоологдоно).
      * Өдрийн баримтыг updateTime precondition-оор атомаар (≤ 4 оролдлого).
-     * @returns {Promise<{ ok: true, threadFields: { bkDay: string, bkPosts: number } } | { ok: false, reason: 'thread_cap'|'hour_cap'|'busy' }>}
+     * UB Beauty-ийн цонх эхний оролдлогоос 3600 с үргэлжилдэг (цагийн зааг дээр биш) тул ОДООГИЙН + ӨМНӨХ цагийн нийлбэрийг
+     * hourMax-тай тулгана (ямар ч 3600 с хоёроос илүү цагийг хамрахгүй). `eventId` — ижил мессежийн дахин оролдлого (бүртгэл
+     * бичигдээгүй → retry) хоёр дахь удаа тоологдохгүй, тагт тулж захиалгаа алдахгүй.
+     * @returns {Promise<{ ok: true, threadFields: { bkDay: string, bkPosts: number, bkPostEvent: string|null } } | { ok: false, reason: 'thread_cap'|'hour_cap'|'busy' }>}
      */
-    async reserveBookingPost({ psidHash, thread, threadMax = 3, hourMax = 15 }) {
+    async reserveBookingPost({ psidHash, thread, eventId = null, threadMax = 3, hourMax = 16 }) {
       const t = now();
       const day = ubDay(t);
       const count = thread?.bkDay === day ? Number(thread.bkPosts) || 0 : 0;
+      const ev = EVENT_ID_RE.test(String(eventId)) ? String(eventId) : null;
+      if (ev && thread?.bkDay === day && thread.bkPostEvent === ev) return { ok: true, threadFields: { bkDay: day, bkPosts: count, bkPostEvent: ev } };
       if (count >= threadMax) return { ok: false, reason: 'thread_cap' };
       const field = `bkPosts_${ubHour(t)}`;
       const dayPath = `${COL.usage}/${day}`;
+      const before = new Date(t.getTime() - 3600_000);
+      const prevField = `bkPosts_${ubHour(before)}`;
+      const prevPath = `${COL.usage}/${ubDay(before)}`;
       for (let i = 0; i < 4; i++) {
         const d = await fs.get(dayPath);
-        if ((Number(d?.data?.[field]) || 0) >= hourMax) return { ok: false, reason: 'hour_cap' };
+        const prevDoc = prevPath === dayPath ? d : await fs.get(prevPath);
+        if ((Number(d?.data?.[field]) || 0) + (Number(prevDoc?.data?.[prevField]) || 0) >= hourMax) return { ok: false, reason: 'hour_cap' };
         try {
           await fs.commit([
             setWrite(dayPath, { day, updatedAt: t, expireAt: new Date(t.getTime() + DAY_DOC_DAYS * DAY) }, {
@@ -880,9 +890,9 @@ export function createStore(fs, opt = {}) {
               transforms: [transforms.increment(field, 1)],
               ...(d ? { updateTime: d.updateTime } : { exists: false }),
             }),
-            setWrite(threadPath(psidHash), { bkDay: day, bkPosts: count + 1 }, { mask: ['bkDay', 'bkPosts'] }),
+            setWrite(threadPath(psidHash), { bkDay: day, bkPosts: count + 1, bkPostEvent: ev }, { mask: ['bkDay', 'bkPosts', 'bkPostEvent'] }),
           ]);
-          return { ok: true, threadFields: { bkDay: day, bkPosts: count + 1 } };
+          return { ok: true, threadFields: { bkDay: day, bkPosts: count + 1, bkPostEvent: ev } };
         } catch (e) {
           if (!(e instanceof FirestoreError && e.isPrecondition)) throw e;
         }

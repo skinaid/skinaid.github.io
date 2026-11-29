@@ -163,7 +163,8 @@ export function createPipeline(deps) {
       let flow = null;
       if (bookingOn) {
         if (booking.engaged(nextThread, replyTo, now())) {
-          const users = events.filter((e) => e.kind === 'message' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
+          // Багцын хэрэглэгчийн бүх мессеж (хавсралт ч — асуулт + зураг хамт ирвэл урсгал биш, AI зам шийднэ)
+          const users = events.filter((e) => e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
           const fr = await booking.handle({
             psidHash, thread: nextThread, event: replyTo, deadline,
             batch: { texts: batchText, codes: users.map((e) => e.payload.quick_reply || e.payload.postback || null) },
@@ -171,6 +172,8 @@ export function createPipeline(deps) {
             livePhone: livePhones?.get(replyTo.id) ?? null,
             preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
           });
+          // Үйлчлүүлэгчийн нэрээ бичсэн мөр — үр дүн ямар ч байсан (алдаа, хойшлуулалт) хадгалсан текстийг «[нэр]» болгоно
+          if (fr.maskEventId) await store.maskUserMessage(psidHash, fr.maskEventId);
           if (fr.type === 'defer') {
             actions.push('deadline');
             return { release: { ...base }, stop: true };
@@ -181,8 +184,6 @@ export function createPipeline(deps) {
             return { release: { ...base, ...fr.always } };
           }
           if (fr.type === 'reply') {
-            // Үйлчлүүлэгчийн нэрээ бичсэн мөр — хадгалсан текстийг «[нэр]» болгоно (ноорог түүнээс уншина)
-            if (fr.maskEventId) await store.maskUserMessage(psidHash, fr.maskEventId);
             const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr });
             actions.push(`flow_${fr.step}`);
             return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r })) } };

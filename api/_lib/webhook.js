@@ -132,7 +132,13 @@ export function createWebhookHandlers(deps) {
           threads.set(h, null);
           continue;
         }
-        await rt.store.createEvent(ev, h);
+        // Манай апп-ын ӨӨРИЙН илгээсэн мессежийн echo: текстийг хадгалахгүй. Илгээсэн мессежийг outbound.js аль хэдийн
+        // ХАДГАЛАГДАХ хувилбараар (захиалгын хураангуйд үйлчлүүлэгчийн нэрийн оронд «[нэр]») бичсэн; Meta-ийн echo бүтэн
+        // текстийг (нэртэй) буцааж авчирдаг — түүнийг event-д үлдээвэл нэр 30 хоног хадгалагдана (аудит 2026-11-29).
+        // Ангилалд app_id л хэрэгтэй (conversation-logic.js own_app).
+        const ownEcho = ev.kind === 'echo' && Boolean(cfg.appId) && ev.payload?.app_id === cfg.appId;
+        const { text: _echoText, ...echoPayload } = ev.payload ?? {};
+        await rt.store.createEvent(ownEcho ? { ...ev, payload: echoPayload } : ev, h);
         threads.set(h, ev.psid);
         const phone = phones.get(ev.eventKey);
         if (phone) livePhones.set(eventDocId(ev.pageId, ev.eventKey), phone);

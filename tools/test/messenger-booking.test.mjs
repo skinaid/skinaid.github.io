@@ -665,7 +665,7 @@ test('урсгал: hold дууссан → «цаг чөлөөлөгдлөө»;
   assert.equal(o.ub.calls.length, 0);
 });
 
-test('урсгал: таг — ярианд өдөрт 3, бүх ярианд цагт 15 оролдлого; хэтэрвэл UB руу явахгүй, сайтын холбоос', async () => {
+test('урсгал: таг — ярианд өдөрт 3, бүх ярианд сүүлийн хоёр цагт 16 оролдлого; хэтэрвэл UB руу явахгүй, сайтын холбоос; ижил мессежийн дахин оролдлого тоологдохгүй', async () => {
   const s = setup();
   await toSummary(s);
   s.fake.seed(`messenger_threads/${HASH}`, { ...s.thread(), bkDay: '2026-12-01', bkPosts: 3 }, encodeFields);
@@ -674,15 +674,24 @@ test('урсгал: таг — ярианд өдөрт 3, бүх ярианд ц
   assert.deepEqual([s.ub.posts().length, s.thread().booking], [0, null]);
   const h = setup();
   await toSummary(h);
-  h.fake.seed('messenger_usage/2026-12-01', { ...(h.fake.read('messenger_usage/2026-12-01') ?? {}), bkPosts_10: 15 }, encodeFields);
+  h.fake.seed('messenger_usage/2026-12-01', { ...(h.fake.read('messenger_usage/2026-12-01') ?? {}), bkPosts_10: 16 }, encodeFields);
   assert.match((await say(h, PHONE)).text, /^Одоогоор чатаар захиалах боломжгүй байна/);
   assert.equal(h.ub.posts().length, 0);
   assertNoLeak(h, [NAME]);
-  // Өөр цагт (11 цаг) таг шинэ
-  const r = await h.store.reserveBookingPost({ psidHash: HASH, thread: {} });
-  assert.equal(r.ok, false);
+  // UB Beauty-ийн цонх цагийн зааг дээр эхэлдэггүй → одоогийн + өмнөх цагийн нийлбэр: 11 цагт ч хориотой, 12 цагт нээгдэнэ
+  const reserve = (thread, eventId) => h.store.reserveBookingPost({ psidHash: HASH, thread, eventId });
+  assert.deepEqual(await reserve({}), { ok: false, reason: 'hour_cap' });
   h.advance(3600_000);
-  assert.deepEqual(await h.store.reserveBookingPost({ psidHash: HASH, thread: { bkDay: '2026-11-30', bkPosts: 3 } }), { ok: true, threadFields: { bkDay: '2026-12-01', bkPosts: 1 } });
+  assert.deepEqual(await reserve({}), { ok: false, reason: 'hour_cap' });
+  h.advance(3600_000);
+  assert.deepEqual(await reserve({ bkDay: '2026-11-30', bkPosts: 3 }), { ok: true, threadFields: { bkDay: '2026-12-01', bkPosts: 1, bkPostEvent: null } });
+  // Ижил мессежийн дахин оролдлого (бүртгэл бичигдээгүй → retry): дахин тоологдохгүй, тагт тулсан ч захиалгаа алдахгүй
+  const ev = `e_${'a'.repeat(40)}`;
+  assert.deepEqual(await reserve({ bkDay: '2026-12-01', bkPosts: 2 }, ev), { ok: true, threadFields: { bkDay: '2026-12-01', bkPosts: 3, bkPostEvent: ev } });
+  const before = h.fake.read('messenger_usage/2026-12-01').bkPosts_12;
+  assert.deepEqual(await reserve({ bkDay: '2026-12-01', bkPosts: 3, bkPostEvent: ev }, ev), { ok: true, threadFields: { bkDay: '2026-12-01', bkPosts: 3, bkPostEvent: ev } });
+  assert.equal(h.fake.read('messenger_usage/2026-12-01').bkPosts_12, before);
+  assert.deepEqual(await reserve({ bkDay: '2026-12-01', bkPosts: 3, bkPostEvent: ev }, `e_${'b'.repeat(40)}`), { ok: false, reason: 'thread_cap' });
 });
 
 test('урсгал: урьдчилгаагүй горим (хүсэлт / шууд баталгаажих) — төлбөргүй үр дүн, төлөв арилна; илгээж чадаагүй бол төлөв урагшлахгүй', async () => {
@@ -739,4 +748,112 @@ test('store / cron: орхигдсон урсгалын төлөв (нэр) ху
   assert.equal(botRows().length, 1, 'echo бичигдсэний дараа ч текст алдагдаагүй');
   assert.equal(e.fake.read(`messenger_threads/${HASH}/messages/${eventDocId(PAGE, `m_bot_${e.sends.length}`)}`).own, true);
   assert.equal(e.thread().state, 'bot');
+});
+
+/* ------------------------------------------------------------------ Аудитын олдвор (2026-11-29) ------------------------------------------------------------------ */
+
+/** Ярианы төлвөөс (booking.name — зөвшөөрөгдсөн) бусад бүх баримт */
+const stored = (s) => JSON.stringify(s.fake.list('').filter((p) => p !== `messenger_threads/${HASH}`).map((p) => [p, s.fake.read(p)]));
+
+test('нууцлал: манай илгээсэн хураангуйн echo (нэртэй бүтэн текст) ирэхэд нэр хадгалагдахгүй, Claude руу очихгүй', async () => {
+  const s = setup();
+  const summary = await toSummary(s);
+  assert.ok(summary.text.includes(NAME));
+  s.advance(1000);
+  await s.post(body([{ sender: { id: PAGE }, recipient: { id: PSID }, timestamp: s.clock().getTime() - 500, message: { mid: `m_bot_${s.sends.length}`, is_echo: true, app_id: Number(APP), text: summary.text } }]));
+  assert.ok(!stored(s).includes(NAME), 'echo-гийн дараа нэр мессеж / event / ноорогт хадгалагдсан');
+  assert.ok(s.messages().some((m) => m.role === 'bot' && m.own === true && m.text.includes('• Нэр: [нэр]')), 'ботын мөр хадгалагдах хувилбараараа');
+  assert.equal(s.thread().state, 'bot');
+  // Дараагийн чөлөөт асуулт Claude руу очиход түүхэнд нэр байхгүй
+  s.claude = () => claudeOk({ intent: 'location', source_ids: ['address'], reply: 'Бид Чингэлтэй дүүрэгт байрладаг.' });
+  await say(s, 'Та нар хаана байрладаг вэ');
+  assert.equal(s.claudeCalls.length, 2);
+  assert.ok(!JSON.stringify(s.claudeCalls).includes(NAME), 'нэр Claude руу очсон');
+  assert.ok(!stored(s).includes(NAME));
+});
+
+test('нууцлал: нэрээ бичсэн мессеж үр дүнгээс үл хамааран «[нэр]» болно — UB унасан, урсгалын хугацаа дууссан үед ч', async () => {
+  // UB унасан (кэш хуучирсан үед /clinic алдаа) — нэрийн алхам хэвээр, нэр хадгалагдаагүй
+  const s = setup();
+  await say(s, 'Цаг захиалмаар байна');
+  await tap(s, '1'); await tap(s, '1'); await tap(s, '12/01 Мя'); await tap(s, '14:00');
+  s.advance(301_000);
+  s.ub.failNext({ match: (m, p) => p === '/clinic', throw: new TypeError('fetch failed') });
+  const err = await say(s, NAME);
+  assert.match(err.text, /^Цагийн системтэй холбогдож чадсангүй\./);
+  assert.deepEqual(err.quickReplies.map((q) => q.title), ['Захиалга руу буцах', 'Ажилтантай ярих']);
+  assert.equal(s.thread().booking.step, 'name');
+  assert.ok(!s.dump().includes(NAME), 'алдааны замд нэр үлдсэн');
+  // «Захиалга руу буцах» → нэрээ дахин асууна; дахин бичихэд хураангуй
+  assert.match((await tap(s, 'Захиалга руу буцах')).text, /^Захиалгад бичих овог нэрээ бичнэ үү/);
+  assert.match((await say(s, NAME)).text, /• Нэр: Бат Болд/);
+
+  // Урсгалын хугацаа (30 мин) дууссаны дараа нэрээ бичсэн — эхнээс нь эхэлнэ, нэр хадгалагдахгүй
+  const e = setup();
+  await say(e, 'Цаг захиалмаар байна');
+  await tap(e, '1'); await tap(e, '1'); await tap(e, '12/01 Мя'); await tap(e, '14:00');
+  const cancel = e.sends.at(-1).quickReplies.find((q) => q.title === 'Болих').payload;
+  e.advance(F.FLOW_IDLE_MS + 1000);
+  const fresh = await say(e, NAME);
+  assert.match(fresh.text, /^Өмнөх захиалгын алхмын хугацаа дууссан тул эхнээс нь эхэлье\.\n\nЯмар төрлийн үйлчилгээнд/);
+  assert.equal(e.thread().booking.step, 'cat');
+  assert.ok(!e.dump().includes(NAME), 'хугацаа дууссан урсгалд нэр үлдсэн');
+  // Хуучин цэсний «Болих» — шинэ урсгал эхлүүлэхгүй
+  const x = setup();
+  await say(x, 'Цаг захиалмаар байна');
+  const old = x.sends.at(-1).quickReplies.find((q) => q.title === 'Болих').payload;
+  x.advance(F.FLOW_IDLE_MS + 1000);
+  const calls = x.ub.calls.length;
+  const stop = await say(x, 'Болих', { qr: old });
+  assert.match(stop.text, /Захиалгыг зогсоолоо\./);
+  assert.deepEqual([x.thread().booking, x.ub.calls.length], [null, calls]);
+  assert.ok(cancel.startsWith('BK:'));
+});
+
+test('урсгал: төлбөр хүлээж байх үеийн асуултад AI хариулна; асуулт + зураг хамт ирвэл AI зам; нэхэмжлэх үүсэж дуусаагүй давталт → ижил түлхүүрээр дараа; цуцлагдсан төлөгдсөн захиалга → ажилтанд', async () => {
+  const s = setup();
+  await toSummary(s);
+  await say(s, PHONE);
+  const ref = s.records()[0].id.slice(3);
+  s.claude = () => claudeOk({ intent: 'location', source_ids: ['address'], reply: 'Бид Чингэлтэй дүүрэгт байрладаг.' });
+  const q = await say(s, 'Та нар хаана байрладаг вэ');
+  assert.match(q.text, /^Бид Чингэлтэй дүүрэгт байрладаг\./);
+  assert.deepEqual(q.quickReplies, [{ ...F.RESUME_QR }, { ...HUMAN_QUICK_REPLY }]);
+  assert.equal(s.thread().booking.step, 'pay');
+  assert.match((await tap(s, 'Захиалга руу буцах')).text, /^Төлбөр хараахан бүртгэгдээгүй байна/);
+  assert.equal(s.ub.posts().length, 1);
+  // Эмнэлэг төлөгдсөн захиалгыг цуцалсан — «баталгаажлаа» гэж хэлэхгүй, ажилтанд
+  s.ub.cancelPaid([...s.ub.bookings.keys()][0]);
+  const c = await say(s, 'Төлбөр шалгах', { postback: `BK:pay:${ref}` });
+  assert.match(c.text, /Эмнэлгийн ажилтан тантай холбогдоно\.$/);
+  assert.ok(!c.text.includes('баталгаажлаа'));
+  assert.deepEqual([s.thread().state, s.thread().booking], ['human', null]);
+
+  // Урсгалын дунд асуулт + зураг нэг багцад — хоёуланг нь алгасахгүй: AI зам (урсгалын төлөв хэвээр)
+  const a = setup();
+  await say(a, 'Цаг захиалмаар байна');
+  await tap(a, '1');
+  a.claude = () => claudeOk({ intent: 'price', source_ids: ['service:ub-aaaaaaaa'], reply: 'Арьсны үзлэгийн үнэ ₮50,000.' });
+  a.advance(3000);
+  await a.post(body([item(a, 'Энэ үйлчилгээ хэдэн төгрөг вэ', { ts: a.clock().getTime() - 2000 }),
+    { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: a.clock().getTime() - 1000, message: { mid: 'm_img_1', attachments: [{ type: 'image', payload: { url: 'https://scontent.xx.fbcdn.net/x.jpg' } }] } }]));
+  assert.equal(a.claudeCalls.length, 2);
+  assert.ok(!a.sends.at(-1).text.startsWith('Доорх товчноос'));
+  assert.equal(a.thread().booking?.step ?? 'svc', 'svc');
+
+  // UB-д захиалга үүссэн ч хариу ирээгүй; дахин илгээхэд нэхэмжлэх үүсэж дуусаагүй (payment null) → шинэ түлхүүр рүү үсрэхгүй
+  const n = setup();
+  await toSummary(n);
+  n.ub.failNext({ match: (m, p) => m === 'POST' && p === '/bookings', after: true });
+  await say(n, PHONE);
+  const id = [...n.ub.bookings.keys()][0];
+  n.ub.holdInvoice(id, true);
+  const wait = await say(n, PHONE);
+  assert.match(wait.text, /^Холболтын алдаа гарлаа\. Утасны дугаараа дахин илгээнэ үү — давхар захиалга үүсэхгүй\./);
+  assert.deepEqual([n.ub.posts().length, n.ub.bookings.size, n.records().length, n.thread().booking.step], [2, 1, 0, 'phone']);
+  n.ub.holdInvoice(id, false);
+  assert.match((await say(n, PHONE)).text, /^Цаг түр хадгалагдлаа/);
+  assert.equal(new Set(n.ub.posts().map((p) => p.headers['idempotency-key'])).size, 1, 'гурван оролдлого бүгд ижил түлхүүрээр');
+  assert.deepEqual([n.ub.bookings.size, n.records()[0].bookingId], [1, id]);
+  assertNoLeak(n, [NAME]);
 });

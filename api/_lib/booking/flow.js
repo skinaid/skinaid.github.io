@@ -345,7 +345,9 @@ export function renderResult(info, status, { maskedPhone = '', clinicPhone = '' 
  */
 export function renderPayStatus(info, view, { ref, clinicPhone = '' }) {
   const ps = view?.payment?.status ?? (view?.status === 'confirmed' ? 'paid' : view?.status === 'cancelled' ? 'cancelled' : 'pending');
-  if (ps === 'refund_required') {
+  // Захиалга цуцлагдсан боловч төлбөр төлөгдсөн / буцаан олгох төлөвт (эмнэлэг цуцалсан, эсвэл hold дууссаны дараа төлсөн)
+  // — «баталгаажлаа» гэж ХЭЛЭХГҮЙ: ажилтан шийднэ
+  if (ps === 'refund_required' || (view?.status === 'cancelled' && ps === 'paid')) {
     return { ...msg('Төлбөр хугацаа дууссаны дараа орсон байна. Эмнэлгийн ажилтан тантай холбогдоно.'), done: true, handoff: true, outcome: 'refund' };
   }
   if (ps === 'paid' || view?.status === 'confirmed') {

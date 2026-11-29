@@ -87,11 +87,12 @@ export function createFakeUb(opt = {}) {
   const taken = (doctorId, start) => [...bookings.values()].some((b) => b.doctorId === doctorId && b.start === start && active(b));
   const slotsFor = (doctorId, ymd) => st.slotLabels
     .map((label) => ({ start: slotStart(ymd, label), label }))
-    .filter((s) => Date.parse(s.start) - now().getTime() >= st.minNoticeMin * 60_000 && !taken(doctorId, s.start));
+    // Урьдчилан мэдэгдэх хугацаа ба хамгийн хол хугацаа — ЯГ мөчөөр (now + horizon × 24 цаг; availability.ts)
+    .filter((s) => Date.parse(s.start) - now().getTime() >= st.minNoticeMin * 60_000 && Date.parse(s.start) - now().getTime() <= st.horizonDays * 86_400_000 && !taken(doctorId, s.start));
 
   const payStatus = (b) => {
     if (!b.payment) return null;
-    if (b.payment.paid && b.status === 'cancelled') return 'refund_required';
+    if (b.payment.paid && b.status === 'cancelled') return b.keptPaid ? 'paid' : 'refund_required';
     if (b.payment.paid) return 'paid';
     if (b.status === 'cancelled') return 'cancelled';
     return holdPassed(b) ? 'expired' : 'pending';
@@ -101,6 +102,9 @@ export function createFakeUb(opt = {}) {
     const doc = st.doctors.find((d) => d.id === b.doctorId);
     const ps = payStatus(b);
     const pending = ps === 'pending';
+    // Нэхэмжлэх үүсэж дуусаагүй байхад ирсэн давталт: `pending_payment` + payment null (bookings/route.ts — захиалга
+    // эхлээд commit болж, QPay-ийн нэхэмжлэх дараа нь үүсдэг)
+    if (b.invoicePending) return { id: b.id, status: b.status, start: b.start, end: b.start, label: b.label, date: b.date, service: { id: svc.id, name: svc.name, duration_min: svc.duration_min, price: null, price_hidden: svc.hidden }, doctor: doc ? { id: doc.id, name: doc.name } : null, created, sms_sent: false, payment: null };
     return {
       id: b.id, status: b.status, start: b.start, end: new Date(Date.parse(b.start) + svc.duration_min * 60_000).toISOString(),
       label: b.label, date: b.date,
@@ -230,8 +234,8 @@ export function createFakeUb(opt = {}) {
         return json(200, { booking: view(bookings.get(seen.id), { created: false }) });
       }
       // 4) Цаг
-      if (startMs < t) return fail(422, 'SLOT_PAST');
-      if (startMs - t < st.minNoticeMin * 60_000 || ubYmd(startMs) > addDays(today, st.horizonDays)) return fail(422, 'OUTSIDE_HORIZON');
+      if (startMs - t <= 0) return fail(422, 'SLOT_PAST');
+      if (startMs - t < st.minNoticeMin * 60_000 || startMs - t > st.horizonDays * 86_400_000) return fail(422, 'OUTSIDE_HORIZON');
       // 5) Урьдчилгаа бэлэн биш
       if (st.mode === 'prepay' && !st.prepayReady) return fail(503, 'PAYMENT_UNAVAILABLE');
       // 6) Үйлчилгээ, эмч
@@ -249,12 +253,12 @@ export function createFakeUb(opt = {}) {
           duplicate: { date: dup.date, label: dup.label, weekday: wd, status: dup.status, service: { id: svc.id, name: svc.name } },
         });
       }
-      // 8) Утасны таг: цуцлагдаагүй ирээдүйн захиалга ≥ 3
-      if (mine.filter((b) => b.status !== 'cancelled').length >= 3) return fail(429, 'PHONE_LIMIT');
-      // 9) Сул цаг
+      // 8) Сул цаг (жинхэнэ API: getSlots — RPC-ээс ӨМНӨ)
       const date = ubYmd(startMs);
       const slot = slotsFor(did, date).find((s) => s.start === start);
       if (!slot) return fail(409, 'SLOT_TAKEN');
+      // 9) Утасны таг (RPC дотор): цуцлагдаагүй ирээдүйн захиалга ≥ 3
+      if (mine.filter((b) => b.status !== 'cancelled').length >= 3) return fail(429, 'PHONE_LIMIT');
       // 10) Үүсгэх
       const n = ++seq;
       const b = {
@@ -297,6 +301,17 @@ export function createFakeUb(opt = {}) {
       const b = bookings.get(id);
       b.payment.paid = true;
       if (b.status === 'pending_payment' && !holdPassed(b)) b.status = 'confirmed';
+    },
+    /** Нэхэмжлэх үүсэж дуусаагүй төлөв (давталтад payment null) — асаах / унтраах */
+    holdInvoice(id, on = true) {
+      bookings.get(id).invoicePending = on;
+    },
+    /** Эмнэлэг төлөгдсөн захиалгыг цуцалсан (төлбөрийн мөр «paid» хэвээр) */
+    cancelPaid(id) {
+      const b = bookings.get(id);
+      b.payment.paid = true;
+      b.status = 'cancelled';
+      b.keptPaid = true;
     },
     /** Цуцлагдсаны (hold дууссан) ДАРАА төлбөр орсон → refund_required */
     payLate(id) {

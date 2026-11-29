@@ -30,8 +30,9 @@ export const BOOKING_NOTE = 'Messenger AI туслахаар захиалсан'
 
 const CLEAR = Object.freeze({ booking: null, bkExpireAt: null });
 const ANY = Object.freeze({ mode: 'any', id: null, name: null });
-/** Давталтаар буцсан захиалга ашиглах боломжгүй: цуцлагдсан, эсвэл төлбөр хүлээгдэж буй биш (hold дууссан) */
-const isDead = (v) => v.status === 'cancelled' || (v.status === 'pending_payment' && v.payment?.status !== 'pending');
+/** Давталтаар буцсан захиалга ашиглах боломжгүй: цуцлагдсан, эсвэл төлбөр нь хүлээгдэж буй биш (hold дууссан).
+ *  Төлбөрийн мэдээлэлгүй `pending_payment` (нэхэмжлэх үүсэж дуусаагүй) үхсэн БИШ — тусад нь «дараа дахин» гэж үзнэ. */
+const isDead = (v) => v.status === 'cancelled' || (v.status === 'pending_payment' && Boolean(v.payment) && v.payment.status !== 'pending');
 
 /**
  * @param {{ ub: ReturnType<typeof import('./ub-client.js').createUbClient>, store: ReturnType<typeof import('../store.js').createStore>,
@@ -236,15 +237,18 @@ export function createBookingEngine(deps) {
     }
   }
 
-  async function book({ psidHash, thread, state, phone, deadline, preflight }) {
+  async function book({ psidHash, thread, state, phone, eventId, deadline, preflight }) {
     const c = ctx();
-    if (deadline - clock() < FLOW_MIN_MS.post) return { type: /** @type {const} */ ('defer') };
+    // Хугацаа хүрэлцэхгүй: хойшлуулбал утас (зөвхөн энэ хүсэлтийн санах ойд) алдагдана — захиалга үүсгэлгүй дахин асууна
+    if (deadline - clock() < FLOW_MIN_MS.post) return showSummary(state, F.NOTICE.phoneRetry);
     // Илгээх боломжгүй (зогсоолт, ажилтан оролцсон, хуучирсан мессеж…) бол UB Beauty руу юу ч явуулахгүй
     const pf = await preflight();
+    // Шалгалт өөрөө унасан (Firestore түр алдаа) — мессежийг хаяхгүй: pipeline event-ийг дахин оролдоно
+    if (pf && pf.ok !== true && pf.reason === 'error') throw new Error('preflight_error');
     if (!pf || pf.ok !== true) return { type: /** @type {const} */ ('drop'), always: {} };
     const clinic = await ub.clinic();
     if (!clinic.prepayReady) throw new UbError('PAYMENT_UNAVAILABLE');
-    const reserved = await store.reserveBookingPost({ psidHash, thread });
+    const reserved = await store.reserveBookingPost({ psidHash, thread, eventId });
     if (!reserved.ok) return end({ text: F.messageForError('LOCAL_CAP', c).text, quickReplies: [HUMAN_QUICK_REPLY] });
     const counted = reserved.threadFields;
     const withCount = (o) => ({ ...o, always: { ...o.always, ...counted } });
@@ -259,7 +263,9 @@ export function createBookingEngine(deps) {
         key = nextIdemKey(key, view.id);
         view = await ub.createBooking({ key, ...args });
       }
-      if (isDead(view)) throw new UbError('NETWORK');
+      // Үхсэн хэвээр, эсвэл төлбөрийн мэдээлэлгүй `pending_payment` (UB Beauty нэхэмжлэхээ үүсгэж дуусаагүй байхад давталт
+      // ирсэн) — шинэ түлхүүр рүү ҮСРЭХГҮЙ (өөрийн hold-той давхардана): ижил түлхүүрээр дараа дахин
+      if (isDead(view) || (view.status === 'pending_payment' && !view.payment)) throw new UbError('NETWORK');
     } catch (e) {
       if (!(e instanceof UbError)) throw e;
       return withCount(await afterPostError(e, state));
@@ -318,14 +324,17 @@ export function createBookingEngine(deps) {
 
     // «Төлбөр шалгах» — урсгалын төлөвөөс үл хамаарна (хуучин товч ч ажиллана)
     if (input?.kind === 'pay') return payCheck(psidHash, state, input.ref, true);
-    // Төлбөр хүлээж байх үед ямар ч оролт → одоогийн захиалгын төлөв (өөрийн hold-той мөргөлдөх шинэ захиалга эхлүүлэхгүй)
+    // Төлбөр хүлээж байх үед: асуулт (кирилл чөлөөт бичвэр) → AI хариулна (хариуны доор «Захиалга руу буцах»); бусад бүх
+    // оролт → одоогийн захиалгын төлөв (өөрийн hold-той мөргөлдөх шинэ захиалга эхлүүлэхгүй)
     if (state?.step === 'pay') {
-      if (F.holdLive(state, t)) return payCheck(psidHash, state, state.ref, false);
-      if (input?.kind !== 'start') return payCheck(psidHash, state, state.ref, false);
+      if (!input && text && !F.parseTyped(text) && !F.isUnreadable(text)) return { type: /** @type {const} */ ('pass'), always: {} };
+      if (F.holdLive(state, t) || input?.kind !== 'start') return payCheck(psidHash, state, state.ref, false);
       return startFresh(null);
     }
     if (!input && text) input = F.parseTyped(text);
     if (!state) {
+      // Хуучин цэсний «Болих» — шинэ урсгал эхлүүлэхгүй
+      if (input?.kind === 'verb' && input.verb === 'x') return end(F.renderEnd('cancelled', ctx()));
       // Урсгалгүй үед: «Цаг захиалах» → эхэл; хуучин товч → хугацаа дууссаныг хэлээд эхнээс нь
       return startFresh(null, input?.kind === 'start' || input?.kind === 'resume' ? undefined : F.NOTICE.expired);
     }
@@ -338,11 +347,11 @@ export function createBookingEngine(deps) {
     if (!input && text) {
       if (state.step === 'name') {
         const name = F.parseName(text);
-        if (name) return { ...(await showSummary({ ...state, name })), maskEventId: event.id };
+        if (name) return showSummary({ ...state, name });
       }
       if (state.step === 'phone') {
         const phone = normalizeMnMobile(livePhone);
-        if (phone) return book({ psidHash, thread, state, phone, deadline, preflight });
+        if (phone) return book({ psidHash, thread, state, phone, eventId: event.id, deadline, preflight });
         // Утас шиг бичвэр ирсэн ч дугаар нь санах ойд алга (гадаад / хоёр дугаар / хожимдсон боловсруулалт) — дахин асууна
         if (/\[утас\]|\d{5,}/.test(text)) return showSummary(state, F.NOTICE.phoneRetry);
       }
@@ -421,10 +430,16 @@ export function createBookingEngine(deps) {
     /** Энэ ярианд чатаар цаг захиалж болох эсэх (түлхүүр тохируулсан + тохиргоо зөвшөөрсөн) */
     enabled: (settings, psidHash) => ub.configured() && bookingLive(settings, psidHash),
 
-    /** Мессежийг урсгал авах эсэх: захиалгын товч (`BK:`) дарсан, эсвэл урсгал идэвхтэй */
+    /**
+     * Мессежийг урсгал авах эсэх: захиалгын товч (`BK:`) дарсан, эсвэл урсгал идэвхтэй. Мөн: хугацаа нь дууссан урсгал
+     * НЭРИЙН алхамд үлдсэн байхад нэр шиг бичвэр ирвэл (үйлчлүүлэгч 30 минутын дараа нэрээ бичсэн) — нэрийг нууцалж,
+     * «хугацаа дууссан» гэж эхнээс нь эхлүүлнэ (эс бөгөөс нэр ердийн текст болж хадгалагдана).
+     */
     engaged(thread, event, at = now()) {
       const code = event?.payload?.quick_reply || event?.payload?.postback || '';
-      return (typeof code === 'string' && code.startsWith('BK:')) || F.isActive(thread?.booking, at);
+      if (typeof code === 'string' && code.startsWith('BK:')) return true;
+      if (F.isActive(thread?.booking, at)) return true;
+      return thread?.booking?.step === 'name' && !code && Boolean(F.parseName(String(event?.payload?.text ?? '').trim()));
     },
 
     /**
@@ -434,18 +449,26 @@ export function createBookingEngine(deps) {
      *   batch — энэ багцын БҮХ хариулаагүй хэрэглэгчийн мессеж (сүүлийнх = event); livePhone — ЗӨВХӨН event-ийн авч ирсэн утас
      */
     async handle(input) {
-      if (input.deadline - clock() < FLOW_MIN_MS.step) return { type: /** @type {const} */ ('defer') };
+      const code = input.event?.payload?.quick_reply || input.event?.payload?.postback || '';
+      const text = String(input.event?.payload?.text ?? '').trim();
+      // Нэрээ бичсэн мессеж (нэрийн алхамд) — ҮР ДҮНГЭЭС ҮЛ ХАМААРАН хадгалалтад «[нэр]» болно: UB унасан, хугацаа дууссан
+      // урсгал, хойшлуулалт ч ялгаагүй (эс бөгөөс нэр мессеж, event, ноорогт үлдэж Claude руу очно — аудит 2026-11-29)
+      const nameEvent = input.thread?.booking?.step === 'name' && !code && F.parseName(text) ? input.event.id : null;
+      const mark = (r) => (nameEvent ? { ...r, maskEventId: nameEvent } : r);
+      if (input.deadline - clock() < FLOW_MIN_MS.step) return mark({ type: /** @type {const} */ ('defer') });
       const texts = input.batch?.texts ?? [];
       const codes = input.batch?.codes ?? [];
       // Эрсдэлтэй сэдэв (гаж нөлөө, гомдол, «ажилтантай ярих»…) → ердийн AI зам шийднэ (ажилтанд шилжвэл урсгал цуцлагдана)
       if (detectRiskSignals(texts.join('\n')).length) return { type: /** @type {const} */ ('pass'), always: {} };
       // Багцад товч биш өөр мессеж хамт ирсэн (асуулт + товч) — асуултыг алгасахгүй: AI хариулна
       if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return { type: /** @type {const} */ ('pass'), always: {} };
+      // Текстгүй, товчгүй мессеж (зураг г.м. багцын сүүлд ирсэн) — урсгалын оролт биш
+      if (!code && !text) return { type: /** @type {const} */ ('pass'), always: {} };
       const state = F.isActive(input.thread?.booking, now()) ? input.thread.booking : null;
       try {
-        return await step(input);
+        return mark(await step(input));
       } catch (e) {
-        return onError(e, state);
+        return mark(await onError(e, state));
       }
     },
 
