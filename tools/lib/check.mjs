@@ -180,6 +180,13 @@ export function checkSite({ root, site, pages, otherHtml, files, catalog, tracke
     }
   }
 
+  // Ажлын цаг: JSON-LD-д (site.openingHours) орсон бол нүүрний харагдах мөр site.hoursText-тэй яг таарна —
+  // бүтэцлэгдсэн өгөгдөл хуудсан дээр харагдахгүй зүйл мэдэгдэхгүй (Google-ийн structured data-ийн дүрэм).
+  if (site.openingHours) {
+    if (typeof site.hoursText !== 'string' || !site.hoursText.trim()) errors.push('content/site.mjs: openingHours байгаа ч hoursText хоосон');
+    else if (!read('index.html').includes(`data-site="hours">${site.hoursText}</span>`)) errors.push(`index.html: ажлын цагийн мөр (data-site="hours") content/site.mjs hoursText "${site.hoursText}"-тэй зөрж байна`);
+  }
+
   // sitemap = хуудсын жагсаалт
   const sm = read('sitemap.xml');
   const locs = [...sm.matchAll(/<loc>([^<]+)<\/loc>/g)].map((x) => x[1]).sort();
