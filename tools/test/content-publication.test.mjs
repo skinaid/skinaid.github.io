@@ -95,3 +95,54 @@ test('homepage sections expose technology, catalog and booking fields without ch
   assert.deepEqual(known.filter(({ label }) => !/^(Хүсэлтээр захиалах тайлбар|QPay төлбөрийн тайлбар|Хүсэлт илгээх товч|QPay төлөх товч|Шууд захиалах товч)$/.test(label)).map(({ id }) => id),
     previous.map(({ id }) => id));
 });
+
+test('the price page follows the saved catalog: hidden services stay hidden and prices are never editable text', () => {
+  const page = readFileSync(new URL('../../une/index.html', import.meta.url), 'utf8');
+  const services = [
+    { id: 'a', c: 'exam', n: 'Үзлэг <b>', d: 'Тайлбар. Үнэ: 1ш тутамд.', t: '30 мин', p: '₮50,000' },
+    { id: 'b', c: 'exam', n: 'Нуусан үзлэг', d: '', t: '20 мин', p: '₮30,000', hidden: true },
+    { id: 'c', c: 'scar', n: 'TCA Peel', d: '', t: '45 мин', p: '₮80,000-с' },
+  ];
+  const doc = parse(bake(page, '/une', new Map([
+    ['settings/site', { data: { phone: '99112233' } }],
+    ['settings/catalog', { data: { services, packages: [] } }],
+  ])));
+  const list = doc.querySelector('#priceList');
+  assert.deepEqual([...list.querySelectorAll('tbody tr')].map(row => [row.querySelector('th').textContent, row.querySelector('td').textContent]),
+    [['Үзлэг <b> · 30 мин', '₮50,000 1ш тутамд'], ['TCA Peel · 45 мин', '₮80,000-с']]);
+  assert.equal(list.querySelector('b'), null, 'catalog names are text, never HTML');
+  assert.ok(!doc.body.textContent.includes('Нуусан үзлэг'));
+  assert.deepEqual([...list.querySelectorAll('section')].map(section => section.id), ['exam', 'scar']);
+  assert.equal(list.querySelector('section a').getAttribute('href'), '/emchilgee#exam');
+  assert.equal(doc.querySelector('.cta__phone').getAttribute('href'), 'tel:+97699112233');
+  const graph = JSON.parse(doc.querySelector('[type="application/ld+json"]').textContent)['@graph'];
+  const offers = graph.find(node => node['@type'] === 'OfferCatalog').itemListElement.flatMap(group => group.itemListElement);
+  assert.deepEqual(offers.map(o => o.itemOffered.name), ['Үзлэг <b>', 'TCA Peel']);
+  assert.equal(offers[1].priceSpecification.minPrice, 80000);
+  assert.ok(!JSON.stringify(graph).includes('Нуусан үзлэг'));
+  assert.equal(graph.find(node => node['@type'] === 'MedicalClinic').telephone, '+97699112233');
+
+  // Without a saved catalog the static table (catalog-defaults.js) stays; price cells are not content fields
+  const untouched = parse(bake(page, '/une', new Map([['settings/site', { data: { phone: '99112233' } }]])));
+  assert.equal(untouched.querySelector('#priceList').innerHTML, parse(page).querySelector('#priceList').innerHTML);
+  const editable = contentFields(parse(page), '/une');
+  assert.ok(editable.some(({ el }) => el.matches('h1')));
+  assert.ok(editable.every(({ el }) => !el.closest('#priceList')));
+});
+
+test('the contact page takes phone, e-mail and hours from the saved settings and keeps its page name in sync', () => {
+  const page = readFileSync(new URL('../../holboo-barih/index.html', import.meta.url), 'utf8');
+  const before = parse(page);
+  const title = contentFields(before, '/holboo-barih').find(({ label }) => label === 'Хуудасны гарчиг');
+  const doc = parse(bake(page, '/holboo-barih', new Map([
+    ['public_content/holboo-barih', { data: { values: JSON.stringify({ [title.id]: 'Холбоо барих | SkinAid' }) } }],
+    ['settings/site', { data: { phone: '99112233', email: 'hello@example.org', hours: 'Даваа–Баасан 10:00–18:00' } }],
+  ])));
+  const info = doc.querySelector('#hayag .info');
+  assert.equal(info.querySelector('[data-site~="hours"]').textContent, 'Даваа–Баасан 10:00–18:00');
+  assert.equal(info.querySelector('[data-site~="tel"]').getAttribute('href'), 'tel:+97699112233');
+  assert.equal(info.querySelector('[data-site~="mailto"]').getAttribute('href'), 'mailto:hello@example.org');
+  assert.equal(doc.querySelector('.map iframe').getAttribute('src'), before.querySelector('.map iframe').getAttribute('src'));
+  const graph = JSON.parse(doc.querySelector('[type="application/ld+json"]').textContent)['@graph'];
+  assert.equal(graph.find(node => node['@type'] === 'ContactPage').name, 'Холбоо барих | SkinAid');
+});

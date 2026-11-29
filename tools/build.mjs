@@ -13,6 +13,7 @@
 //   assets/js/catalog-render.js     (мөрийн HTML загвар — main.js-тэй хуваалцдаг)
 //   content/site.mjs                (эмнэлгийн NAP, JSON-LD-ийн баримт, байнгын хуудсууд)
 //   content/pages/*.mjs             (эмчийн баталсан эмчилгээний хуудсууд), content/doctors.mjs, content/hub.mjs
+//   content/static-pages.mjs        (/holboo-barih, /une-ийн текст; үнийн хүснэгт: deployment/price-list.mjs)
 //   content/home.json               (нүүрний hero + «Зөвлөгөө» картууд — admin «Нүүр хуудас»-ны статик хувилбар)
 //   assets/js/home-render.js        (тэдгээрийн HTML загвар — main.js, admin-тай хуваалцдаг)
 //   tools/lib/layout.mjs            (header/footer — нүүр, дэд хуудас бүгд)
@@ -24,17 +25,20 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { site, corePages, otherHtml } from '../content/site.mjs';
+import { staticPages } from '../content/static-pages.mjs';
 import { videos as homeVideos } from '../content/videos.mjs';
 import { MAX_VIDEOS, validVideos, localVideo, videoPoster, videoCardsHTML } from '../assets/js/site-content.js';
 import { siteHeader, siteFooter } from './lib/layout.mjs';
-import { homeGraph, treatmentGraph, hubGraph } from './lib/schema.mjs';
+import { homeGraph, treatmentGraph, hubGraph, contactGraph, pricesGraph } from './lib/schema.mjs';
 import { AssetStamper, BuildError, vercelIgnore } from './lib/assets.mjs';
 import { checkSite, pageMeta, sourceToRegExp } from './lib/check.mjs';
 import { manageRedirects, retiredRedirects } from './lib/redirects.mjs';
 import { loadContent, validatePage, reviewHash, priceInfo } from './lib/content.mjs';
 import { findClaims } from './lib/claims.mjs';
 import { validateHome, homeAdminData } from './lib/home.mjs';
-import { renderTreatment, renderHub, GENERATED } from './lib/pages.mjs';
+import { renderTreatment, renderHub, renderContact, renderPrices, GENERATED } from './lib/pages.mjs';
+import { priceListHTML, PRICE_LIST_ID } from '../deployment/price-list.mjs';
+import { PUBLIC_FILES } from '../deployment/public-files.mjs';
 import { plain, wordCount } from './lib/render.mjs';
 import { pagesKnowledgeModule, PAGES_KNOWLEDGE_FILE } from './lib/messenger-pages.mjs';
 import { evalCasesModule, EVAL_CASES_FILE } from './lib/messenger-evals.mjs';
@@ -311,8 +315,9 @@ function applyPageLinks(html) {
   html = applyPageLinks(html);
   files.set('index.html', html);
 }
-// Бусад байнгын хуудас (privacy г.м.): build:site-header / site-footer тэмдэглэгээтэй бол дэд хуудасны загвар
-for (const pg of corePages.filter((p) => p.file !== 'index.html')) {
+// Бусад байнгын хуудас (privacy г.м.): build:site-header / site-footer тэмдэглэгээтэй бол дэд хуудасны загвар.
+// render-тэй хуудсыг (/holboo-barih, /une) 4b хэсэг бүхлээр нь үүсгэнэ.
+for (const pg of corePages.filter((p) => p.file !== 'index.html' && !p.render)) {
   let html = read(pg.file);
   if (!html.includes('<!-- build:site-header -->')) continue;
   const ctx = { home: false, site, pageUrl, hubLive };
@@ -364,11 +369,36 @@ if (hubLive) {
   }));
 }
 
+/* ---------- 4b. Байнгын үүсгэсэн хуудсууд: /holboo-barih, /une (content/static-pages.mjs) ----------
+   Эмчийн хяналт шаардахгүй: зөвхөн content/site.mjs-ийн баримт ба каталогийн нэр, хугацаа, үнэ. Текстэд хориотой
+   мэдэгдэл (tools/lib/claims.mjs) байвал build алдаа өгнө. /une-ийн хүснэгтийг deploy-ийн bake Firestore-оор дахин зурна. */
+for (const pg of corePages.filter((p) => p.render)) {
+  const copy = staticPages[pg.render];
+  const where = `content/static-pages.mjs (${pg.render})`;
+  if (!copy) throw new BuildError(`content/site.mjs: ${pg.path} — render "${pg.render}" content/static-pages.mjs-д алга`);
+  for (const k of ['crumb', 'title', 'description', 'h1', 'lead', 'ctaTitle', 'ctaText']) if (typeof copy[k] !== 'string' || !copy[k].trim()) throw new BuildError(`${where}: "${k}" хоосон`);
+  if (/\[\[/.test(JSON.stringify(copy))) contentErrors.push(`${where}: [[эмч: …]] тэмдэг байж болохгүй`);
+  for (const c of findClaims(plain(copy))) contentErrors.push(`${where}: хориотой мэдэгдэл «${c.label}»: …${c.context}…`);
+  const url = site.origin + pg.path;
+  const crumbs = [{ name: 'Нүүр', path: '/' }, { name: copy.crumb, path: pg.path }];
+  const ctx = { site, path: pg.path, crumbs, pageUrl, hubLive, linkOk };
+  const meta = { url, title: copy.title, description: copy.description, crumbs, asset };
+  if (pg.render === 'contact') {
+    files.set(pg.file, renderContact(copy, { ...ctx, ldJson: ldJson(contactGraph(site, meta)) }));
+  } else if (pg.render === 'prices') {
+    files.set(pg.file, renderPrices(copy, {
+      ...ctx, priceListId: PRICE_LIST_ID,
+      priceList: priceListHTML(catalog.cats, catalog.treatments, { variants: R.variants, hub: hubLive }),
+      ldJson: ldJson(pricesGraph(site, catalog, { ...meta, name: copy.catalogName })),
+    }));
+  } else throw new BuildError(`content/site.mjs: ${pg.path} — үл мэдэх render "${pg.render}"`);
+}
+
 files.set('admin/content-pages.js', '/* generated by tools/build.mjs */\nwindow.SKINAID_CONTENT_PAGES = ' +
   JSON.stringify([...pages, { path: '/404.html' }].map(p => ({
     path: p.path,
-    label: p.path === '/' ? 'Нүүр хуудас' : p.path === '/privacy' ? 'Нууцлалын бодлого' :
-      p.path === '/emchilgee' ? 'Эмчилгээний жагсаалт' : p.path === '/404.html' ? 'Олдоогүй хуудас (404)' : p.path,
+    label: p.label || (p.path === '/' ? 'Нүүр хуудас' : p.path === '/privacy' ? 'Нууцлалын бодлого' :
+      p.path === '/emchilgee' ? 'Эмчилгээний жагсаалт' : p.path === '/404.html' ? 'Олдоогүй хуудас (404)' : p.path),
   }))).replace(/</g, '\\u003c') + ';\n');
 
 // Only published, validated copy and empty planning templates are eligible for the admin bundle.
@@ -520,7 +550,7 @@ if (!CHECK) {
   })('emchilgee');
 }
 
-const check = checkSite({ root: ROOT, site, pages, otherHtml, files, catalog, tracked, strict: CHECK });
+const check = checkSite({ root: ROOT, site, pages, otherHtml, files, catalog, tracked, strict: CHECK, publicFiles: PUBLIC_FILES });
 errors.push(...check.errors);
 const warnings = [...contentWarnings, ...staleWarnings, ...check.warnings];
 if (warnings.length) console.warn(`⚠ ${warnings.length} анхааруулга:\n  - ` + warnings.join('\n  - '));

@@ -61,7 +61,7 @@ function refsOf(html) {
  * strict (--check): git-д бүртгэлгүй хуудас/гаралтын файл = алдаа; энгийн build-д анхааруулга (шинэ хуудсыг эхний
  * build-ийн дараа `git add` хийх боломж олгоно).
  */
-export function checkSite({ root, site, pages, otherHtml, files, catalog, tracked, strict = false }) {
+export function checkSite({ root, site, pages, otherHtml, files, catalog, tracked, strict = false, publicFiles = null }) {
   const errors = [];
   const untracked = new Set();
   const read = (rel) => (files.has(rel) ? files.get(rel) : readFileSync(join(root, rel), 'utf8'));
@@ -97,15 +97,25 @@ export function checkSite({ root, site, pages, otherHtml, files, catalog, tracke
     }
   }
 
+  // Deploy-д хуулагдах жагсаалт (deployment/public-files.mjs): хуудасны файл түүнд ороогүй бол локалд ажиллах ч
+  // production дээр 404 болж, sitemap байхгүй хуудас руу заана.
+  if (publicFiles) {
+    for (const rel of [...pages.map((p) => p.file), ...otherHtml, 'sitemap.xml', 'robots.txt']) {
+      if (!publicFiles.includes(rel.split('/')[0])) errors.push(`${rel}: deployment/public-files.mjs-д "${rel.split('/')[0]}" алга — Vercel-ийн гаралтад хуулагдахгүй (production дээр 404)`);
+    }
+  }
+
   const originAsset = new RegExp(reEsc(site.origin) + '/assets/[^"\'\\s<>),]+', 'g');
-  // Дэд хуудас (эмчилгээ, hub): Firebase/reCAPTCHA-гүй, ноорогийн тэмдэггүй, breadcrumb = JSON-LD, хянагч харагдана
-  for (const pg of pages.filter((p) => p.path.startsWith('/emchilgee'))) {
+  // Build-ийн үүсгэсэн дэд хуудас (эмчилгээ, hub, /holboo-barih, /une): Firebase/reCAPTCHA-гүй, ноорогийн тэмдэггүй,
+  // breadcrumb = JSON-LD. Эмчилгээ/hub-д нэмж: эмнэлгийн анхааруулга, хянагч харагдана.
+  for (const pg of pages.filter((p) => p.path.startsWith('/emchilgee') || p.render)) {
     const html = read(pg.file);
+    const clinical = pg.path.startsWith('/emchilgee');
     const E = (msg) => errors.push(`${pg.file}: ${msg}`);
     if (/<script[^>]+src="[^"]*(?:backend|app-check|firebase|recaptcha)[^"]*"/i.test(html)) E('дэд хуудсанд Firebase/reCAPTCHA script ачаалахгүй');
     if (/<link[^>]+rel="preconnect"[^>]+(?:www\.gstatic\.com|firestore\.googleapis\.com)/.test(html)) E('дэд хуудсанд gstatic/firestore preconnect хэрэггүй');
     if (/class="dr-q"|class="draft-banner"|\[НООРОГ\]|\[\[эмч:/.test(html)) E('ноорогийн тэмдэг (dr-q / draft-banner / [[эмч:) үлдсэн');
-    if (!/class="disclaimer"/.test(html)) E('эмнэлгийн анхааруулга (disclaimer) алга');
+    if (clinical && !/class="disclaimer"/.test(html)) E('эмнэлгийн анхааруулга (disclaimer) алга');
     const crumbHtml = (html.match(/<nav class="crumbs"[\s\S]*?<\/nav>/) || [''])[0];
     const crumbs = [...crumbHtml.matchAll(/<li>(?:<a href="([^"]+)">([^<]+)<\/a>|<span aria-current="page">([^<]+)<\/span>)<\/li>/g)]
       .map((x) => ({ path: x[1] || pg.path, name: decode(x[2] || x[3]) }));
@@ -116,7 +126,7 @@ export function checkSite({ root, site, pages, otherHtml, files, catalog, tracke
     if (!bc) E('BreadcrumbList JSON-LD алга');
     else if (JSON.stringify(crumbs) !== JSON.stringify(want)) E(`breadcrumb (${JSON.stringify(crumbs)}) ≠ JSON-LD (${JSON.stringify(want)})`);
     const wp = graph.find((n) => n['@type'] === 'MedicalWebPage');
-    if (pg.path !== '/emchilgee') {
+    if (clinical && pg.path !== '/emchilgee') {
       if (!wp) E('MedicalWebPage JSON-LD алга');
       else if (!wp.reviewedBy || !wp.lastReviewed) E('нийтлэгдсэн хуудсанд reviewedBy, lastReviewed байх ёстой');
       else {

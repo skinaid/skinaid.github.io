@@ -25,3 +25,18 @@ export function offer(t) {
   if (pr && pr.minPrice) o.priceSpecification = { '@type': 'PriceSpecification', minPrice: pr.minPrice, priceCurrency: 'MNT' };
   return o;
 }
+
+/**
+ * Ангиллаар бүлэглэсэн OfferCatalog-ууд (хоосон ангилалгүй) — нүүрний clinic.hasOfferCatalog, /une-ийн #catalog,
+ * deploy-ийн bake гурвуулаа үүгээр. pick: мөрөөс offer()-т өгөх талбарыг сонгоно (анхдагч: бүх мөр).
+ */
+export function offerGroups(cats, rows, pick = (t) => t) {
+  return Object.entries(cats).map(([key, name]) => ({
+    '@type': 'OfferCatalog',
+    name,
+    itemListElement: rows.filter((t) => t.c === key).map((t) => offer(pick(t))),
+  })).filter((g) => g.itemListElement.length);
+}
+
+/** /une: хуудсанд зөвхөн нэр, үнэ харагддаг тул JSON-LD-д тайлбар (description) оруулахгүй */
+export const nameAndPrice = (t) => ({ n: t.n, p: t.p });

@@ -42,6 +42,8 @@ export const site = {
   paymentAccepted: 'Storepay, Pocket',
   areaServed: 'Улаанбаатар',
   sameAs: ['https://www.facebook.com/Skinaid.mn', 'https://www.instagram.com/skinaid.mn'],
+  // Messenger-ээр бичих холбоос (index.html-ийн «Холбоо барих» хэсэг, /holboo-barih)
+  messenger: 'https://m.me/Skinaid.mn',
 
   // Эмчилгээний хуудас бүрийн төгсгөлд (tools/lib/pages.mjs)
   medicalDisclaimer: 'Энэ мэдээлэл ерөнхий танилцуулга бөгөөд эмчийн үзлэг, зөвлөгөөг орлохгүй. Эмчилгээ танд тохирох эсэх, ' +
@@ -64,9 +66,13 @@ export const site = {
 
 // Байнгын, индекслэгдэх хуудсууд. Эмчилгээний хуудсууд (/emchilgee/…) болон hub-ийг
 // tools/build.mjs нь content/pages/-аас нэмж тооцно. path нь ташуу зураасгүй.
+// render: build бүхлээр нь үүсгэдэг хуудас (текст: content/static-pages.mjs, загвар: tools/lib/pages.mjs) — гараар бүү засаарай.
+// Шинэ хавтас нэмбэл deployment/public-files.mjs-д ч нэмнэ (эс тэгвээс production дээр 404; build --check шалгана).
 export const corePages = [
   { path: '/', file: 'index.html', jsonld: 'home' },
   { path: '/privacy', file: 'privacy/index.html' },
+  { path: '/holboo-barih', file: 'holboo-barih/index.html', render: 'contact', label: 'Холбоо барих' },
+  { path: '/une', file: 'une/index.html', render: 'prices', label: 'Үнийн жагсаалт' },
 ];
 
 // Индекслэгдэхгүй ч asset хувилбар тавигдах HTML файлууд.

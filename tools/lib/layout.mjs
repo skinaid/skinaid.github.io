@@ -117,7 +117,11 @@ export function siteFooter(ctx) {
     '      <div>',
     '        <h3>Цэс</h3>',
     '        <ul>',
-    ...navFor(ctx).map((n) => `          <li${n[0] === 'videos' ? VIDEO_LINK : ''}>${navLink(h, ctx, n, n[3]).replace(VIDEO_LINK, '')}</li>`),
+    ...navFor(ctx).flatMap((n) => [
+      `          <li${n[0] === 'videos' ? VIDEO_LINK : ''}>${navLink(h, ctx, n, n[3]).replace(VIDEO_LINK, '')}</li>`,
+      // Байнгын хуудас /une — footer-ээс хуудас бүрээс холбогдоно (өнчин хуудас болохгүй)
+      ...(n[0] === 'treatments' ? ['          <li><a href="/une">Үнийн жагсаалт</a></li>'] : []),
+    ]),
     '        </ul>',
     '      </div>',
     '      <div>',
@@ -133,6 +137,7 @@ export function siteFooter(ctx) {
     `          <li>${PHONE_SVG('1.8')}<a href="tel:${p.tel}" data-site="tel phone">${p.intl}</a></li>`,
     `          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><a href="mailto:${s.email}" data-site="mailto email">${s.email}</a></li>`,
     `          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 22v-8h2.7l.4-3.2h-3.1V8.8c0-.9.3-1.6 1.6-1.6h1.7V4.4c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.4V14h2.8v8h3.3z"/></svg><a href="${fbHost}" target="_blank" rel="noopener">${fbHost.replace(/^https:\/\/(www\.)?/, '')}</a></li>`,
+    '          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><a href="/holboo-barih">Ажлын цаг, очих зам</a></li>',
     '        </ul>',
     '      </div>',
     '    </div>',
