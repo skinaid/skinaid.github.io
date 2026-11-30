@@ -10,7 +10,7 @@ import { createFakeUb, DOC, FAKE_UB_BASE, FAKE_UB_KEY, SVC } from './_fake-ub.mj
 import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
 import { createStore, eventDocId } from '../../api/_lib/store.js';
 import { createKnowledge, ubServiceIds } from '../../api/_lib/knowledge.js';
-import { createAgent } from '../../api/_lib/agent.js';
+import { CHAT_BOOK_HINT, CHAT_RESUME_HINT, createAgent } from '../../api/_lib/agent.js';
 import { createPipeline } from '../../api/_lib/pipeline.js';
 import { createWebhookHandlers } from '../../api/_lib/webhook.js';
 import { createCronHandler } from '../../api/_lib/cron.js';
@@ -20,6 +20,7 @@ import { MESSENGER_MODEL } from '../../api/_lib/claude.js';
 import { buildMessage, SEND_LIMITS } from '../../api/_lib/social/meta-send.js';
 import { PAGE_INBOX_APP_ID, parseWebhook, psidHash } from '../../api/_lib/social/meta-events.js';
 import { HUMAN_QUICK_REPLY } from '../../api/_lib/social/disclosure.js';
+import { socialReasonText, socialRouteText } from '../../api/_lib/social/labels.js';
 import { bookingLive, normalizeSettings } from '../../api/_lib/social/settings-logic.js';
 import { findPii, redactForLlm } from '../../api/_lib/guardrails.js';
 import { maskPhone, normalizeMnMobile, pickLivePhone } from '../../api/_lib/booking/phone.js';
@@ -201,6 +202,13 @@ test('flow: бичсэн оролт — дугаар, тушаал (кирилл
   assert.equal(F.isUnreadable('margaash 3 tsagt'), true);
   assert.equal(F.isUnreadable('👍'), true);
   assert.equal(F.isUnreadable('маргааш болох уу'), false);
+});
+
+test('flow: авсан цагийн тухай яриаг (цуцлах, өөрчлөх, хойшлуулах, «цагаа») шинэ захиалгаас ялгана', () => {
+  for (const t of ['цагаа цуцлах гэсэн юм', 'Захиалсан цагаа хойшлуулж болох уу', 'өчигдөр цаг авсан, хэдэд билээ', 'Маргааш очиж чадахгүй нь', 'цаг маань хэдэд билээ',
+    'Миний цаг баталгаажсан уу', 'Цагаа өөрчилмөөр байна', 'өдрөө солих боломжтой юу', '15 минут хоцорно', 'ЦАГАА ЦУЦЛАЯ']) assert.equal(F.isExistingBookingTalk(t), true, t);
+  for (const t of ['сул цаг байна уу', 'Цаг байгаа юу', 'Сул цагыг харуулж чадах уу', 'Маргааш үдээс хойш очиж болох билүү', 'батганы эмч дээр цаг бнауу', 'цаг авъя',
+    'Цаг захиалчихъя', 'надад цаг захиалаад өгөөч', 'өнөөдөр цаг байгаа болов уу', 'Ажлын цаг хэд вэ', '', null]) assert.equal(F.isExistingBookingTalk(t), false, String(t));
 });
 
 test('flow: огноо Улаанбаатарын цагаар (UTC өдрийн заагийг давна); идэвхтэй эсэх; сул цагийн нэгтгэл', () => {
@@ -426,7 +434,10 @@ test('урсгал: үнэ/үйлчилгээний хариуны доор «Ц
   const s = setup();
   s.claude = () => claudeOk({ intent: 'price', source_ids: ['service:ub-aaaaaaaa'], reply: 'Арьсны үзлэгийн үнэ ₮50,000.' });
   const m1 = await say(s, 'Үзлэг хэд вэ');
-  assert.match(m1.text, /Арьсны үзлэгийн үнэ ₮50,000\.\n\nЦаг захиалах: https:/);
+  // Чатаар захиалах боломжтой ярианд сайтын холбоос БИШ — чат доторх «Цаг захиалах» товч руу заана
+  assert.ok(m1.text.endsWith(`Арьсны үзлэгийн үнэ ₮50,000.\n\n${CHAT_BOOK_HINT}`), m1.text);
+  assert.ok(!/https?:/.test(m1.text), 'сайтын холбоос алга');
+  assert.deepEqual([s.drafts()[0].link, s.drafts()[0].wouldSend], [null, m1.text]);
   assert.deepEqual(m1.quickReplies, [{ ...F.BOOK_QR }, { ...HUMAN_QUICK_REPLY }]);
   assert.equal(s.ub.calls.length, 0);
   const m2 = await say(s, 'Цаг захиалах', { qr: 'BK:start' });
@@ -451,6 +462,126 @@ test('урсгал: үнэ/үйлчилгээний хариуны доор «Ц
   const np = setup({ ub: { prepayReady: false } });
   assert.match((await say(np, 'Цаг захиалмаар байна')).text, /Цаг захиалах: https:/, 'QPay холбогдоогүй бол чатаар эхлүүлэхгүй');
   assert.equal(np.fake.read('messenger_status/main').lastBookingError.code, 'PAYMENT_UNAVAILABLE');
+});
+
+test('урсгал: «сул цаг байна уу» — AI «ажилтан хэрэгтэй» гэсэн ч (мэдлэгт сул цаг алга) урсгал эхэлнэ; авсан цагийн яриа, эрсдэл, латин, зохиосон үнэ, унтраалттай, UB унасан үед хуучнаар ажилтанд', async () => {
+  // Жинхэнэ тохиолдол (2026-11-29): intent=booking, needs_human=true, confidence 0.6 → урьд нь «ажилтанд дамжууллаа»
+  const soft = { intent: 'booking', confidence: 0.6, needs_human: true, reply: 'Сул цагийн мэдээллийг манай ажилтан шалгаад хариу өгнө.', source_ids: ['hours'], reason: 'Сул цагийн мэдээлэл мэдлэгт алга' };
+  const HANDOFF = /ажилтанд дамжууллаа/;
+  const s = setup();
+  s.claude = () => claudeOk(soft);
+  const m1 = await say(s, 'сул цаг байна уу');
+  assert.match(m1.text, /Сул цагийг эндээс харж, шууд захиалах боломжтой\.\n\nЯмар төрлийн үйлчилгээнд цаг захиалах вэ\? Дугаарыг нь дарна уу\.\n\n1\. /);
+  assert.ok(!HANDOFF.test(m1.text) && !/https?:/.test(m1.text));
+  assert.deepEqual(titles(m1), ['1', '2', '3', 'Болих']);
+  assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().humanSince ?? null], ['bot', 'cat', null]);
+  const d1 = s.drafts()[0];
+  assert.deepEqual([d1.intent, d1.route, d1.reasons, d1.flowStart, d1.softStart, d1.link, d1.templateReply, d1.wouldSend, d1.sendStatus],
+    ['booking', 'auto_candidate', ['booking_flow'], true, true, null, null, m1.text, 'sent']);
+  // Admin-д харагдах шошго шинэ чиглэл, шалтгаантай таарна («ажилтанд» гэж харагдахгүй)
+  assert.deepEqual([d1.labels.route, d1.labels.reasons], [socialRouteText('auto_candidate'), [socialReasonText('booking_flow')]]);
+  // Урсгал ердийнхөөрөө үргэлжилнэ (Claude дахин дуудагдахгүй)
+  assert.match((await tap(s, '1')).text, /аль үйлчилгээ вэ\?/);
+  assert.equal(s.claudeCalls.length, 1);
+  assert.equal(s.fake.read('messenger_usage/2026-12-01').sent.booking, 2);
+
+  // Зөвхөн нэг шалтгаантай (итгэл бага / хүн хэрэгтэй / хоосон хариу) байсан ч адил
+  for (const over of [{ confidence: 0.95 }, { needs_human: false }, { reply: '' }]) {
+    const v = setup();
+    v.claude = () => claudeOk({ ...soft, ...over });
+    assert.match((await say(v, 'Маргааш үдээс хойш очиж болох билүү')).text, /Сул цагийг эндээс харж[\s\S]*Ямар төрлийн үйлчилгээнд/, JSON.stringify(over));
+    assert.equal(v.thread().state, 'bot');
+  }
+
+  // AI ганц үйлчилгээ иш татсан → тэр үйлчилгээг сануулна
+  const one = setup();
+  one.claude = () => claudeOk({ ...soft, source_ids: ['service:ub-aaaaaaaa'] });
+  const c = await say(one, 'Үзлэгт маргааш цаг байгаа юу');
+  assert.ok(c.text.endsWith('Сул цагийг эндээс харж, шууд захиалах боломжтой.\n\n“Арьсны үзлэг, оношлогоо” үйлчилгээнд цаг захиалах уу?'), c.text);
+  assert.deepEqual(titles(c), ['Тийм', 'Өөр үйлчилгээ', 'Болих']);
+
+  // АВСАН цагийн тухай (цуцлах, хойшлуулах …) → шинэ захиалга биш: хуучнаар ажилтанд, UB дуудлага 0
+  for (const text of ['Захиалсан цагаа хойшлуулж болох уу', 'Цагаа цуцлах гэсэн юм', 'Маргааш очиж чадахгүй нь, цаг маань яах вэ']) {
+    const ex = setup();
+    ex.claude = () => claudeOk(soft);
+    const h = await say(ex, text);
+    assert.match(h.text, HANDOFF, text);
+    assert.deepEqual([ex.thread().state, ex.thread().booking ?? null, ex.ub.calls.length], ['human', null, 0], text);
+    assert.deepEqual([ex.drafts()[0].route, ex.drafts()[0].reasons, ex.drafts()[0].flowStart ?? null], ['handoff', ['llm_needs_human', 'low_confidence'], null], text);
+  }
+
+  // Өөр шалтгаан нэг л байвал ажилтанд: кодын эрсдэлийн дохио, латин бичвэр, зохиосон үнэ
+  for (const [label, text, over] of [
+    ['эрсдэлийн дохио', 'Нүүр хавдаад байна, өнөөдөр цаг байна уу', {}],
+    ['латин бичвэр', 'margaash tsag bnuu', {}],
+    ['зохиосон үнэ', 'Цаг байгаа юу', { needs_human: false, confidence: 0.9, reply: 'Үзлэг ₮99,000, цаг бий.' }],
+  ]) {
+    const r = setup();
+    r.claude = () => claudeOk({ ...soft, ...over });
+    const h = await say(r, text);
+    assert.ok(h && !/Ямар төрлийн үйлчилгээнд/.test(h.text), label);
+    assert.deepEqual([r.thread().state, r.thread().booking ?? null, r.ub.calls.length], ['human', null, 0], label);
+    assert.equal(r.drafts()[0].route, 'handoff', label);
+  }
+
+  // Чатаар захиалах унтраалттай / сүүдэр / өөр акаунт / түлхүүргүй → хуучнаар (амьд бол «ажилтанд дамжууллаа»), UB дуудлага 0
+  for (const [label, opt] of [['off', { settings: { ...AUTO, chatBooking: 'off' } }], ['сүүдэр', { settings: { ...AUTO, mode: 'shadow' } }],
+    ['туршилтын акаунт биш', { settings: { ...AUTO, autoAudience: 'all', testThreads: ['e'.repeat(64)] } }], ['түлхүүргүй', { env: { ...ENV, UBBEAUTY_SECRET_KEY: '' } }]]) {
+    const o = setup(opt);
+    o.claude = () => claudeOk(soft);
+    const h = await say(o, 'сул цаг байна уу');
+    assert.equal(o.ub.calls.length, 0, label);
+    assert.ok(!o.thread().booking, label);
+    if (h) assert.match(h.text, HANDOFF, label);
+    assert.equal(o.drafts()[0].route, 'handoff', label);
+  }
+
+  // UB унасан → урсгал эхлэхгүй, хуучнаар ажилтанд (үйлчлүүлэгч хариугүй үлдэхгүй)
+  const d = setup();
+  d.claude = () => claudeOk(soft);
+  d.ub.failNext({ match: (m, p) => p === '/clinic', status: 503, body: { error: { code: 'MIGRATION_PENDING' } } });
+  const down = await say(d, 'сул цаг байна уу');
+  assert.match(down.text, HANDOFF);
+  assert.deepEqual([d.thread().state, d.thread().booking ?? null, d.drafts()[0].route, d.drafts()[0].reasons], ['human', null, 'handoff', ['llm_needs_human', 'low_confidence']]);
+});
+
+test('урсгал: идэвхтэй үед «өөр өдөр цаг байна уу» → одоогийн алхам (ажилтанд биш); авсан цагийн яриа → ажилтанд; үнийн хариуны доор «Захиалга руу буцах» (холбоосгүй)', async () => {
+  const soft = { intent: 'booking', confidence: 0.6, needs_human: true, reply: 'Ажилтан шалгаад хариулна.', source_ids: [], reason: 'Сул цаг мэдлэгт алга' };
+  const s = setup();
+  await say(s, 'Цаг захиалмаар байна');
+  await tap(s, '1');
+  s.claude = () => claudeOk(soft);
+  const again = await say(s, 'Өөр өдөр сул цаг байгаа юу');
+  assert.match(again.text, /^“Арьсны оношлогоо, эмчийн үзлэг” — аль үйлчилгээ вэ\?/, 'танилцуулгагүй, одоогийн алхам');
+  assert.deepEqual([s.thread().state, s.thread().booking.step], ['bot', 'svc']);
+  // Үнэ асуувал: AI-ийн хариу + «Захиалга руу буцах» заавар, сайтын холбоосгүй; төлөв хэвээр
+  s.claude = () => claudeOk({ intent: 'price', source_ids: ['service:ub-aaaaaaaa'], reply: 'Арьсны үзлэгийн үнэ ₮50,000.' });
+  const price = await say(s, 'Үзлэг хэд вэ');
+  assert.ok(price.text.endsWith(`Арьсны үзлэгийн үнэ ₮50,000.\n\n${CHAT_RESUME_HINT}`), price.text);
+  assert.ok(!/https?:/.test(price.text));
+  assert.deepEqual(price.quickReplies, [{ ...F.RESUME_QR }, { ...HUMAN_QUICK_REPLY }]);
+  assert.equal(s.thread().booking.step, 'svc');
+  // Авсан цагийн тухай → ажилтанд, урсгал цуцлагдана
+  s.claude = () => claudeOk(soft);
+  const h = await say(s, 'Үгүй ээ, өмнө авсан цагаа цуцлах гэсэн юм');
+  assert.match(h.text, /ажилтанд дамжууллаа/);
+  assert.deepEqual([s.thread().state, s.thread().booking, s.thread().bkExpireAt], ['human', null, null]);
+  assert.equal(s.ub.posts().length, 0);
+
+  // Төлбөр хүлээж байхад «төлчихлөө» гэж бичвэл (AI: цаг захиалах, ажилтан хэрэгтэй) → ажилтанд биш, төлбөрийг шалгаж хариулна
+  const p = setup();
+  await toSummary(p);
+  await say(p, PHONE);
+  assert.equal(p.thread().booking.step, 'pay');
+  p.claude = () => claudeOk({ ...soft, reason: 'Төлбөрийн төлөвийг мэдэхгүй' });
+  const wait = await say(p, 'Төлбөрөө төлчихлөө');
+  assert.match(wait.text, /Төлбөр хараахан бүртгэгдээгүй байна/);
+  assert.deepEqual([p.thread().state, p.thread().booking.step, wait.buttons.length], ['bot', 'pay', 2]);
+  p.ub.pay([...p.ub.bookings.keys()][0]);
+  assert.match((await say(p, 'Одоо төлчихлөө')).text, /Төлбөр төлөгдөж, таны цаг баталгаажлаа/);
+  assert.deepEqual([p.thread().state, p.thread().booking], ['bot', null]);
+  assert.equal(p.ub.posts().length, 1);
+  assertNoLeak(p, [NAME]);
 });
 
 test('урсгал: хуучин товч, дугаар / нэрээр бичих, латин бичвэр, буцах, мэргэжилтэн сонгох, хуудаслалт', async () => {

@@ -19,7 +19,7 @@ import { decideReply, parseProposal } from './social/policy.js';
 import { detectRiskSignals } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
-import { BOOK_QR, RESUME_QR } from './booking/flow.js';
+import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, withNotice } from './booking/flow.js';
 
 /** Захиалгын холбоос нэмэх сэдэв */
 const LINK_INTENTS = new Set(['booking', 'price', 'service_info', 'promotion']);
@@ -30,6 +30,17 @@ const CONTACT_FACT = 'contact';
 const CONTEXT_TURNS = 6;
 /** Захиалгын урсгалын алхмын (LLM-гүй) ноорогийн тэмдэг — AI-ийн prompt-ийн хувилбар БИШ (хямралын үнэлгээнд тооцогдохгүй) */
 export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
+/**
+ * AI-ийн «мэдлэгт хариу алга / итгэл бага» гэснээс ӨӨР шалтгаангүй шилжүүлэлт. Чатаар цаг захиалах асаалттай ярианд ийм
+ * «цаг захиалах» хүсэлт («сул цаг байна уу», «маргааш цаг байгаа юу») ажилтанд биш, захиалгын урсгал руу орно — сул цагийг
+ * AI мэдэхгүй ч урсгал нь UB Beauty-ээс бодитоор харуулдаг. Кодын эрсдэлийн дохио, хүний сэдэв, латин бичвэр (foreign_script),
+ * зохиосон үнэ зэрэг БУСАД шалтгаан нэг л байвал хуучнаар ажилтанд.
+ */
+const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply']);
+/** Чатаар захиалах боломжтой ярианд үнэ/үйлчилгээний хариуны доор сайтын холбоосын ОРОНД (товч: BOOK_QR) */
+export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарах эсвэл «цаг авъя» гэж бичнэ үү.';
+/** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
+export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
 /** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
 const BUTTON_TEXT_MAX = 640;
 /** Хариуны иш татсан ГАНЦ үйлчилгээ → UB Beauty-ийн үйлчилгээний id (захиалгын урсгалд сануулга); үгүй / олон бол null */
@@ -343,14 +354,30 @@ export function createAgent(deps) {
       // Чатаар цаг захиалах: AI-ийн АЮУЛГҮЙ (auto_candidate) «цаг захиалах» хариуны оронд урсгалын алхам — шинээр эхлүүлэх
       // (иш татсан ганц үйлчилгээг сануулгаар) эсвэл идэвхтэй урсгалын одоогийн алхам. Болохгүй бол (UB унасан, хугацаа бага)
       // хуучнаар: AI-ийн хариу + сайтын холбоос.
+      const asked = Boolean(String(base.userText).trim());
       const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
+      // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF) — урсгал өөрөө харуулна. Авсан цагаа
+      // цуцлах / өөрчлөх тухай бол (isExistingBookingTalk) хуучнаар ажилтанд. Урсгал эхэлж чадахгүй бол мөн хуучнаар ажилтанд.
+      const softBooking = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
+        && g.fields.signals.length === 0 && g.fields.reasons.length > 0 && g.fields.reasons.every((r) => SOFT_HANDOFF.has(r))
+        && !isExistingBookingTalk(base.userText);
       let fs = null;
-      if (bookingReply && g.fields.intent === 'booking' && String(base.userText).trim()) {
+      if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
         if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
+        // Асуултын хариу болгож: «Сул цагийг эндээс харж … боломжтой» + эхний алхам (зөвхөн шинээр эхэлсэн үед)
+        if (fs && softBooking && !flow.active) fs = withNotice(fs, NOTICE.available);
       }
       const ft = fs ? flowTexts(fs, thread) : null;
-      const fields = fs ? { ...g.fields, wouldSend: ft.stored, link: null, flowStart: true } : g.fields;
+      // Чатаар захиалах боломжтой ярианд үнэ / үйлчилгээний хариуны доор сайтын холбоос БИШ — чат доторх товч руу заана
+      // (холбоос хоёр өөр зам санал болгож, үйлчлүүлэгчийг чатаас гаргадаг байв): урсгал идэвхгүй бол «Цаг захиалах», идэвхтэй
+      // бол «Захиалга руу буцах». «цаг захиалах» сэдэв энд орохгүй: тэнд урсгал эхэлж ЧАДААГҮЙ тул сайтын холбоос хэвээр.
+      const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
+      const fields = fs
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, wouldSend: ft.stored, link: null, flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        : hint
+          ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
+          : g.fields;
       const saved = await store.saveDraftEx({ draft: withLabels({ ...base, ...fields }), run: g.run, month, replyToEventId, eventStatus });
       await afterRun(g.run);
       if (fs) {
@@ -358,7 +385,7 @@ export function createAgent(deps) {
       }
       // Ердийн хариуны доор: идэвхтэй урсгал руу буцах, эсвэл үнэ/үйлчилгээний хариунд «Цаг захиалах» товч
       const extraQuick = bookingReply ? (flow.active ? [RESUME_QR] : LINK_INTENTS.has(g.fields.intent) ? [BOOK_QR] : []) : [];
-      const send = saved.created ? sendFor(live, g.fields.route, g.fields.wouldSend, undefined, base.userText, extraQuick) : null;
+      const send = saved.created ? sendFor(live, fields.route, fields.wouldSend, undefined, base.userText, extraQuick) : null;
       if (g.status === 'fallback') return { route: 'handoff', reason: g.fields.reasons[0], finalized: true, draftId: saved.draftId, send };
       return { route: g.fields.route, simulatedBot: g.fields.route === 'auto_candidate', finalized: true, draftId: saved.draftId, send };
     },
