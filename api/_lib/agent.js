@@ -19,7 +19,7 @@ import { decideReply, parseProposal } from './social/policy.js';
 import { detectRiskSignals } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
-import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, withNotice } from './booking/flow.js';
+import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, isPaymentTalk, withNotice, withSuffix } from './booking/flow.js';
 
 /** Захиалгын холбоос нэмэх сэдэв */
 const LINK_INTENTS = new Set(['booking', 'price', 'service_info', 'promotion']);
@@ -33,14 +33,19 @@ export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
 /**
  * AI-ийн «мэдлэгт хариу алга / итгэл бага» гэснээс ӨӨР шалтгаангүй шилжүүлэлт. Чатаар цаг захиалах асаалттай ярианд ийм
  * «цаг захиалах» хүсэлт («сул цаг байна уу», «маргааш цаг байгаа юу») ажилтанд биш, захиалгын урсгал руу орно — сул цагийг
- * AI мэдэхгүй ч урсгал нь UB Beauty-ээс бодитоор харуулдаг. Кодын эрсдэлийн дохио, хүний сэдэв, латин бичвэр (foreign_script),
- * зохиосон үнэ зэрэг БУСАД шалтгаан нэг л байвал хуучнаар ажилтанд.
+ * AI мэдэхгүй ч урсгал нь UB Beauty-ээс бодитоор харуулдаг. Нөхцөл (бүгд): кодын эрсдэлийн дохио алга; шалтгаан бүр энэ
+ * жагсаалтад (хүний сэдэв, латин бичвэр, зохиосон үнэ → хуучнаар ажилтанд); AI needs_human=true гэсэн бол шалтгаанаа ӨӨРӨӨ
+ * `human_reason = 'no_availability'` гэж хэлсэн байх (сэдвийн шошгоос таамаглахгүй — холимог мессежид «цаг захиалах» гэж
+ * ангилсан ч эрсдэлтэй асуулт агуулж болно; талбар байхгүй / өөр утга = ажилтанд); авсан цагийн тухай яриа биш
+ * (flow.js isExistingBookingTalk — хоёр дахь шүүлтүүр).
  */
 const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply']);
 /** Чатаар захиалах боломжтой ярианд үнэ/үйлчилгээний хариуны доор сайтын холбоосын ОРОНД (товч: BOOK_QR) */
 export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарах эсвэл «цаг авъя» гэж бичнэ үү.';
 /** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
 export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
+/** Messenger-ийн quick reply-ийн дээд тоо (meta-send.js SEND_LIMITS; flow.js MSG_LIMITS.quickReplies) */
+const QUICK_REPLY_MAX = 13;
 /** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
 const BUTTON_TEXT_MAX = 640;
 /** Хариуны иш татсан ГАНЦ үйлчилгээ → UB Beauty-ийн үйлчилгээний id (захиалгын урсгалд сануулга); үгүй / олон бол null */
@@ -231,6 +236,7 @@ export function createAgent(deps) {
         link,
         // Код нэмсэн «Холбоо барих» мөр (үгүй бол null) — admin-д ил: LLM биш, систем бичсэн
         contact: contact || null,
+        humanReason: proposal.human_reason,
         quickReplies: proposal.quick_replies,
         confidence: roundConf(proposal.confidence),
         aiReason: proposal.reason,
@@ -356,23 +362,35 @@ export function createAgent(deps) {
       // хуучнаар: AI-ийн хариу + сайтын холбоос.
       const asked = Boolean(String(base.userText).trim());
       const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
-      // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF) — урсгал өөрөө харуулна. Авсан цагаа
-      // цуцлах / өөрчлөх тухай бол (isExistingBookingTalk) хуучнаар ажилтанд. Урсгал эхэлж чадахгүй бол мөн хуучнаар ажилтанд.
-      const softBooking = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
-        && g.fields.signals.length === 0 && g.fields.reasons.length > 0 && g.fields.reasons.every((r) => SOFT_HANDOFF.has(r))
-        && !isExistingBookingTalk(base.userText);
+      // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF-ийн тайлбар) — урсгал өөрөө харуулна.
+      // Урсгал эхэлж / үргэлжилж чадахгүй бол хуучнаар ажилтанд.
+      const soft = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
+        && g.fields.signals.length === 0 && g.fields.reasons.length > 0 && g.fields.reasons.every((r) => SOFT_HANDOFF.has(r));
+      // Төлбөр хүлээж буй алхамд: зөвхөн төлбөрийн яриа («төлчихлөө», «баталгаажсан уу») → төлбөрийг шалгаж хариулна; бусад
+      // асуулт (AI хүн хэрэгтэй гэсэн) ажилтанд. Бусад үед: AI шалтгаанаа «сул цаг л дутуу» гэсэн, авсан цагийн яриа биш.
+      const softBooking = soft && (flow.active && flow.step === 'pay'
+        ? isPaymentTalk(base.userText)
+        : (!g.fields.reasons.includes('llm_needs_human') || g.fields.humanReason === 'no_availability') && !isExistingBookingTalk(base.userText));
       let fs = null;
       if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
         if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
-        // Асуултын хариу болгож: «Сул цагийг эндээс харж … боломжтой» + эхний алхам (зөвхөн шинээр эхэлсэн үед)
-        if (fs && softBooking && !flow.active) fs = withNotice(fs, NOTICE.available);
+        if (fs && softBooking) {
+          // Шинээр эхэлсэн: асуултын хариу болж уншигдах танилцуулга + буруу таарсан үеийн гарц. Идэвхтэй урсгал: алхмыг
+          // чимээгүй давтахгүй — ажилтанд хүрэх замыг нэрлэнэ (төлөгдсөн / дууссан төлбөрийн хариунд хэрэггүй: товчгүй, «Ажилтантай ярих»-тай)
+          if (!flow.active) fs = withSuffix(withNotice(fs, NOTICE.available), NOTICE.existingHelp);
+          else if (fs.buttons || flow.step !== 'pay') fs = withSuffix(fs, NOTICE.askStaff);
+          const qr = fs.quickReplies ?? [];
+          if (!fs.buttons && qr.length < QUICK_REPLY_MAX && !qr.some((q) => q?.payload === HUMAN_QUICK_REPLY.payload)) fs = { ...fs, quickReplies: [...qr, { ...HUMAN_QUICK_REPLY }] };
+        }
       }
       const ft = fs ? flowTexts(fs, thread) : null;
       // Чатаар захиалах боломжтой ярианд үнэ / үйлчилгээний хариуны доор сайтын холбоос БИШ — чат доторх товч руу заана
       // (холбоос хоёр өөр зам санал болгож, үйлчлүүлэгчийг чатаас гаргадаг байв): урсгал идэвхгүй бол «Цаг захиалах», идэвхтэй
       // бол «Захиалга руу буцах». «цаг захиалах» сэдэв энд орохгүй: тэнд урсгал эхэлж ЧАДААГҮЙ тул сайтын холбоос хэвээр.
-      const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
+      // AI-ийн хариу өөрөө «доорх холбоосоор» гэж дурдсан бол (prompt-ийн 6-р дүрэм: «систем холбоос нэмнэ») холбоосыг хэвээр үлдээнэ
+      const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
+        ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
       const fields = fs
         ? { ...g.fields, route: 'auto_candidate', templateReply: null, wouldSend: ft.stored, link: null, flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
         : hint

@@ -17,7 +17,10 @@ import { createHash } from 'node:crypto';
 import { assertNoForbiddenSources, assertNoPii, findPii } from '../guardrails.js';
 import { INTENT_KEYS } from './intents.js';
 
-export const SOCIAL_PROMPT_VERSION = 'skinaid-messenger-2026-11-27b';
+export const SOCIAL_PROMPT_VERSION = 'skinaid-messenger-2026-11-30a';
+
+/** needs_human=true болсон шалтгаан (AI өөрөө хэлнэ). Код зөвхөн 'no_availability'-д найдаж захиалгын урсгал эхлүүлнэ (agent.js) */
+export const HUMAN_REASONS = Object.freeze(['none', 'no_availability', 'risk', 'other']);
 
 /** Нэг дуудлагад өгөх ярианы мөрийн дээд тоо */
 export const SOCIAL_MAX_TURNS = 10;
@@ -26,11 +29,12 @@ export const SOCIAL_TURN_CHARS = 1000;
 export const SOCIAL_OUTPUT_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  required: ['intent', 'confidence', 'needs_human', 'reply', 'source_ids', 'quick_replies', 'reason'],
+  required: ['intent', 'confidence', 'needs_human', 'human_reason', 'reply', 'source_ids', 'quick_replies', 'reason'],
   properties: {
     intent: { type: 'string', enum: [...INTENT_KEYS] },
     confidence: { type: 'number' },
     needs_human: { type: 'boolean' },
+    human_reason: { type: 'string', enum: [...HUMAN_REASONS] },
     reply: { type: 'string' },
     source_ids: { type: 'array', items: { type: 'string' } },
     quick_replies: { type: 'array', items: { type: 'string' } },
@@ -61,6 +65,7 @@ export const SOCIAL_SYSTEM_STATIC = [
   '- intent: мессежийн гол сэдэв (жагсаалтаас нэгийг).',
   '- confidence: 0–1 — мэдлэгээр бүрэн, зөв хариулж чадсан итгэл.',
   '- needs_human: эрсдэлтэй сэдэв эсвэл мэдлэгт хариу байхгүй бол true.',
+  '- human_reason: needs_human=true болсон шалтгаан. "no_availability" = үйлчлүүлэгч ШИНЭ цаг авах эсвэл сул цаг асуусан бөгөөд дутуу зүйл нь ЗӨВХӨН сул цагийн мэдээлэл (мессежид 3-р дүрмийн сэдэв, авсан цагаа цуцлах / өөрчлөх / шалгах хүсэлт, хариулаагүй өөр асуулт БАЙХГҮЙ). "risk" = 3-р дүрмийн сэдэв. "other" = бусад бүх тохиолдол. needs_human=false бол "none".',
   '- reply: үйлчлүүлэгчид илгээх хариуны санал (needs_human=true үед ч эелдэг товч хариу бич).',
   '- source_ids: ашигласан мэдлэгийн id-ууд (мэнд/талархалд хоосон байж болно).',
   '- quick_replies: дараагийн алхмын 0–3 товч шошго (тус бүр ≤ 20 тэмдэгт), жишээ: «Цаг захиалах».',

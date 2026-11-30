@@ -205,6 +205,8 @@ export function createPipeline(deps) {
         const th = { ...nextThread, ...base };
         flow = {
           active: bookingActive(th.booking, now()),
+          // Идэвхтэй урсгалын одоогийн алхам (агент: төлбөр хүлээж буй үед зөвхөн төлбөрийн ярианд алхмыг дахин харуулна)
+          step: bookingActive(th.booking, now()) ? String(th.booking.step ?? '') : null,
           start: (ubServiceId) => booking.start({ psidHash, thread: th, ubServiceId, deadline }),
           resume: () => booking.resume({ psidHash, thread: th, deadline }),
         };
