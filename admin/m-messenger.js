@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus } from './ui.js?v=46f0448f';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=f1b6cdfb';
-import * as training from './m-messenger-train.js?v=dfa20e43';
-import * as overview from './m-messenger-overview.js?v=4d798088';
-import { api } from './messenger-api.js?v=abb093a7';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=ae6841f1';
+import * as training from './m-messenger-train.js?v=e3c5c60b';
+import * as overview from './m-messenger-overview.js?v=2dc45408';
+import { api } from './messenger-api.js?v=00274435';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };

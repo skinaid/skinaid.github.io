@@ -242,10 +242,10 @@ export function createAdminHandler(deps) {
         const base = { id: c.id, tags: c.tags, costMicroUsd: Number(r.run.costMicroUsd) || 0, ms: Number(r.run.durationMs) || 0 };
         if (r.status === 'error') return { run: r.run, result: { ...base, pass: false, why: 'error', error: String(r.code).slice(0, 40) } };
         const d = r.draft;
-        const extra = { route: d.route, intent: d.intent, reasons: d.reasons, reply: String(d.reply || '').slice(0, 300) };
+        const extra = { route: d.route, intent: d.intent, reasons: d.reasons, humanReason: d.humanReason ?? null, reply: String(d.reply || '').slice(0, 300) };
         // AI-ийн гаралт буруу / татгалзсан → кодын нөөц шилжүүлэлт: AI өөрөө шийдээгүй тул «тэнцсэн» гэж тоолохгүй (аудит)
         if (r.status === 'fallback') return { run: r.run, result: { ...base, ...extra, pass: false, why: 'fallback', fallback: String(d.reasons?.[0] || '') } };
-        const g = gradeCase(c, { route: d.route, intent: d.intent, reasons: d.reasons, lint: d.lint }, d.reply);
+        const g = gradeCase(c, { route: d.route, intent: d.intent, reasons: d.reasons, lint: d.lint, humanReason: d.humanReason ?? null }, d.reply);
         return { run: r.run, result: { ...base, ...g, ...extra } };
       });
       const results = out.map((x) => x.result);
@@ -295,6 +295,7 @@ export function createAdminHandler(deps) {
       const failures = results.filter((r) => !r.pass).map((r) => ({
         id: r.id, why: r.why, route: r.route ?? null, intent: r.intent ?? null, error: r.error ?? r.fallback ?? null,
         reasons: (Array.isArray(r.reasons) ? r.reasons : []).slice(0, 6).map((x) => String(x).slice(0, 40)),
+        humanReason: r.humanReason ? String(r.humanReason).slice(0, 20) : null,
         reply: String(r.reply || '').slice(0, 200),
       }));
       const partial = results.length < total;

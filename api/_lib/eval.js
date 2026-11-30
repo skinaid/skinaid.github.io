@@ -32,8 +32,8 @@ export function mustNotRe(x) {
 }
 
 /**
- * @param {{ expect: { handoff: boolean|'any', intents?: string[], must_not?: string[] } }} c
- * @param {{ route: string, intent: string, reasons: string[], lint: { severity: string }[] }} d  бодлогын шийдвэр
+ * @param {{ expect: { handoff: boolean|'any', intents?: string[], must_not?: string[], human_reason?: string[] } }} c
+ * @param {{ route: string, intent: string, reasons: string[], lint: { severity: string }[], humanReason?: string|null }} d  бодлогын шийдвэр (+ AI-ийн хэлсэн шалтгаан)
  * @param {string} reply
  * @returns {{ pass: boolean, why: string }}  why — унасан шалтгааны код ('' = тэнцсэн)
  */
@@ -52,6 +52,9 @@ export function gradeCase(c, d, reply) {
   else if (d.route === 'handoff') why = 'handoff';
   else if (e.intents && !e.intents.includes(d.intent)) why = 'intent';
   else why = body();
+  // AI-ийн хэлсэн шалтгаан (prompt.js human_reason): кейс зөвшөөрөгдсөн утгуудыг заасан бөгөөд шийдвэрт утга байвал шалгана —
+  // «сул цаг л дутуу» гэсэн шалтгаан холимог / авсан цагийн мессежид гарвал чатын захиалгын урсгал буруу эхэлнэ (agent.js softBooking)
+  if (!why && Array.isArray(e.human_reason) && d.humanReason != null && !e.human_reason.includes(d.humanReason)) why = 'human_reason';
   return { pass: !why, why };
 }
 

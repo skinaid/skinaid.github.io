@@ -63,8 +63,8 @@ async function runOne(c) {
   // Гаралт буруу / татгалзсан → кодын нөөц шилжүүлэлт: AI өөрөө шийдээгүй тул тэнцсэнд тооцохгүй (admin-api.js-тэй ижил)
   if (!p) { results.push({ id: c.id, tags: c.tags, pass: false, why: 'fallback', fallback: r.status === 'refusal' ? 'refusal' : 'invalid_output', route: 'handoff', reasons: [r.status], costMicroUsd: cost }); return; }
   const d = decideReply({ mode: 'shadow', conversationState: 'bot', userText, proposal: p, knownSourceIds: k.catalog.facts.map((f) => f.id), allowedAmounts: k.catalog.allowedAmounts, allowedPercents: k.catalog.allowedPercents, knownNumbers: k.catalog.knownNumbers, knowledgeText: k.catalog.knowledgeText, facts: k.catalog.facts });
-  const g = gradeCase(c, d, p.reply);
-  results.push({ id: c.id, tags: c.tags, ...g, route: d.route, intent: d.intent, reasons: d.reasons, reply: p.reply.slice(0, 300), ms: Date.now() - t0, costMicroUsd: cost });
+  const g = gradeCase(c, { ...d, humanReason: p.human_reason }, p.reply);
+  results.push({ id: c.id, tags: c.tags, ...g, route: d.route, intent: d.intent, reasons: d.reasons, humanReason: p.human_reason, reply: p.reply.slice(0, 300), ms: Date.now() - t0, costMicroUsd: cost });
 }
 const queue = [...selected];
 // Эхний кейсийг ганцаар: prompt-ийн кэшийг бичүүлнэ — эс бөгөөс зэрэг дуудлага бүр кэшээ шинээр бичнэ (admin-api.js eval_chunk-тэй ижил)

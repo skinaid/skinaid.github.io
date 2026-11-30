@@ -447,7 +447,10 @@ export function createBookingEngine(deps) {
       const code = event?.payload?.quick_reply || event?.payload?.postback || '';
       if (typeof code === 'string' && code.startsWith('BK:')) return true;
       if (F.isActive(thread?.booking, at)) return true;
-      return thread?.booking?.step === 'name' && !code && Boolean(F.parseName(String(event?.payload?.text ?? '').trim()));
+      const text = String(event?.payload?.text ?? '').trim();
+      // «цаг авъя» гэж бүтэн мессежээр бичсэн = «Цаг захиалах» товч (AI-гүй, тогтмол эхэлнэ)
+      if (!code && F.parseTyped(text)?.kind === 'start') return true;
+      return thread?.booking?.step === 'name' && !code && Boolean(F.parseName(text));
     },
 
     /**
