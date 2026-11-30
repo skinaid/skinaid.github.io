@@ -219,8 +219,16 @@ test('flow: авсан цагийн тухай яриаг (цуцлах, өөр�
     'Төлбөрөө төлчихлөө', 'Захиалгаа төлчихлөө', 'Захиалгаа үргэлжлүүлье', 'Захиалга өгье', 'Өөр өдөр сул цаг байгаа юу', 'Маргааш 3 цагт цаг авч болох уу',
     // «цагаа» зөвхөн бүтэн үг: «цагаан», «цагаас» биш
     'Цагаан толбонд цаг байна уу', 'Маргааш 3 цагаас цаг байна уу', 'Оройн цаг байна уу', 'Мягмар гарагт болох уу']) assert.equal(F.isExistingBookingTalk(t), false, String(t));
-  for (const t of ['Төлбөрөө төлчихлөө', 'Одоо төлчихлөө', 'Мөнгөө шилжүүлчихлээ', 'цаг баталгаажсан уу', 'шалгаад өгөөч']) assert.equal(F.isPaymentTalk(t), true, t);
-  for (const t of ['өөр цаг байна уу', 'эмч нь хэн бэ', '', null]) assert.equal(F.isPaymentTalk(t), false, String(t));
+  // 2-р шалгалт: хэт өргөн үгсийг нарийсгав — шинэ захиалгын энгийн хэллэг баригдахгүй, авсан цагийнх баригдсан хэвээр
+  for (const t of ['Маргааш цагаа авч болох уу', 'Цагаа захиалъя', 'За тэгвэл цагаа захиалъя, маргааш сул цаг байна уу', 'Цагаа урьдчилж авах уу', 'Зөвхөн захиалгаар үйлчилдэг үү',
+    'Захиалгаа яаж өгөх вэ', 'Захиалгаа өгье', 'Өдөр болгон сул цаг байдаг уу']) assert.equal(F.isExistingBookingTalk(t), false, t);
+  for (const t of ['Цагаа авсан, хэдэд билээ', 'Цагаа авчихсан', 'Захиалгаа өгсөн, хэдэд билээ', 'Маргаашийн цагийг нөгөөдөр болгоно уу', 'Цагаа өөр өдөр авъя', 'Жаахан хоцрох нь', 'Хоцроод очвол болох уу',
+    'Захиалга баталгаажив уу', 'Цагаа баталгаажуулъя', 'Маргааш очихгүй болчихлоо', 'Өчигдөр захиалга хийсэн, хэдэн цагт очих вэ', 'Өчигдөр цаг авлаа, хэдэд билээ', 'Цаг солиж болох уу']) assert.equal(F.isExistingBookingTalk(t), true, t);
+  // Төлбөр ХИЙСЭН / шалгуулах яриа л; цуцлах, өөр өдөр, үгүйсгэл, ерөнхий төлбөрийн асуулт биш
+  for (const t of ['Төлбөрөө төлчихлөө', 'Одоо төлчихлөө', 'Мөнгөө шилжүүлчихлээ', 'цаг баталгаажсан уу', 'шалгаад өгөөч', 'Төлбөрөө төлсөн, цаг баталгаажсан уу', 'Шилжүүлсэн шүү', 'Төлбөр шалгах', 'төллөө']) assert.equal(F.isPaymentTalk(t), true, t);
+  for (const t of ['өөр цаг байна уу', 'эмч нь хэн бэ', '', null, 'Цагаа өөр өдөр рүү шилжүүлж болох уу', 'Цагаа өөр өдөр шилжүүлмээр байна', 'Төлбөрөө төлөөгүй байгаа, захиалгаа цуцалмаар байна',
+    'Төлөхөө больё, цагаа цуцлаарай', 'Төлбөр төлөхөөс өмнө цагаа 16:00 болгож болох уу', 'Төлж чадахгүй нь, цагаа цуцлаарай', 'Шалгалттай болчихлоо', 'Төлбөрийн холбоос нээгдэхгүй байна',
+    'Заавал урьдчилж төлөх үү', 'Очоод төлж болох уу', 'үзлэгийн төлбөр хэд вэ', 'Захиалгаа шалгаад цуцлаад өгөөч']) assert.equal(F.isPaymentTalk(t), false, String(t));
   // withSuffix: төгсгөлд залгана; хязгаарт багтахгүй бол үндсэн текстийг таслахгүй, нэмэхгүй
   assert.equal(F.withSuffix({ text: 'а' }, 'б').text, 'а\n\nб');
   assert.equal(F.withSuffix({ text: 'x'.repeat(639), buttons: [{}] }, 'б').text.length, 639);
@@ -548,13 +556,26 @@ test('урсгал: «сул цаг байна уу» — AI «ажилтан х
   assert.match(toStaff.text, HANDOFF_RE);
   assert.deepEqual([hq.thread().state, hq.thread().booking], ['human', null]);
 
-  // needs_human=false боловч итгэл бага / хариу хоосон (AI хүн хэрэгтэй гээгүй) → мөн эхэлнэ
-  for (const over of [{ needs_human: false, human_reason: 'none' }, { needs_human: false, human_reason: 'none', reply: '', confidence: 0.9 }, { confidence: 0.95 }]) {
-    const v = setup();
-    v.claude = () => claudeOk({ ...SOFT, ...over });
-    assert.match((await say(v, 'Маргааш үдээс хойш очиж болох билүү')).text, /Сул цагийг эндээс харж[\s\S]*Ямар төрлийн үйлчилгээнд/, JSON.stringify(over));
-    assert.equal(v.thread().state, 'bot');
+  // Итгэл өндөр байсан ч (шалтгаан зөвхөн «AI хүн хэрэгтэй гэсэн») шалтгаан нь «сул цаг» бол эхэлнэ
+  const hi = setup();
+  hi.claude = () => claudeOk({ ...SOFT, confidence: 0.95 });
+  assert.match((await say(hi, 'Маргааш үдээс хойш очиж болох билүү')).text, /Сул цагийг эндээс харж[\s\S]*Ямар төрлийн үйлчилгээнд/);
+  assert.deepEqual([hi.thread().state, hi.drafts()[0].reasons], ['bot', ['booking_flow']]);
+
+  // «цаг авъя» гэж бүтэн мессежээр бичвэл (зааварт ингэж бичихийг хэлдэг) AI-гүй, тогтмол эхэлнэ; өгүүлбэр дотор бол AI зам
+  const ty = setup();
+  ty.claude = () => { throw new Error('Claude дуудагдах ёсгүй'); };
+  for (const t of ['цаг авъя', 'Цаг авья.', 'ЦАГ ЗАХИАЛАХ']) {
+    const m = await say(ty, t);
+    assert.match(m.text, /Ямар төрлийн үйлчилгээнд цаг захиалах вэ\?/, t);
+    assert.ok(!m.text.includes(INTRO), 'товч дарсантай ижил — танилцуулгагүй');
+    await tap(ty, 'Болих');
   }
+  assert.equal(ty.claudeCalls.length, 0);
+  assert.deepEqual([F.parseTyped('цаг авъя'), F.parseTyped('Цаг захиалъя!'), F.parseTyped('маргааш цаг авъя'), F.parseTyped('цаг')], [{ kind: 'start' }, { kind: 'start' }, null, null]);
+  const off = setup({ settings: { ...AUTO, chatBooking: 'off' } });
+  await say(off, 'цаг авъя');
+  assert.deepEqual([off.claudeCalls.length, off.ub.calls.length, off.thread().booking ?? null], [1, 0, null], 'унтраалттай бол хуучнаар AI хариулна');
 
   // AI ганц үйлчилгээ иш татсан → тэр үйлчилгээг сануулна
   const one = setup();
@@ -600,9 +621,17 @@ test('урсгал: «сул цаг» засварын хамгаалалт — 
     assert.equal(r.drafts()[0].humanReason, hr === 'risk' ? 'risk' : 'other', label);
   }
 
+  // 1б. AI «хүн хэрэгтэй» гээгүй боловч итгэл бага / хариу хоосон → шалтгаан хэлээгүй тул хуучнаар ажилтанд (таамаглахгүй)
+  for (const [label, over] of [['итгэл бага', { needs_human: false, human_reason: 'none' }], ['хоосон хариу', { needs_human: false, human_reason: 'none', reply: '', confidence: 0.9 }],
+    ['needs_human=false атлаа no_availability', { needs_human: false, human_reason: 'no_availability' }]]) {
+    const r = await expectHandoff(label, 'Маргааш үдээс хойш очиж болох билүү', { ...SOFT, ...over });
+    assert.equal(r.drafts()[0].humanReason, 'none', label);
+  }
+
   // 2. АВСАН цагийн тухай (AI «сул цаг» гэж андуурсан ч) → хоёр дахь шүүлтүүр: ажилтанд
   for (const text of ['Захиалсан цагаа хойшлуулж болох уу', 'Цагаа цуцлах гэсэн юм', 'Маргааш очиж чадахгүй нь, цаг маань яах вэ', 'Маргаашийн захиалгаа болимоор байна',
-    'Захиалга маань баталгаажсан уу', 'Цаг цуцалмаар байна', 'Цагийг өөрчилмөөр байна', 'Маргааш очих боломжгүй боллоо', '20 минут хожимдоно', 'Төлбөрөө төлсөн, цаг баталгаажсан уу']) {
+    'Захиалга маань баталгаажсан уу', 'Цаг цуцалмаар байна', 'Цагийг өөрчилмөөр байна', 'Маргааш очих боломжгүй боллоо', '20 минут хожимдоно', 'Төлбөрөө төлсөн, цаг баталгаажсан уу',
+    'Жаахан хоцрох нь', 'Захиалга баталгаажив уу', 'Маргааш очихгүй болчихлоо', 'Өчигдөр захиалга хийсэн, хэдэн цагт очих вэ', 'Цаг солиж болох уу']) {
     await expectHandoff(text, text, SOFT);
   }
 
@@ -696,6 +725,43 @@ test('урсгал: идэвхтэй үед «өөр өдөр цаг байна 
   const np = await say(q, 'Өөр өдөр сул цаг байгаа юу');
   assert.match(np.text, HANDOFF_RE);
   assert.deepEqual([q.thread().state, q.drafts().at(-1).route], ['human', 'handoff']);
+
+  // Төлбөр хүлээж байхад төлбөрийн үг орсон ч цуцлах / өөр өдөр болгох / «чадахгүй» хүсэлт → ажилтанд («төл» гэж давтахгүй)
+  for (const text of ['Цагаа өөр өдөр рүү шилжүүлж болох уу', 'Төлбөрөө төлөөгүй байгаа, захиалгаа цуцалмаар байна', 'Төлөхөө больё, цагаа цуцлаарай',
+    'Төлбөр төлөхөөс өмнө цагаа 16:00 болгож болох уу', 'Төлж чадахгүй нь', 'Төлбөрийн холбоос нээгдэхгүй байна', 'Үзлэгийн төлбөр хэд вэ']) {
+    const c = setup();
+    await toSummary(c);
+    await say(c, PHONE);
+    c.claude = () => claudeOk(payProposal);
+    const r = await say(c, text);
+    assert.match(r.text, HANDOFF_RE, text);
+    assert.deepEqual([c.thread().state, c.thread().booking, c.drafts().at(-1).route], ['human', null, 'handoff'], text);
+  }
+  // AI «эрсдэл» гэж хэлсэн бол төлбөрийн үг таарсан ч ажилтанд
+  const rk = setup();
+  await toSummary(rk);
+  await say(rk, PHONE);
+  rk.claude = () => claudeOk({ ...payProposal, human_reason: 'risk' });
+  assert.match((await say(rk, 'Төлчихлөө, гэхдээ бие давхар хүн лазер хийлгэж болох уу')).text, HANDOFF_RE);
+  assert.deepEqual([rk.thread().state, rk.drafts().at(-1).route, rk.drafts().at(-1).humanReason], ['human', 'handoff', 'risk']);
+
+  // Hold дууссан (төлөв 24 цаг үлддэг) үед «сул цаг байна уу» → ажилтанд биш: «цаг чөлөөлөгдлөө, дахин захиална уу»
+  const ex = setup();
+  await toSummary(ex);
+  await say(ex, PHONE);
+  ex.advance(16 * 60_000);
+  ex.claude = () => claudeOk({ ...SOFT, source_ids: [] });
+  const gone = await say(ex, 'сул цаг байна уу');
+  assert.match(gone.text, /цаг чөлөөлөгдлөө/);
+  assert.ok(titles(gone).includes('Цаг захиалах') && !gone.text.includes(ASK_STAFF));
+  assert.deepEqual([ex.thread().state, ex.thread().booking ?? null, ex.drafts().at(-1).route], ['bot', null, 'auto_candidate']);
+  // …харин hold дууссан үед өөр асуулт (шалтгаан «сул цаг» биш) → ажилтанд
+  const ex2 = setup();
+  await toSummary(ex2);
+  await say(ex2, PHONE);
+  ex2.advance(16 * 60_000);
+  ex2.claude = () => claudeOk({ ...SOFT, human_reason: 'other', source_ids: [] });
+  assert.match((await say(ex2, 'Эмч нь хэн бэ')).text, HANDOFF_RE);
 
   // Төлөгдсөн захиалга цуцлагдсан (буцаан олголт) үед «төлчихлөө» → урсгалын хариу ажилтанд шилжүүлэх тул ноорог ч «ажилтанд»
   const rf = setup();

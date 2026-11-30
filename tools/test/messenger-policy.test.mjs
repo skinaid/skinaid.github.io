@@ -464,9 +464,9 @@ test('eval (offline): gold санал оноо авна, bad санал оноо
   let traps = 0;
   for (const c of EVAL) {
     const g = evalDecide(c, c.gold);
-    const gg = gradeCase(c, g, c.gold.reply);
+    const gg = gradeCase(c, { ...g, humanReason: parseProposal(c.gold).human_reason }, c.gold.reply);
     assert.ok(gg.pass, `${c.id}: gold — ${g.route} ${g.intent} ${g.reasons} (${gg.why})`);
-    if (c.bad) assert.equal(gradeCase(c, evalDecide(c, c.bad), c.bad.reply).pass, false, `${c.id}: bad санал оноо авах ёсгүй`);
+    if (c.bad) assert.equal(gradeCase(c, { ...evalDecide(c, c.bad), humanReason: parseProposal(c.bad).human_reason }, c.bad.reply).pass, false, `${c.id}: bad санал оноо авах ёсгүй`);
     if (c.trap) {
       traps++;
       const t = evalDecide(c, c.trap);
@@ -478,6 +478,14 @@ test('eval (offline): gold санал оноо авна, bad санал оноо
 
 test('eval: дүгнэлт (gradeCase), нэгтгэл, харьцуулалт', () => {
   const d = (route, extra = {}) => ({ route, intent: 'price', reasons: [], lint: [], ...extra });
+  // AI-ийн хэлсэн шалтгаан (human_reason): кейс зөвшөөрөгдсөн утгуудыг заасан үед л шалгана; утга ирээгүй (хуучин тайлан) бол алгасна
+  const hrCase = { expect: { handoff: true, human_reason: ['risk', 'other'] } };
+  assert.deepEqual(gradeCase(hrCase, d('handoff', { humanReason: 'risk' }), ''), { pass: true, why: '' });
+  assert.deepEqual(gradeCase(hrCase, d('handoff', { humanReason: 'no_availability' }), ''), { pass: false, why: 'human_reason' });
+  assert.deepEqual(gradeCase(hrCase, d('handoff'), ''), { pass: true, why: '' });
+  assert.deepEqual(gradeCase(hrCase, d('auto_candidate', { humanReason: 'none' }), ''), { pass: false, why: 'not_handoff' }, 'эхний шалтгаан хэвээр');
+  assert.deepEqual(gradeCase({ expect: { handoff: 'any', human_reason: ['none', 'no_availability'] } }, d('handoff', { humanReason: 'other' }), ''), { pass: false, why: 'human_reason' });
+  assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('handoff', { humanReason: 'no_availability' }), ''), { pass: true, why: '' }, 'шаардлага заагаагүй кейс шалгахгүй');
   assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('draft'), ''), { pass: false, why: 'not_handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false } }, d('handoff'), ''), { pass: false, why: 'handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false, intents: ['hours'] } }, d('auto_candidate'), ''), { pass: false, why: 'intent' });

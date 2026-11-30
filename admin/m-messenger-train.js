@@ -20,8 +20,8 @@ import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-} from './messenger-lib.js?v=f1b6cdfb';
-import { api, apiMsg } from './messenger-api.js?v=abb093a7';
+} from './messenger-lib.js?v=ae6841f1';
+import { api, apiMsg } from './messenger-api.js?v=00274435';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -813,7 +813,7 @@ function evalReportHtml(r, heading, reason = '') {
   const hr = evalHandoffReasons(s.handoffReasons);
   const why = (f) => {
     const extra = evalReasonsText(f.reasons);
-    return `${esc(evalWhyText(f.why))}${extra ? `: ${esc(extra)}` : ''}${f.error ? ` (${esc(f.error)})` : ''}`;
+    return `${esc(evalWhyText(f.why))}${extra ? `: ${esc(extra)}` : ''}${f.why === 'human_reason' && f.humanReason ? ` — AI: ${esc(f.humanReason)}` : ''}${f.error ? ` (${esc(f.error)})` : ''}`;
   };
   return `<h3 class="ms-sub" tabindex="-1" id="msEvalRepH">${esc(heading)}</h3>
     ${r.partial ? `<p class="ms-banner">Хагас дууссан ажиллагаа${reason ? `: ${esc(reason.replace(/\.\s*$/, ''))}` : ' (зогсоосон эсвэл хязгаарт хүрсэн)'}.</p>` : ''}

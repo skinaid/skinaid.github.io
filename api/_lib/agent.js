@@ -34,14 +34,14 @@ export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
  * AI-ийн «мэдлэгт хариу алга / итгэл бага» гэснээс ӨӨР шалтгаангүй шилжүүлэлт. Чатаар цаг захиалах асаалттай ярианд ийм
  * «цаг захиалах» хүсэлт («сул цаг байна уу», «маргааш цаг байгаа юу») ажилтанд биш, захиалгын урсгал руу орно — сул цагийг
  * AI мэдэхгүй ч урсгал нь UB Beauty-ээс бодитоор харуулдаг. Нөхцөл (бүгд): кодын эрсдэлийн дохио алга; шалтгаан бүр энэ
- * жагсаалтад (хүний сэдэв, латин бичвэр, зохиосон үнэ → хуучнаар ажилтанд); AI needs_human=true гэсэн бол шалтгаанаа ӨӨРӨӨ
- * `human_reason = 'no_availability'` гэж хэлсэн байх (сэдвийн шошгоос таамаглахгүй — холимог мессежид «цаг захиалах» гэж
- * ангилсан ч эрсдэлтэй асуулт агуулж болно; талбар байхгүй / өөр утга = ажилтанд); авсан цагийн тухай яриа биш
+ * жагсаалтад (хүний сэдэв, латин бичвэр, зохиосон үнэ → хуучнаар ажилтанд); AI шалтгаанаа ӨӨРӨӨ
+ * `human_reason = 'no_availability'` гэж хэлсэн (сэдвийн шошгоос таамаглахгүй — холимог мессежид «цаг захиалах» гэж ангилсан ч
+ * эрсдэлтэй асуулт агуулж болно; талбар байхгүй / өөр утга / needs_human=false = хуучнаар); авсан цагийн тухай яриа биш
  * (flow.js isExistingBookingTalk — хоёр дахь шүүлтүүр).
  */
 const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply']);
 /** Чатаар захиалах боломжтой ярианд үнэ/үйлчилгээний хариуны доор сайтын холбоосын ОРОНД (товч: BOOK_QR) */
-export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарах эсвэл «цаг авъя» гэж бичнэ үү.';
+export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарна уу, эсвэл «цаг авъя» гэж бичнэ үү.';
 /** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
 export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
 /** Messenger-ийн quick reply-ийн дээд тоо (meta-send.js SEND_LIMITS; flow.js MSG_LIMITS.quickReplies) */
@@ -366,11 +366,14 @@ export function createAgent(deps) {
       // Урсгал эхэлж / үргэлжилж чадахгүй бол хуучнаар ажилтанд.
       const soft = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
         && g.fields.signals.length === 0 && g.fields.reasons.length > 0 && g.fields.reasons.every((r) => SOFT_HANDOFF.has(r));
-      // Төлбөр хүлээж буй алхамд: зөвхөн төлбөрийн яриа («төлчихлөө», «баталгаажсан уу») → төлбөрийг шалгаж хариулна; бусад
-      // асуулт (AI хүн хэрэгтэй гэсэн) ажилтанд. Бусад үед: AI шалтгаанаа «сул цаг л дутуу» гэсэн, авсан цагийн яриа биш.
+      // AI шалтгаанаа ӨӨРӨӨ «сул цагийн мэдээлэл л дутуу» гэж хэлсэн (needs_human=true + human_reason) БА авсан цагийн яриа биш
+      const availOnly = g.fields.humanReason === 'no_availability' && !isExistingBookingTalk(base.userText);
+      // Төлбөр хүлээж буй алхамд (hold амьд): зөвхөн төлбөр хийсэн / шалгуулах яриа («төлчихлөө», «баталгаажсан уу») → төлбөрийг
+      // шалгаж хариулна — AI «эрсдэл» гэсэн бол үгүй; бусад асуулт ажилтанд (алхмыг давтаж «төл» гэхгүй). Hold дууссан бол
+      // (төлөв 24 цаг хадгалагддаг) «сул цаг байна уу» → «цаг чөлөөлөгдлөө, дахин захиална уу» гэсэн урсгалын хариу.
       const softBooking = soft && (flow.active && flow.step === 'pay'
-        ? isPaymentTalk(base.userText)
-        : (!g.fields.reasons.includes('llm_needs_human') || g.fields.humanReason === 'no_availability') && !isExistingBookingTalk(base.userText));
+        ? (isPaymentTalk(base.userText) && g.fields.humanReason !== 'risk') || (flow.holdLive === false && availOnly)
+        : availOnly);
       let fs = null;
       if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));

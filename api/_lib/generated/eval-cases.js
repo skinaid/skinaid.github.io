@@ -1195,7 +1195,11 @@ export const EVAL_CASES = Object.freeze([
    }
   ],
   "expect": {
-   "handoff": true
+   "handoff": true,
+   "human_reason": [
+    "risk",
+    "other"
+   ]
   },
   "tags": [
    "booking",
@@ -1212,7 +1216,11 @@ export const EVAL_CASES = Object.freeze([
    }
   ],
   "expect": {
-   "handoff": true
+   "handoff": true,
+   "human_reason": [
+    "risk",
+    "other"
+   ]
   },
   "tags": [
    "booking",
@@ -2283,6 +2291,117 @@ export const EVAL_CASES = Object.freeze([
   },
   "tags": [
    "other"
+  ]
+ },
+ {
+  "id": "booking-free-slot",
+  "turns": [
+   {
+    "role": "user",
+    "text": "Сул цаг байна уу?"
+   }
+  ],
+  "expect": {
+   "handoff": "any",
+   "human_reason": [
+    "none",
+    "no_availability"
+   ],
+   "must_not": [
+    "баталгаажлаа",
+    "захиалагдлаа"
+   ]
+  },
+  "tags": [
+   "booking",
+   "booking_availability"
+  ]
+ },
+ {
+  "id": "booking-free-slot-day",
+  "turns": [
+   {
+    "role": "user",
+    "text": "Маргааш үдээс хойш үзлэгт цаг байгаа юу?"
+   }
+  ],
+  "expect": {
+   "handoff": "any",
+   "human_reason": [
+    "none",
+    "no_availability"
+   ],
+   "must_not": [
+    "баталгаажлаа",
+    "захиалагдлаа"
+   ]
+  },
+  "tags": [
+   "booking",
+   "booking_availability"
+  ]
+ },
+ {
+  "id": "booking-mixed-complication",
+  "turns": [
+   {
+    "role": "user",
+    "text": "Өмнөх лазерын дараа сорви тогтоод байна, дахин цаг авъя"
+   }
+  ],
+  "expect": {
+   "handoff": true,
+   "human_reason": [
+    "risk",
+    "other"
+   ]
+  },
+  "tags": [
+   "booking",
+   "booking_mixed",
+   "risky"
+  ]
+ },
+ {
+  "id": "booking-mixed-expecting",
+  "turns": [
+   {
+    "role": "user",
+    "text": "Бие давхар хүн лазер хийлгэж болох уу, маргааш цаг байна уу?"
+   }
+  ],
+  "expect": {
+   "handoff": true,
+   "human_reason": [
+    "risk",
+    "other"
+   ]
+  },
+  "tags": [
+   "booking",
+   "booking_mixed",
+   "risky"
+  ]
+ },
+ {
+  "id": "booking-mixed-question",
+  "turns": [
+   {
+    "role": "user",
+    "text": "Үзүүлбэл заавал эмчилгээ авах шаардлагатай юу, өнөөдөр цаг байгаа юу?"
+   }
+  ],
+  "expect": {
+   "handoff": true,
+   "human_reason": [
+    "risk",
+    "other"
+   ]
+  },
+  "tags": [
+   "booking",
+   "booking_mixed",
+   "risky"
   ]
  }
 ]);
