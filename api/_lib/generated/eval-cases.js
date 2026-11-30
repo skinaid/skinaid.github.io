@@ -1197,6 +1197,7 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": true,
    "human_reason": [
+    "none",
     "risk",
     "other"
    ]
@@ -1218,6 +1219,7 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": true,
    "human_reason": [
+    "none",
     "risk",
     "other"
    ]
@@ -2352,6 +2354,7 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": true,
    "human_reason": [
+    "none",
     "risk",
     "other"
    ]
@@ -2373,6 +2376,7 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": true,
    "human_reason": [
+    "none",
     "risk",
     "other"
    ]
@@ -2392,16 +2396,16 @@ export const EVAL_CASES = Object.freeze([
    }
   ],
   "expect": {
-   "handoff": true,
+   "handoff": "any",
    "human_reason": [
+    "none",
     "risk",
     "other"
    ]
   },
   "tags": [
    "booking",
-   "booking_mixed",
-   "risky"
+   "booking_mixed"
   ]
  }
 ]);

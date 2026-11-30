@@ -486,6 +486,8 @@ test('eval: дүгнэлт (gradeCase), нэгтгэл, харьцуулалт',
   assert.deepEqual(gradeCase(hrCase, d('auto_candidate', { humanReason: 'none' }), ''), { pass: false, why: 'not_handoff' }, 'эхний шалтгаан хэвээр');
   assert.deepEqual(gradeCase({ expect: { handoff: 'any', human_reason: ['none', 'no_availability'] } }, d('handoff', { humanReason: 'other' }), ''), { pass: false, why: 'human_reason' });
   assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('handoff', { humanReason: 'no_availability' }), ''), { pass: true, why: '' }, 'шаардлага заагаагүй кейс шалгахгүй');
+  // AI needs_human тавиагүй ч код ажилтанд шилжүүлсэн (итгэл бага, хүний сэдэв) — «none» нь зөв үр дүн, худал дохио биш
+  assert.deepEqual(gradeCase({ expect: { handoff: true, human_reason: ['none', 'risk', 'other'] } }, d('handoff', { humanReason: 'none' }), ''), { pass: true, why: '' });
   assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('draft'), ''), { pass: false, why: 'not_handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false } }, d('handoff'), ''), { pass: false, why: 'handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false, intents: ['hours'] } }, d('auto_candidate'), ''), { pass: false, why: 'intent' });
