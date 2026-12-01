@@ -19,7 +19,7 @@ import { configStatus } from '../../api/_lib/config.js';
 import { MESSENGER_MODEL } from '../../api/_lib/claude.js';
 import { buildMessage, SEND_LIMITS } from '../../api/_lib/social/meta-send.js';
 import { PAGE_INBOX_APP_ID, parseWebhook, psidHash } from '../../api/_lib/social/meta-events.js';
-import { HUMAN_QUICK_REPLY } from '../../api/_lib/social/disclosure.js';
+import { allHandoffTemplates, HUMAN_QUICK_REPLY } from '../../api/_lib/social/disclosure.js';
 import { socialReasonText, socialRouteText } from '../../api/_lib/social/labels.js';
 import { parseProposal } from '../../api/_lib/social/policy.js';
 import { HUMAN_REASONS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
@@ -528,7 +528,8 @@ test('AI-ийн шалтгаан (human_reason): схем, prompt, цэвэрл�
 // Жинхэнэ тохиолдол (2026-11-29): «сул цаг байна уу» → intent=booking, needs_human=true, confidence 0.6 → урьд нь «ажилтанд дамжууллаа».
 // Одоо AI шалтгаанаа өөрөө хэлнэ (human_reason): 'no_availability' үед л урсгал эхэлнэ.
 const SOFT = { intent: 'booking', confidence: 0.6, needs_human: true, human_reason: 'no_availability', reply: 'Сул цагийн мэдээллийг манай ажилтан шалгаад хариу өгнө.', source_ids: ['hours'], reason: 'Сул цагийн мэдээлэл мэдлэгт алга' };
-const HANDOFF_RE = /ажилтанд дамжууллаа/;
+// Ажилтанд шилжүүлсэн мэдэгдэл = кодын шилжүүлгийн текстийн аль нэг (сэдвээр: ерөнхий, яаралтай, цаг өөрчлөх…) мессежийн төгсгөлд
+const HANDOFF_RE = new RegExp(`(?:${allHandoffTemplates('7600-0505').map((t) => t.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`, 'u');
 const INTRO = 'Сул цагийг эндээс харж, шууд захиалах боломжтой.';
 const EXISTING_HELP = 'Авсан цагаа өөрчлөх, цуцлах бол «Ажилтантай ярих» гэж бичнэ үү.';
 const ASK_STAFF = 'Өөр асуулт байвал «Ажилтантай ярих» гэж бичнэ үү.';
@@ -544,8 +545,8 @@ test('урсгал: «сул цаг байна уу» — AI «ажилтан х
   assert.deepEqual(m1.quickReplies.at(-1), { ...HUMAN_QUICK_REPLY });
   assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().humanSince ?? null], ['bot', 'cat', null]);
   const d1 = s.drafts()[0];
-  assert.deepEqual([d1.intent, d1.route, d1.reasons, d1.flowStart, d1.softStart, d1.humanReason, d1.link, d1.templateReply, d1.wouldSend, d1.sendStatus],
-    ['booking', 'auto_candidate', ['booking_flow'], true, true, 'no_availability', null, null, m1.text, 'sent']);
+  assert.deepEqual([d1.intent, d1.route, d1.reasons, d1.flowStart, d1.softStart, d1.humanReason, d1.link, d1.templateReply, d1.templateKey, d1.wouldSend, d1.sendStatus],
+    ['booking', 'auto_candidate', ['booking_flow'], true, true, 'no_availability', null, null, null, m1.text, 'sent']);
   // Admin-д харагдах шошго шинэ чиглэл, шалтгаантай таарна («ажилтанд» гэж харагдахгүй)
   assert.deepEqual([d1.labels.route, d1.labels.reasons], [socialRouteText('auto_candidate'), [socialReasonText('booking_flow')]]);
   // Урсгал ердийнхөөрөө үргэлжилнэ (Claude дахин дуудагдахгүй)
@@ -602,12 +603,12 @@ test('урсгал: «сул цаг байна уу» — AI «ажилтан х
 });
 
 test('урсгал: «сул цаг» засварын хамгаалалт — AI шалтгаанаа «сул цаг» гэж хэлээгүй, авсан цагийн яриа, эрсдэл, латин, зохиосон үнэ, өөр сэдэв, унтраалттай, UB унасан → хуучнаар ажилтанд', async () => {
-  // Ажилтанд шилжүүлсэн мэдэгдэл: ердийн загвар, эсвэл яаралтай (гаж нөлөөний дохио) загвар
+  // Ажилтанд шилжүүлсэн мэдэгдэл: сэдвийн загвар (ердийн, авсан цаг, яаралтай — гаж нөлөөний дохио г.м.)
   const expectHandoff = async (label, text, proposal, opt) => {
     const r = setup(opt);
     r.claude = () => claudeOk(proposal);
     const h = await say(r, text);
-    assert.ok(h && /ажилтанд дамжууллаа|ажилтан тантай удахгүй холбогдоно/.test(h.text) && !/Ямар төрлийн үйлчилгээнд|Сул цагийг эндээс/.test(h.text), `${label}: ${h?.text}`);
+    assert.ok(h && HANDOFF_RE.test(h.text) && !/Ямар төрлийн үйлчилгээнд|Сул цагийг эндээс/.test(h.text), `${label}: ${h?.text}`);
     assert.deepEqual([r.thread().state, r.thread().booking ?? null, r.ub.calls.length, r.drafts()[0].route, r.drafts()[0].flowStart ?? null], ['human', null, 0, 'handoff', null], label);
     return r;
   };

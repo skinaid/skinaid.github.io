@@ -9,7 +9,7 @@ import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, SI
 import { CONFIDENCE_MIN, decideReply, deliveryFor, parseProposal, resolveIntent } from '../../api/_lib/social/policy.js';
 import { SOCIAL_MODES, SOCIAL_RATINGS, SOCIAL_REASON_TEXT, SOCIAL_ROUTES, SOCIAL_ROUTE_TEXT, socialReasonText, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { buildSocialCatalog, groupThousands, priceAmounts } from '../../api/_lib/social/catalog-safe.js';
-import { aiDisclosure, composeBotReply, HANDOFF_REPLY, MEDIA_REPLY, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
+import { aiDisclosure, composeBotReply, HANDOFF_REPLY, mediaReply, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
 import { isLive, normalizeSettings, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { buildSocialRequest, SOCIAL_MAX_TURNS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
 import { cyrillicRatio, findPii, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions, redactForLlm } from '../../api/_lib/guardrails.js';
@@ -337,7 +337,7 @@ test("тодруулга, загвар хариу: «AI туслах», «Та»
   const d = aiDisclosure("SkinAid");
   assert.match(d, /SkinAid-ийн AI туслах/);
   assert.match(d, /Ажилтантай ярих/);
-  for (const t of [d, MEDIA_REPLY, HANDOFF_REPLY, urgentReply(null)]) {
+  for (const t of [d, mediaReply(null), HANDOFF_REPLY, urgentReply(null)]) {
     assert.deepEqual(findPii(t), []);
     assert.ok(cyrillicRatio(t.replace(/SkinAid|AI/g, "")) >= 0.9, t);
     assert.ok(!/(?<!\p{L})(?:чи|чамд|чамайг)(?!\p{L})/iu.test(t), t);

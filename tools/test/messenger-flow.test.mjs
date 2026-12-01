@@ -15,7 +15,7 @@ import { buildParams, costMicroUsd, createClaudeCaller, MESSENGER_MODEL } from '
 import { buildSocialRequest } from '../../api/_lib/social/prompt.js';
 import { buildSocialCatalog } from '../../api/_lib/social/catalog-safe.js';
 import { SOCIAL_OUTPUT_SCHEMA } from '../../api/_lib/social/prompt.js';
-import { MEDIA_REPLY } from '../../api/_lib/social/disclosure.js';
+import { mediaReply } from '../../api/_lib/social/disclosure.js';
 import { createGcpAuth } from '../../api/_lib/gcp-auth.js';
 import { describeError, safeErrorReason, scrub } from '../../api/_lib/errors.js';
 
@@ -231,7 +231,8 @@ test('урсгал: зөвхөн зураг → LLM-гүй загвар ноор
   const d = s.fake.read(s.fake.list('messenger_drafts/')[0]);
   assert.equal(d.route, 'handoff');
   assert.equal(d.intent, 'media');
-  assert.equal(d.wouldSend, MEDIA_REPLY);
+  assert.equal(d.wouldSend, mediaReply('7600-0505'), 'зургийн текстэд эмнэлгийн утсыг код нэмнэ');
+  assert.equal(d.templateKey, 'media');
   assert.ok(!allDocsJson(s.fake).includes('fbcdn'));
 });
 

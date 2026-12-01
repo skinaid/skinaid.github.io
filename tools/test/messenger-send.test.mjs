@@ -18,7 +18,7 @@ import { MESSENGER_MODEL } from '../../api/_lib/claude.js';
 import { buildMessage, createMetaSender, SEND_LIMITS } from '../../api/_lib/social/meta-send.js';
 import { GRAPH_BASE, MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { PAGE_INBOX_APP_ID, psidHash } from '../../api/_lib/social/meta-events.js';
-import { aiIntro, HANDOFF_REPLY, handoffMessage, HUMAN_QUICK_REPLY, MEDIA_REPLY } from '../../api/_lib/social/disclosure.js';
+import { aiIntro, HANDOFF_REPLY, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, mediaReply, urgentReply } from '../../api/_lib/social/disclosure.js';
 import { planBatch, HUMAN_IDLE_HOURS } from '../../api/_lib/social/conversation-logic.js';
 import { detectRiskSignals } from '../../api/_lib/social/intents.js';
 import { SEND_REASON_TEXT, SEND_STATUSES } from '../../api/_lib/social/labels.js';
@@ -743,12 +743,69 @@ test('урсгал: AI алдаа гарсан ч үйлчлүүлэгч чим�
   assert.equal(cap.thread().state, 'human');
 });
 
+test('шилжүүлгийн текст сэдвээр: AI хариу өгөөгүй замд ч (сарын хязгаар, алдаа, буруу гаралт, татгалзал, ярианы хязгаар) «жирэмсэн» → жирэмсний текст', async () => {
+  const PREG = 'Жирэмсэн үед пилинг хийлгэж болох уу';
+  const err = (code) => () => ({ status: 'error', code, model: MESSENGER_MODEL, usage: null });
+  const cases = [
+    ['cap_reached', { settings: { ...AUTO, monthlyRunCap: 0 } }],
+    ['ai_error', { claude: err('api_400') }],
+    ['ai_error', { claude: err('timeout') }],
+    ['invalid_output', { claude: () => ({ status: 'ok', text: 'JSON биш', model: MESSENGER_MODEL, usage: {} }) }],
+    ['refusal', { claude: () => ({ status: 'refusal', category: 'x', model: MESSENGER_MODEL, usage: {} }) }],
+  ];
+  for (const [reason, opt] of cases) {
+    const s = setup(opt);
+    await s.post(body([msg('m_pr', PREG)]));
+    assert.equal(s.sends.length, 1, reason);
+    assert.equal(s.sends[0].text, handoffMessage(handoffTemplate('pregnancy', '7600-0505'), { clinicName: 'SkinAid', withDisclosure: true }), reason);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.intent, d.reasons, d.templateKey, d.templateReply], ['handoff', 'other', [reason], 'pregnancy', handoffTemplate('pregnancy', '7600-0505')], reason);
+    assert.equal(s.thread().state, 'human', reason);
+  }
+  // Ярианы өдрийн хязгаар (fallbackDraft) — латин галигийн яаралтай шинж ч яаралтай текст
+  const tc = setup();
+  tc.fake.seed(`messenger_threads/${HASH}`, { state: 'bot', humanSince: null, lastStaffAt: null, lastUserAt: new Date(T0 - 60_000), agentDay: ubDay(new Date(T0)), agentDayCount: 40, lockUntil: null }, encodeFields);
+  await tc.post(body([msg('m_tc', 'tarisan gazar havdaad bna')]));
+  assert.ok(tc.sends[0].text.endsWith(urgentReply('7600-0505')), tc.sends[0].text);
+  assert.deepEqual([tc.drafts()[0].reasons, tc.drafts()[0].templateKey], [['thread_cap'], 'urgent']);
+});
+
+test('шилжүүлгийн текст сэдвээр: AI «гаж нөлөө» + кодын medical → яаралтай; зураг + текст нэг багцад → AI зам, текстийн дохиогоор яаралтай', async () => {
+  const s = setup({ claude: () => claudeOk({ intent: 'side_effect', needs_human: true, confidence: 0.9, reply: 'Ажилтан холбогдоно.' }) });
+  await s.post(body([msg('m_ai', 'Надад ямар эмчилгээ хэрэгтэй вэ')]));
+  const [d] = s.drafts();
+  assert.deepEqual([d.route, d.intent, d.signals, d.templateKey], ['handoff', 'medical', ['medical'], 'urgent'], 'чиглэл, сэдэв хэвээр (кодын дохио дарна), текст — яаралтай');
+  assert.ok(s.sends[0].text.endsWith(urgentReply('7600-0505')));
+  // AI бусад сэдэв гэвэл кодын medical-ийн дэд сэдэв
+  const t = setup({ claude: () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' }) });
+  await t.post(body([msg('m_tf', 'Надад ямар эмчилгээ хэрэгтэй вэ')]));
+  assert.equal(t.drafts()[0].templateKey, 'treatment_fit');
+  assert.ok(t.sends[0].text.endsWith(handoffTemplate('treatment_fit', '7600-0505')));
+  // Зураг + «хавдсан» гэсэн текст НЭГ багцад: зургийн загвар биш — AI дуудагдаж, кодын дохиогоор яаралтай текст
+  const m = setup({ claude: () => claudeOk({ intent: 'media', needs_human: true, reply: 'Зургийг ажилтан харна.' }) });
+  await m.post(body([img('m_pic', T0 - 6000), msg('m_pt', 'Тариулсны дараа ингэж хавдсан', T0 - 5000)]));
+  assert.equal(m.claudeCalls.length, 1);
+  const [md] = m.drafts();
+  assert.deepEqual([md.route, md.intent, md.templateKey], ['handoff', 'side_effect', 'urgent']);
+  assert.equal(m.sends.length, 1);
+  assert.ok(m.sends[0].text.endsWith(urgentReply('7600-0505')));
+  // Зураг + эрсдэлгүй текст, AI «media» → зургийн текст (утастай)
+  const p = setup({ claude: () => claudeOk({ intent: 'media', needs_human: true, reply: 'Зургийг ажилтан харна.' }) });
+  await p.post(body([img('m_pic2', T0 - 6000), msg('m_pt2', 'Энийг хараад өгөөч', T0 - 5000)]));
+  assert.equal(p.drafts()[0].templateKey, 'media');
+  assert.ok(p.sends[0].text.endsWith(mediaReply('7600-0505')));
+  // AI амжилттай хариулсан (шилжүүлэлтгүй) ноорогт templateKey = null
+  const ok = setup();
+  await ok.post(body([msg('m_ok', 'Сайн байна уу')]));
+  assert.deepEqual([ok.drafts()[0].route, ok.drafts()[0].templateKey], ['auto_candidate', null]);
+});
+
 test('урсгал: зураг → зургийн загвар хариу + human; зөвхөн стикер (👍) → хариу үгүй, яриа bot хэвээр', async () => {
   const s = setup();
   await s.post(body([img('m_img')]));
   assert.equal(s.claudeCalls.length, 0);
   assert.equal(s.sends.length, 1);
-  assert.equal(s.sends[0].text, handoffMessage(MEDIA_REPLY, { clinicName: 'SkinAid', withDisclosure: true }));
+  assert.equal(s.sends[0].text, handoffMessage(mediaReply('7600-0505'), { clinicName: 'SkinAid', withDisclosure: true }));
   assert.equal(s.outboundDocs()[0].kind, 'media');
   assert.equal(s.thread().state, 'human');
   assertNoLeak(s);
@@ -1138,11 +1195,18 @@ test('аудит: латинаар бичсэн мессеж («Автомат»
   const s = setup({ claude: () => claudeOk({ intent: 'greeting', reply: 'Зүгээр, арилна.' }) });
   await s.post(body([msg('m_lat', 'botox hiilgesnees hoish nuur havdaad bn')]));
   assert.equal(s.sends.length, 1);
-  assert.ok(s.sends[0].text.endsWith(HANDOFF_REPLY));
+  // Латин галигаар бичсэн ОДОО илэрч буй шинж («havdaad») → яаралтай текст (зөвхөн текст сонголт; чиглэл, дохио хэвээр)
+  assert.ok(s.sends[0].text.endsWith(urgentReply('7600-0505')), s.sends[0].text);
   assert.ok(!s.sends[0].text.includes('арилна'));
   const [d] = s.drafts();
   assert.equal(d.route, 'handoff');
   assert.ok(d.reasons.includes('foreign_script'));
+  assert.deepEqual([d.intent, d.signals, d.templateKey], ['greeting', [], 'urgent'], 'кодын дохио, сэдэв өөрчлөгдөөгүй');
+  // Латин, шинжгүй асуулт → ерөнхий текст
+  const plain = setup({ claude: () => claudeOk({ intent: 'price', reply: 'Үнэ нь ₮1.' }) });
+  await plain.post(body([msg('m_lat2', 'tarilga une hed ve')]));
+  assert.ok(plain.sends[0].text.endsWith(HANDOFF_REPLY));
+  assert.equal(plain.drafts()[0].templateKey, 'generic');
   assert.match(d.labels.reasons.join(' '), /Кирилл биш/);
   assert.equal(s.thread().state, 'human');
   const shadow = setup({ settings: { ...AUTO, mode: 'shadow' }, claude: () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' }) });
