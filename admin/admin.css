@@ -838,9 +838,9 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
   .is-admin .seg__opt, .is-admin .ms-opt { min-height: 40px; }
   .is-admin .tbl input[type="text"], .is-admin .tbl select, .is-admin .tbl textarea { font-size: 16px; }
 }
-/* Уншихад тохиромжтой өргөн: маягтууд 1200px хүртэл, засварлагч (нүүр) ба Messenger өргөн */
-.is-admin .view { max-width: 1200px; }
-.is-admin #view-home, .is-admin #view-messenger, .is-admin #view-catalog { max-width: 1600px; }
+/* Хуудас дүүрэн: бүх цэс (view) хажуугийн цэснээс баруун тийш дэлгэцийн бүтэн өргөнийг эзэлнэ (2026-12-01, эзний хүсэлт).
+   Урт тайлбар текст өөрийн 70–75ch хязгаартай хэвээр — уншихад эвтэйхэн. */
+.is-admin .view { max-width: none; }
 /* Утасны доод цэс: зүйлийн тоогоор (одоо 6) тэнцүү хуваана — тогтмол 7 багана нэрийг тасалж байсан */
 @media (max-width: 860px) {
   .is-admin .menu { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
