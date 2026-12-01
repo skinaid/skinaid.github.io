@@ -20,8 +20,9 @@ import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-} from './messenger-lib.js?v=ae6841f1';
-import { api, apiMsg } from './messenger-api.js?v=00274435';
+  claudeErrorText, evalBlockedReason,
+} from './messenger-lib.js?v=3c5eb472';
+import { api, apiMsg } from './messenger-api.js?v=39ac8657';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -815,8 +816,11 @@ function evalReportHtml(r, heading, reason = '') {
     const extra = evalReasonsText(f.reasons);
     return `${esc(evalWhyText(f.why))}${extra ? `: ${esc(extra)}` : ''}${f.why === 'human_reason' && f.humanReason ? ` — AI: ${esc(f.humanReason)}` : ''}${f.error ? ` (${esc(f.error)})` : ''}`;
   };
+  // AI-ийн алдаагаар унасан кейсүүдийн шалтгаан (сервер түлхүүрээр хадгалдаг: кредит, хязгаар, түлхүүр…) — нэг удаа, тайлбартай
+  const errWhy = [...new Set(fails.filter((f) => f.error && f.errorReason).map((f) => claudeErrorText(f.errorReason)))].filter(Boolean);
   return `<h3 class="ms-sub" tabindex="-1" id="msEvalRepH">${esc(heading)}</h3>
     ${r.partial ? `<p class="ms-banner">Хагас дууссан ажиллагаа${reason ? `: ${esc(reason.replace(/\.\s*$/, ''))}` : ' (зогсоосон эсвэл хязгаарт хүрсэн)'}.</p>` : ''}
+    ${errWhy.length ? `<p class="ms-banner">AI алдааны шалтгаан: ${errWhy.map(esc).join('; ')}.</p>` : ''}
     ${r.knowledgeChanged ? '<p class="ms-banner">Ажиллагааны явцад мэдлэг/жишээ өөрчлөгдсөн — зарим кейс хуучин, зарим нь шинэ мэдлэгтэй шалгагдсан.</p>' : ''}
     <dl class="ms-kv">
       <div><dt>Тэнцсэн</dt><dd>${Number(s.pass) || 0} / ${Number(s.done) || 0} (${esc(String(s.passRate ?? 0))}%)</dd></div>
@@ -900,6 +904,14 @@ async function runEval() {
       evalRun.done += r.results.length; evalRun.cost = r.costMicroUsd;
       evalProg.value = evalRun.done;
       setStatus(evalStatus, `${evalRun.done} / ${st.total} кейс · ${usd(r.costMicroUsd)}`, '');
+      // Хэсгийн БҮХ кейс нэг ижил засагдахгүй шалтгаанаар унасан (кредит дууссан, түлхүүр хүчингүй…): үлдсэнийг явуулах утгагүй —
+      // зогсоож ШАЛТГААНЫГ харуулна (2026-11-30: eval дуустал «AI алдаа» гэж л тоолж, яагаад гэдэг нь харагдаагүй)
+      const blocked = evalBlockedReason(r.results);
+      if (blocked) {
+        failErr = Object.assign(new Error('ai_error'), { apiCode: 'ai_error', body: { reason: blocked, code: r.results[0].error, retryable: false } });
+        setStatus(evalStatus, apiMsg(failErr), 'err');
+        break;
+      }
     }
   } catch (e) {
     if (!alive(g)) return;

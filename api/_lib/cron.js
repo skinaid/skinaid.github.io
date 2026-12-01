@@ -7,12 +7,13 @@
  *      урсгалын төлөв (нэр, сонголт) — хугацаа (30 мин; төлбөр хүлээж буй бол hold + 24 цаг) дуусмагц;
  *      ноорогоос үүссэн жишээ (`x_`) сүүлд засснаас хойш 180 хоног (200-аар хуудаслан, хугацаа дуустал)
  *   1б. UB Beauty → settings/catalog үнэ, хугацаа (ub-catalog-sync.js; UBBEAUTY_SECRET_KEY-гүй бол алгасна)
- *   3. messenger_status/main: lastCronAt, env «тохируулсан эсэх» (boolean), Meta token-ийн шалгалт (байвал)
+ *   3. messenger_status/main: lastCronAt, env «тохируулсан эсэх» (boolean), Meta token-ийн шалгалт (байвал): `metaToken`
+ *      (төлөв) + `metaTokenDetail` (Graph-ийн тоон код; амжилттай бол null)
  * Хариунд зөвхөн тоо (хувийн мэдээлэлгүй).
  */
 import { configStatus, cronSecret } from './config.js';
 import { safeEqual } from './social/meta-signature.js';
-import { createMetaClient } from './social/meta-client.js';
+import { checkPageToken, createMetaClient } from './social/meta-client.js';
 import { metaConfig } from './social/meta-config.js';
 import { COL } from './store.js';
 import { describeError } from './errors.js';
@@ -81,16 +82,16 @@ export function createCronHandler(deps) {
         const c = await rt.guard.check({ ratings: true }).catch(() => null);
         out.crisis = c ? (c.trip ? c.reason : 'ok') : 'error';
       }
+      // Пэйжийн token манай пэйжийнх, хүчинтэй эсэх (meta-client.js checkPageToken: `GET /me?fields=id`). Төлөв + Graph-ийн
+      // ТООН код л хадгалагдана (token, мессежгүй) — admin «Серверийн төлөв»-д харуулна.
       const m = metaConfig(env);
+      let metaTokenDetail = null;
       if (m.pageToken && m.pageId && Date.now() < deadline) {
-        try {
-          const page = await createMetaClient({ pageToken: m.pageToken, fetchImpl: deps.fetchImpl }).getPage(m.pageId);
-          out.metaToken = page.id === m.pageId ? 'ok' : 'page_mismatch';
-        } catch (e) {
-          out.metaToken = e?.kind || 'unknown';
-        }
+        const { state, ...detail } = await checkPageToken(createMetaClient({ pageToken: m.pageToken, fetchImpl: deps.fetchImpl }), m.pageId);
+        out.metaToken = state;
+        if (Object.keys(detail).length) metaTokenDetail = detail;
       }
-      await rt.store.patchStatus({ lastCronAt: now(), config: configStatus(env), metaToken: out.metaToken });
+      await rt.store.patchStatus({ lastCronAt: now(), config: configStatus(env), metaToken: out.metaToken, metaTokenDetail });
     } catch (e) {
       log(`[messenger] cron алдаа: ${describeError(e)}`);
       await rt.store.patchStatus({ lastError: { code: `cron_${e?.status || e?.name || 'error'}`.slice(0, 40), at: now() } }).catch(() => {});

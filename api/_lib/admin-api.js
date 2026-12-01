@@ -12,7 +12,8 @@
  *                 ижил хариу. messenger_drafts-д бичихгүй, хэнд ч илгээхгүй; ai_runs + сарын хязгаарт тоологдоно,
  *                 өдөрт ≤ ADMIN_TESTS_PER_DAY, сард ≤ сарын AI хязгаарын 20% (үйлдвэрлэлийн ноорогт үлдээнэ); Claude-ийг
  *                 дуудахаас ӨМНӨ тоолно; инстанст нэг удаад нэг; яаралтай зогсоолт асаалттай бол татгалзана. Горим
- *                 «Унтраалттай» үед ч ажиллана (асаахаас өмнө шалгах).
+ *                 «Унтраалттай» үед ч ажиллана (асаахаас өмнө шалгах). Claude алдаа өгвөл 502 `ai_error` + `code`
+ *                 (api_400…) + `reason` (шалтгааны түлхүүр — claude-errors.js) + `retryable`.
  *   · crisis_check — хямралын автомат зогсолтын шалгалт (crisis.js) — admin «Буруу» үнэлгээ хадгалсны дараа
  *   · eval_start / eval_chunk / eval_finish — бодит Claude-тэй eval (≥ 100 зохиомол кейс, generated/eval-cases.js) ҮЙЛДВЭРЛЭЛИЙН
  *                 мэдлэгтэй; хэсэг тус бүр ≤ 6 кейс (зэрэг, функцийн 60 с-т багтана; Claude-ээс ӨМНӨ хэсгийг эзэмшинэ — давхар
@@ -30,6 +31,7 @@ import { EVAL_CASES } from './generated/eval-cases.js';
 import { compareRuns, gradeCase, summarize } from './eval.js';
 import { randomBytes } from 'node:crypto';
 import { capReached } from './agent.js';
+import { reasonKey } from './claude-errors.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { describeError } from './errors.js';
 import { FirestoreError } from './firestore.js';
@@ -151,7 +153,8 @@ export function createAdminHandler(deps) {
         lastCrisisCheck = -Infinity;
         throw e;
       }
-      return json({ ok: true, trip: r.trip, reason: r.trip ? r.reason : null, stopped: Boolean(r.stopped) });
+      // detail — «дараалсан алдаа»-нд сүүлийн алдааны шалтгааны түлхүүр / код (crisis.js шүүсэн; текстгүй) — admin-ий мэдэгдэлд
+      return json({ ok: true, trip: r.trip, reason: r.trip ? r.reason : null, ...(r.trip && r.detail ? { detail: r.detail } : {}), stopped: Boolean(r.stopped) });
     },
 
     async eval_start(rt, body, started, who) {
@@ -240,7 +243,8 @@ export function createAdminHandler(deps) {
         }
         const { r } = s.value;
         const base = { id: c.id, tags: c.tags, costMicroUsd: Number(r.run.costMicroUsd) || 0, ms: Number(r.run.durationMs) || 0 };
-        if (r.status === 'error') return { run: r.run, result: { ...base, pass: false, why: 'error', error: String(r.code).slice(0, 40) } };
+        // reason — шалтгааны түлхүүр (claude-errors.js; текстгүй): admin «кредит дууссан» г.м. харуулж, eval-ийг эрт зогсооно
+        if (r.status === 'error') return { run: r.run, result: { ...base, pass: false, why: 'error', error: String(r.code).slice(0, 40), ...(reasonKey(r.reason) ? { reason: reasonKey(r.reason) } : {}) } };
         const d = r.draft;
         const extra = { route: d.route, intent: d.intent, reasons: d.reasons, humanReason: d.humanReason ?? null, reply: String(d.reply || '').slice(0, 300) };
         // AI-ийн гаралт буруу / татгалзсан → кодын нөөц шилжүүлэлт: AI өөрөө шийдээгүй тул «тэнцсэн» гэж тоолохгүй (аудит)
@@ -294,6 +298,7 @@ export function createAdminHandler(deps) {
       // reasons — бодлого яагаад ажилтанд шилжүүлсэн (код; текстгүй) — тайланд «Шаардлагагүй шилжүүлсэн»-ийн шалтгааныг харуулна
       const failures = results.filter((r) => !r.pass).map((r) => ({
         id: r.id, why: r.why, route: r.route ?? null, intent: r.intent ?? null, error: r.error ?? r.fallback ?? null,
+        ...(r.error && reasonKey(r.reason) ? { errorReason: reasonKey(r.reason) } : {}),
         reasons: (Array.isArray(r.reasons) ? r.reasons : []).slice(0, 6).map((x) => String(x).slice(0, 40)),
         humanReason: r.humanReason ? String(r.humanReason).slice(0, 20) : null,
         reply: String(r.reply || '').slice(0, 200),
@@ -362,7 +367,9 @@ export function createAdminHandler(deps) {
       knowledgeRev: r.run.context?.knowledgeRev ?? null,
     };
     const counts = { testsToday: r0.dayTests, testsLimit: ADMIN_TESTS_PER_DAY };
-    if (r.status === 'error') return fail(502, 'ai_error', { code: String(r.code).slice(0, 40), run, ...counts });
+    // reason — шалтгааны түлхүүр (кредит, хязгаар, түлхүүр…), retryable — дахин оролдоод засрах эсэх: admin «түр алдаа, дахин
+    // оролдоно уу» гэж буруу зөвлөхгүй (2026-11-30). Anthropic-ийн мессеж хариунд ОРОХГҮЙ.
+    if (r.status === 'error') return fail(502, 'ai_error', { code: String(r.code).slice(0, 40), reason: reasonKey(r.reason), retryable: r.retryable === true, run, ...counts });
     return json({ ok: true, result: r.draft, run, ...counts });
   }
 

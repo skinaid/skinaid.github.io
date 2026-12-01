@@ -11,6 +11,7 @@ import { anthropicConfigured } from './config.js';
 import { bookingUrl, slugForSources } from './booking-link.js';
 import { PAGES } from './generated/pages-knowledge.js';
 import { costMicroUsd, MESSENGER_MODEL } from './claude.js';
+import { errorKeys, isRetryable, reasonKey } from './claude-errors.js';
 import { CLINIC } from './clinic-facts.js';
 import { ubMonth } from './store.js';
 import { unansweredUserText } from './social/conversation-logic.js';
@@ -60,8 +61,14 @@ function ubIdFor(sourceIds, ubIds) {
   return only && ubIds && typeof ubIds[only] === 'string' ? ubIds[only] : null;
 }
 
-/** Түр зуурын Claude алдаа — дахин оролдож болно */
-export const isRetryable = (code) => /^(?:timeout|network|api_(?:408|409|429|5\d\d))$/.test(String(code));
+/** Түр зуурын Claude алдааны код — дахин оролдож болно (тодорхойлолт: claude-errors.js; хуучин импортод зориулж эндээс ч) */
+export { isRetryable };
+/**
+ * Дахин оролдох эсэх: код түр зуурынх БА шалтгаан нь `temporary` (эсвэл дуудагч шалтгаан өгөөгүй — хуучнаар). Жишээ нь
+ * түвшний сарын зарцуулалтын дээд хязгаар HTTP 429-өөр ирдэг ч дахин оролдоод засрахгүй (`spend_cap`): дахин оролдохгүй,
+ * «дараалсан алдаа»-нд тоологдож автомат зогсолтод шалтгаанаараа харагдана.
+ */
+const shouldRetry = (code, reason) => isRetryable(code) && (reason == null || reason === 'temporary');
 
 const roundConf = (n) => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100) / 100;
 
@@ -169,7 +176,7 @@ export function createAgent(deps) {
 
   /**
    * Мэдлэг + яриа → Claude → бодлого → ноорогийн талбарууд (replyDraft ба testDraft хуваалцана).
-   * @returns {Promise<{ status: 'error', code: string, retry: boolean, run: object }
+   * @returns {Promise<{ status: 'error', code: string, reason: string|null, retry: boolean, run: object }
    *   | { status: 'ok'|'fallback', fields: Record<string, any>, run: object }>}
    */
   async function generate({ k, turns, userText, thread, mode, runBase, t0 = Date.now(), live = false }) {
@@ -182,6 +189,8 @@ export function createAgent(deps) {
       model: result.model,
       status: result.status === 'ok' ? 'ok' : result.status,
       errorCode: result.status === 'error' ? result.code : null,
+      // Шалтгааны ТҮЛХҮҮР (claude-errors.js: credit_low, spend_limit, auth…) — admin-д ойлгомжтой тайлбар болно; мессеж биш
+      errorReason: result.status === 'error' ? reasonKey(result.reason) : null,
       refusalCategory: result.status === 'refusal' ? result.category ?? null : null,
       inputTokens: Number(u.input_tokens) || 0,
       outputTokens: Number(u.output_tokens) || 0,
@@ -192,7 +201,7 @@ export function createAgent(deps) {
       durationMs: Date.now() - t0,
       context: req.context,
     };
-    if (result.status === 'error') return { status: 'error', code: result.code, retry: isRetryable(result.code), run };
+    if (result.status === 'error') return { status: 'error', code: result.code, reason: run.errorReason, retry: shouldRetry(result.code, run.errorReason), run };
 
     const proposal = result.status === 'ok' ? parseProposal(result.text) : null;
     if (!proposal) {
@@ -371,10 +380,10 @@ export function createAgent(deps) {
         // retryable — хямралын «дараалсан алдаа»-нд тоологдохгүй (crisis.js)
         const run = { ...g.run, retryable: Boolean(g.retry) };
         await store.saveDraft({ draft: null, run, month, eventStatus: g.retry ? null : eventStatus });
-        await store.patchStatus({ lastError: { code: String(g.code).slice(0, 40), at: now() } }).catch(() => {});
+        await store.patchStatus({ lastError: { code: String(g.code).slice(0, 40), ...errorKeys({ reason: g.reason }), at: now() } }).catch(() => {});
         log(`[messenger] Claude алдаа: ${g.code}`);
         await afterRun(run);
-        return { error: g.code, retry: g.retry, finalized: !g.retry };
+        return { error: g.code, reason: g.reason, retry: g.retry, finalized: !g.retry };
       }
       // Чатаар цаг захиалах: AI-ийн АЮУЛГҮЙ (auto_candidate) «цаг захиалах» хариуны оронд урсгалын алхам — шинээр эхлүүлэх
       // (иш татсан ганц үйлчилгээг сануулгаар) эсвэл идэвхтэй урсгалын одоогийн алхам. Болохгүй бол (UB унасан, хугацаа бага)
@@ -466,7 +475,7 @@ export function createAgent(deps) {
       const runBase = { kind, model: MESSENGER_MODEL, promptVersion: SOCIAL_PROMPT_VERSION, threadId: null };
       const g = await generate({ k, turns, userText, thread: null, mode, runBase });
       return g.status === 'error'
-        ? { status: 'error', code: g.code, run: g.run }
+        ? { status: 'error', code: g.code, reason: g.reason, retryable: g.retry, run: g.run }
         : { status: g.status, draft: withLabels({ userText, ...g.fields }), run: g.run };
     },
   };
