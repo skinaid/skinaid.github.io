@@ -14,8 +14,9 @@ import { costMicroUsd, MESSENGER_MODEL } from './claude.js';
 import { CLINIC } from './clinic-facts.js';
 import { ubMonth } from './store.js';
 import { unansweredUserText } from './social/conversation-logic.js';
-import { composeBotReply, contactLine, handoffMessage, HANDOFF_REPLY, HUMAN_QUICK_REPLY, MEDIA_REPLY, needsDisclosure, urgentReply } from './social/disclosure.js';
-import { decideReply, parseProposal } from './social/policy.js';
+import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
+import { handoffTopic } from './social/handoff-topic.js';
+import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
 import { detectRiskSignals } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
@@ -76,11 +77,16 @@ const withLabels = (d) => ({ ...d, labels: labelsFor(d.route, d.intent, d.reason
 /** Сарын хязгаарт хүрсэн эсэх (ноорог ба admin-ийн туршилт хуваалцана) */
 export const capReached = (usage, settings) => usage.runs >= settings.monthlyRunCap || usage.costMicroUsd >= settings.monthlyCostCapUsd * 1e6;
 
-/** Хүнд шилжих үед бот юу хэлэх байсан (код бичнэ) */
-function templateFor(intent, signals, phone) {
-  if (intent === 'media') return MEDIA_REPLY;
-  if (intent === 'side_effect' || signals.includes('side_effect')) return urgentReply(phone);
-  return HANDOFF_REPLY;
+/**
+ * Хүнд шилжих үед бот юу хэлэх байсан (код бичнэ): сэдэв (social/handoff-topic.js) → текст (social/disclosure.js).
+ * `aiIntent` — AI-ийн ӨӨРИЙН сэдэв (кодын дохио resolveIntent-д дарсан ч): «гаж нөлөө» гэвэл яаралтай текст.
+ * AI хариу өгөөгүй замд (сарын хязгаар, буруу гаралт, алдаа) `intent` = resolveIntent('other', signals) — сэдвийн текст
+ * AI-гүй ч ажиллана. Ноорогийн `intent` өөрчлөгдөхгүй; `templateKey` — ажиглалтад.
+ * @returns {{ key: string, text: string }}
+ */
+function templateFor(intent, signals, clinicPhone, userText = '', aiIntent = null) {
+  const key = handoffTopic({ intent, aiIntent, signals, text: userText, existingBooking: isExistingBookingTalk(userText) });
+  return { key, text: handoffTemplate(key, clinicPhone) };
 }
 
 /**
@@ -106,6 +112,15 @@ export function createAgent(deps) {
   };
   /** Нийтлэгдсэн эмчилгээний хуудас (захиалгын холбоосын ?svc=) — тест тарьна */
   const pages = deps.pages ?? PAGES;
+  /** Эмнэлгийн утас (мэдлэгээс; уншиж чадаагүй бол тогтмол — шилжүүлгийн текст утасгүй үлдэхгүй, ноорог унахгүй) */
+  const clinicPhoneOrDefault = async () => {
+    try {
+      const k = await knowledge.load();
+      return k.phone || CLINIC.phoneDisplay;
+    } catch {
+      return CLINIC.phoneDisplay;
+    }
+  };
 
   /**
    * Нийтлэг ноорогийн талбар. mode: 'auto' = амьд яриа (илгээх оролдлоготой), 'shadow' = ноорог л.
@@ -182,11 +197,11 @@ export function createAgent(deps) {
     const proposal = result.status === 'ok' ? parseProposal(result.text) : null;
     if (!proposal) {
       const reason = result.status === 'refusal' ? 'refusal' : 'invalid_output';
-      const tpl = templateFor('other', signals, k.phone);
+      const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, userText);
       return {
         status: 'fallback',
         run,
-        fields: { route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend: templateText(tpl, thread, live), link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: result.model, promptVersion: SOCIAL_PROMPT_VERSION },
+        fields: { route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend: templateText(tpl.text, thread, live), link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: result.model, promptVersion: SOCIAL_PROMPT_VERSION },
       };
     }
 
@@ -212,7 +227,8 @@ export function createAgent(deps) {
     // «систем доор нэмнэ» гэж амладаг тул амласан бол заавал нэмнэ (шалгалт: зөвхөн сэдвээр шалгахад хоосон амлалт үлддэг байв)
     const wantsContact = decision.intent === CONTACT_INTENT || decision.sourceIds.includes(CONTACT_FACT);
     const contact = sendable && wantsContact ? contactLine({ phone: k.phone, email: k.email }) : '';
-    const templateReply = decision.route === 'handoff' ? templateFor(decision.intent, decision.signals, k.phone) : null;
+    const tpl = decision.route === 'handoff' ? templateFor(decision.intent, decision.signals, k.phone, userText, proposal.intent) : null;
+    const templateReply = tpl ? tpl.text : null;
     let wouldSend = null;
     if (decision.route === 'auto_candidate') {
       const body = [proposal.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
@@ -232,6 +248,7 @@ export function createAgent(deps) {
         sourceIds: decision.sourceIds,
         reply: proposal.reply,
         templateReply,
+        templateKey: tpl ? tpl.key : null,
         wouldSend,
         link,
         // Код нэмсэн «Холбоо барих» мөр (үгүй бол null) — admin-д ил: LLM биш, систем бичсэн
@@ -249,21 +266,23 @@ export function createAgent(deps) {
   return {
     /**
      * Зураг/видео/дуу л ирсэн — LLM-гүй загвар ноорог. Амьд ярианд `send` (зургийн загвар хариу) буцаана; зөвхөн стикер
-     * (👍) бол илгээхгүй, ажилтанд шилжүүлэхгүй (`quiet`).
+     * (👍) бол илгээхгүй, ажилтанд шилжүүлэхгүй (`quiet`). Текстэд эмнэлгийн утас (мэдлэгээс; уншиж чадаагүй бол сайтын тогтмол).
+     * Зураг + текст нэг багцад ирвэл энд биш — AI-ийн замаар (текстийн дохио, сэдвээр).
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   live?: boolean, stickerOnly?: boolean }} input
      */
     async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false }) {
-      const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
+      const [turns, clinicPhone] = await Promise.all([store.recentTurns(psidHash, CONTEXT_TURNS), clinicPhoneOrDefault()]);
       const quiet = Boolean(live && stickerOnly);
-      const wouldSend = templateText(MEDIA_REPLY, thread, live);
+      const tpl = handoffTemplate('media', clinicPhone);
+      const wouldSend = templateText(tpl, thread, live);
       const saved = await store.saveDraftEx({
         replyToEventId,
         eventStatus,
         draft: withLabels({
           ...baseDraft(psidHash, replyToEventId, turns, live),
           route: 'handoff', intent: 'media', signals: [], reasons: ['media'], lint: [], sourceIds: [],
-          reply: '', templateReply: MEDIA_REPLY, wouldSend, link: null, contact: null, quickReplies: [],
+          reply: '', templateReply: tpl, templateKey: 'media', wouldSend, link: null, contact: null, quickReplies: [],
           confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION,
           ...(quiet ? { sendStatus: 'skipped', sendReason: 'sticker' } : {}),
         }),
@@ -293,7 +312,7 @@ export function createAgent(deps) {
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
           route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
-          reply: '', templateReply: null, wouldSend: t.stored, link: null, contact: null,
+          reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
         }),
@@ -334,10 +353,10 @@ export function createAgent(deps) {
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
       if (capReached(usage, settings)) {
-        const tpl = templateFor('other', signals, k.phone);
-        const wouldSend = templateText(tpl, thread, live);
+        const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, base.userText);
+        const wouldSend = templateText(tpl.text, thread, live);
         const saved = await store.saveDraftEx({
-          draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: ['cap_reached'], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
+          draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: ['cap_reached'], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
           run: { ...runBase, status: 'cap', billable: false, durationMs: 0 },
           month,
           replyToEventId,
@@ -395,7 +414,7 @@ export function createAgent(deps) {
       const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
         ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
       const fields = fs
-        ? { ...g.fields, route: 'auto_candidate', templateReply: null, wouldSend: ft.stored, link: null, flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
         : hint
           ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
           : g.fields;
@@ -414,7 +433,8 @@ export function createAgent(deps) {
     /**
      * LLM-гүй «ажилтанд шилжүүлэх» ноорог — АМЬД ярианд AI хариулж чадаагүй үед (Claude-ийн алдаа, ярианы өдрийн хязгаар):
      * үйлчлүүлэгч чимээгүй орхигдохгүй, «ажилтанд дамжууллаа» мэдэгдэл авна (pipeline → sendGuarded), яриа хүнд шилжинэ.
-     * Мэдлэг (яаралтай утас) уншиж чадаагүй бол ерөнхий загвар. Ноорог аль хэдийн байсан бол `send` = null.
+     * Текстийг кодын дохиогоор сэдвээр сонгоно (жирэмсэн, гаж нөлөө…); мэдлэг (утас) уншиж чадаагүй бол сайтын тогтмол утас.
+     * Ноорог аль хэдийн байсан бол `send` = null.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   live?: boolean, reason: 'ai_error'|'thread_cap', batchText?: string[] }} input
      */
@@ -422,16 +442,10 @@ export function createAgent(deps) {
       const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
       const signals = detectRiskSignals(base.userText);
-      let phone = '';
-      try {
-        phone = (await knowledge.load()).phone;
-      } catch {
-        phone = '';
-      }
-      const tpl = templateFor('other', signals, phone);
-      const wouldSend = templateText(tpl, thread, live);
+      const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), base.userText);
+      const wouldSend = templateText(tpl.text, thread, live);
       const saved = await store.saveDraftEx({
-        draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
+        draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
         run: null,
         replyToEventId,
         eventStatus,

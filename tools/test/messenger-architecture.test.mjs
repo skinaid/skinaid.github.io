@@ -128,7 +128,7 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
   const PHONE_PATH = new Set(['api/_lib/webhook.js', PIPELINE, ENGINE]);
   for (const [f, s] of Object.entries(src)) if (!PHONE_PATH.has(f)) assert.ok(!/livePhone/.test(s), `${f}: livePhone`);
   assert.ok(!/phone/i.test(src['api/_lib/store.js']), 'store.js утас хүлээж авахгүй (хадгалахгүй)');
-  assert.ok(!/\bphone\b/i.test(src['api/_lib/agent.js'].replace(/k\.phone|phone: k\.phone|\(phone\)|clinicPhone|, phone\b|phone = ''|phone = \(await knowledge\.load\(\)\)\.phone/g, '')), 'агент үйлчлүүлэгчийн утсыг мэдэхгүй (эмнэлгийн утас л)');
+  assert.ok(!/\bphone\b/i.test(src['api/_lib/agent.js'].replace(/phone: k\.phone|k\.phone|clinicPhone/g, '')), 'агент үйлчлүүлэгчийн утсыг мэдэхгүй (эмнэлгийн утас л)');
   // Гаж нөлөөний өмнөх хаалт: preflight-ийг зөвхөн pipeline дуудаж engine-д closure-оор өгнө
   for (const [f, s] of Object.entries(src)) if (![OUTBOUND, PIPELINE, ENGINE].includes(f)) assert.ok(!/\bpreflight\b/.test(s), `${f}: preflight`);
   assert.ok(src[ENGINE].indexOf('await preflight()') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ preflight');
