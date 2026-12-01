@@ -546,6 +546,15 @@ test('урсгал: танилцуулгын мөртэй алхмын месс�
   assert.ok(!a2.text.includes('AI туслах'));
   assert.ok(!titles(a2).includes('Ажилтантай ярих'), titles(a2).join(' | '));
   assert.deepEqual(a.drafts()[1].quickReplies, titles(a2));
+  // Танилцуулгагүй үед ч (бот саяхан бичсэн) энэ салааны ноорог = явсан мессеж: AI-ийн санал болгосон шошго биш, алхмын товчнууд
+  const d = setup();
+  d.claude = () => claudeOk({ intent: 'greeting', reply: 'Танд юугаар туслах вэ?', quick_replies: ['Үнэ', 'Хаяг'] });
+  assert.ok((await say(d, 'Сайн байна уу')).text.startsWith(AI_INTRO));
+  d.claude = () => claudeOk({ quick_replies: ['Үнэ', 'Хаяг'] });
+  const d1 = await say(d, 'Цаг захиалмаар байна');
+  assert.ok(d1.text.startsWith('Ямар төрлийн үйлчилгээнд цаг захиалах вэ?'), d1.text);
+  assert.deepEqual(titles(d1), BASE);
+  assert.deepEqual([d.drafts().at(-1).wouldSend, d.drafts().at(-1).quickReplies, d.claudeCalls.length], [d1.text, titles(d1), 2]);
 
   // 2) LLM-гүй зам (flowDraft): «цаг авъя» гэж бичсэн / «Цаг захиалах» товч дарсан — мөн адил
   for (const [text, opt] of [['цаг авъя', {}], ['Цаг захиалах', { qr: 'BK:start' }]]) {
@@ -568,6 +577,11 @@ test('урсгал: танилцуулгын мөртэй алхмын месс�
   const toStaff = await say(c, 'Ажилтантай ярих', { qr: c1.quickReplies.at(-1).payload });
   assert.match(toStaff.text, HANDOFF_RE);
   assert.deepEqual([c.thread().state, c.thread().booking], ['human', null]);
+  // Ажилтнаас буцахад (шилжүүлснээс 13 цагийн дараа) танилцуулга дахин залгагдана → товч дахин
+  c.advance(13 * 3600_000);
+  const c3 = await say(c, 'цаг авъя');
+  assert.ok(c3.text.startsWith(`${AI_INTRO}\n\nЯмар төрлийн үйлчилгээнд цаг захиалах вэ?`), c3.text);
+  assert.deepEqual([c.thread().state, titles(c3)], ['bot', [...BASE, 'Ажилтантай ярих']]);
 
   // 4) Завсарлага: 24 цагаас бага бол танилцуулгагүй → товчгүй; 24 цагаас хойш танилцуулга дахин → товч дахин
   const g = setup();
