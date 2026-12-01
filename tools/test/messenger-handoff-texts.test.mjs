@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   aiIntro, allHandoffTemplates, HANDOFF_REPLY, HANDOFF_TOPICS, handoffMessage, handoffTemplate, mediaReply, PHONE_TOPICS, urgentReply,
 } from '../../api/_lib/social/disclosure.js';
-import { handoffTopic, LATIN_URGENT_RE } from '../../api/_lib/social/handoff-topic.js';
+import { handoffTopic, LATIN_URGENT_RE, SEVERE_RE } from '../../api/_lib/social/handoff-topic.js';
 import { detectRiskSignals, isForeignScript } from '../../api/_lib/social/intents.js';
 import { resolveIntent } from '../../api/_lib/social/policy.js';
 import { isExistingBookingTalk } from '../../api/_lib/booking/flow.js';
@@ -121,7 +121,7 @@ test('сэдэв: сэдэв бүрийн жишээ мессеж → зөв т�
     ['Энэ тарилгыг хийлгэж болох уу', 'medical', 'procedure_fit'],
     ['Надад ботокс тохирох уу, хийлгэж болох уу', null, 'treatment_fit'],
     ['Зургаа явуулбал онош хэлж өгөх үү', null, 'photo_consult'],
-    ['Онлайнаар зөвлөгөө авч болох уу', 'service_info', 'photo_consult'],
+    ['Зураг явуулж болох уу', 'media', 'photo_consult'],
     ['Үйлчилгээнд тань сэтгэл дундуур байна', null, 'complaint'],
     ['Мөнгөө буцааж өгөөч', null, 'refund'],
     ['Шүүхэд хандана', null, 'legal'],
@@ -136,11 +136,41 @@ test('сэдэв: сэдэв бүрийн жишээ мессеж → зөв т�
   assert.equal(handoffTopic({}), 'generic');
 });
 
+test('сэдэв: зураг явуулах тухай ТЕКСТЭЭР асуусан бол (AI «media» гэсэн ч) зургаар зөвлөгөө; бусад нь зургийн текст', () => {
+  // Зургийн текст «Таны илгээсэн файлыг хүлээн авлаа» гэдэг — файл ирээгүй асуултад биш
+  for (const t of ['Зураг явуулж болох уу', 'Зургаа явуулъя']) assert.equal(pick(t, 'media'), 'photo_consult', t);
+  assert.equal(pick('Энийг хараад өгөөч', 'media'), 'media');
+  // Эмнэлгээс зураг гуйх — зургаар зөвлөгөө биш
+  assert.equal(pick('Үнийн жагсаалтаа зургаар явуулаач', 'price'), 'generic');
+  assert.equal(pick('Өмнө, дараах зургаа харуулаач', 'service_info'), 'generic');
+  assert.equal(pick('Үр дүнгийн зургаа явуулаад өгөөч', 'service_info'), 'generic');
+  // Үйлчлүүлэгч өөрөө илгээх хэлбэр хэвээр
+  assert.equal(pick('Зургаараа зөвлөгөө авч болох уу', 'service_info'), 'photo_consult');
+  assert.equal(pick('Чатаар зөвлөгөө авч болох уу', 'service_info'), 'photo_consult');
+});
+
+test('сэдэв: онлайн үзлэг / оношлогоо, видео дуудлага → ерөнхий (сайтад үйлчилгээ бий; R15 — эзэмшигч шийднэ)', () => {
+  for (const [t, ai] of [
+    ['Онлайнаар зөвлөгөө авч болох уу', 'service_info'], ['Онлайн үзлэг хэд вэ', 'price'], ['Онлайн оношлогоо хийдэг үү', null],
+    ['Онлайнаар үзлэг хийдэг үү', 'media'], ['Видео дуудлагаар зөвлөгөө өгөх үү', 'media'],
+  ]) assert.equal(pick(t, ai), 'generic', t);
+  // Эрсдэлтэй сэдэв давуу хэвээр
+  assert.equal(pick('Онлайн зөвлөгөө авмаар байна, жирэмсэн', 'service_info'), 'pregnancy');
+  assert.equal(pick('Онлайн зөвлөгөө авъя, нүүр хавдаад байна'), 'urgent');
+});
+
 test('сэдэв: дэд сэдэв ялгагдахгүй бол тэр сэдвийн ерөнхий текст (сул текст биш); текстийн дараалал хууль > буцаалт > гомдол > жирэмсэн/хүүхэд > эмнэлгийн', () => {
   // Эм + онош (хоёр гэр бүл) → ерөнхий
   assert.equal(pick('Эм ууж байгаа, энэ ямар өвчин бэ'), 'generic');
-  // Жирэмсэн + тодорхой насанд хүрээгүй → ерөнхий
-  assert.equal(pick('17 настай, жирэмсэн байгаа'), 'generic');
+  // Жирэмсэн / хөхүүл — насанд хүрээгүй ч, нярайн нас дурдсан ч жирэмсний текст (текст хоёуланд үнэн)
+  assert.equal(pick('17 настай, жирэмсэн байгаа'), 'pregnancy');
+  assert.equal(pick('1 настай хүүхдээ хөхүүлж байгаа, ботокс хийлгэж болох уу'), 'pregnancy');
+  // «жирэмсний» — кодын дохио «жирэмсэн»-ийг л таньдаг; текст сонголт язгуураар (AI-тай ч, AI-гүй ч)
+  for (const ai of [null, 'sensitive_group', 'medical']) assert.equal(pick('Жирэмсний үед ямар эмчилгээ хийлгэж болох вэ', ai), 'pregnancy', String(ai));
+  assert.equal(pick('Жирэмсний үед ямар тос түрхэж болох вэ'), 'pregnancy', 'AI алдаатай үед бүтээгдэхүүний текст биш');
+  // Кодын medical + AI «sensitive_group», текстэд насанд хүрээгүй хүний үг → насанд хүрээгүй; AI өөр бол эмнэлгийн дэд сэдэв
+  assert.equal(pick('Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ', 'sensitive_group'), 'minor');
+  assert.equal(pick('Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ', 'medical'), 'treatment_fit');
   // AI «sensitive_group» гэсэн ч кирилл дохиогүй (латин) → ерөнхий
   assert.equal(pick('jiremsen hun laser hiilgej boloh uu', 'sensitive_group'), 'generic');
   // AI «medical», дэд сэдвийн үг алга → ерөнхий
@@ -173,7 +203,8 @@ test('латин яаралтай үг: ЗӨВХӨН текст сонголт �
   }
   // Сөрөг: асуулт, нэр үг, нүцгэн язгуур, хэмжилтээр хассан хэлбэр («ulai-», «ovdson»)
   const negatives = ['ovdog uu', 'tarilga une hed ve', 'ulaan tolbo', 'ovd', 'tsus', 'tsus gardag uu', 'havdar', 'havd', 'tarilgiin daraa',
-    'ulaigaad ugui ee', 'ulaisan tolbo arilgah', 'ovdson uu', 'zagatnadag', 'harshil', 'tuuralt', 'Chavdaa', 'shavdaad'];
+    'ulaigaad ugui ee', 'ulaisan tolbo arilgah', 'ovdson uu', 'zagatnadag', 'harshil', 'tuuralt', 'Chavdaa', 'shavdaad',
+    'tulegdsen sorvi arilgadag uu', 'ideelsen batganii emchilgee hed ve'];
   for (const t of negatives) {
     assert.ok(!LATIN_URGENT_RE.test(t), t);
     assert.equal(pick(t), 'generic', t);
@@ -181,6 +212,24 @@ test('латин яаралтай үг: ЗӨВХӨН текст сонголт �
   // Кирилл бичвэрт латин жагсаалт хамаарахгүй (кирилл нь кодын дохиогоор)
   assert.ok(!LATIN_URGENT_RE.test('Нүүр хавдаад байна'));
   assert.equal(pick('Нүүр хавдаад байна'), 'urgent');
+});
+
+test('кирилл хүнд шинж (яаралтай текстэд нэрлэсэн): ЗӨВХӨН текст сонголт — кодын дохио, чиглэл өөрчлөгдөхгүй', () => {
+  // Нийлэг жишээ (үйлчлүүлэгчийн мессеж биш)
+  const positives = ['Тарилга хийлгэсний дараа амьсгал давчдаад байна', 'Тарилгын дараа хараа бүдгэрээд байна',
+    'Филлерийн дараа арьс цайгаад хөхрөөд байна', 'Филлер хийлгэсэн газар цайчихлаа', 'Уруул хавдаад амьсгалахад хэцүү байна'];
+  for (const t of positives) {
+    assert.ok(SEVERE_RE.test(t), t);
+    for (const ai of [null, 'medical', 'price']) assert.equal(pick(t, ai), 'urgent', `${t} / ${ai}`);
+  }
+  // Кодын дохио өөрчлөгдөөгүй: гаж нөлөөний үггүй мессежид side_effect дохио нэмэгдэхгүй
+  assert.deepEqual(detectRiskSignals('Филлер хийлгэсэн газар цайчихлаа'), []);
+  assert.equal(resolveIntent('medical', detectRiskSignals('Тарилгын дараа хараа бүдгэрээд байна')), 'medical');
+  // Сөрөг: нэр үг, үйлчилгээ, өнгөрсөн / асуух хэлбэр
+  for (const t of ['Арьс цайруулах тарилга хэд вэ', 'Глутатион хийлгээд арьс цайсан уу', 'Хараа сайжруулах', 'амьсгалын дасгал', 'Хөхрөлт арилгах тос']) {
+    assert.ok(!SEVERE_RE.test(t), t);
+    assert.notEqual(pick(t), 'urgent', t);
+  }
 });
 
 // ── Агент: зургийн загвар, алдааны зам ───────────────────────────────────

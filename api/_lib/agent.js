@@ -312,7 +312,7 @@ export function createAgent(deps) {
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
           route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
-          reply: '', templateReply: null, wouldSend: t.stored, link: null, contact: null,
+          reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
         }),
