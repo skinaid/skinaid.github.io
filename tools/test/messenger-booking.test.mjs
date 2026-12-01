@@ -373,7 +373,8 @@ test('урсгал: «цаг захиалмаар байна» → ангила�
   const s = setup();
   const m1 = await say(s, 'Цаг захиалмаар байна');
   assert.match(m1.text, /^Сайн байна уу! SkinAid-ийн AI туслах[\s\S]*Ямар төрлийн үйлчилгээнд цаг захиалах вэ\?[\s\S]*1\. Арьсны оношлогоо, эмчийн үзлэг\n2\. Тарилгын эмчилгээ\n3\. Лазер, гэрлийн эмчилгээ$/);
-  assert.deepEqual(titles(m1), ['1', '2', '3', 'Болих']);
+  // Ярианы эхний мессеж (танилцуулгын мөртэй) — ажилтанд хүрэх товч сүүлд нь; дараагийн алхмууд зөвхөн өөрийн товчтой
+  assert.deepEqual(titles(m1), ['1', '2', '3', 'Болих', 'Ажилтантай ярих']);
   assert.equal(s.claudeCalls.length, 1);
   assert.deepEqual([s.thread().booking.step, s.thread().booking.options.length], ['cat', 3]);
   const d1 = s.drafts()[0];
@@ -381,6 +382,7 @@ test('урсгал: «цаг захиалмаар байна» → ангила�
 
   const m2 = await tap(s, '1');
   assert.match(m2.text, /^“Арьсны оношлогоо, эмчийн үзлэг” — аль үйлчилгээ вэ\? Дугаарыг нь дарна уу\.\n\n1\. Арьсны үзлэг, оношлогоо \(30 мин\)$/);
+  assert.deepEqual(titles(m2), ['1', 'Буцах', 'Болих']);
   const m3 = await tap(s, '1');
   assert.match(m3.text, /^“Арьсны үзлэг, оношлогоо” — аль өдөр ирэх вэ\?$/);
   assert.deepEqual(titles(m3).slice(0, 2), ['12/01 Мя', '12/02 Лх']);
@@ -523,6 +525,91 @@ test('AI-ийн шалтгаан (human_reason): схем, prompt, цэвэрл�
   assert.deepEqual([hr({}), hr({ human_reason: 'availability' }), hr({ human_reason: 5 }), hr({ human_reason: 'none' }), hr({ human_reason: null })], ['other', 'other', 'other', 'other', 'other']);
   // needs_human=false бол юу ч бичсэн «none»
   assert.deepEqual([hr({ needs_human: false }), hr({ needs_human: false, human_reason: 'no_availability' })], ['none', 'none']);
+});
+
+test('урсгал: танилцуулгын мөртэй алхмын мессежид «Ажилтантай ярих» товч (ярианы эхэнд ажилтанд хүрэх зам); танилцуулгагүйд хэвээр', async () => {
+  const AI_INTRO = 'Сайн байна уу! SkinAid-ийн AI туслах Номин байна.';
+  const BASE = ['1', '2', '3', 'Болих'];
+  const valid = (m) => buildMessage({ recipientId: PSID, text: m.text, quickReplies: m.quickReplies, ...(m.buttons ? { buttons: m.buttons } : {}) });
+
+  // 1) AI «цаг захиалах» гэж ангилсан (replyDraft-ийн урсгалын салаа) — ярианы эхний мессеж: танилцуулга + сүүлд нь товч
+  const a = setup();
+  const a1 = await say(a, 'Цаг захиалмаар байна');
+  assert.ok(a1.text.startsWith(`${AI_INTRO}\n\nЯмар төрлийн үйлчилгээнд цаг захиалах вэ?`), a1.text);
+  assert.deepEqual(titles(a1), [...BASE, 'Ажилтантай ярих']);
+  assert.deepEqual(a1.quickReplies.at(-1), { ...HUMAN_QUICK_REPLY });
+  assert.ok(valid(a1), 'мессеж Meta-ийн хэлбэрт хүчинтэй');
+  // Ноорог = явсан мессеж: текст ба товчны гарчгууд
+  assert.deepEqual([a.drafts()[0].wouldSend, a.drafts()[0].quickReplies], [a1.text, titles(a1)]);
+  // Дараагийн алхам (танилцуулгагүй) — зөвхөн өөрийн товчнууд
+  const a2 = await tap(a, '1');
+  assert.ok(!a2.text.includes('AI туслах'));
+  assert.ok(!titles(a2).includes('Ажилтантай ярих'), titles(a2).join(' | '));
+  assert.deepEqual(a.drafts()[1].quickReplies, titles(a2));
+
+  // 2) LLM-гүй зам (flowDraft): «цаг авъя» гэж бичсэн / «Цаг захиалах» товч дарсан — мөн адил
+  for (const [text, opt] of [['цаг авъя', {}], ['Цаг захиалах', { qr: 'BK:start' }]]) {
+    const b = setup();
+    b.claude = () => { throw new Error('Claude дуудагдах ёсгүй'); };
+    const b1 = await say(b, text, opt);
+    assert.ok(b1.text.startsWith(`${AI_INTRO}\n\nЯмар төрлийн үйлчилгээнд цаг захиалах вэ?`), `${text}: ${b1.text}`);
+    assert.deepEqual(titles(b1), [...BASE, 'Ажилтантай ярих'], text);
+    assert.deepEqual(b1.quickReplies.at(-1), { ...HUMAN_QUICK_REPLY });
+    assert.ok(valid(b1));
+    assert.deepEqual([b.drafts()[0].wouldSend, b.drafts()[0].quickReplies, b.claudeCalls.length], [b1.text, titles(b1), 0], text);
+    assert.ok(!titles(await tap(b, '1')).includes('Ажилтантай ярих'), 'дараагийн алхамд товч нэмэгдэхгүй');
+  }
+
+  // 3) Товчийг дарвал → ажилтанд, урсгал цуцлагдана
+  const c = setup();
+  const c1 = await say(c, 'цаг авъя');
+  assert.equal(c.thread().booking.step, 'cat');
+  c.claude = () => claudeOk({ intent: 'human_request', needs_human: true, human_reason: 'other', reply: 'Ажилтан холбогдоно.' });
+  const toStaff = await say(c, 'Ажилтантай ярих', { qr: c1.quickReplies.at(-1).payload });
+  assert.match(toStaff.text, HANDOFF_RE);
+  assert.deepEqual([c.thread().state, c.thread().booking], ['human', null]);
+
+  // 4) Завсарлага: 24 цагаас бага бол танилцуулгагүй → товчгүй; 24 цагаас хойш танилцуулга дахин → товч дахин
+  const g = setup();
+  await say(g, 'цаг авъя');
+  await tap(g, 'Болих');
+  g.advance(2 * 3600_000);
+  const g2 = await say(g, 'цаг авъя');
+  assert.ok(!g2.text.includes(AI_INTRO));
+  assert.deepEqual(titles(g2), BASE);
+  await tap(g, 'Болих');
+  g.advance(25 * 3600_000);
+  const g3 = await say(g, 'цаг авъя');
+  assert.ok(g3.text.startsWith(AI_INTRO));
+  assert.deepEqual(titles(g3), [...BASE, 'Ажилтантай ярих']);
+
+  // 5) Хязгаар ба үл хамаарах тохиолдол — агентын түвшинд (flowDraft): 12 товч → 13 дахь нь; 13 → хэвээр; товчтой загвар
+  //    (төлбөрийн холбоос) → нэмэхгүй; ажилтанд шилжүүлэх мессеж → нэмэхгүй; товч аль хэдийн байвал давхардуулахгүй;
+  //    танилцуулгагүй (бот саяхан бичсэн) → хэвээр
+  const u = setup();
+  const qr = (n) => Array.from({ length: n }, (_, i) => ({ title: String(i + 1), payload: `BK:tk000001:${i + 1}` }));
+  let n = 0;
+  const fd = async (flow, thread = null) => (await u.agent.flowDraft({ psidHash: HASH, replyToEventId: `e_staffbtn${++n}`, thread, flow: { step: 'cat', text: 'Ямар төрлийн үйлчилгээнд цаг захиалах вэ?', ...flow } })).send;
+  const s12 = await fd({ quickReplies: qr(12) });
+  assert.equal(s12.quickReplies.length, SEND_LIMITS.quickReplies);
+  assert.deepEqual(s12.quickReplies.at(-1), { ...HUMAN_QUICK_REPLY });
+  assert.ok(s12.text.startsWith(AI_INTRO) && valid(s12));
+  const s13 = await fd({ quickReplies: qr(13) });
+  assert.deepEqual(titles(s13), qr(13).map((q) => q.title), '13 товчтой цэс хэвээр');
+  assert.ok(s13.text.startsWith(AI_INTRO) && valid(s13));
+  const pay = await fd({ step: 'pay', text: 'Төлбөрөө доорх товчоор төлнө үү.', quickReplies: [], buttons: [{ type: 'web_url', title: 'Төлөх', url: 'https://example.com/pay' }] });
+  assert.deepEqual([pay.quickReplies, pay.buttons.length], [[], 1], 'товчтой загварт quick reply нэмэхгүй');
+  assert.ok(pay.text.startsWith(AI_INTRO) && valid(pay));
+  const ho = await fd({ text: 'Таны хүсэлтийг хариуцсан ажилтанд шилжүүллээ.', quickReplies: [], handoff: true });
+  assert.deepEqual([ho.kind, ho.quickReplies], ['handoff', []], 'ажилтанд шилжүүлэх мессежид товч нэмэхгүй');
+  const dup = await fd({ quickReplies: [...qr(2), { ...HUMAN_QUICK_REPLY }] });
+  assert.deepEqual(titles(dup), ['1', '2', 'Ажилтантай ярих'], 'давхардахгүй');
+  const recent = await fd({ quickReplies: qr(3) }, { lastBotSentAt: new Date(u.clock().getTime() - 60_000) });
+  assert.ok(!recent.text.includes(AI_INTRO));
+  assert.deepEqual(titles(recent), ['1', '2', '3'], 'танилцуулгагүй мессеж хэвээр');
+  // Ноорогт мөн адил (сүүлийн = танилцуулгагүй; эхний = 13 дахь товчтой)
+  const fdDrafts = u.drafts();
+  assert.deepEqual([fdDrafts[0].quickReplies.at(-1), fdDrafts[0].quickReplies.length, fdDrafts.at(-1).quickReplies], ['Ажилтантай ярих', 13, ['1', '2', '3']]);
 });
 
 // Жинхэнэ тохиолдол (2026-11-29): «сул цаг байна уу» → intent=booking, needs_human=true, confidence 0.6 → урьд нь «ажилтанд дамжууллаа».
