@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus } from './ui.js?v=46f0448f';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=ae6841f1';
-import * as training from './m-messenger-train.js?v=e3c5c60b';
-import * as overview from './m-messenger-overview.js?v=2dc45408';
-import { api } from './messenger-api.js?v=00274435';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=3c5eb472';
+import * as training from './m-messenger-train.js?v=9049c164';
+import * as overview from './m-messenger-overview.js?v=b5459219';
+import { api } from './messenger-api.js?v=39ac8657';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -425,7 +425,9 @@ function renderState(st, usage, settings) {
     return `<li class="${ok ? 'is-ok' : 'is-miss'}"><span aria-hidden="true">${ok ? '✓' : '—'}</span> ${esc(label)}<span class="sr-only">: ${ok ? 'тохируулсан' : 'тохируулаагүй'}</span></li>`;
   }).join('');
   const s = settings || saved || normalizeSettings(null);
-  const err = st && st.lastError && st.lastError.code ? `<p class="ms-err">Сүүлийн алдаа: <code>${esc(st.lastError.code)}</code> · ${esc(fmtDate(st.lastError.at))}</p>` : '';
+  // Claude-ийн алдаанд сервер шалтгааны түлхүүр (кредит, хязгаар, түлхүүр…) хадгалдаг — кодын өмнө тайлбар + хаана засахыг харуулна
+  const leWhy = st && st.lastError ? lastErrorText(st.lastError) : '';
+  const err = st && st.lastError && st.lastError.code ? `<p class="ms-err">Сүүлийн алдаа: ${leWhy ? `${esc(leWhy)} ` : ''}<code>${esc(st.lastError.code)}</code> · ${esc(fmtDate(st.lastError.at))}</p>` : '';
   const sendErr = st && st.lastSendError && st.lastSendError.kind ? `<p class="ms-err">Сүүлийн илгээлтийн алдаа: ${esc(sendReasonText(st.lastSendError.kind))}${st.lastSendError.code ? ` <code>${esc(String(st.lastSendError.code))}${st.lastSendError.subcode ? `/${esc(String(st.lastSendError.subcode))}` : ''}</code>` : ''} · ${esc(fmtDate(st.lastSendError.at))}</p>` : '';
   stateBox.innerHTML = `
     ${!st ? '<p class="ms-banner">Сервер хараахан холбогдоогүй байна. Vercel болон Google Cloud-ийн тохиргоог (нууц түлхүүр, Firebase-ийн эрх) хийсний дараа энд төлөв гарна. Тохиргоог одоо хадгалж болно — сервер холбогдмогц мөрдөнө.</p>' : ''}
@@ -434,7 +436,7 @@ function renderState(st, usage, settings) {
       <div><dt>Өдрийн cron сүүлд</dt><dd>${st && st.lastCronAt ? esc(fmtDate(st.lastCronAt)) : '—'}</dd></div>
       <div><dt>Энэ сард AI хариу бичсэн</dt><dd>${usage.runs} / ${s.monthlyRunCap}</dd></div>
       <div><dt>Энэ сарын зардал</dt><dd>${esc(usd(usage.costMicroUsd))} / $${esc(String(s.monthlyCostCapUsd))}</dd></div>
-      <div><dt>Пэйжийн token (илгээхэд)</dt><dd>${cfg && cfg.metaPageToken === true ? esc(metaTokenText(st && st.metaToken)) : 'тохируулаагүй — «Автомат» горим илгээж чадахгүй'}</dd></div>
+      <div><dt>Пэйжийн token (илгээхэд)</dt><dd>${cfg && cfg.metaPageToken === true ? `${esc(metaTokenText(st && st.metaToken))}${st && st.metaToken !== 'ok' && metaTokenCode(st.metaTokenDetail) ? ` <code>${esc(metaTokenCode(st.metaTokenDetail))}</code>` : ''}` : 'тохируулаагүй — «Автомат» горим илгээж чадахгүй'}</dd></div>
     </dl>
     ${err}${sendErr}
     <details class="ms-cfg-wrap"><summary>Серверийн тохиргоо (нууц түлхүүрүүд — утга биш, зөвхөн тавьсан эсэх)</summary><ul class="ms-cfg">${cfg ? rows : '<li>Мэдээлэл алга</li>'}</ul></details>`;
@@ -453,7 +455,7 @@ function crisisCheck() {
       return;
     }
     if (r && r.trip && r.stopped) {
-      snack(`AI автоматаар зогслоо: ${AUTO_STOP_TEXT[r.reason] || r.reason}. «Тохиргоо»-оос шалгаад дахин асаана уу.`, { error: true });
+      snack(`AI автоматаар зогслоо: ${autoStopText({ reason: r.reason, detail: r.detail })}. «Тохиргоо»-оос шалгаад дахин асаана уу.`, { error: true });
       refreshAfterStop(g);
     }
   }).catch(() => {});
@@ -537,7 +539,7 @@ function renderBanner() {
     : n ? `AI АВТОМАТ горимд — туршилтын ${n} акаунтад шууд хариулж байна. Бусад үйлчлүүлэгчид юу ч илгээхгүй (сүүдэр хэвээр).`
       : 'AI «Автомат» горимд боловч туршилтын акаунт алга — хэнд ч илгээхгүй (сүүдэртэй адил ноорог л бичнэ).';
   b.textContent = auto
-    ? `AI-Г СИСТЕМ АВТОМАТААР ЗОГСООСОН: ${AUTO_STOP_TEXT[auto.reason] || 'хямралын шалгуур'}${auto.at ? ` (${fmtDate(auto.at)})` : ''}. Шалгаад «Тохиргоо»-оос яаралтай зогсоолтыг унтрааж хадгална уу.`
+    ? autoStopBanner(auto, auto.at ? fmtDate(auto.at) : '')
     : saved.killSwitch ? 'AI ЗОГСООСОН (яаралтай зогсоолт асаалттай).' : !on ? 'AI унтраалттай — мессеж хадгалагдахгүй.'
       : saved.mode === 'auto' ? live : 'AI сүүдэр горимд ажиллаж байна — ноорог бичнэ, үйлчлүүлэгч рүү юу ч илгээхгүй.';
   btnStop.hidden = saved.killSwitch;

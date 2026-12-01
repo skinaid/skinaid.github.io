@@ -156,12 +156,16 @@ export function createStore(fs, opt = {}) {
         autoStop: a && typeof a === 'object' ? { reason: typeof a.reason === 'string' ? a.reason : '', at: date(a.at), resumedAt: date(a.resumedAt) } : null,
         // Өдрийн зардлаар сүүлд зогсоосон мөч — дараагийн (өөр шалтгааны) зогсолт үүнийг дарахгүй
         dayCostStopAt: date(st?.dayCostStopAt),
+        // Сүүлийн алдааны код + шалтгааны түлхүүр (текстгүй) — «дараалсан алдаа»-гаар зогсоход ЯАГААД гэдгийг тэмдэглэхэд (crisis.js)
+        lastError: st?.lastError && typeof st.lastError === 'object' ? { code: st.lastError.code ?? null, reason: st.lastError.reason ?? null } : null,
       };
     },
 
     /**
      * Автомат зогсолт: тохиргоо (killSwitch, горим/хязгаар ХЭВЭЭР) + audit + статус — НЭГ commit, тохиргооны updateTime
      * precondition-тай (эзэмшигч яг тэр мөчид хадгалсан бол дарахгүй — дараагийн шалгалт дахин үнэлнэ).
+     * `detail` — тоо, мөн «дараалсан алдаа»-нд `errorReason` / `errorCode` (тогтмол түлхүүр, код — crisis.js шүүнэ; Anthropic-ийн
+     * алдааны мессеж ХЭЗЭЭ Ч үгүй). Admin-ий тууз шалтгааныг эндээс уншина.
      * @returns {Promise<boolean>} зогсоосон эсэх
      */
     async autoStop({ reason, detail, updateTime }) {

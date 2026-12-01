@@ -53,16 +53,32 @@ export const CONFIG_ITEMS = [
   ['metaPageToken', 'Пэйжийн token (META_PAGE_TOKEN) — «Автомат» горимд хариу илгээхэд'],
   ['ubKey', 'UB Beauty-ийн нууц түлхүүр (UBBEAUTY_SECRET_KEY) — үйлчилгээний жагсаалт, чатаар цаг захиалахад'],
 ];
-/** Өдрийн cron-ын пэйжийн token шалгалт (messenger_status/main.metaToken — api/_lib/cron.js) */
+/**
+ * Өдрийн cron-ын пэйжийн token шалгалт (messenger_status/main.metaToken — api/_lib/social/meta-client.js checkPageToken;
+ * PAGE_TOKEN_STATES-тэй ижил түлхүүр — тест тулгана). `permission`, `invalid` — хуучин шалгалтын (2026-12-01 хүртэл) утга:
+ * пэйжийг id-аар уншихыг Meta зөвшөөрөөгүй гэсэн үг байсан бөгөөд илгээх эрхтэй холбоогүй (шинэ шалгалт `unverified` гэнэ).
+ */
 export const META_TOKEN_TEXT = {
   ok: 'хүчинтэй',
   page_mismatch: 'өөр пэйжийн token байна',
   token_invalid: 'хүчингүй эсвэл хугацаа нь дууссан — шинэ token хэрэгтэй',
-  permission: 'зөвшөөрөл дутуу',
+  unverified: 'Meta token-ыг хүлээн авсан ч пэйжийн мэдээллийг уншуулсангүй (унших эрх дутуу) — аль пэйжийнх болохыг тулгаж чадсангүй. Илгээх эрх тусдаа: илгээлт хэвийн бол асуудалгүй',
   network: 'шалгаж чадсангүй (Meta-тай холбогдоогүй)',
   rate_limit: 'шалгаж чадсангүй (Meta-ийн хязгаар)',
+  unknown: 'шалгаж чадсангүй (Meta-ийн тодорхойгүй алдаа)',
 };
-export const metaTokenText = (v) => (v ? META_TOKEN_TEXT[v] || 'шалгалт амжилтгүй' : 'шалгаагүй (өдөрт нэг удаа шалгана)');
+const META_TOKEN_LEGACY = {
+  permission: 'зөвшөөрөл дутуу',
+  invalid: 'шалгах хүсэлтийг Meta хүлээж авсангүй (token-ыг татгалзаагүй; пэйжийг унших эрх дутуу байж болно) — илгээлт хэвийн бол асуудалгүй',
+};
+export const metaTokenText = (v) => (v ? META_TOKEN_TEXT[v] || META_TOKEN_LEGACY[v] || 'шалгалт амжилтгүй' : 'шалгаагүй (өдөрт нэг удаа шалгана)');
+/** Шалгалтын Graph-ийн тоон код («400 · 100/33») — messenger_status/main.metaTokenDetail; байхгүй / амжилттай бол '' */
+export function metaTokenCode(detail) {
+  const d = detail && typeof detail === 'object' ? detail : {};
+  const n = (v) => (Number.isInteger(v) && v >= 0 && v < 1e9 ? String(v) : '');
+  const code = n(d.code) ? `${n(d.code)}${n(d.subcode) ? `/${n(d.subcode)}` : ''}` : '';
+  return [n(d.status) ? `HTTP ${n(d.status)}` : '', code ? `Graph ${code}` : ''].filter(Boolean).join(' · ');
+}
 
 /** Firestore-ийн баримт → маягтын утга (буруу/байхгүй = анхдагч; сервер ч ижил — settings-logic.js normalizeSettings) */
 export function normalizeSettings(d) {
@@ -417,7 +433,51 @@ export const API_ERRORS = {
   client_timeout: 'Сервер хугацаандаа (75 секунд) хариулсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.',
   no_server: 'Серверийн функц энэ хаяг дээр алга — зөвхөн https://www.skinaid.mn/admin дээр ажиллана.',
 };
-export const apiErrorText = (code) => API_ERRORS[code] || `Алдаа гарлаа (${String(code).slice(0, 40)}).`;
+/**
+ * Claude (Anthropic API)-ийн алдааны ШАЛТГААН → эзэмшигчид ойлгомжтой тайлбар + хаана засах. Түлхүүрүүд =
+ * api/_lib/claude-errors.js CLAUDE_ERROR_REASONS (тест тулгана). Сервер ЗӨВХӨН түлхүүрийг хадгална / буцаана (Anthropic-ийн
+ * мессеж хэзээ ч үгүй) — тайлбар энд. Хаягууд: platform.claude.com/docs (api/rate-limits, 2026-12-01).
+ * 2026-11-30: кредит дуусахад admin зөвхөн «api_400», «түр алдаа — дахин оролдоно уу» гэж харуулсан — шалтгаан Vercel-ийн лог-д л байв.
+ */
+export const CLAUDE_ERROR_TEXT = {
+  credit_low: 'Anthropic-ийн урьдчилж төлсөн кредит дууссан. Засах: Anthropic Console → Settings → Billing (platform.claude.com/settings/billing) дээр кредит нэмнэ',
+  spend_limit: 'Anthropic дээр өөрсдийн тавьсан сарын зарцуулалтын хязгаарт хүрсэн. Засах: Anthropic Console → Settings → Spend limits (platform.claude.com/settings/spend-limits) дээр хязгаарыг нэмнэ, эсвэл дараа сарын 1-нийг хүлээнэ',
+  spend_cap: 'Anthropic-ийн хэрэглээний түвшний сарын дээд хязгаарт хүрсэн — дараа сарын 1-нд өөрөө нээгдэнэ. Түргэн нээх: Anthropic Console → Rate limits (platform.claude.com/usage/limits) дээр «Request tier increase» дарна',
+  org_disabled: 'Anthropic манай байгууллагын бүртгэлийг хаасан эсвэл түр зогсоосон. Засах: Anthropic Console (platform.claude.com)-д нэвтэрч мэдэгдлийг шалгана; шаардлагатай бол support.claude.com-д хандана',
+  beta_header: 'Anthropic кодод ашигласан туршилтын (beta) тохиргоог хүлээж авахаа больсон — кодын засвар хэрэгтэй, хөгжүүлэгчид мэдэгдэнэ үү',
+  auth: 'Claude AI-ийн түлхүүр (ANTHROPIC_API_KEY) буруу эсвэл хүчингүй болсон. Засах: Anthropic Console → API keys дээр шинэ түлхүүр үүсгэж, Vercel-ийн Environment Variables-д сольж дахин deploy хийнэ',
+  billing: 'Anthropic-ийн төлбөрийн асуудал (карт эсвэл нэхэмжлэл). Засах: Anthropic Console → Settings → Billing (platform.claude.com/settings/billing)',
+  permission: 'Claude AI-ийн түлхүүр эсвэл манай Anthropic бүртгэлд энэ үйлдлийн зөвшөөрөл алга. Засах: Anthropic Console-д түлхүүрийн workspace, эрхийг шалгана',
+  model: 'AI-ийн модель олдсонгүй эсвэл манай бүртгэлд нээлттэй биш (хуучирсан байж болно) — кодын засвар хэрэгтэй, хөгжүүлэгчид мэдэгдэнэ үү',
+  too_large: 'AI-д илгээсэн хүсэлт хэт том — хөгжүүлэгчид мэдэгдэнэ үү',
+  bad_request: 'Anthropic хүсэлтийн хэлбэрийг хүлээж авсангүй — кодын засвар хэрэгтэй, хөгжүүлэгчид мэдэгдэнэ үү',
+  temporary: 'түр зуурын алдаа (Anthropic-ийн ачаалал эсвэл сүлжээ) — систем өөрөө дахин оролдоно',
+  other: 'ангилагдаагүй алдаа — кодыг хөгжүүлэгчид үзүүлнэ үү',
+};
+/** Шалтгааны текст; танихгүй / байхгүй түлхүүр = '' (хуучин бичлэг, хуучин сервер) */
+export const claudeErrorText = (reason) => (typeof reason === 'string' && Object.hasOwn(CLAUDE_ERROR_TEXT, reason) ? CLAUDE_ERROR_TEXT[reason] : '');
+/** Алдааны код (`api_400`…) харуулахад: зөвхөн [A-Za-z0-9_], ≤ 40; эс бөгөөс '' */
+const safeCode = (v) => (typeof v === 'string' && /^\w{1,40}$/.test(v) ? v : '');
+/** Сервер `retryable` хэлээгүй (хуучин) үед кодоор: api/_lib/claude-errors.js isRetryable-тай ИЖИЛ (тест тулгана) */
+export const isRetryableCode = (code) => /^(?:timeout|network|api_(?:408|409|429|5\d\d))$/.test(String(code));
+
+/**
+ * «Туршилтын асуулт» / eval-ийн `ai_error` (502)-ийн текст. Шалтгаан мэдэгдэж байвал түүнийг (хаана засахтай нь); засагдахгүй
+ * алдаанд «дахин оролдоно уу» гэж ЗӨВЛӨХГҮЙ. Зөвхөн түр алдаанд (эсвэл хуучин сервер юу ч хэлээгүй бол) хуучин текст.
+ * @param {{ reason?: unknown, code?: unknown, retryable?: unknown } | null | undefined} body  серверийн хариу
+ */
+export function aiErrorText(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const code = safeCode(b.code);
+  const why = claudeErrorText(b.reason);
+  const tail = code ? ` (код ${code})` : '';
+  const retryable = typeof b.retryable === 'boolean' ? b.retryable : !code || isRetryableCode(code);
+  if (why && b.reason !== 'temporary') return `AI хариу өгсөнгүй: ${why}${tail}. Үүнийг засах хүртэл дахин оролдоод нэмэргүй.`;
+  if (retryable) return API_ERRORS.ai_error;
+  return `AI хариу өгсөнгүй — дахин оролдоод засрахгүй алдаа${tail}. Энэ кодыг хөгжүүлэгчид үзүүлнэ үү.`;
+}
+/** @param {string} code @param {Record<string, any>} [body]  серверийн хариуны бие (ai_error-т шалтгаан, код) */
+export const apiErrorText = (code, body) => (code === 'ai_error' ? aiErrorText(body) : API_ERRORS[code] || `Алдаа гарлаа (${String(code).slice(0, 40)}).`);
 
 /** «AI-д юу орж байна»-ийн хасагдсан шалтгаан (api/_lib/knowledge.js, catalog-safe.js, examples.js) */
 export const EXCLUDE_TEXT = {
@@ -481,6 +541,38 @@ export const AUTO_STOP_TEXT = {
   // wrong_ratings — одоогийн prompt-ийн ноорогт; автомат зогсолтын дараа асаасан бол түүнээс хойшхи ноорогт л (crisis.js)
   day_cost: 'өнөөдрийн зардал сарын хязгаарын 20%-иас хэтэрсэн',
 };
+/**
+ * Автомат зогсолтын шалтгааны өгүүлбэр (тууз, мэдэгдэл). «Дараалсан алдаа»-нд сервер сүүлийн алдааны шалтгааны түлхүүр /
+ * кодыг `detail.errorReason` / `detail.errorCode`-д тэмдэглэдэг (api/_lib/crisis.js) — байвал ЯАГААД, ХААНА ЗАСАХЫГ хэлнэ.
+ * @param {{ reason?: unknown, detail?: unknown } | null | undefined} auto  messenger_status/main.autoStop (эсвэл { reason, detail })
+ */
+export function autoStopText(auto) {
+  const a = auto && typeof auto === 'object' ? auto : {};
+  const base = (typeof a.reason === 'string' && Object.hasOwn(AUTO_STOP_TEXT, a.reason) && AUTO_STOP_TEXT[a.reason]) || 'хямралын шалгуур';
+  if (a.reason !== 'error_streak') return base;
+  const d = a.detail && typeof a.detail === 'object' ? a.detail : {};
+  const why = claudeErrorText(d.errorReason);
+  const code = safeCode(d.errorCode);
+  const tail = code ? ` (код ${code})` : '';
+  return why ? `Claude дараалан 5 удаа засагдахгүй алдаа гаргасан — ${why}${tail}` : `${base}${tail}`;
+}
+/**
+ * Автомат зогсолтын туузны бүтэн текст. `atText` — зогссон мөч (fmtDate; хоосон байж болно).
+ * @param {{ reason?: unknown, detail?: unknown } | null | undefined} auto
+ */
+export function autoStopBanner(auto, atText = '') {
+  const fix = auto && typeof auto === 'object' && auto.reason === 'error_streak' ? 'Зассаны дараа' : 'Шалгаад';
+  return `AI-Г СИСТЕМ АВТОМАТААР ЗОГСООСОН${atText ? ` (${atText})` : ''}: ${autoStopText(auto)}. ${fix} «Тохиргоо»-оос яаралтай зогсоолтыг унтрааж хадгална уу.`;
+}
+/** «Сүүлийн алдаа» мөрийн тайлбар (messenger_status/main.lastError): шалтгаан мэдэгдэж байвал текст, үгүй бол '' (код л харагдана) */
+export const lastErrorText = (lastError) => claudeErrorText(lastError && typeof lastError === 'object' ? lastError.reason : null);
+/** Eval-ийн нэг хэсгийн БҮХ кейс нэг ижил засагдахгүй шалтгаанаар унасан бол тэр шалтгаан (үргэлжлүүлэх утгагүй) — эс бөгөөс '' */
+export function evalBlockedReason(results) {
+  const list = Array.isArray(results) ? results : [];
+  if (!list.length || !list.every((r) => r && r.error)) return '';
+  const reason = list[0].reason;
+  return claudeErrorText(reason) && reason !== 'temporary' && list.every((r) => r.reason === reason) ? reason : '';
+}
 /** 3-р үе шатны гейт: «Автомат боломжтой» ноорогийн ≥ 85% шууд эсвэл бага засвартай, ≥ 50 үнэлгээ */
 export const AUTO_GATE = { share: 0.85, minRated: 50, smallEdit: 0.3 };
 export const ECHO_TEXT = {

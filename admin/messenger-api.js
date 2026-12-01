@@ -3,7 +3,7 @@
    ноорогийн үнэлгээний дараах хямралын шалгалт хуваалцана.
    ========================================================================== */
 import { session, errText } from './core.js?v=2c361933';
-import { apiErrorText } from './messenger-lib.js?v=ae6841f1';
+import { apiErrorText } from './messenger-lib.js?v=3c5eb472';
 
 const codeErr = (code, body) => Object.assign(new Error(code), { apiCode: code, body });
 /** Хариу ирэхгүй (сүлжээ гацсан) бол ийм хугацааны дараа таслана — функцийн дээд хугацаа 60 с (аудит: «Зогсоох» гацдаг байв) */
@@ -26,4 +26,5 @@ export async function api(action, payload = {}, { timeoutMs = API_TIMEOUT_MS } =
   if (!res.ok || !j.ok) throw codeErr(j.error, j);
   return j;
 }
-export const apiMsg = (e) => (e && e.apiCode ? apiErrorText(e.apiCode) : errText(e));
+/** Алдааны текст; `ai_error`-т серверийн хэлсэн шалтгаан (кредит, хязгаар, түлхүүр…) ба кодыг ашиглана */
+export const apiMsg = (e) => (e && e.apiCode ? apiErrorText(e.apiCode, e.body) : errText(e));

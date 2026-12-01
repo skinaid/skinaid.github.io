@@ -13,9 +13,9 @@ import * as contentEditor from './m-content.js?v=658b76dc';
 import * as bookings from './m-bookings.js?v=46f680a6';
 import * as settings from './m-settings.js?v=8c489867';
 import * as home from './m-home.js?v=600ea41b';
-import * as catalog from './m-catalog.js?v=a6c32739';
+import * as catalog from './m-catalog.js?v=326b63be';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=85667274';
+import * as messenger from './m-messenger.js?v=5fc1dd17';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';

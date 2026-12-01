@@ -460,6 +460,7 @@ Messenger → Meta → POST https://www.skinaid.mn/api/messenger
 | `admin/m-messenger-train.js` | «Сургалт»: туршилтын асуулт, мэдлэг (FAQ, брэнд дуу хоолой), жишээ, «AI-д юу орж байна», Eval |
 | `admin/m-messenger-overview.js`, `messenger-api.js` | «Тойм» (өдрийн нэгтгэл, үнэлгээний нарийвчлал, 3-р үе шатны зорилт); `/api/admin` дуудлага |
 | `api/_lib/crisis.js`, `eval.js` | Хямралын автомат зогсолт; eval-ийн дүгнэлт (offline ба бодит) |
+| `api/_lib/claude-errors.js` | Claude-ийн алдааны шалтгааны түлхүүр (кредит, хязгаар, түлхүүр…) — admin-д тайлбар болж харагдана |
 | `api/admin.js`, `api/_lib/admin-api.js`, `admin-auth.js` | Admin-ийн серверийн үйлдэл (Firebase ID token шалгана) — `knowledge`, `test`, `eval_*`, `crisis_check` |
 | `api/_lib/generated/pages-knowledge.js` | `node tools/build.mjs` үүсгэнэ: нийтлэгдсэн эмчилгээний хуудсын товч тайлбар, явц, хугацаа (гараар бүү засаарай) |
 
@@ -631,9 +632,20 @@ AI-д орохгүй). Сервер ≥ 1 минут тутам зөвхөн «�
   асаасан бол түүнээс хойш үүссэн ноорог л — хуучин ноорогийг үнэлээд дахин зогсохгүй; анхны дахин асаасан мөч
   `autoStop.resumedAt`-д тэмдэглэгдэнэ);
 - Claude дараалан ≥ 5 удаа ЗАСАГДАХГҮЙ алдаа (түлхүүр, кредит, хүсэлт буруу) — түр зуурын алдаа (timeout, 429, 5xx) дахин
-  оролдогддог тул тоологдохгүй;
+  оролдогддог тул тоологдохгүй (түвшний сарын зарцуулалтын дээд хязгаар HTTP 429-өөр ирдэг ч засрахгүй тул тоологдоно);
 - өнөөдрийн үйлдвэрлэлийн зардал ≥ сарын зардлын хязгаарын 20% (туршилт, eval тоологдохгүй; өнөөдөр ЭНЭ шалтгаанаар зогссоны дараа
   дахин асаасан бол маргааш хүртэл үгүй).
+
+**Claude-ийн алдааны шалтгаан admin-д** (`api/_lib/claude-errors.js`; 2026-11-30-нд кредит дуусахад admin зөвхөн `api_400`
+гэж харуулсан — шалтгаан Vercel-ийн лог-д л байв). Алдааг цөөн тогтмол түлхүүрт ангилна: `credit_low` (урьдчилж төлсөн кредит
+дууссан), `spend_limit` (өөрийн тавьсан сарын хязгаар), `spend_cap` (түвшний сарын дээд хязгаар), `org_disabled`, `beta_header`,
+`auth` (401), `billing` (402), `permission` (403), `model` (404), `too_large` (413), `bad_request` (400), `temporary` (түр),
+`other`. Firestore-д ЗӨВХӨН түлхүүр + код (`ai_runs.errorReason`, `messenger_status/main.lastError.reason`, автомат
+зогсолтын `detail.errorReason` / `errorCode`) — Anthropic-ийн алдааны мессеж хэзээ ч хадгалагдахгүй (бүтэн тайлбар хуучнаар
+Vercel-ийн лог-д). Түлхүүр бүрийн монгол тайлбар, хаана засах нь `admin/messenger-lib.js` `CLAUDE_ERROR_TEXT`-д (тест
+түлхүүрүүдийг тулгана): улаан тууз, «Серверийн төлөв»-ийн «Сүүлийн алдаа», «Туршилтын асуулт», eval. Кредит дууссан бол:
+Anthropic Console → Settings → Billing (`platform.claude.com/settings/billing`) → кредит нэмээд → «Тохиргоо»-д яаралтай
+зогсоолтыг унтрааж хадгална.
 
 Шалгалт: агентын ажиллагаа бүрийн дараа (алдаа/зардал — +3 read), admin «Буруу» хадгалсны дараа (`crisis_check`, ≤ 53 read,
 инстанст 30 с-д ≤ 1 — хоцорсон бол admin дахин нэг удаа илгээнэ), өдрийн cron. Admin-д улаан тууз шалтгаантай; дахин асаах =
@@ -662,7 +674,9 @@ AI-д орохгүй). Сервер ≥ 1 минут тутам зөвхөн «�
    `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID=vercel`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID=vercel`,
    `ANTHROPIC_API_KEY`, `PSID_SALT` (≥ 32 санамсаргүй тэмдэгт), `CRON_SECRET` (≥ 16). Meta апп үүссэний дараа: `META_APP_SECRET`,
    `META_VERIFY_TOKEN` (өөрөө зохиосон урт мөр), `META_APP_ID`, `META_PAGE_ID` (SkinAid пэйжийн id). `META_PAGE_TOKEN` (Meta → Messenger
-   API Settings → пэйжийн «Generate token») — cron-ын token шалгалт ба «Автомат» горимын илгээлтэд (сүүдэрт заавал биш). Нууцыг git, чат, лог-д ХЭЗЭЭ Ч бүү бич. Env солисны дараа Redeploy.
+   API Settings → пэйжийн «Generate token») — cron-ын token шалгалт (`GET /me?fields=id`: token манай пэйжийнх эсэх) ба «Автомат»
+   горимын илгээлтэд (сүүдэрт заавал биш). «Серверийн төлөв»-д «Meta token-ыг хүлээн авсан ч пэйжийн мэдээллийг уншуулсангүй» гэвэл
+   token-ийн УНШИХ эрх дутуу гэсэн үг — илгээх эрх (`pages_messaging`) тусдаа тул илгээлт хэвийн бол асуудалгүй. Нууцыг git, чат, лог-д ХЭЗЭЭ Ч бүү бич. Env солисны дараа Redeploy.
 3. **Rules нийтлэх:** `firestore.rules`-ийг console → Firestore → Rules-д буулгаж Publish (доорх «Rules шалгах»).
 4. **Meta developer апп → Webhooks:** Callback URL `https://www.skinaid.mn/api/messenger`, Verify token = `META_VERIFY_TOKEN`,
    field: `messages`, `message_echoes`, `messaging_postbacks`, `messaging_referrals`, `messaging_handovers`, `standby`.
