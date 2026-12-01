@@ -165,12 +165,14 @@ test('сэдэв: дэд сэдэв ялгагдахгүй бол тэр сэд�
   // Жирэмсэн / хөхүүл — насанд хүрээгүй ч, нярайн нас дурдсан ч жирэмсний текст (текст хоёуланд үнэн)
   assert.equal(pick('17 настай, жирэмсэн байгаа'), 'pregnancy');
   assert.equal(pick('1 настай хүүхдээ хөхүүлж байгаа, ботокс хийлгэж болох уу'), 'pregnancy');
-  // «жирэмсний» — кодын дохио «жирэмсэн»-ийг л таньдаг; текст сонголт язгуураар (AI-тай ч, AI-гүй ч)
+  // «жирэмсний» — текст сонголт язгуураар (AI-тай ч, AI-гүй ч); PR-A2-оос кодын дохио ч язгуураар
   for (const ai of [null, 'sensitive_group', 'medical']) assert.equal(pick('Жирэмсний үед ямар эмчилгээ хийлгэж болох вэ', ai), 'pregnancy', String(ai));
   assert.equal(pick('Жирэмсний үед ямар тос түрхэж болох вэ'), 'pregnancy', 'AI алдаатай үед бүтээгдэхүүний текст биш');
-  // Кодын medical + AI «sensitive_group», текстэд насанд хүрээгүй хүний үг → насанд хүрээгүй; AI өөр бол эмнэлгийн дэд сэдэв
-  assert.equal(pick('Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ', 'sensitive_group'), 'minor');
-  assert.equal(pick('Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ', 'medical'), 'treatment_fit');
+  // Кодын medical + AI «sensitive_group», текстэд насанд хүрээгүй хүний үг → насанд хүрээгүй (кодын дохио «medical» л байсан үе)
+  assert.equal(handoffTopic({ intent: 'medical', aiIntent: 'sensitive_group', signals: ['medical'], text: 'Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ' }), 'minor');
+  assert.equal(handoffTopic({ intent: 'medical', aiIntent: 'medical', signals: ['medical'], text: 'Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ' }), 'treatment_fit');
+  // PR-A2: «охин маань» кодын дохио (sensitive_group) болсон тул AI-аас үл хамааран насанд хүрээгүйн текст
+  for (const ai of ['sensitive_group', 'medical', null]) assert.equal(pick('Охин маань батгатай, ямар эмчилгээ хэрэгтэй вэ', ai), 'minor', String(ai));
   // AI «sensitive_group» гэсэн ч кирилл дохиогүй (латин) → ерөнхий
   assert.equal(pick('jiremsen hun laser hiilgej boloh uu', 'sensitive_group'), 'generic');
   // AI «medical», дэд сэдвийн үг алга → ерөнхий
