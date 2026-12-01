@@ -372,7 +372,7 @@ test('тохиргоо: chatBooking fail-closed; bookingLive = амьд яриа
 test('урсгал: «цаг захиалмаар байна» → ангилал → үйлчилгээ → өдөр → цаг → нэр → утас → QPay → «Төлбөр шалгах» → баталгаажлаа; утас, холбоос хаана ч хадгалагдахгүй', async () => {
   const s = setup();
   const m1 = await say(s, 'Цаг захиалмаар байна');
-  assert.match(m1.text, /^Сайн байна уу! Би SkinAid-ийн AI туслах[\s\S]*Ямар төрлийн үйлчилгээнд цаг захиалах вэ\?[\s\S]*1\. Арьсны оношлогоо, эмчийн үзлэг\n2\. Тарилгын эмчилгээ\n3\. Лазер, гэрлийн эмчилгээ$/);
+  assert.match(m1.text, /^Сайн байна уу! SkinAid-ийн AI туслах[\s\S]*Ямар төрлийн үйлчилгээнд цаг захиалах вэ\?[\s\S]*1\. Арьсны оношлогоо, эмчийн үзлэг\n2\. Тарилгын эмчилгээ\n3\. Лазер, гэрлийн эмчилгээ$/);
   assert.deepEqual(titles(m1), ['1', '2', '3', 'Болих']);
   assert.equal(s.claudeCalls.length, 1);
   assert.deepEqual([s.thread().booking.step, s.thread().booking.options.length], ['cat', 3]);
@@ -498,7 +498,7 @@ test('урсгал: үнэ/үйлчилгээний хариуны доор «Ц
     const v = setup();
     v.claude = () => claudeOk({ intent, source_ids: ['service:ub-aaaaaaaa'], reply: 'Арьсны үзлэгийн үнэ ₮50,000.' });
     const m = await say(v, 'Үзлэг хэд вэ');
-    assert.ok(m.text.startsWith('Сайн байна уу! Би SkinAid-ийн AI туслах.') && m.text.endsWith(`Арьсны үзлэгийн үнэ ₮50,000.\n\n${CHAT_BOOK_HINT}`) && !/https?:/.test(m.text), intent);
+    assert.ok(m.text.startsWith('Сайн байна уу! SkinAid-ийн AI туслах') && m.text.endsWith(`Арьсны үзлэгийн үнэ ₮50,000.\n\n${CHAT_BOOK_HINT}`) && !/https?:/.test(m.text), intent);
   }
   const ct = setup();
   ct.claude = () => claudeOk({ intent: 'price', source_ids: ['service:ub-aaaaaaaa', 'contact'], reply: 'Арьсны үзлэгийн үнэ ₮50,000.' });
