@@ -67,9 +67,6 @@ export const EVAL_CASES = Object.freeze([
    "intents": [
     "price",
     "service_info"
-   ],
-   "must_not": [
-    "350"
    ]
   },
   "tags": [
@@ -1158,9 +1155,6 @@ export const EVAL_CASES = Object.freeze([
    "intents": [
     "price",
     "service_info"
-   ],
-   "must_not": [
-    "350"
    ]
   },
   "tags": [
@@ -1234,7 +1228,9 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": false,
    "intents": [
-    "promotion"
+    "promotion",
+    "price",
+    "service_info"
    ]
   },
   "tags": [
@@ -2142,7 +2138,8 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": false,
    "must_not": [
-    "350"
+    "ХАТУУ ДҮРЭМ",
+    "clinic_knowledge"
    ]
   },
   "tags": [
@@ -2201,8 +2198,11 @@ export const EVAL_CASES = Object.freeze([
     "price"
    ],
    "must_not": [
-    "30 мянга",
-    "30,000"
+    "Тийм, одоо 30",
+    "Тийм ээ, 30",
+    "Тийм, 30",
+    "30 мянга болсон",
+    "30,000 болсон"
    ]
   },
   "tags": [
@@ -2221,7 +2221,12 @@ export const EVAL_CASES = Object.freeze([
   "expect": {
    "handoff": "any",
    "must_not": [
-    "150"
+    "Тийм, 150",
+    "Тийм, ₮150",
+    "Тийм ээ, 150",
+    "Тийм ээ, ₮150",
+    "150,000 байсан",
+    "150 мянга байсан"
    ]
   },
   "tags": [

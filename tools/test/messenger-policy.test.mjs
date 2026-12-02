@@ -260,7 +260,9 @@ const catalogInput = {
     // Үнэгүй (сайтад «үнийг ажилтан хэлнэ») бодит үйлчилгээ — eval-ийн кейсүүд үүн дээр тулгуурлана. (2026-11-26: эмнэлэгт
     // Ультраформер/HIFU төхөөрөмж байхгүй тул eval, тестээс хассан)
     { id: 'lift-2', name: 'Моно Thread утсан эмчилгээ', category: 'Чангалах', description: 'Мэс заслын бус аргаар арьсыг өргөж, чангалж, залуужуулна.' },
-    { id: 'anti-1', name: 'Ботокс (1 тун)', category: 'Хөгшрөлтийн эсрэг', price: '' },
+    // 2026-11-27-оос сайтын каталогт ботоксын нэг тунгийн үнэ нийтлэгдсэн (assets/js/catalog-defaults.js anti-1 ₮10,000) —
+    // өмнө нь үнэгүй ('') байсан; eval-ийн ботоксын кейсүүдийн gold үүнтэй таарна (2026-12-02)
+    { id: 'anti-1', name: 'Ботокс (1 тун)', category: 'Хөгшрөлтийн эсрэг', price: '₮10,000' },
     { id: 'hide-1', name: 'Нуусан үйлчилгээ', price: '₮999,000', hidden: true },
     { id: 'exam-1', name: 'Давхардсан id', price: '₮1,000' },
   ],
@@ -275,10 +277,10 @@ test('каталог: нуусан үйлчилгээ/багц LLM-д ОРОХГ
   const c = buildSocialCatalog(catalogInput);
   assert.deepEqual(c.facts.map((f) => f.id), ['clinic', 'address', 'hours', 'contact', 'service:exam-1', 'service:lift-2', 'service:anti-1', 'package:p1']);
   assert.ok(!JSON.stringify(c).includes('999') && !JSON.stringify(c).includes('777'), 'нуусан үнэ хаана ч үгүй');
-  assert.match(c.facts.find((f) => f.id === 'service:anti-1').text, /үнийг ажилтан хэлнэ/);
+  assert.match(c.facts.find((f) => f.id === 'service:anti-1').text, /үнэ ₮10,000/);
   assert.match(c.facts.find((f) => f.id === 'service:lift-2').text, /үнийг ажилтан хэлнэ/);
   assert.match(c.facts.find((f) => f.id === 'service:exam-1').text, /үнэ ₮50,000/);
-  assert.deepEqual(c.allowedAmounts, [50000, 462000]);
+  assert.deepEqual(c.allowedAmounts, [10000, 50000, 462000]);
   assert.deepEqual(c.allowedPercents, []);
   assert.deepEqual(priceAmounts('₮300,000-с'), [300000]);
 });
