@@ -32,7 +32,7 @@ test('шилжүүлгийн текст бүр: утасгүй/утастай ×
       for (const withDisclosure of [false, true]) {
         const text = handoffMessage(body, { clinicName: CLINIC.name, withDisclosure });
         const label = `${key}/${phone ? 'утастай' : 'утасгүй'}/${withDisclosure ? 'танилцуулгатай' : 'танилцуулгагүй'}`;
-        if (withDisclosure) assert.ok(text.startsWith(`${aiIntro(CLINIC.name)} `), label);
+        if (withDisclosure) assert.ok(text.startsWith(`${aiIntro(CLINIC.name)}\n\n`), label);
         assert.ok(text.length > 20 && text.length <= SEND_TEXT_MAX, label);
         assert.ok(buildMessage({ text }), `${label}: Meta-ийн мессеж болно`);
         // Хувийн мэдээлэлгүй: утасгүй бол юу ч үгүй; утастай бол зөвхөн эмнэлгийн утас, яг 1 удаа (утастай сэдэвт), бусдад 0
@@ -63,13 +63,13 @@ test('шилжүүлгийн текст бүр: утасгүй/утастай ×
 
 test('шилжүүлгийн текст: тайлангийн «Зассан хувилбар»-ын гол үгс (эмч батална)', () => {
   const u = urgentReply(PHONE);
-  for (const w of ['(103)', 'цаг үл харгалзан', 'Амьсгал давчдах, хэл, хоолой хавдах', 'арьс цайх эсвэл хөхрөх', 'хараа бүдгэрэх', 'AI туслах энэ талаар зөвлөгөө өгөхгүй']) assert.ok(u.includes(w), w);
+  for (const w of ['(103)', 'цаг үл харгалзан', 'Амьсгал давчдах, хэл, хоолой хавдах', 'арьс цайх эсвэл хөхрөх', 'хараа бүдгэрэх', 'Энэ талаар чатаар зөвлөгөө өгөх боломжгүй']) assert.ok(u.includes(w), w);
   for (const k of ['media', 'photo_consult']) assert.match(handoffTemplate(k, PHONE), /Процедурын дараа бие тань хүндэрч байвал хариу хүлээлгүй/u, k);
   assert.match(mediaReply(PHONE), /^Таны илгээсэн файлыг хүлээн авлаа\. .*зураг эмчийн үзлэгийг орлохгүй/u);
   assert.match(HANDOFF_REPLY, /Бие тань хүндэрч байвал яаралтай тусламжид хандана уу\.$/u);
   assert.match(handoffTemplate('pregnancy'), /^Жирэмсэн болон хөхүүл үеийн эмчилгээний асуултад зөвхөн эмч хариулна\./u);
   assert.match(handoffTemplate('minor'), /^Насанд хүрээгүй хүний/u);
-  assert.match(handoffTemplate('legal'), /эмнэлгийн удирдлагад дамжууллаа/u);
+  assert.match(handoffTemplate('legal'), /эмнэлгийн удирдлагад шилжүүллээ/u);
   assert.match(handoffTemplate('booking_change'), /захиалгыг тань шалгаад/u);
 });
 

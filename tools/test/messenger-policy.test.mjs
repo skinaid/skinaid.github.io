@@ -336,7 +336,7 @@ test('сэдвийн schema: давхардалгүй, гаралтын schema e
 test("тодруулга, загвар хариу: «AI туслах», «Та» хэлбэр, монгол кирилл, PII-гүй", () => {
   const d = aiDisclosure("SkinAid");
   assert.match(d, /SkinAid-ийн AI туслах/);
-  assert.match(d, /Ажилтантай ярих/);
+  assert.ok(!/Ажилтантай ярих/.test(d), "танилцуулга = нэг мөр; «Ажилтантай ярих» нь хариуны доорх товч (quick reply)");
   for (const t of [d, mediaReply(null), HANDOFF_REPLY, urgentReply(null)]) {
     assert.deepEqual(findPii(t), []);
     assert.ok(cyrillicRatio(t.replace(/SkinAid|AI/g, "")) >= 0.9, t);

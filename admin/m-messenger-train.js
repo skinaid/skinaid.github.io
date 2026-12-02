@@ -21,8 +21,8 @@ import {
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
   claudeErrorText, evalBlockedReason,
-} from './messenger-lib.js?v=3c5eb472';
-import { api, apiMsg } from './messenger-api.js?v=39ac8657';
+} from './messenger-lib.js?v=91b22296';
+import { api, apiMsg } from './messenger-api.js?v=6bf31929';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');

@@ -160,19 +160,35 @@ export function createAgent(deps) {
     return { kind, text, quickReplies: kind === 'reply' ? [...extraQuick.map((q) => ({ ...q })), { ...HUMAN_QUICK_REPLY }] : [] };
   };
   /**
+   * Захиалгын алхмын мессежийн quick reply-ийн СҮҮЛД «Ажилтантай ярих» товч нэмнэ. Нэмэхгүй (мессеж хэвээр): ажилтанд
+   * шилжүүлэх мессеж, товчтой загвар (төлбөрийн холбоос), Meta-ийн дээд тоонд (13) хүрсэн цэс, товч аль хэдийн байгаа
+   * (давхардуулахгүй) — энэ нэмэлтээс болж мессеж хэзээ ч буруу хэлбэртэй болохгүй (meta-send.js buildMessage).
+   */
+  const withHumanQuick = (flow) => {
+    const qr = flow.quickReplies ?? [];
+    if (flow.handoff || flow.buttons || qr.length >= QUICK_REPLY_MAX || qr.some((q) => q?.payload === HUMAN_QUICK_REPLY.payload)) return flow;
+    return { ...flow, quickReplies: [...qr, { ...HUMAN_QUICK_REPLY }] };
+  };
+  /**
    * Захиалгын алхмын текст: илгээх (`text`) ба хадгалагдах (`stored` — үйлчлүүлэгчийн нэргүй) хувилбар, ердийн тодруулгын
    * дүрмээр. Товчтой загварт тодруулга багтахгүй бол (≤ 640) тодруулгагүй — буруу хэлбэр мессежийг бүхэлд нь унагана.
+   * `quickReplies` — ИЛГЭЭГДЭХ товчнууд: танилцуулгын мөртэй явах мессежид (ярианы эхний ботын мессеж, 24 цагийн завсар,
+   * ажилтнаас буцсан) «Ажилтантай ярих» товч нэмэгдэнэ (withHumanQuick). Танилцуулга нэг мөр болсноос хойш (2026-12-01)
+   * «Цаг захиалмаар байна» гэж эхэлсэн ярианы эхний мессежид ажилтанд хүрэх зам заасан үг ч, товч ч үлдээгүй байсан
+   * (эзэмшигч 2026-12-01). Танилцуулгагүй алхмын мессеж хэвээр — зөвхөн өөрийн товчнууд.
    */
   const flowTexts = (flow, thread) => {
     let withDisclosure = disclose(thread, true);
     const compose = (body) => composeBotReply(body, { clinicName: CLINIC.name, withDisclosure });
     if (withDisclosure && flow.buttons && compose(flow.text).length > BUTTON_TEXT_MAX) withDisclosure = false;
-    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text) };
+    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure ? withHumanQuick(flow) : flow).quickReplies ?? [] };
   };
   const flowSend = (flow, t) => ({
     kind: flow.handoff ? 'handoff' : 'booking', text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
-    quickReplies: flow.quickReplies ?? [], ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
+    quickReplies: t.quickReplies, ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
   });
+  /** Ноорогт бичих товчны гарчгууд = ИЛГЭЭГДЭХ товчнууд (утасны товч гарчиггүй — Meta өөрөө тавина) */
+  const flowQuickTitles = (t) => t.quickReplies.map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, QUICK_REPLY_MAX);
 
   /**
    * Мэдлэг + яриа → Claude → бодлого → ноорогийн талбарууд (replyDraft ба testDraft хуваалцана).
@@ -304,6 +320,7 @@ export function createAgent(deps) {
      * Чатаар цаг захиалах алхам (booking/engine.js-ийн үр дүн `flow`) — LLM-гүй ноорог. Илгээх санал = `send` (kind
      * 'booking'; буцаан олголт г.м. ажилтанд шилжих бол 'handoff'); жинхэнэ илгээлт pipeline → sendGuarded.
      * Ноорогт ХАДГАЛАГДАХ хувилбар (нэрийг «[нэр]» болгосон) бичигдэнэ; AI-ийн ноорогийн тоо, үнэлгээнд тооцогдохгүй.
+     * Танилцуулгын мөртэй явах мессежид «Ажилтантай ярих» товч нэмэгдэнэ (flowTexts) — ноорогийн `quickReplies` = илгээгдэх товчнууд.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
      *     onSent?: Record<string, any>, maskEventIds?: string[] } }} input
@@ -322,7 +339,7 @@ export function createAgent(deps) {
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
           route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
           reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
-          quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),
+          quickReplies: flowQuickTitles(t),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
         }),
         run: null,
@@ -411,8 +428,8 @@ export function createAgent(deps) {
           // чимээгүй давтахгүй — ажилтанд хүрэх замыг нэрлэнэ (төлөгдсөн / дууссан төлбөрийн хариунд хэрэггүй: товчгүй, «Ажилтантай ярих»-тай)
           if (!flow.active) fs = withSuffix(withNotice(fs, NOTICE.available), NOTICE.existingHelp);
           else if (fs.buttons || flow.step !== 'pay') fs = withSuffix(fs, NOTICE.askStaff);
-          const qr = fs.quickReplies ?? [];
-          if (!fs.buttons && qr.length < QUICK_REPLY_MAX && !qr.some((q) => q?.payload === HUMAN_QUICK_REPLY.payload)) fs = { ...fs, quickReplies: [...qr, { ...HUMAN_QUICK_REPLY }] };
+          // «Ажилтантай ярих» товч — танилцуулгын мөргүй мессежид ч (танилцуулгатайд flowTexts нэмдэг; давхардахгүй)
+          fs = withHumanQuick(fs);
         }
       }
       const ft = fs ? flowTexts(fs, thread) : null;
@@ -423,7 +440,8 @@ export function createAgent(deps) {
       const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
         ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
       const fields = fs
-        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        // quickReplies — AI-ийн санал болгосон шошго БИШ, илгээгдэх алхмын товчнууд (flowDraft-тай ижил: ноорог = явсан мессеж)
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
         : hint
           ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
           : g.fields;

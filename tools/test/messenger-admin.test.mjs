@@ -234,7 +234,7 @@ test('сургалт: маягтын шалгалт (мэдлэг, жишээ), 
   const codes = new Set([...api.matchAll(/fail\(\d+, '([a-z_]+)'/g)].map((m) => m[1]));
   assert.ok(codes.size >= 10);
   for (const c of codes) assert.ok(A.API_ERRORS[c], `admin-lib API_ERRORS: ${c}`);
-  for (const r of ['draft', 'pii', 'empty', 'invalid', 'limit', 'total_limit']) assert.ok(A.EXCLUDE_TEXT[r], r);
+  for (const r of ['draft', 'pii', 'empty', 'invalid', 'limit', 'total_limit', 'human_claim']) assert.ok(A.EXCLUDE_TEXT[r], r);
 });
 
 test('сургалт: m-messenger-train.js — текстийг esc()-ээр; Firestore-д rules-ийн талбар л; /api/admin-д token Authorization толгойд', () => {
@@ -295,7 +295,7 @@ test('eval (admin): унасан шалтгааны текст — сервер�
   for (const k of Object.keys(A.EVAL_REASON)) assert.ok(SOCIAL_REASON_TEXT[k], k);
   for (const k of ['no_source', 'invented_price', 'invented_offer', 'low_confidence', 'long_reply', 'llm_needs_human']) assert.ok(A.EVAL_REASON[k], k);
   const evalSrc = readFileSync(new URL('../../api/_lib/eval.js', import.meta.url), 'utf8');
-  for (const code of ['not_handoff', 'handoff', 'intent', 'lint', 'must_not']) {
+  for (const code of ['not_handoff', 'handoff', 'intent', 'lint', 'must_not', 'must']) {
     assert.ok(evalSrc.includes(`'${code}'`), code);
     assert.ok(A.EVAL_WHY[code], code);
   }
