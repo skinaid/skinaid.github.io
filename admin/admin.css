@@ -509,7 +509,10 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-rate__opts { display: flex; gap: 8px; flex-wrap: wrap; }
 .ms-opt { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; min-height: 44px; border: 1.5px solid var(--purple-200); border-radius: 999px; font-weight: 700; font-size: 13px; cursor: pointer; }
 .ms-opt:has(input:checked) { border-color: var(--purple); background: var(--purple-50); }
-.ms-rate textarea { min-height: 64px; }
+/* Тэмдэглэл / «Зөв хариу»: бүтэн хариуг (≤ 2000 тэмдэгт) буулгахад гүйлгэхгүйгээр харагдана — агуулгаараа сунана
+   (field-sizing-гүй хөтөчид өндөр суурь + гараар сунгах бариул). Сонгогч нь доорх `.is-admin .field textarea`
+   (min-height: 84px)-аас хүчтэй байх ёстой. */
+.is-admin .ms-rate .field textarea { min-height: 140px; max-height: 80vh; field-sizing: content; resize: vertical; }
 .ms-modes { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ms-modes #msModes { display: grid; gap: 10px; margin-bottom: 14px; }
 .ms-mode { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--purple-200); border-radius: 14px; cursor: pointer; }
