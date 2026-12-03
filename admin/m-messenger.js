@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus } from './ui.js?v=46f0448f';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=91b22296';
-import * as training from './m-messenger-train.js?v=aab7a009';
-import * as overview from './m-messenger-overview.js?v=76fc7244';
-import { api } from './messenger-api.js?v=6bf31929';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=69e65e97';
+import * as training from './m-messenger-train.js?v=33514e67';
+import * as overview from './m-messenger-overview.js?v=086fb25d';
+import { api } from './messenger-api.js?v=634dacd0';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -229,7 +229,7 @@ $('#btnMsReload').addEventListener('click', async () => {
   ratingPick.clear(); noteDraft.clear(); cardErr.clear();
   const onTrain = !$('#msPanelTrain').hidden;
   const onOverview = !$('#msPanelOverview').hidden;
-  training.teardown();
+  training.teardown({ keepSub: true });   // «Сургалт»-ын сонгосон дэд таб хэвээр
   overview.teardown();
   loadDrafts(false); loadSettings();
   if (onTrain) training.openTraining(); else training.loadExamples().catch(() => {});

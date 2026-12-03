@@ -12,6 +12,10 @@
    Бичилт бүр `messenger_kb/_rev` тэмдгийг НЭГ batch-д шинэчилнэ — сервер мэдлэгийг ≤ 1 минутад дахин ачаална.
    Firestore-д ЗӨВХӨН rules-ийн зөвшөөрсөн талбар (title/body/status, userText/reply/kind/note + updatedAt/updatedBy).
    Квот: таб анх нээхэд ≤ 100 + 100 read (жишээг ноорогийн цэс аль хэдийн уншсан бол дахин уншихгүй). Бүх текстийг esc()-ээр.
+   Дэд таб (#msSubTabs): «Мэдлэг» (анхдагч) · «Үйлчилгээ» · «Жишээ» · «Шалгалт» (туршилтын асуулт + AI-д юу орж байна + eval).
+   Хэсгүүд DOM-д үргэлж байна (зөвхөн `hidden`) — дэд таб солиход нээлттэй маягт, явж буй eval алдагдахгүй: хадгалаагүй
+   маягттай дэд таб цэгээр тэмдэглэгдэнэ, eval явж байхад `#msEvalBar` бүх табаас харагдана. Өөр хэсгийн маягт/товч руу
+   аваачихын өмнө `showSubOf()` тэр дэд табыг нээнэ.
    ========================================================================== */
 import { collection, query, limit, getDocs, doc, getDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus, msOf, DEFAULTS } from './core.js?v=2c361933';
@@ -20,9 +24,9 @@ import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-  claudeErrorText, evalBlockedReason,
-} from './messenger-lib.js?v=91b22296';
-import { api, apiMsg } from './messenger-api.js?v=6bf31929';
+  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts,
+} from './messenger-lib.js?v=69e65e97';
+import { api, apiMsg } from './messenger-api.js?v=634dacd0';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -31,6 +35,9 @@ const kbForm = $('#msKbForm'), kbErr = $('#msKbErr'), kbTitle = $('#ms-kb-title'
 const exForm = $('#msExForm'), exErr = $('#msExErr'), exUser = $('#ms-ex-user'), exReply = $('#ms-ex-reply'), exNote = $('#ms-ex-note'), exList = $('#msExList'), exMeta = $('#msExMeta'), exStatusEl = $('#msExSaveStatus'), exPrivacy = $('#msExPrivacy');
 const knowOut = $('#msKnowOut'), knowStatus = $('#msKnowStatus'), knowBtn = $('#btnMsKnow'), knowDrafts = $('#ms-know-drafts');
 const btnKbNew = $('#btnMsKbNew'), btnVoice = $('#btnMsVoice'), btnExNew = $('#btnMsExNew');
+const subList = $('#msSubTabs'), subTabs = $$('[role="tab"]', subList);
+const kbChips = $('#msKbChips'), kbSearch = $('#msKbSearch');
+const evalBar = $('#msEvalBar'), evalBarText = $('#msEvalBarText');
 const svcSum = $('#msSvcSum'), svcSearch = $('#msSvcSearch'), svcCat = $('#msSvcCat'), svcIssues = $('#msSvcIssues'), svcMeta = $('#msSvcMeta'), svcOut = $('#msSvcOut'), svcReload = $('#btnMsSvcReload');
 
 /** m-messenger.js-ийн callback (таб солих, ноорогийн картын «Жишээ» мөр, хадгалаагүй өөрчлөлтийн тэмдэг) */
@@ -54,6 +61,52 @@ const alive = (g) => g === gen && !!session.user;
 const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 const busyMsg = () => snack('Өмнөх хадгалалт дуусаагүй байна — хэдэн секунд хүлээнэ үү.');
 const MS = (v) => msOf(v) ?? (v instanceof Date ? v.getTime() : 0);
+
+/* ---------- Дэд таб (WAI-ARIA tabs — m-messenger.js-ийн үндсэн табтай ижил: сум, Home/End) ---------- */
+const SUB_DEFAULT = subTabs[0].dataset.sub;
+function selectSub(name, focus = false) {
+  const want = subTabs.some((t) => t.dataset.sub === name) ? name : SUB_DEFAULT;
+  subTabs.forEach((t) => {
+    const on = t.dataset.sub === want;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    $(`#${t.getAttribute('aria-controls')}`).hidden = !on;
+    if (on && focus) t.focus();
+  });
+}
+subList.addEventListener('click', (e) => { const t = e.target.closest('[role="tab"]'); if (t) selectSub(t.dataset.sub); });
+subList.addEventListener('keydown', (e) => {
+  const i = subTabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: subTabs.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  selectSub(subTabs[(next + subTabs.length) % subTabs.length].dataset.sub, true);
+});
+/** Элемент байгаа дэд табыг нээнэ — маягт, товч руу аваачихын ӨМНӨ (нуугдсан хэсэгт фокус, гүйлгэлт ажиллахгүй) */
+function showSubOf(el) {
+  const p = el && el.closest('[data-sub-panel]');
+  if (p && p.hidden) selectSub(p.dataset.subPanel);
+}
+/** Фокус буцаах: товч өөр дэд табд байвал тэр табыг нээнэ; огт харагдахгүй (өөр үндсэн таб) бол `fallback` руу */
+function focusBack(target, fallback) {
+  showSubOf(target);
+  if (target.offsetParent !== null) { target.focus(); return; }
+  showSubOf(fallback);
+  fallback.focus();
+}
+/** Дэд табын тэмдэг: хадгалаагүй маягт (Мэдлэг, Жишээ), явж буй eval (Шалгалт) — цэг + дэлгэц уншигчид текст */
+function syncMarks() {
+  const mark = { kb: kbDirty() ? 'dirty' : '', ex: exDirty() ? 'dirty' : '', check: evaling ? 'busy' : '' };
+  subTabs.forEach((t) => {
+    const m = mark[t.dataset.sub] || '';
+    t.classList.toggle('has-dirty', m === 'dirty');
+    t.classList.toggle('is-busy', m === 'busy');
+    setText($('[data-mark]', t), m === 'dirty' ? ' (хадгалаагүй өөрчлөлттэй)' : m === 'busy' ? ' (eval явж байна)' : '');
+  });
+}
+/** Маягтын төлөв өөрчлөгдсөн: дэд табын тэмдэг + цэсний цэг, хадгалах мөр (m-messenger.js) */
+function onDirty() { syncMarks(); deps.onDirty(); }
 
 /** Нээх товчнууд: ачаалагдаагүй, алдаатай, хадгалж байх үед идэвхгүй (хоосон засварлагч бодит бичлэгийг дарж бичихгүй) */
 function syncOpeners() {
@@ -196,7 +249,9 @@ async function runTry() {
     lastTry = { result: j.result, run: j.run };
     tryOut.innerHTML = tryHtml(j.result, j.run);
     setStatus(tryStatus, `Бэлэн. Өнөөдөр ${Number(j.testsToday)}/${Number(j.testsLimit)} туршилт.`, 'ok');
-    $('#msTryResH', tryOut)?.focus();
+    // Хүлээх зуур өөр таб/дэд таб руу шилжсэн бол мэдэгдэнэ (хариу «Шалгалт» хэсэгт үлдэнэ)
+    if (tryOut.offsetParent === null) snack('Туршилтын асуултын хариу бэлэн — «Сургалт» → «Шалгалт» хэсэгт харна уу.');
+    else $('#msTryResH', tryOut)?.focus();
   } catch (e) {
     if (!alive(g)) return;
     lastTry = null;
@@ -205,6 +260,7 @@ async function runTry() {
     const extra = b.run && b.run.costMicroUsd ? ` Зарцуулсан: ${usd3(b.run.costMicroUsd)}.` : '';
     const count = b.testsToday ? ` Өнөөдөр ${Number(b.testsToday)}/${Number(b.testsLimit)}.` : '';
     setStatus(tryStatus, `${apiMsg(e)}${extra}${count}`, 'err');
+    if (tryForm.offsetParent === null) snack(`Туршилтын асуулт: ${apiMsg(e)}`, { error: true });
   } finally {
     if (alive(g)) {
       trying = false;
@@ -351,6 +407,7 @@ svcOut.addEventListener('click', (e) => {
     tryText.removeAttribute('aria-invalid');
     setStatus(tryStatus, 'Асуултыг бэлдлээ — засаад «AI-аас ноорог авах»-ыг дарна уу.', '');
     refreshCounters(tryForm);
+    showSubOf(tryForm);   // «Шалгалт» дэд таб
     tryForm.scrollIntoView({ block: 'start' });
     tryText.focus({ preventScroll: true });
     return;
@@ -373,16 +430,32 @@ const excerpt = (s, n) => { const a = Array.from(String(s || '').replace(/\s+/g,
 const meta = (r) => `${esc(fmtDate(r.updatedAt))}${r.updatedBy ? ` · ${esc(r.updatedBy)}` : ''}`;
 const fmtN = (n) => Number(n).toLocaleString('en-US');
 
+/** Жагсаалтын шүүлт (all | published | draft) — хуудас нээлттэй байх хугацаанд; хайлт = #msKbSearch */
+let kbFilter = 'all';
+kbChips.innerHTML = KB_FILTERS.map((f) => `<button class="chip" type="button" data-f="${f.key}" aria-pressed="false">${esc(f.label)} <span data-n></span></button>`).join('');
+function syncKbChips(counts) {
+  $$('.chip', kbChips).forEach((c) => {
+    const on = c.dataset.f === kbFilter;
+    c.classList.toggle('is-active', on);
+    c.setAttribute('aria-pressed', String(on));
+    $('[data-n]', c).textContent = counts ? `(${counts[c.dataset.f]})` : '';
+  });
+}
+syncKbChips(null);   // ачаалахаас өмнө ч «Бүгд» сонгогдсон харагдана
 function renderKb() {
-  const rows = sortKb([...kb.values()]);
+  const all = sortKb([...kb.values()]);
+  // Хайлтад холбосон үйлчилгээний нэр ч орно (мөрийн тэмдэг дээр харагддаг)
+  const rows = all.filter((r) => kbMatches(r, kbFilter, kbSearch.value, svcName(kbServiceId(r.id))));
+  syncKbChips(kbReady ? kbCounts(all) : null);
   if (kbReady) {
-    const b = kbBudget(rows);
-    setText(kbMeta, rows.length
-      ? `${rows.length} бичлэг · нийтэлсэн ${b.published} · AI-д орох хэмжээ ${fmtN(b.chars)} / ${fmtN(KB_BUDGET.chars)} тэмдэгт${b.over ? ' — ХЭТЭРСЭН: зарим бичлэг AI-д орохгүй' : ''}${rows.length >= READ_LIMIT ? ` (эхний ${READ_LIMIT})` : ''}`
+    const b = kbBudget(all);
+    // «Нийтэлсэн»-ий тоо шүүлтийн товчин дээр; AI-д орох хэмжээ = нийтэлсэн мэдлэгийнх (шүүлтээс үл хамаарна)
+    setText(kbMeta, all.length
+      ? `${rows.length < all.length ? `${all.length} бичлэгээс ${rows.length} нь харагдаж байна` : `${all.length} бичлэг`} · AI-д орох хэмжээ ${fmtN(b.chars)} / ${fmtN(KB_BUDGET.chars)} тэмдэгт${b.over ? ' — ХЭТЭРСЭН: зарим бичлэг AI-д орохгүй' : ''}${all.length >= READ_LIMIT ? ` (эхний ${READ_LIMIT})` : ''}`
       : '');
     kbMeta.classList.toggle('is-warn', b.over);
   }
-  kbList.innerHTML = !kbReady ? '' : rows.length ? rows.map((r) => {
+  kbList.innerHTML = !kbReady ? '' : !rows.length && all.length ? '<li class="empty"><p><strong>Шүүлтэд тохирох мэдлэг алга.</strong></p><p class="muted">Дээрх шүүлт, хайлтаа өөрчилнө үү.</p></li>' : rows.length ? rows.map((r) => {
     const voice = r.id === KB_VOICE_ID;
     const title = voice ? KB_VOICE_TITLE : r.title;
     const sid = kbServiceId(r.id);
@@ -409,15 +482,17 @@ const readKb = () => ({
 const kbDirty = () => !!kbEdit && JSON.stringify(readKb()) !== kbEdit.snap;
 async function openKb(id, { voice = false, opener = null, prefill = null } = {}) {
   if (busy) { busyMsg(); return; }
+  // «Үйлчилгээ» дэд табаас нээсэн эсэх — ЭНД тогтооно: доорх renderKb() каталогийг дахин зурж, товчийг DOM-оос салгана
+  const fromSvc = !!opener && svcOut.contains(opener);
   const realId = id || (voice ? KB_VOICE_ID : null);
   // Засаж буй бичлэгийнхээ «Засах»-ыг дахин дарвал хадгалаагүй засварыг ХАЯХГҮЙ — маягт руу аваачна
-  if (kbEdit && realId && kbEdit.id === realId) { kbForm.scrollIntoView({ block: 'start' }); (realId === KB_VOICE_ID ? kbBody : kbTitle).focus({ preventScroll: true }); return; }
+  if (kbEdit && realId && kbEdit.id === realId) { showSubOf(kbForm); kbForm.scrollIntoView({ block: 'start' }); (realId === KB_VOICE_ID ? kbBody : kbTitle).focus({ preventScroll: true }); return; }
   if (kbEdit && !(await closeKb({ refocus: false }))) return;
   if (!kbReady) return;
   const cur = realId ? kb.get(realId) : null;
   const finalId = realId || (prefill && prefill.id) || newKbId();
   const isVoice = finalId === KB_VOICE_ID;
-  kbEdit = { id: finalId, isNew: !cur, snap: '', opener: opener || (isVoice ? btnVoice : btnKbNew) };
+  kbEdit = { id: finalId, isNew: !cur, snap: '', opener: opener || (isVoice ? btnVoice : btnKbNew), fromSvc };
   $('#msKbFormH').textContent = isVoice ? KB_VOICE_TITLE : cur ? 'Мэдлэг засах' : 'Шинэ мэдлэг';
   $('#msKbTitleField').hidden = isVoice;
   kbTitle.value = isVoice ? KB_VOICE_TITLE : cur ? cur.title || '' : prefill ? prefill.title || '' : '';
@@ -439,27 +514,32 @@ async function openKb(id, { voice = false, opener = null, prefill = null } = {})
   attachCounters(kbForm);
   refreshCounters(kbForm);
   renderKb();
+  showSubOf(kbForm);   // «Үйлчилгээ» дэд табын «+ Асуулт-хариулт», «Засах»-аас нээхэд маягт «Мэдлэг» дэд табд байна
   kbForm.scrollIntoView({ block: 'start' });
   (isVoice ? kbBody : kbTitle).focus({ preventScroll: true });
-  deps.onDirty();
+  onDirty();
 }
 /** @returns {Promise<boolean>} хаасан эсэх */
 async function closeKb({ force = false, refocus = true } = {}) {
   if (!kbEdit) return true;
   if (!force && kbDirty() && !(await dialog({ title: 'Хадгалаагүй өөрчлөлт байна', body: 'Мэдлэгийн засварыг хадгалахгүй хаах уу?', confirm: 'Хадгалалгүй хаах', cancel: 'Үлдэх', danger: true }))) return false;
-  const { id, opener } = kbEdit;
+  const { id, opener, fromSvc } = kbEdit;
+  // Жагсаалт дахь байр: хадгалсны дараа мөр шүүлтээс гарвал (ноорог → нийтэлсэн) дараагийн мөр рүү аваачна
+  const at = $$('[data-kb-edit]', kbList).findIndex((b) => b.dataset.kbEdit === id);
   kbEdit = null;
   kbForm.hidden = true;
   clearErrors(kbForm);
   renderKb();
   if (refocus) {
-    // «Үйлчилгээ бүрээр»-ээс нээсэн бол тэр мөрийн товч руу (жагсаалт дахин зурагдсан байж болно)
-    const svcBtn = opener && opener.dataset && opener.dataset.svcQa ? $(`[data-svc-qa="${CSS.escape(opener.dataset.svcQa)}"]`, svcOut) : null;
-    const btn = svcBtn || (id && $(`[data-kb-edit="${CSS.escape(id)}"]`, kbList));
-    const target = btn || (opener && opener.isConnected && !opener.disabled ? opener : btnKbNew);
-    target.focus();
+    // «Үйлчилгээ»-ээс нээсэн бол тэр мөрийн товч руу (жагсаалт дахин зурагдсан байж болно): «+ Асуулт-хариулт» эсвэл мөрийн «Засах»
+    const svcBtn = !fromSvc ? null
+      : opener.dataset.svcQa ? $(`[data-svc-qa="${CSS.escape(opener.dataset.svcQa)}"]`, svcOut)
+        : $(`[data-kb-edit="${CSS.escape(id)}"]`, svcOut) || $(`[data-svc-qa="${CSS.escape(kbServiceId(id))}"]`, svcOut);
+    const list = $$('[data-kb-edit]', kbList);
+    const btn = svcBtn || list.find((b) => b.dataset.kbEdit === id) || (at >= 0 && list.length ? list[Math.min(at, list.length - 1)] : null);
+    focusBack(btn || (opener && opener.isConnected && !opener.disabled ? opener : btnKbNew), btnKbNew);
   }
-  deps.onDirty();
+  onDirty();
   return true;
 }
 function setBusy(op, form) {
@@ -505,7 +585,7 @@ async function saveKb() {
       setBusy('', kbForm);
       // inert болсон маягтаас фокус алдагдсан бол «Хадгалах» руу
       if (kbEdit === ed && (document.activeElement === document.body || !document.activeElement)) $('#btnMsKbSave').focus();
-      deps.onDirty();
+      onDirty();
     }
   }
 }
@@ -530,14 +610,22 @@ async function delKb(id, btn) {
     if (!alive(g)) return;
     snack(errText(e), { error: true });
     if (btn && btn.isConnected) btn.focus();
-  } finally { if (alive(g)) { setBusy(''); deps.onDirty(); } }
+  } finally { if (alive(g)) { setBusy(''); onDirty(); } }
 }
 btnKbNew.addEventListener('click', () => openKb(null, { opener: btnKbNew }));
 btnVoice.addEventListener('click', () => openKb(null, { voice: true, opener: btnVoice }));
 $('#btnMsKbCancel').addEventListener('click', () => closeKb());
 kbForm.addEventListener('submit', (e) => { e.preventDefault(); saveKb(); });
-kbForm.addEventListener('input', (e) => { clearFieldError(e.target); deps.onDirty(); });
-kbForm.addEventListener('change', () => deps.onDirty());
+kbForm.addEventListener('input', (e) => { clearFieldError(e.target); onDirty(); });
+kbForm.addEventListener('change', () => onDirty());
+kbChips.addEventListener('click', (e) => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  kbFilter = b.dataset.f;
+  renderKb();
+});
+let kbT = 0;
+kbSearch.addEventListener('input', () => { clearTimeout(kbT); kbT = setTimeout(renderKb, 120); });
 kbList.addEventListener('click', (e) => {
   const ed = e.target.closest('[data-kb-edit]');
   if (ed) { openKb(ed.dataset.kbEdit, { opener: ed }); return; }
@@ -591,9 +679,10 @@ const setExKindText = () => {
 async function openEx(id, o = {}) {
   if (busy) { busyMsg(); return; }
   const targetId = id || o.newId || null;
-  if (exEdit && targetId && exEdit.id === targetId && !o.prefill) { exForm.scrollIntoView({ block: 'start' }); (o.focusEl || exUser).focus({ preventScroll: true }); return; }
+  if (exEdit && targetId && exEdit.id === targetId && !o.prefill) { deps.selectTab('train'); showSubOf(exForm); exForm.scrollIntoView({ block: 'start' }); (o.focusEl || exUser).focus({ preventScroll: true }); return; }
   if (exEdit && !(await closeEx({ refocus: false }))) return;
   deps.selectTab('train');
+  showSubOf(exForm);   // «Ноорог» таб, «Шалгалт» дэд табын туршилтын хариунаас нээхэд маягт «Жишээ» дэд табд байна
   const cur = id ? ex.get(id) : null;
   exEdit = { id: targetId || newExampleId(), isNew: !cur, snap: '', opener: o.opener || btnExNew, fromDraft: /^x_/.test(targetId || '') };
   const v = o.prefill || cur || { kind: 'good', userText: '', reply: '', note: '' };
@@ -615,7 +704,7 @@ async function openEx(id, o = {}) {
   renderEx();
   exForm.scrollIntoView({ block: 'start' });
   (o.focusEl || exUser).focus({ preventScroll: true });
-  deps.onDirty();
+  onDirty();
 }
 async function closeEx({ force = false, refocus = true } = {}) {
   if (!exEdit) return true;
@@ -627,11 +716,12 @@ async function closeEx({ force = false, refocus = true } = {}) {
   clearErrors(exForm);
   renderEx();
   if (refocus) {
+    // Хадгалсан бол жагсаалтын мөр рүү; болиулсан бол нээсэн товч руу (туршилтын хариу = «Шалгалт» дэд таб; «Ноорог» табын
+    // карт харагдахгүй тул «Шинэ жишээ» рүү)
     const btn = id && $(`[data-ex-edit="${CSS.escape(id)}"]`, exList);
-    const target = btn || (opener && opener.isConnected && !opener.disabled ? opener : btnExNew);
-    target.focus();
+    focusBack(btn || (opener && opener.isConnected && !opener.disabled ? opener : btnExNew), btnExNew);
   }
-  deps.onDirty();
+  onDirty();
   return true;
 }
 async function saveEx() {
@@ -672,7 +762,7 @@ async function saveEx() {
     if (alive(g)) {
       setBusy('', exForm);
       if (exEdit === ed && (document.activeElement === document.body || !document.activeElement)) $('#btnMsExSave').focus();
-      deps.onDirty();
+      onDirty();
     }
   }
 }
@@ -697,13 +787,13 @@ async function delEx(id, btn) {
     if (!alive(g)) return;
     snack(errText(e), { error: true });
     if (btn && btn.isConnected) btn.focus();
-  } finally { if (alive(g)) { setBusy(''); deps.onDirty(); } }
+  } finally { if (alive(g)) { setBusy(''); onDirty(); } }
 }
 btnExNew.addEventListener('click', () => openEx(null, { opener: btnExNew }));
 $('#btnMsExCancel').addEventListener('click', () => closeEx());
 exForm.addEventListener('submit', (e) => { e.preventDefault(); saveEx(); });
-exForm.addEventListener('input', (e) => { clearFieldError(e.target); deps.onDirty(); });
-exForm.addEventListener('change', (e) => { if (e.target.name === 'ms-ex-kind') setExKindText(); deps.onDirty(); });
+exForm.addEventListener('input', (e) => { clearFieldError(e.target); onDirty(); });
+exForm.addEventListener('change', (e) => { if (e.target.name === 'ms-ex-kind') setExKindText(); onDirty(); });
 exList.addEventListener('click', (e) => {
   const ed = e.target.closest('[data-ex-edit]');
   if (ed) { openEx(ed.dataset.exEdit, { opener: ed }); return; }
@@ -804,6 +894,23 @@ let evalAbandoned = false;     // abandonEval тайланг аль хэдийн
 const RETRY_CODES = new Set(['network', 'client_timeout', 'server_error', 'timeout', 'busy', 'auth_unavailable']);
 const RETRY_DELAYS = [3000, 10_000, 30_000];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Eval явж байхад Messenger AI-ийн бүх таб, дэд табаас харагдах мөр (#msEvalBar) + «Шалгалт» дэд табын тэмдэг */
+function syncEvalBar() {
+  evalBar.hidden = !evaling;
+  if (evaling) {
+    const where = evalStop ? 'Eval зогсож байна — одоогийн хэсгийг дуусгаж байна.'
+      : evalRun ? `Eval явж байна: ${evalRun.done} / ${evalRun.total} кейс · ${usd(evalRun.cost)}.` : 'Eval эхэлж байна…';
+    setText(evalBarText, `${where} Дуустал хуудсыг бүү хаа — өөр таб руу шилжиж болно.`);
+  }
+  syncMarks();
+}
+$('#btnMsEvalBarShow').addEventListener('click', () => {
+  deps.selectTab('train');
+  selectSub('check');
+  const h = $('#msEvalH');
+  h.scrollIntoView({ block: 'start' });
+  h.focus({ preventScroll: true });   // товч руу биш (Enter давхар дарахад «Зогсоох» санамсаргүй дарагдахгүй)
+});
 function evalReportHtml(r, heading, reason = '') {
   const s = r.summary || {};
   const risky = s.risky || { total: 0, pass: 0 };
@@ -891,6 +998,7 @@ async function runEval() {
   evalStopBtn.hidden = false;
   evalOut.innerHTML = '';
   setStatus(evalStatus, 'Эхлүүлж байна…', '');
+  syncEvalBar();
   let st = null;
   let failErr = null;
   try {
@@ -898,12 +1006,14 @@ async function runEval() {
     if (!alive(g)) return;
     evalRun = { runId: st.runId, total: st.total, done: 0, cost: 0 };
     evalProg.hidden = false; evalProg.max = st.total; evalProg.value = 0;
+    syncEvalBar();
     for (let from = 0; from < st.total && !evalStop; from += st.chunk) {
       const r = await withRetry(() => api('eval_chunk', { runId: st.runId, from }), g, `Хэсэг ${from / st.chunk + 1}`);
       if (!alive(g)) return;
       evalRun.done += r.results.length; evalRun.cost = r.costMicroUsd;
       evalProg.value = evalRun.done;
       setStatus(evalStatus, `${evalRun.done} / ${st.total} кейс · ${usd(r.costMicroUsd)}`, '');
+      syncEvalBar();
       // Хэсгийн БҮХ кейс нэг ижил засагдахгүй шалтгаанаар унасан (кредит дууссан, түлхүүр хүчингүй…): үлдсэнийг явуулах утгагүй —
       // зогсоож ШАЛТГААНЫГ харуулна (2026-11-30: eval дуустал «AI алдаа» гэж л тоолж, яагаад гэдэг нь харагдаагүй)
       const blocked = evalBlockedReason(r.results);
@@ -952,7 +1062,12 @@ async function runEval() {
       evalBtn.removeAttribute('aria-disabled');
       evalStopBtn.hidden = true;
       evalProg.hidden = true;
-      if (document.activeElement === document.body) evalBtn.focus();
+      // «Харах» товч мөртэйгээ нуугдана — фокустай байсан бол алдагдуулахгүй. Дэд табыг ЭНД солихгүй (өөр хэсэгт ажиллаж
+      // байж болно): «Eval ажиллуулах» харагдаж байвал л түүн рүү
+      const inBar = evalBar.contains(document.activeElement);
+      syncEvalBar();
+      if (evalBtn.offsetParent !== null && (inBar || document.activeElement === document.body)) evalBtn.focus();
+      else if (inBar) $('#main')?.focus({ preventScroll: true });
     }
   }
 }
@@ -962,6 +1077,7 @@ evalStopBtn.addEventListener('click', () => {
   setStatus(evalStatus, 'Одоогийн хэсгийг дуусгаад зогсооно…', '');
   evalBtn.focus();
   evalStopBtn.hidden = true;
+  syncEvalBar();
 });
 /** Гарах / дахин ачаалах / хаахаас өмнө (m-messenger.js, admin.js): явж буй ажлын тайлбар ('' = юу ч явахгүй) */
 export const busyText = () => (evaling
@@ -981,8 +1097,9 @@ export async function abandonEval() {
 export const isDirty = () => kbDirty() || exDirty();
 /** Ctrl+S / хадгалах мөр */
 export async function save() {
-  if (kbDirty()) await saveKb();
-  else if (exDirty()) await saveEx();
+  // Маягт өөр дэд табд нуугдсан байж болно (доод хадгалах мөр, Ctrl+S) — алдаа, үр дүн харагдахаар эхлээд нээнэ
+  if (kbDirty()) { showSubOf(kbForm); await saveKb(); }
+  else if (exDirty()) { showSubOf(exForm); await saveEx(); }
 }
 /** Хадгалах мөрийн «Болих» — хадгалж байх үед хийхгүй (false) */
 export function discard() {
@@ -991,9 +1108,11 @@ export function discard() {
   kbForm.hidden = true; exForm.hidden = true; exPrivacy.hidden = true;
   clearErrors(kbForm); clearErrors(exForm);
   renderKb(); renderEx();
+  syncMarks();
   return true;
 }
-export function teardown() {
+/** @param {{ keepSub?: boolean }} [o]  keepSub — хуудасны «Дахин ачаалах» товч: сонгосон дэд табыг хэвээр үлдээнэ (гарахад анхдагч руу) */
+export function teardown({ keepSub = false } = {}) {
   gen++;
   opened = false; kbReady = false; exReady = false; loadingKb = null; loadingEx = null; lastTry = null;
   busy = ''; trying = false; knowing = false; evaling = false; evalStop = true; evalHistReady = false; evalRun = null;
@@ -1015,7 +1134,10 @@ export function teardown() {
   svcOut.innerHTML = ''; setText(svcSum, ''); setText(svcMeta, ''); svcSearch.value = ''; svcCat.value = ''; svcIssues.checked = false;
   setStatus(tryStatus, '', ''); setStatus(knowStatus, '', '');
   setText(kbMeta, ''); setText(exMeta, '');
+  kbFilter = 'all'; kbSearch.value = ''; syncKbChips(null);
   loadBox.hidden = true;
   syncOpeners();
+  syncEvalBar();
+  if (!keepSub) selectSub(SUB_DEFAULT);
 }
 syncOpeners();

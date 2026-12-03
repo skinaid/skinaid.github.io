@@ -445,3 +445,70 @@ test('admin (чатаар цаг захиалах): сонголт = серве�
   assert.equal((ui.match(/testThreads: saved \? \[\.\.\.saved\.testThreads\] : \[\], chatBooking: v\.booking \}/g) || []).length, 2, 'asSettings ба save хоёулаа chatBooking-тэй');
   assert.match(ui, /input\[name="ms-book"\]/);
 });
+
+test('сургалт (дэд таб, 2026-12-03): 4 дэд таб = 4 хэсэг, id хэвээр; мэдлэгийн шүүлт, хайлт; маягт руу аваачихын өмнө дэд табыг нээнэ', () => {
+  const src = (f) => readFileSync(new URL(`../../admin/${f}`, import.meta.url), 'utf8');
+  const html = src('index.html');
+  const train = html.slice(html.indexOf('id="msPanelTrain"'), html.indexOf('id="msPanelSettings"'));
+  // Таб ↔ хэсэг: data-sub = data-sub-panel, aria-controls / aria-labelledby хос, эхнийх («Мэдлэг») сонгогдсон
+  const tabs = [...train.matchAll(/<button type="button" role="tab" id="(\w+)" data-sub="(\w+)" aria-controls="(\w+)" aria-selected="(true|false)"( tabindex="-1")?>([^<]+)</g)]
+    .map((m) => ({ id: m[1], sub: m[2], panel: m[3], selected: m[4] === 'true', out: Boolean(m[5]), label: m[6] }));
+  assert.deepEqual(tabs.map((t) => [t.sub, t.label]), [['kb', 'Мэдлэг'], ['svc', 'Үйлчилгээ'], ['ex', 'Жишээ'], ['check', 'Шалгалт']]);
+  assert.deepEqual(tabs.map((t) => [t.selected, t.out]), [[true, false], [false, true], [false, true], [false, true]]);
+  const want = { kb: ['msKbH'], svc: ['msSvcH'], ex: ['msExH'], check: ['msTryH', 'msKnowH', 'msEvalH'] };
+  for (const t of tabs) {
+    const open = `<div id="${t.panel}" role="tabpanel" aria-labelledby="${t.id}" data-sub-panel="${t.sub}"${t.selected ? '' : ' hidden'}>`;
+    const at = train.indexOf(open);
+    assert.ok(at > 0, `${t.sub}: хэсгийн нээх таг`);
+    const next = train.indexOf('data-sub-panel="', at + open.length);
+    const body = train.slice(at, next < 0 ? train.length : next);
+    for (const h of Object.values(want).flat()) assert.equal(body.includes(`id="${h}"`), want[t.sub].includes(h), `${h} ∈ ${t.sub}`);
+  }
+  // Өөр session-ууд id-аар ажилладаг — хэсэг, маягт, жагсаалт, товчны id хэвээр
+  for (const id of ['msTrLoad', 'btnMsTrRetry', 'msTryForm', 'ms-try', 'ms-try-drafts', 'btnMsTry', 'msTryStatus', 'msTryOut', 'btnMsSvcReload', 'msSvcSum', 'msSvcSearch', 'msSvcCat',
+    'msSvcIssues', 'msSvcMeta', 'msSvcOut', 'btnMsVoice', 'btnMsKbNew', 'msKbForm', 'msKbFormH', 'msKbErr', 'ms-kb-title', 'ms-kb-body', 'msKbStatus', 'msKbActions', 'btnMsKbSave',
+    'btnMsKbCancel', 'msKbSaveStatus', 'msKbMeta', 'msKbList', 'btnMsExNew', 'msExForm', 'msExErr', 'msExPrivacy', 'msExKinds', 'ms-ex-user', 'ms-ex-reply', 'ms-ex-note', 'msExActions',
+    'btnMsExSave', 'btnMsExCancel', 'msExMeta', 'msExList', 'btnMsKnow', 'ms-know-drafts', 'msKnowStatus', 'msKnowOut', 'btnMsEval', 'btnMsEvalStop', 'msEvalStatus', 'msEvalProg',
+    'msEvalOut', 'msEvalHist', 'msKbChips', 'msKbSearch']) assert.equal(train.split(`id="${id}"`).length, 2, `#${id} «Сургалт»-д нэг удаа`);
+  // Eval явж буй мөр: «Сургалт»-ын ГАДНА (үндсэн табуудын дээр) — аль ч табаас харагдана
+  assert.ok(html.indexOf('id="msEvalBar"') > 0 && html.indexOf('id="msEvalBar"') < html.indexOf('id="msTabs"'));
+  assert.equal(train.includes('id="msEvalBar"'), false);
+
+  // Мэдлэгийн шүүлт: төлөв + хайлт (том/жижиг үсэг ялгахгүй, үг бүр орсон байх; холбосон үйлчилгээний нэрээр ч)
+  assert.deepEqual(A.KB_FILTERS.map((f) => f.key), ['all', 'published', 'draft']);
+  const pub = { id: 'k_1', title: 'Зогсоол бий юу?', body: 'Барилгын урд талд зогсоол бий.', status: 'published' };
+  const dr = { id: 's_exam-1_ab', title: 'Түгээмэл асуулт', body: 'А: Хэр удаан вэ?\nХ: 30 минут.', status: 'draft' };
+  const voice = { id: 'voice', title: 'x', body: 'Найрсаг, товч.', status: 'draft' };
+  assert.deepEqual(['all', 'published', 'draft'].map((f) => [pub, dr, voice].filter((r) => A.kbMatches(r, f)).length), [3, 1, 2]);
+  assert.equal(A.kbMatches({ ...pub, status: 'archived' }, 'draft'), true, '«Нийтэлсэн» биш бүхэн = ноорог (жагсаалтын тэмдэгтэй ижил)');
+  assert.equal(A.kbMatches(pub, 'all', 'ЗОГСООЛ'), true);
+  assert.equal(A.kbMatches(pub, 'all', '  урд   зогсоол '), true, 'үгсийн дараалал хамаагүй');
+  assert.equal(A.kbMatches(pub, 'all', 'зогсоол төлбөр'), false, 'үг бүр орсон байх');
+  assert.equal(A.kbMatches(pub, 'draft', 'зогсоол'), false, 'шүүлт + хайлт хамт');
+  assert.equal(A.kbMatches(dr, 'all', 'арьсны үзлэг'), false);
+  assert.equal(A.kbMatches(dr, 'all', 'арьсны үзлэг', 'Арьсны үзлэг'), true, 'холбосон үйлчилгээний нэр');
+  assert.equal(A.kbMatches(voice, 'all', 'дуу хоолой'), true, '«Брэнд дуу хоолой»-г тогтмол нэрээр нь');
+  assert.deepEqual(A.kbCounts([pub, dr, voice, { id: '_rev', title: 't', body: 'r', status: 'draft' }]), { all: 3, published: 1, draft: 2 });
+
+  const js = src('m-messenger-train.js');
+  // Өөр дэд табын маягт/товч руу аваачихын ӨМНӨ тэр табыг нээнэ (нуугдсан хэсэгт фокус, гүйлгэлт ажиллахгүй)
+  assert.match(js, /showSubOf\(kbForm\);[^\n]*\n\s*kbForm\.scrollIntoView/);
+  assert.match(js, /deps\.selectTab\('train'\);\n\s*showSubOf\(exForm\);/);
+  assert.match(js, /showSubOf\(tryForm\);[^\n]*\n\s*tryForm\.scrollIntoView/);
+  assert.match(js, /if \(kbDirty\(\)\) \{ showSubOf\(kbForm\); await saveKb\(\); \}\n\s*else if \(exDirty\(\)\) \{ showSubOf\(exForm\); await saveEx\(\); \}/, 'доод хадгалах мөр / Ctrl+S');
+  // Дэд таб солиход юу ч хаагдахгүй, зогсохгүй: selectSub зөвхөн `hidden`-ийг сольдог
+  const selectSub = js.slice(js.indexOf('function selectSub('), js.indexOf('subList.addEventListener('));
+  assert.ok(selectSub.includes('.hidden = !on') && !/closeKb|closeEx|evalStop|teardown|innerHTML/.test(selectSub));
+  // Eval дуусахад дэд табыг хүчээр солихгүй; явж байхад мөр + тэмдэг
+  assert.match(js, /evalBar\.hidden = !evaling;/);
+  assert.match(js, /check: evaling \? 'busy' : ''/);
+  assert.ok(!/localStorage|sessionStorage/.test(js), 'дэд табыг хөтөчид хадгалахгүй (үндсэн таб шиг)');
+  // Хуудасны «Дахин ачаалах» дэд табыг хэвээр үлдээнэ; гарахад анхдагч («Мэдлэг») руу
+  assert.match(js, /if \(!keepSub\) selectSub\(SUB_DEFAULT\);/);
+  assert.match(src('m-messenger.js'), /training\.teardown\(\{ keepSub: true \}\)/);
+  assert.equal((src('m-messenger.js').match(/training\.teardown\(\)/g) || []).length, 1, 'гарах үед — анхдагч дэд таб');
+  // Дэд таб нарийн дэлгэцэнд багтана; утсан дээр шүүлтийн товч таслагдахгүй
+  const css = src('admin.css');
+  assert.match(css, /@media \(max-width: 340px\) \{ \.ms-tabs--sub \[role="tab"\]/);
+  assert.match(css, /@media \(max-width: 860px\) \{ \.ms-kbtools \.chips \{ flex-wrap: wrap;/);
+});
