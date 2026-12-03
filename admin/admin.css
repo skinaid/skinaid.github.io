@@ -191,7 +191,8 @@ body.has-savebar .main { padding-bottom: 96px; }
 .select-inline { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .select-inline select { font: inherit; font-size: 13px; padding: 9px 12px; border: 1.5px solid var(--purple-400); border-radius: 12px; background: #fff; }
 .chip { display: inline-flex; align-items: center; gap: 4px; }
-.chip[data-status="new"]::before, .chip[data-status="contacted"]::before, .chip[data-status="confirmed"]::before, .chip[data-status="cancelled"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; }
+.chip[data-status="online"]::before, .chip[data-status="new"]::before, .chip[data-status="contacted"]::before, .chip[data-status="confirmed"]::before, .chip[data-status="cancelled"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; }
+.chip[data-status="online"]::before { background: var(--purple-400); }
 .chip[data-status="new"]::before { background: var(--st-new); }
 .chip[data-status="contacted"]::before { background: var(--st-contacted); }
 .chip[data-status="confirmed"]::before { background: var(--st-confirmed); }
@@ -220,7 +221,24 @@ body.has-savebar .main { padding-bottom: 96px; }
 .bk[data-status="contacted"] { border-left-color: var(--st-contacted); }
 .bk[data-status="confirmed"] { border-left-color: var(--st-confirmed); }
 .bk[data-status="cancelled"] { border-left-color: var(--st-cancelled); }
+.bk[data-status="online"] { border-left-color: var(--purple-400); }
 .bk.is-open { background: #fdfcff; }
+/* Онлайн (UB Beauty) захиалгын мөр: төрлийн шошго, амьд төлөвийн тэмдэг (lib.js ubBadge → data-ub), тайлбар хайрцаг */
+.bk__src { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: 6px; background: var(--purple-100); color: var(--purple-900); font-size: 10.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; }
+.bk__appt { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge[data-ub]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge[data-ub="ok"] { background: var(--ok-bg); color: var(--ok); }
+.badge[data-ub="wait"] { background: var(--gold-100); color: #5a4214; }
+.badge[data-ub="off"], .badge[data-ub="idle"], .badge[data-ub="loading"] { background: #ededed; color: #555; }
+.badge[data-ub="warn"] { background: var(--warn-bg); color: var(--warn); }
+.badge[data-ub="err"] { background: var(--err-bg); color: var(--err); }
+.bk__facts dd .btn[data-act="live"] { margin-left: 4px; padding: 2px 10px; min-height: 28px; }
+.bk__facts dd .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.bk__livehint dd { color: var(--warn); font-size: 12.5px; }
+.bk__moved { color: var(--warn); font-weight: 700; }
+.bk__info { background: var(--cream-50); border-radius: 14px; padding: 12px 14px; font-size: 12.5px; color: var(--ink-2); align-self: start; display: grid; gap: 8px; justify-items: start; }
+.bk__info strong { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.bk__info p { margin: 0; }
 .bk__row { display: flex; align-items: stretch; }
 .bk__sum { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 6px 16px; padding: 12px 8px 12px 14px; text-align: left; color: var(--ink); }
 .bk__sum:hover { background: var(--purple-50); }
@@ -262,6 +280,10 @@ body.has-savebar .main { padding-bottom: 96px; }
   .bk__phone { grid-area: phone; font-size: 12.5px; }
   .bk__when { grid-area: when; min-width: 0; }
   .bk__chev { display: none; }
+  /* Онлайн мөр: нэр + «цаг · үйлчилгээ · мэргэжилтэн» бүтэн өргөнөөр (таслагдахгүй, мөр хугарна), доор нь төлөв, дараа нь утас */
+  .bk[data-status="online"] .bk__sum { grid-template-areas: "main main" "badge badge" "phone when"; }
+  .bk[data-status="online"] .bk__sum .badge { justify-self: start; }
+  .bk[data-status="online"] .bk__sub { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .bk__grid { grid-template-columns: 1fr; }
   .bk__facts div { grid-template-columns: 100px minmax(0, 1fr); }
   .bk__call { width: 56px; }

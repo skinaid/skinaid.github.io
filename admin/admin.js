@@ -10,10 +10,10 @@ import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=46f0448f';
 import * as contentEditor from './m-content.js?v=658b76dc';
-import * as bookings from './m-bookings.js?v=46f680a6';
+import * as bookings from './m-bookings.js?v=e825f988';
 import * as settings from './m-settings.js?v=8c489867';
 import * as home from './m-home.js?v=600ea41b';
-import * as catalog from './m-catalog.js?v=b8189839';
+import * as catalog from './m-catalog.js?v=394ee1db';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=ddce7444';
 

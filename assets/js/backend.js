@@ -1,13 +1,15 @@
 /* ==========================================================================
    SKIN AID — backend.js (ES module, нийтийн сайт)
-   Firestore-lite ашиглан: (1) захиалгыг `bookings`-д бичих, (2) `settings/site`,
-   `settings/catalog`, нүүрэнд `settings/home`-ийг унших. main.js (энгийн script) window.SkinAidBackend-ээр холбогдоно.
+   Firestore-lite ашиглан: (1) нөөц маягтын хүсэлтийг `bookings`-д бичих, онлайн (UB Beauty) захиалгын нэр-утасгүй
+   хуулбарыг мөн тэнд үлдээх, (2) `settings/site`, `settings/catalog`, нүүрэнд `settings/home`-ийг унших.
+   main.js (энгийн script), booking.js window.SkinAidBackend-ээр холбогдоно.
    Энэ файл ачаалагдахгүй (CDN блок, offline) бол main.js fallback сувгуудаа харуулна.
    Firestore хүсэлт бүр App Check (reCAPTCHA) token-той явна — app-check.js.
    ========================================================================== */
 import { pageKey } from './site-content.js?v=f01c6c35';
+import { ubRecord } from './booking-record.js?v=ecdce171';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-app.js';
-import { getFirestore, collection, addDoc, doc, getDoc, serverTimestamp, setLogLevel } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore-lite.js';
+import { getFirestore, collection, addDoc, doc, getDoc, setDoc, serverTimestamp, setLogLevel } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore-lite.js';
 import { firebaseConfig } from './firebase-config.js?v=feaeafa8';
 import { attachAppCheck } from './app-check.js?v=36d581c4';
 
@@ -38,6 +40,18 @@ export async function submitBooking(d) {
 }
 
 /**
+ * Онлайн (UB Beauty) захиалгын хуулбар — admin «Захиалга»-д мөр болж харагдана. Нэр, утас, тэмдэглэл БИЧИХГҮЙ
+ * (booking-record.js зөвхөн дугаар, үйлчилгээ, огноо, цаг, мэргэжилтнийг авна). Баримтын id = `ub_<дугаар>`: ижил
+ * захиалгыг дахин бичих оролдлого нь update болж дүрмээр татгалзагдана (давхардахгүй). booking.js алдааг залгина.
+ */
+export async function recordUbBooking(d) {
+  const rec = ubRecord(d);
+  if (!rec) throw new Error('invalid-ub-record');
+  await setDoc(doc(db, 'bookings', rec.id), { ...rec.data, createdAt: serverTimestamp() });
+  return rec.id;
+}
+
+/**
  * settings/site + settings/catalog (+ нүүр хуудсанд settings/home) — нийтэд уншигдана (2–3 read / нэг нээлт).
  * Doc тус бүр бие даана: нэг нь уншигдахгүй бол бусад нь хэрэглэгдэнэ; бүгд унавал алдаа шидэнэ.
  */
@@ -61,7 +75,7 @@ export async function loadPublicSettings() {
   return out;
 }
 
-const api = { submitBooking, settings: null, ready: null };
+const api = { submitBooking, recordUbBooking, settings: null, ready: null };
 window.SkinAidBackend = api;
 api.ready = loadPublicSettings()
   .then((s) => { api.settings = s; document.dispatchEvent(new CustomEvent('skinaid:settings', { detail: s })); return s; })

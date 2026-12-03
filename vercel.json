@@ -8,6 +8,9 @@
     "api/admin.js": {
       "maxDuration": 60
     },
+    "api/admin-bookings.js": {
+      "maxDuration": 30
+    },
     "api/messenger.js": {
       "maxDuration": 60
     },

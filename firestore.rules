@@ -72,6 +72,25 @@ service cloud.firestore {
         && incoming().source == 'web'
         && incoming().createdAt == request.time;
 
+      // Сайтын онлайн (UB Beauty) захиалгын ХУУЛБАР — admin «Захиалга»-д мөр болж харагдана (assets/js/booking-record.js).
+      // Нэр, утас, мессеж ОРОХГҮЙ (admin тэдгээрийг серверээр дамжуулж UB Beauty-ээс уншина). Баримтын id = 'ub_' + UB
+      // Beauty-ийн захиалгын дугаар: ижил захиалга хоёр удаа бичигдэхгүй (хоёр дахь нь update — нийтэд эрхгүй).
+      allow create: if
+        incoming().keys().hasOnly(['source', 'status', 'ubId', 'service', 'date', 'time', 'doctor', 'createdAt'])
+        && incoming().keys().hasAll(['source', 'status', 'ubId', 'service', 'date', 'time', 'doctor', 'createdAt'])
+        && incoming().source == 'ub'
+        && incoming().status == 'new'
+        && isStr(incoming().ubId, 36, 36)
+        && incoming().ubId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        && id == 'ub_' + incoming().ubId
+        && isStr(incoming()['service'], 1, 120)
+        && isStr(incoming().date, 10, 10)
+        && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isStr(incoming().time, 5, 5)
+        && incoming().time.matches('^[0-9]{2}:[0-9]{2}$')
+        && isStr(incoming().doctor, 0, 80)
+        && incoming().createdAt == request.time;
+
       // Унших, устгах — зөвхөн admin
       allow read, delete: if isAdmin();
 

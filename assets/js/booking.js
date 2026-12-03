@@ -15,6 +15,8 @@
      15 минут цаг хадгалагдана; хариуны `payment` (QR зураг, банкны аппын холбоос, богино холбоос)-ийг харуулж,
      GET /bookings/{id}-ээр (4 сек) төлөвийг, POST /bookings/{id}/payment/check-ээр (товч + 30 сек тутам) QPay-г
      шалгана; confirmed болмогц «баталгаажлаа». Хуудас дахин ачаалагдвал sessionStorage-оос үргэлжилнэ.
+   - Захиалга үүсмэгц admin «Захиалга»-д харагдах нэр-утасгүй хуулбарыг Firestore-д үлдээнэ (recordCopy → backend.js);
+     амжилтгүй бол чимээгүй — захиалгын урсгалд нөлөөлөхгүй.
    Локал хөгжүүлэлт: README → «Онлайн цаг захиалга» (tools/ub-mock-server.mjs).
    ========================================================================== */
 import { API_BASE, PUBLISHABLE_KEY } from './ubbeauty-config.js?v=8eb0f74a';
@@ -641,6 +643,30 @@ function setup(form) {
     }
   }
 
+  // Admin «Захиалга»-д харагдах ХУУЛБАР (Firestore `bookings/ub_<дугаар>`, backend.js → booking-record.js): захиалга
+  // UB Beauty-д үүссэний дараа дугаар, үйлчилгээ, огноо, цаг, мэргэжилтнийг л үлдээнэ — нэр, утас, тэмдэглэл ДАМЖУУЛАХГҮЙ
+  // (admin тэдгээрийг UB Beauty-ээс уншина). Хариу хүлээхгүй, алдааг залгина: үйлчлүүлэгчийн урсгалд (төлбөр,
+  // баталгаажуулалт) огт нөлөөлөхгүй. Ижил захиалгыг (Idempotency давталт) хоёр удаа бичихгүй.
+  const copied = new Set();
+  function recordCopy(b) {
+    try {
+      if (typeof b.id !== 'string' || copied.has(b.id)) return;
+      copied.add(b.id);
+      const s = svc();
+      const copy = {
+        id: b.id,
+        service: (b.service && b.service.name) || (s && s.name) || '',
+        date: typeof b.date === 'string' ? b.date : S.date,
+        time: typeof b.label === 'string' ? b.label : ((S.slot && S.slot.label) || ''),
+        doctor: (b.doctor && typeof b.doctor.name === 'string' && b.doctor.name) || '',
+      };
+      const load = typeof window.SkinAidLoadBackend === 'function' ? window.SkinAidLoadBackend() : window.SkinAidBackend;
+      Promise.resolve(load)
+        .then((backend) => (backend && typeof backend.recordUbBooking === 'function' ? backend.recordUbBooking(copy) : null))
+        .catch(() => { /* Firestore/App Check ажиллаагүй — захиалга UB Beauty-д хэвээр, admin-ий жагсаалтад л дутна */ });
+    } catch (_) { /* хуулбар бичигдээгүй — захиалгын урсгал хэвээр үргэлжилнэ */ }
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (S.busy || !S.ready) return;
@@ -685,6 +711,7 @@ function setup(form) {
       S.pending = null;
       S.dupOk = '';
       if (!data.booking || typeof data.booking !== 'object') throw new ApiError('INTERNAL', 200);
+      recordCopy(data.booking);
       if (data.booking.status === 'pending_payment' && data.booking.payment) showPayment(data.booking, name, phone);
       else showDone(data.booking, name, phone);
     } catch (err) {

@@ -451,12 +451,14 @@
   let backendPromise = null;
   const loadBackend = () => {
     if (!backendPromise) {
-      backendPromise = import('/assets/js/backend.js?v=48cfe2aa')
+      backendPromise = import('/assets/js/backend.js?v=c1bba4d2')
         .then(() => window.SkinAidBackend || null)
         .catch(() => { document.dispatchEvent(new Event('skinaid:backend-failed')); return null; });
     }
     return backendPromise;
   };
+  // booking.js (онлайн захиалга амжилттай болсны дараах хуулбар) ижил ачаалагчийг ашиглана — backend.js нэг л удаа ачаалагдана
+  window.SkinAidLoadBackend = loadBackend;
   if ($('#bookForm')) {
     const FIRST_INPUT = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'];
     const kick = () => {
