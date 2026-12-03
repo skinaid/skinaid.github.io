@@ -434,6 +434,13 @@ export function pickDirtyForm(forms, away = false) {
   const vis = away ? null : dirty.find((f) => f.shown);
   return vis ? vis.key : null;
 }
+/**
+ * save() татгалзсаны (pickDirtyForm → null) дараах богино хугацаанд дахин ирсэн Ctrl+S / доод «Хадгалах»-ыг үл тооно:
+ * татгалзахдаа мэдлэгийн маягтыг нээдэг тул шууд давтсан даралт (давхар дарсан, хоёр товшсон) түүнийг хадгалчихна.
+ * @param {number} refusedAt  сүүлд татгалзсан мөч (ms; 0 = татгалзаагүй)  @param {number} [now]
+ */
+export const SAVE_REFUSAL_HOLD_MS = 1500;
+export const saveHeld = (refusedAt, now = Date.now()) => refusedAt > 0 && now >= refusedAt && now - refusedAt < SAVE_REFUSAL_HOLD_MS;
 /** Шүүлтийн товчны тоо (жагсаалтад харагдах мөрөөр: «Брэнд дуу хоолой» орно, `_rev` тэмдэг орохгүй) */
 export function kbCounts(rows) {
   const list = rows.filter((r) => r.id !== KB_REV_ID);

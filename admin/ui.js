@@ -286,6 +286,7 @@ document.addEventListener('keydown', (e) => {
   const f = forms.get(currentView);
   if (!f || !f.save || !session.user) return;
   e.preventDefault();
+  if (e.repeat) return;   // товч дарагдсан хэвээр (автомат давталт) — нэг даралт = нэг хадгалалт
   if (f.isDirty() && !document.querySelector('dialog[open]')) f.save();
 });
 

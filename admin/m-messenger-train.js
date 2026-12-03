@@ -19,14 +19,14 @@
    ========================================================================== */
 import { collection, query, limit, getDocs, doc, getDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus, msOf, DEFAULTS } from './core.js?v=2c361933';
-import { dialog, snack, showErrors, clearErrors, clearFieldError, attachCounters, refreshCounters } from './ui.js?v=46f0448f';
+import { dialog, snack, showErrors, clearErrors, clearFieldError, attachCounters, refreshCounters } from './ui.js?v=ec3df044';
 import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts, pickDirtyForm,
-} from './messenger-lib.js?v=e5e96740';
-import { api, apiMsg } from './messenger-api.js?v=b3da623b';
+  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts, pickDirtyForm, saveHeld,
+} from './messenger-lib.js?v=88912222';
+import { api, apiMsg } from './messenger-api.js?v=9381772c';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -1071,8 +1071,9 @@ async function runEval() {
       // байж болно): «Eval ажиллуулах» харагдаж байвал л түүн рүү
       const inBar = evalBar.contains(document.activeElement);
       syncEvalBar();
-      // Үр дүнг мөр харагдахгүй үед мэдэгдлээр хэлнэ (алдааных удаан харагдана — шалтгааны текст урт байж болно)
-      if (end && evalStatus.offsetParent === null) snack(end.note, end.kind === 'err' ? { error: true, timeout: 15_000 } : undefined);
+      // Үр дүнг мөр харагдахгүй үед мэдэгдлээр хэлнэ (алдааны мэдэгдэл хаах хүртэл үлдэнэ — ui.js). Хэрэглэгч өөрөө орхисон
+      // ажиллагаанд («Зогсоогоод ачаалах / гарах» — abandonEval тайланг хүлээх ≤ 10 с-д хэсэг унаж болно) мэдэгдэхгүй.
+      if (end && !evalAbandoned && evalStatus.offsetParent === null) snack(end.note, end.kind === 'err' ? { error: true } : undefined);
       if (evalBtn.offsetParent !== null && (inBar || document.activeElement === document.body)) evalBtn.focus();
       else if (inBar) $('#main')?.focus({ preventScroll: true });
     }
@@ -1102,13 +1103,18 @@ export async function abandonEval() {
 
 /* ---------- Хадгалаагүй өөрчлөлт, гарах ---------- */
 export const isDirty = () => kbDirty() || exDirty();
+/** save() сүүлд ТАТГАЛЗСАН мөч (хоёр маягт хадгалаагүй, аль нь ч харагдаагүй) — saveHeld() */
+let saveRefusedAt = 0;
 /**
  * Ctrl+S / доод хадгалах мөр. Ганц маягт хадгалаагүй бол: дэд табыг нь нээгээд (алдаа, үр дүн харагдана) хадгална.
  * Хоёулаа хадгалаагүй бол ЗӨВХӨН харагдаж буйг нь — нөгөө нь хэвээр, дэд таб нь цэгтэй үлдэнэ (нуугдсан хагас засвар,
  * жишээ нь нийтэлсэн мэдлэг, санамсаргүй хадгалагдаж AI-д орохгүй). Аль нь ч харагдахгүй бол хадгалахгүй: нэгийг нь
  * нээж, тус бүрд нь хадгалахыг хэлнэ. @param {{ away?: boolean }} [o]  away — дарах үед «Сургалт» таб харагдаагүй (m-messenger.js)
  */
-export async function save({ away = false } = {}) {
+export async function save({ away = false, now = Date.now() } = {}) {
+  // Татгалзсаны дараах «харалган» давталт (давхар Ctrl+S, доод «Хадгалах»-ыг хоёр товшсон) — мэдэгдлийг унших завгүй байхад
+  // дөнгөж нээгдсэн мэдлэгийн маягтыг (нийтэлсэн бол AI-д орно) хадгалахгүй. Маягтын өөрийн «Хадгалах» (saveKb/saveEx) хамаарахгүй.
+  if (saveHeld(saveRefusedAt, now)) return;
   const forms = { kb: { el: kbForm, run: saveKb }, ex: { el: exForm, run: saveEx } };
   const key = pickDirtyForm([
     { key: 'kb', dirty: kbDirty(), shown: kbForm.offsetParent !== null },
@@ -1116,8 +1122,10 @@ export async function save({ away = false } = {}) {
   ], away);
   if (key === '') return;
   if (key === null) {
+    saveRefusedAt = now;
     showSubOf(kbForm);
     kbForm.scrollIntoView({ block: 'start' });
+    $('#msKbFormH').focus({ preventScroll: true });   // фокус body руу унахгүй (гарчиг tabindex="-1")
     snack('Хадгалаагүй хоёр маягт байна (мэдлэг, жишээ) — тус бүрийг өөрийнх нь «Хадгалах» товчоор хадгална уу.');
     return;
   }
@@ -1158,6 +1166,7 @@ export function teardown({ keepSub = false } = {}) {
   setStatus(tryStatus, '', ''); setStatus(knowStatus, '', '');
   setText(kbMeta, ''); setText(exMeta, '');
   kbFilter = 'all'; kbSearch.value = ''; syncKbChips(null);
+  saveRefusedAt = 0;
   loadBox.hidden = true;
   syncOpeners();
   syncEvalBar();

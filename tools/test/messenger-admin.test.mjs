@@ -498,7 +498,7 @@ test('сургалт (дэд таб, 2026-12-03): 4 дэд таб = 4 хэсэг
   // Доод хадгалах мөр / Ctrl+S: аль маягтыг хадгалахыг pickDirtyForm шийднэ, дараа нь дэд табыг нээгээд хадгална
   const save = js.slice(js.indexOf('export async function save('), js.indexOf('export function discard('));
   assert.match(save, /const key = pickDirtyForm\(\[\n\s*\{ key: 'kb', dirty: kbDirty\(\), shown: kbForm\.offsetParent !== null \},\n\s*\{ key: 'ex', dirty: exDirty\(\), shown: exForm\.offsetParent !== null \},\n\s*\], away\);/);
-  assert.match(save, /if \(key === null\) \{\n[^\n]*\n[^\n]*\n\s*snack\([^\n]*\n\s*return;\n\s*\}\n\s*showSubOf\(forms\[key\]\.el\);\n\s*await forms\[key\]\.run\(\);/, 'хоёулаа хадгалаагүй, аль нь ч харагдахгүй → хадгалахгүй');
+  assert.match(save, /if \(key === null\) \{\n(?:[^\n]*\n){4}\s*snack\([^\n]*\n\s*return;\n\s*\}\n\s*showSubOf\(forms\[key\]\.el\);\n\s*await forms\[key\]\.run\(\);/, 'хоёулаа хадгалаагүй, аль нь ч харагдахгүй → хадгалахгүй');
   assert.ok(!/saveKb\(\)|saveEx\(\)/.test(save), 'save() маягтыг шууд, тогтмол дарааллаар хадгалахгүй');
   assert.match(src('m-messenger.js'), /else if \(training\.isDirty\(\)\) \{ selectTab\('train'\); await training\.save\(\{ away: true \}\); \}/);
   // Дэд таб солиход юу ч хаагдахгүй, зогсохгүй: selectSub зөвхөн `hidden`-ийг сольдог
@@ -545,7 +545,40 @@ test('сургалт (хяналтын засвар, PR #68): хоёр маяг�
   for (const text of ['Нэг ч кейс дуусаагүй тул тайлан хадгалаагүй', 'Хагас тайлан', 'Тайлан хадгалагдсан', 'Тайлан гаргаж чадсангүй']) assert.ok(ends.some((e) => e.includes(text)), text);
   assert.equal(ends.filter((e) => /^apiMsg\((e|failErr)\), 'err'\);/.test(e)).length, 2, 'серверийн татгалзсан шалтгаан (өдрийн/сарын хязгаар, зогсоолт, кредит) тэр чигээр');
   const fin = run.slice(run.lastIndexOf('} finally {'));
-  assert.match(fin, /if \(end && evalStatus\.offsetParent === null\) snack\(end\.note, end\.kind === 'err' \? \{ error: true, timeout: 15_000 \} : undefined\);/);
+  // Хэрэглэгч өөрөө орхисон ажиллагаанд (abandonEval) мэдэгдэхгүй; алдааны мэдэгдэл хаах хүртэл үлддэг тул timeout дамжуулахгүй
+  assert.match(fin, /if \(end && !evalAbandoned && evalStatus\.offsetParent === null\) snack\(end\.note, end\.kind === 'err' \? \{ error: true \} : undefined\);/);
+  assert.match(readFileSync(new URL('../../admin/ui.js', import.meta.url), 'utf8'), /const sync = \(\) => \{\n\s*if \(error \|\| gone\) return;/, 'алдааны snack өөрөө хаагдахгүй');
+  assert.match(js, /export async function abandonEval\(\) \{\n\s*if \(!evaling\) return;\n\s*evalStop = true;\n\s*evalAbandoned = true;/);
   assert.ok(fin.indexOf('syncEvalBar();') < fin.indexOf('snack(end.note'), 'цэвэрлэгээ хэвээр: мөр, цэг арилсны дараа мэдэгдэнэ');
   assert.equal((run.match(/snack\(/g) || []).length, 1, 'нэг ажиллагаанд нэг л мэдэгдэл (давхардахгүй)');
+});
+
+test('сургалт (хяналтын 2-р засвар, PR #68): татгалзсаны дараах харалган Ctrl+S-ийг үл тооно; автомат давталт; фокус гарчиг дээр', () => {
+  // Цэвэр дүрэм: татгалзсан мөчөөс 1.5 с дотор ирсэн save()-ийг үл тооно
+  const t = 1_800_000_000_000;
+  assert.equal(A.SAVE_REFUSAL_HOLD_MS, 1500);
+  assert.equal(A.saveHeld(0, t), false, 'татгалзаагүй');
+  assert.equal(A.saveHeld(t, t), true, 'яг тэр мөчид (давхар дарсан)');
+  assert.equal(A.saveHeld(t, t + 1499), true);
+  assert.equal(A.saveHeld(t, t + 1500), false, 'хугацаа өнгөрсөн — зориуд дарсан хадгалалт ажиллана');
+  assert.equal(A.saveHeld(t, t - 1), false, 'цаг ухарсан бол хаахгүй');
+  const src = (f) => readFileSync(new URL(`../../admin/${f}`, import.meta.url), 'utf8');
+  const js = src('m-messenger-train.js');
+  const save = js.slice(js.indexOf('export async function save('), js.indexOf('export function discard('));
+  // save(): хамгаалалт ЭХЭНД (pickDirtyForm-оос өмнө), мөчийг зөвхөн татгалзсан салаанд тэмдэглэнэ; `now` гаднаас өгч болно
+  assert.match(save, /^export async function save\(\{ away = false, now = Date\.now\(\) \} = \{\}\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(saveHeld\(saveRefusedAt, now\)\) return;\n/);
+  assert.ok(save.indexOf('saveHeld(saveRefusedAt, now)') < save.indexOf('pickDirtyForm('));
+  assert.match(save, /if \(key === null\) \{\n\s*saveRefusedAt = now;\n/);
+  assert.equal((save.match(/saveRefusedAt = /g) || []).length, 1, 'амжилттай хадгалалт дараагийн Ctrl+S-ийг хаахгүй');
+  // Маягтын өөрийн «Хадгалах» (submit → saveKb / saveEx) хамгаалалтад ОРОХГҮЙ: хувьсагч зөвхөн тодорхойлолт, save(), teardown-д
+  assert.equal((js.match(/saveRefusedAt/g) || []).length, 4);
+  assert.equal((js.match(/saveHeld\(saveRefusedAt/g) || []).length, 1, 'зөвхөн save() дотор');
+  assert.match(js, /kbForm\.addEventListener\('submit', \(e\) => \{ e\.preventDefault\(\); saveKb\(\); \}\);/);
+  assert.match(js, /exForm\.addEventListener\('submit', \(e\) => \{ e\.preventDefault\(\); saveEx\(\); \}\);/);
+  assert.match(js, /\n  saveRefusedAt = 0;\n/, 'гарах / дахин ачаалахад цэвэрлэгдэнэ');
+  // Татгалзахад фокус body руу унахгүй — нээгдсэн маягтын гарчиг (tabindex="-1")
+  assert.match(save, /kbForm\.scrollIntoView\(\{ block: 'start' \}\);\n\s*\$\('#msKbFormH'\)\.focus\(\{ preventScroll: true \}\);/);
+  assert.match(src('index.html'), /<h3 id="msKbFormH" class="ms-editor__title" tabindex="-1">/);
+  // Ctrl+S: дарагдсан хэвээр байгаа товчны автомат давталт хадгалалтыг давтахгүй (preventDefault хэвээр — хөтчийн «хуудас хадгалах» гарахгүй)
+  assert.match(src('ui.js'), /if \(!f \|\| !f\.save \|\| !session\.user\) return;\n\s*e\.preventDefault\(\);\n\s*if \(e\.repeat\) return;[^\n]*\n\s*if \(f\.isDirty\(\) && !document\.querySelector\('dialog\[open\]'\)\) f\.save\(\);/);
 });
