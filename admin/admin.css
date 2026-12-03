@@ -599,8 +599,10 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-tabs--sub [role="tab"].is-busy::after, .ms-runbar__dot { background: var(--purple); animation: msPulse 1.2s ease-in-out infinite; }
 @keyframes msPulse { 50% { opacity: .25; } }
 @media (pointer: coarse) { .ms-tabs--sub [role="tab"] { min-height: 44px; } }
-@media (max-width: 380px) { .ms-tabs--sub [role="tab"] { padding-inline: 9px; } }
-@media (max-width: 340px) { .ms-tabs--sub [role="tab"] { padding-inline: 6px; font-size: 13px; } }
+/* Босго нь зайтай: вэб фонт (Manrope) ачаалагдаагүй үеийн системийн фонт ~9px өргөн — тэр үед ч 4 таб мөрөндөө багтана
+   (хэмжилт 2026-12-03: 320–400px-д Manrope-оор ≥ 16px, системийн фонтоор ≥ 6px илүү зай) */
+@media (max-width: 400px) { .ms-tabs--sub [role="tab"] { padding-inline: 9px; } }
+@media (max-width: 356px) { .ms-tabs--sub [role="tab"] { padding-inline: 6px; font-size: 13px; } }
 /* Eval явж буй мөр (#msEvalBar) — Messenger AI-ийн бүх табаас харагдана */
 .ms-runbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 14px; border: 1px solid var(--purple-200); border-radius: 14px; background: var(--purple-50); color: var(--purple-900); font-size: 13px; font-weight: 700; }
 .ms-runbar__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }

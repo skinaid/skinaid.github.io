@@ -495,7 +495,12 @@ test('сургалт (дэд таб, 2026-12-03): 4 дэд таб = 4 хэсэг
   assert.match(js, /showSubOf\(kbForm\);[^\n]*\n\s*kbForm\.scrollIntoView/);
   assert.match(js, /deps\.selectTab\('train'\);\n\s*showSubOf\(exForm\);/);
   assert.match(js, /showSubOf\(tryForm\);[^\n]*\n\s*tryForm\.scrollIntoView/);
-  assert.match(js, /if \(kbDirty\(\)\) \{ showSubOf\(kbForm\); await saveKb\(\); \}\n\s*else if \(exDirty\(\)\) \{ showSubOf\(exForm\); await saveEx\(\); \}/, 'доод хадгалах мөр / Ctrl+S');
+  // Доод хадгалах мөр / Ctrl+S: аль маягтыг хадгалахыг pickDirtyForm шийднэ, дараа нь дэд табыг нээгээд хадгална
+  const save = js.slice(js.indexOf('export async function save('), js.indexOf('export function discard('));
+  assert.match(save, /const key = pickDirtyForm\(\[\n\s*\{ key: 'kb', dirty: kbDirty\(\), shown: kbForm\.offsetParent !== null \},\n\s*\{ key: 'ex', dirty: exDirty\(\), shown: exForm\.offsetParent !== null \},\n\s*\], away\);/);
+  assert.match(save, /if \(key === null\) \{\n[^\n]*\n[^\n]*\n\s*snack\([^\n]*\n\s*return;\n\s*\}\n\s*showSubOf\(forms\[key\]\.el\);\n\s*await forms\[key\]\.run\(\);/, 'хоёулаа хадгалаагүй, аль нь ч харагдахгүй → хадгалахгүй');
+  assert.ok(!/saveKb\(\)|saveEx\(\)/.test(save), 'save() маягтыг шууд, тогтмол дарааллаар хадгалахгүй');
+  assert.match(src('m-messenger.js'), /else if \(training\.isDirty\(\)\) \{ selectTab\('train'\); await training\.save\(\{ away: true \}\); \}/);
   // Дэд таб солиход юу ч хаагдахгүй, зогсохгүй: selectSub зөвхөн `hidden`-ийг сольдог
   const selectSub = js.slice(js.indexOf('function selectSub('), js.indexOf('subList.addEventListener('));
   assert.ok(selectSub.includes('.hidden = !on') && !/closeKb|closeEx|evalStop|teardown|innerHTML/.test(selectSub));
@@ -509,6 +514,38 @@ test('сургалт (дэд таб, 2026-12-03): 4 дэд таб = 4 хэсэг
   assert.equal((src('m-messenger.js').match(/training\.teardown\(\)/g) || []).length, 1, 'гарах үед — анхдагч дэд таб');
   // Дэд таб нарийн дэлгэцэнд багтана; утсан дээр шүүлтийн товч таслагдахгүй
   const css = src('admin.css');
-  assert.match(css, /@media \(max-width: 340px\) \{ \.ms-tabs--sub \[role="tab"\]/);
+  assert.match(css, /@media \(max-width: 400px\) \{ \.ms-tabs--sub \[role="tab"\] \{ padding-inline: 9px; \} \}\n@media \(max-width: 356px\) \{ \.ms-tabs--sub \[role="tab"\] \{ padding-inline: 6px; font-size: 13px; \} \}/);
   assert.match(css, /@media \(max-width: 860px\) \{ \.ms-kbtools \.chips \{ flex-wrap: wrap;/);
+});
+
+test('сургалт (хяналтын засвар, PR #68): хоёр маягт хадгалаагүй бол харагдаж буйг нь л хадгална; eval-ийн төгсгөл бүр мэдэгдэнэ', () => {
+  // Ctrl+S / доод хадгалах мөр — аль маягт вэ ('' = хадгалах зүйлгүй, null = хадгалахгүй)
+  const f = (kbDirty, kbShown, exDirty, exShown) => [{ key: 'kb', dirty: kbDirty, shown: kbShown }, { key: 'ex', dirty: exDirty, shown: exShown }];
+  assert.equal(A.pickDirtyForm(f(false, true, false, false)), '');
+  assert.equal(A.pickDirtyForm(f(true, false, false, true)), 'kb', 'ганц маягт — нуугдсан байсан ч (дэд табыг нь нээгээд хадгална)');
+  assert.equal(A.pickDirtyForm(f(false, true, true, false)), 'ex');
+  assert.equal(A.pickDirtyForm(f(true, false, false, false), true), 'kb', 'өөр үндсэн табаас — ганц маягт хэвээр хадгалагдана');
+  assert.equal(A.pickDirtyForm(f(true, false, true, true)), 'ex', 'хоёулаа: «Жишээ»-г харж байна → нуугдсан мэдлэгийн хагас засвар хадгалагдахгүй');
+  assert.equal(A.pickDirtyForm(f(true, true, true, false)), 'kb', 'хоёулаа: «Мэдлэг»-ийг харж байна');
+  assert.equal(A.pickDirtyForm(f(true, false, true, false)), null, 'хоёулаа, аль нь ч харагдахгүй («Үйлчилгээ», «Шалгалт» дэд таб) → хадгалахгүй');
+  assert.equal(A.pickDirtyForm(f(true, false, true, true), true), null, 'хоёулаа, «Сургалт» таб өөрөө харагдаагүй байсан → хадгалахгүй');
+
+  // Eval: дээрх мөр хүнийг өөр таб руу шилжихийг урьдаг — ТӨГСГӨЛ БҮР (эхлэхээс татгалзсан, нэг ч кейс дуусаагүй, тайлан
+  // гараагүй г.м.) endWith-ээр төлөвийг бичиж, finally-д төлөв харагдахгүй бол ижил текстээр мэдэгдэнэ.
+  const js = readFileSync(new URL('../../admin/m-messenger-train.js', import.meta.url), 'utf8');
+  const run = js.slice(js.indexOf('async function runEval()'), js.indexOf("evalBtn.addEventListener('click', runEval);"));
+  assert.ok(run.length > 500);
+  assert.match(run, /const endWith = \(msg, kind, note = `Eval: \$\{msg\}`\) => \{ end = \{ note, kind \}; setStatus\(evalStatus, msg, kind\); \};/);
+  // runEval доторх шууд setStatus = зөвхөн явц («Эхлүүлж байна…», «N / M кейс») + endWith-ийн өөрийнх нь; алдааны төлөв шууд бичигдэхгүй
+  const direct = [...run.matchAll(/setStatus\(evalStatus,([^\n]*)/g)].map((m) => m[1]);
+  assert.equal(direct.length, 3, 'явцын 2 мөр + endWith');
+  assert.ok(direct.every((d) => !/'err'|'ok'/.test(d)), 'эцсийн (ok/err) төлөв зөвхөн endWith-ээр');
+  const ends = [...run.matchAll(/endWith\(([^\n]*)/g)].map((m) => m[1]);
+  assert.equal(ends.length, 7, 'бүх хэсэг унасан (blocked), eval_start/eval_chunk алдаа, тайлангүй (discarded), хагас тайлан, дууссан/зогссон, eval_closed, тайлан гараагүй');
+  for (const text of ['Нэг ч кейс дуусаагүй тул тайлан хадгалаагүй', 'Хагас тайлан', 'Тайлан хадгалагдсан', 'Тайлан гаргаж чадсангүй']) assert.ok(ends.some((e) => e.includes(text)), text);
+  assert.equal(ends.filter((e) => /^apiMsg\((e|failErr)\), 'err'\);/.test(e)).length, 2, 'серверийн татгалзсан шалтгаан (өдрийн/сарын хязгаар, зогсоолт, кредит) тэр чигээр');
+  const fin = run.slice(run.lastIndexOf('} finally {'));
+  assert.match(fin, /if \(end && evalStatus\.offsetParent === null\) snack\(end\.note, end\.kind === 'err' \? \{ error: true, timeout: 15_000 \} : undefined\);/);
+  assert.ok(fin.indexOf('syncEvalBar();') < fin.indexOf('snack(end.note'), 'цэвэрлэгээ хэвээр: мөр, цэг арилсны дараа мэдэгдэнэ');
+  assert.equal((run.match(/snack\(/g) || []).length, 1, 'нэг ажиллагаанд нэг л мэдэгдэл (давхардахгүй)');
 });

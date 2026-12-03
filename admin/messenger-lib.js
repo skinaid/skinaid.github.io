@@ -421,6 +421,19 @@ export function kbMatches(r, filter = 'all', q = '', extra = '') {
   const hay = kbFold(`${r.id === KB_VOICE_ID ? KB_VOICE_TITLE : r.title ?? ''} ${r.body ?? ''} ${extra}`);
   return words.every((w) => hay.includes(w));
 }
+/**
+ * Ctrl+S / доод хадгалах мөр: «Сургалт»-ын АЛЬ маягтыг хадгалах вэ (мэдлэг, жишээ өөр дэд табд байдаг).
+ *   ганц нь хадгалаагүй → тэр (нуугдсан байсан ч — дэд табыг нь нээгээд хадгална);
+ *   хоёулаа хадгалаагүй → зөвхөн харагдаж буй нь; аль нь ч харагдахгүй (эсвэл `away`: «Сургалт» таб өөрөө харагдаагүй) → null
+ *   (хадгалахгүй — нуугдсан хагас засвар санамсаргүй хадгалагдаж AI-д орохгүй); хадгалах зүйлгүй → ''.
+ * @param {{ key: string, dirty: boolean, shown: boolean }[]} forms  @returns {string|null}
+ */
+export function pickDirtyForm(forms, away = false) {
+  const dirty = forms.filter((f) => f.dirty);
+  if (dirty.length <= 1) return dirty.length ? dirty[0].key : '';
+  const vis = away ? null : dirty.find((f) => f.shown);
+  return vis ? vis.key : null;
+}
 /** Шүүлтийн товчны тоо (жагсаалтад харагдах мөрөөр: «Брэнд дуу хоолой» орно, `_rev` тэмдэг орохгүй) */
 export function kbCounts(rows) {
   const list = rows.filter((r) => r.id !== KB_REV_ID);

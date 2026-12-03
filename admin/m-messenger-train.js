@@ -24,9 +24,9 @@ import {
   ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts,
-} from './messenger-lib.js?v=69e65e97';
-import { api, apiMsg } from './messenger-api.js?v=634dacd0';
+  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts, pickDirtyForm,
+} from './messenger-lib.js?v=e5e96740';
+import { api, apiMsg } from './messenger-api.js?v=b3da623b';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -1001,6 +1001,11 @@ async function runEval() {
   syncEvalBar();
   let st = null;
   let failErr = null;
+  // Эцсийн төлөв: мөрөнд (#msEvalStatus) бичээд санана. finally-д мөр харагдахгүй бол (өөр дэд таб, таб) ижил текстийг
+  // мэдэгдлээр ч хэлнэ — эс бөгөөс дээрх мөр, «Шалгалт»-ын цэг чимээгүй алга болж, шалтгаан нь нуугдсан хэсэгт үлдэнэ
+  // (эхлэхээс татгалзсан, нэг ч кейс дуусаагүй, тайлан гараагүй). ТӨГСГӨЛ БҮР endWith-ээр (тест шалгана).
+  let end = null;
+  const endWith = (msg, kind, note = `Eval: ${msg}`) => { end = { note, kind }; setStatus(evalStatus, msg, kind); };
   try {
     st = await api('eval_start');
     if (!alive(g)) return;
@@ -1019,14 +1024,14 @@ async function runEval() {
       const blocked = evalBlockedReason(r.results);
       if (blocked) {
         failErr = Object.assign(new Error('ai_error'), { apiCode: 'ai_error', body: { reason: blocked, code: r.results[0].error, retryable: false } });
-        setStatus(evalStatus, apiMsg(failErr), 'err');
+        endWith(apiMsg(failErr), 'err');
         break;
       }
     }
   } catch (e) {
     if (!alive(g)) return;
     failErr = e;
-    setStatus(evalStatus, apiMsg(e), 'err');
+    endWith(apiMsg(e), 'err');
   }
   try {
     if (st && alive(g) && !evalAbandoned) {
@@ -1037,15 +1042,13 @@ async function runEval() {
       const why = failErr ? apiMsg(failErr) : '';
       if (fin.discarded) {
         evalOut.innerHTML = '';
-        setStatus(evalStatus, `${why ? `${why} ` : ''}Нэг ч кейс дуусаагүй тул тайлан хадгалаагүй.`, failErr ? 'err' : '');
+        endWith(`${why ? `${why} ` : ''}Нэг ч кейс дуусаагүй тул тайлан хадгалаагүй.`, failErr ? 'err' : '');
       } else {
         evalOut.innerHTML = evalReportHtml(fin, failErr ? 'Алдаагаар тасарсан ажиллагааны тайлан' : stopped ? 'Зогсоосон ажиллагааны тайлан' : 'Тайлан', why);
         const res = `тэнцсэн ${fin.summary.pass}/${fin.summary.done}`;
-        if (failErr) setStatus(evalStatus, `${why} Хагас тайлан (${fin.summary.done}/${st.total} кейс): ${res}.`, 'err');
-        else setStatus(evalStatus, `${stopped ? 'Зогсоосон' : 'Дууслаа'}: ${res}.`, 'ok');
-        // Өөр таб/цэс дээр байвал мэдэгдэнэ
-        if (!evalOut.offsetParent) snack(`Eval ${failErr ? 'алдаагаар тасарлаа' : stopped ? 'зогслоо' : 'дууслаа'}: ${res}.`, failErr ? { error: true } : undefined);
-        else $('#msEvalRepH', evalOut)?.focus();
+        if (failErr) endWith(`${why} Хагас тайлан (${fin.summary.done}/${st.total} кейс): ${res}.`, 'err');
+        else endWith(`${stopped ? 'Зогсоосон' : 'Дууслаа'}: ${res}.`, 'ok', `Eval ${stopped ? 'зогслоо' : 'дууслаа'}: ${res}.`);
+        if (evalOut.offsetParent) $('#msEvalRepH', evalOut)?.focus();
       }
       loadEvalHistory();
     }
@@ -1053,9 +1056,11 @@ async function runEval() {
     if (!alive(g)) return;
     if (e.apiCode === 'eval_closed') {
       // Тайлан аль хэдийн хадгалагдсан (хариу замдаа алдагдаад дахин илгээсэн) — түүхээс харуулна
-      setStatus(evalStatus, `${failErr ? `${apiMsg(failErr)} ` : ''}Тайлан хадгалагдсан — доорх «Өмнөх ажиллагаа»-наас «Дэлгэрэнгүй» дарж харна уу.`, failErr ? 'err' : 'ok');
+      const pre = failErr ? `${apiMsg(failErr)} ` : '';
+      endWith(`${pre}Тайлан хадгалагдсан — доорх «Өмнөх ажиллагаа»-наас «Дэлгэрэнгүй» дарж харна уу.`, failErr ? 'err' : 'ok',
+        `Eval: ${pre}Тайлан хадгалагдсан — «Сургалт» → «Шалгалт» хэсгийн «Өмнөх ажиллагаа»-наас харна уу.`);
       loadEvalHistory();
-    } else setStatus(evalStatus, `${failErr ? `${apiMsg(failErr)} ` : ''}Тайлан гаргаж чадсангүй: ${apiMsg(e)}`, 'err');
+    } else endWith(`${failErr ? `${apiMsg(failErr)} ` : ''}Тайлан гаргаж чадсангүй: ${apiMsg(e)}`, 'err');
   } finally {
     if (alive(g)) {
       evaling = false; evalRun = null;
@@ -1066,6 +1071,8 @@ async function runEval() {
       // байж болно): «Eval ажиллуулах» харагдаж байвал л түүн рүү
       const inBar = evalBar.contains(document.activeElement);
       syncEvalBar();
+      // Үр дүнг мөр харагдахгүй үед мэдэгдлээр хэлнэ (алдааных удаан харагдана — шалтгааны текст урт байж болно)
+      if (end && evalStatus.offsetParent === null) snack(end.note, end.kind === 'err' ? { error: true, timeout: 15_000 } : undefined);
       if (evalBtn.offsetParent !== null && (inBar || document.activeElement === document.body)) evalBtn.focus();
       else if (inBar) $('#main')?.focus({ preventScroll: true });
     }
@@ -1095,11 +1102,27 @@ export async function abandonEval() {
 
 /* ---------- Хадгалаагүй өөрчлөлт, гарах ---------- */
 export const isDirty = () => kbDirty() || exDirty();
-/** Ctrl+S / хадгалах мөр */
-export async function save() {
-  // Маягт өөр дэд табд нуугдсан байж болно (доод хадгалах мөр, Ctrl+S) — алдаа, үр дүн харагдахаар эхлээд нээнэ
-  if (kbDirty()) { showSubOf(kbForm); await saveKb(); }
-  else if (exDirty()) { showSubOf(exForm); await saveEx(); }
+/**
+ * Ctrl+S / доод хадгалах мөр. Ганц маягт хадгалаагүй бол: дэд табыг нь нээгээд (алдаа, үр дүн харагдана) хадгална.
+ * Хоёулаа хадгалаагүй бол ЗӨВХӨН харагдаж буйг нь — нөгөө нь хэвээр, дэд таб нь цэгтэй үлдэнэ (нуугдсан хагас засвар,
+ * жишээ нь нийтэлсэн мэдлэг, санамсаргүй хадгалагдаж AI-д орохгүй). Аль нь ч харагдахгүй бол хадгалахгүй: нэгийг нь
+ * нээж, тус бүрд нь хадгалахыг хэлнэ. @param {{ away?: boolean }} [o]  away — дарах үед «Сургалт» таб харагдаагүй (m-messenger.js)
+ */
+export async function save({ away = false } = {}) {
+  const forms = { kb: { el: kbForm, run: saveKb }, ex: { el: exForm, run: saveEx } };
+  const key = pickDirtyForm([
+    { key: 'kb', dirty: kbDirty(), shown: kbForm.offsetParent !== null },
+    { key: 'ex', dirty: exDirty(), shown: exForm.offsetParent !== null },
+  ], away);
+  if (key === '') return;
+  if (key === null) {
+    showSubOf(kbForm);
+    kbForm.scrollIntoView({ block: 'start' });
+    snack('Хадгалаагүй хоёр маягт байна (мэдлэг, жишээ) — тус бүрийг өөрийнх нь «Хадгалах» товчоор хадгална уу.');
+    return;
+  }
+  showSubOf(forms[key].el);
+  await forms[key].run();
 }
 /** Хадгалах мөрийн «Болих» — хадгалж байх үед хийхгүй (false) */
 export function discard() {
