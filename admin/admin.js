@@ -15,8 +15,9 @@ import * as settings from './m-settings.js?v=e42372ec';
 import * as home from './m-home.js?v=5c970d25';
 import * as catalog from './m-catalog.js?v=5b7a3af2';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=1f336519';
+import * as messenger from './m-messenger.js?v=a72fa991';
 
+import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=71be963c';
 import * as desk from './m-desk.js?v=e0ddabc8';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
@@ -63,7 +64,7 @@ onAuthStateChanged(auth, async (user) => {
   session.user = user;
   $('#whoEmail').textContent = user.email;
   $$('[data-logout]').forEach((b) => b.setAttribute('title', `Гарах (${user.email})`));
-  $('.topbar__out').setAttribute('aria-label', `Гарах (${user.email})`);
+
   splash.hidden = true; gate.hidden = true; shell.hidden = false;
   route();
   bookings.start();
@@ -75,6 +76,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 function teardown() {
   session.user = null;
+  resetModuleMenu();
   desk.reset();
   bookings.teardown();
   messenger.teardown();
@@ -105,6 +107,7 @@ function route() {
     h1.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  showModuleMenu(navView);
   firstRoute = false;
 }
 // «#/…» эсвэл хоосон hash (Буцах товчоор /admin/ руу) л цэсийг солино; «#main» гэх мэт бусад hash-ийг үл тооно

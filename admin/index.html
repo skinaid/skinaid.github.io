@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=f6065961">
-  <link rel="stylesheet" href="/admin/admin.css?v=bc70008d">
+  <link rel="stylesheet" href="/admin/admin.css?v=2a540bd9">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -43,15 +43,20 @@
 
   <!-- ===== 2. Апп ===== -->
   <div class="shell" id="shell" hidden>
-    <!-- Утсан дээр: нимгэн дээд мөр (цэс нь доод navigation bar) -->
-    <header class="topbar">
-      <a class="topbar__logo" href="/" aria-label="SkinAid сайт руу"><img src="/assets/img/logo-white.png?v=0caecd65" alt="" width="480" height="121"></a>
-      <span class="topbar__title" id="topTitle" aria-hidden="true"></span>
-      <button class="topbar__out" type="button" data-logout aria-label="Гарах"><span data-icon="logout"></span></button>
+    <header class="workspace-bar">
+      <a class="workspace-brand" href="#/desk" aria-label="SkinAid — ажлын тойм"><img src="/assets/img/logo.png?v=8f412ce0" alt="SkinAid" width="480" height="121"></a>
+      <details id="workspaceAccount">
+        <summary>Эмнэлгийн удирдлага <span data-icon="chevron"></span></summary>
+        <div class="workspace-account">
+          <strong id="whoEmail"></strong>
+          <a href="/">SkinAid сайт руу</a>
+          <button type="button" data-logout><span data-icon="logout"></span> Гарах</button>
+        </div>
+      </details>
+      <span class="workspace-path" id="topTitle"></span>
     </header>
 
     <aside class="side">
-      <a class="side__logo" href="/" aria-label="SkinAid сайт руу"><img src="/assets/img/logo-white.png?v=0caecd65" alt="" width="480" height="121"></a>
       <nav class="menu" aria-label="Үндсэн цэс">
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
         <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
@@ -64,10 +69,27 @@
         <span class="nav__group" aria-hidden="true">Удирдлага</span>
         <a href="#/settings" data-nav="settings"><span class="nav__ic" data-icon="settings"></span><span class="nav__label">Тохиргоо</span><span class="nav__short" aria-hidden="true">Тохиргоо</span><span class="nav__dirty sr-only"></span></a>
       </nav>
-      <div class="side__foot">
-        <span class="side__who">Нэвтэрсэн<br><strong id="whoEmail"></strong></span>
-        <button class="btn btn--outline btn--sm" type="button" data-logout><span data-icon="logout"></span> Гарах</button>
-      </div>
+    </aside>
+    <aside id="moduleMenu" class="module-menu" aria-labelledby="moduleTitle" hidden>
+      <div class="module-menu__head"><h2 id="moduleTitle"></h2><button type="button" id="moduleClose" aria-label="Дэд цэсийг хураах" title="Дэд цэсийг хураах"><span data-icon="close"></span></button></div>
+      <div id="moduleTools"></div>
+      <nav data-sections="home" aria-label="Нүүр хуудасны хэсгүүд" hidden>
+        <a href="#/home">Бичвэр ба зураг</a><a href="#/home/hero">Эхний баннер ба зөвлөгөө</a>
+      </nav>
+      <nav data-sections="settings" aria-label="Тохиргооны хэсгүүд" hidden>
+        <button type="button" data-jump="siteContactH">Ажлын цаг, холбоо барих</button>
+        <button type="button" data-jump="siteSectionsH">Сайтын хэсгүүд</button>
+        <button type="button" data-jump="deskSystem">Холболт, эрх, бүртгэл</button>
+      </nav>
+      <nav data-sections="catalog" aria-label="Каталогийн хэсгүүд" hidden>
+        <button type="button" data-jump="catalogServicesH">Үйлчилгээ</button>
+        <button type="button" data-jump="catalogPackagesH">Шинэ жилийн багцууд</button>
+      </nav>
+      <nav data-sections="pages" aria-label="Эмчилгээний хуудасны хэсгүүд" hidden>
+        <button type="button" data-jump="pagesSummaryH">Товч</button>
+        <button type="button" data-jump="pagesTableH">Хуудсууд</button>
+        <button type="button" data-jump="pagesSeoH">Хайлтын харагдац</button>
+      </nav>
     </aside>
 
     <main class="main" id="main" tabindex="-1">
@@ -139,7 +161,7 @@
         <form id="siteForm" novalidate>
           <div class="err-summary" id="siteErr" hidden></div>
           <div class="panel">
-            <h2>Ажлын цаг, холбоо барих</h2>
+            <h2 id="siteContactH" tabindex="-1">Ажлын цаг, холбоо барих</h2>
             <div class="form__grid">
               <div class="field field--full">
                 <label for="s-hours">Ажлын цаг</label>
@@ -159,7 +181,7 @@
             </div>
           </div>
           <div class="panel">
-            <h2>Сайтын хэсгүүд</h2>
+            <h2 id="siteSectionsH" tabindex="-1">Сайтын хэсгүүд</h2>
             <p>Унтраасан хэсэг сайтаас нуугдана; өгөгдөл устахгүй.</p>
             <div class="switches">
               <label class="switch"><input type="checkbox" role="switch" id="s-booking" name="bookingEnabled" checked><span class="switch__track" aria-hidden="true"></span><span><strong>Онлайн захиалга</strong><small id="s-booking-d">Унтраавал маягт хүсэлтийг бүртгэхгүй, зөвхөн Messenger / и-мэйл / утас сувгуудыг санал болгоно.</small></span></label>
@@ -557,7 +579,7 @@
           <div class="err-summary" id="catErr" hidden></div>
           <div class="panel">
             <div class="panel__head">
-              <h2>Үйлчилгээ <span class="badge" id="svcCount">0</span></h2>
+              <h2 id="catalogServicesH" tabindex="-1">Үйлчилгээ <span class="badge" id="svcCount">0</span></h2>
               <div class="actions actions--head">
                 <button class="btn btn--ghost btn--sm" type="button" id="btnUbPrices" title="UB Beauty-д үйлчлүүлэгчдэд нуусан үнийг татаж зөвхөн танд харуулна">Нуусан үнийг шинэчлэх</button>
                 <button class="btn btn--outline btn--sm" type="button" id="btnSvcAdd">+ Үйлчилгээ нэмэх</button>
@@ -582,7 +604,7 @@
             </div>
           </div>
           <div class="panel">
-            <h2>Шинэ жилийн багцууд</h2>
+            <h2 id="catalogPackagesH" tabindex="-1">Шинэ жилийн багцууд</h2>
             <p>Багцын агуулга (жагсаалт) HTML-д; энд нэр, үнэ, нуух эсэхийг засна.</p>
             <div class="tbl-wrap">
               <table class="tbl" id="pkgTable">
@@ -605,12 +627,12 @@
           <div><h1 id="h-pages">Эмчилгээний хуудас</h1><p>Сайтын эмчилгээ тус бүрийн хуудас (/emchilgee/…): төлөв, хянагч эмч, хуваарь. Хуудас эмч баталсны дараа нийтлэгдэнэ — энд зөвхөн харна.</p></div>
         </div>
         <div class="panel">
-          <h2>Товч</h2>
+          <h2 id="pagesSummaryH" tabindex="-1">Товч</h2>
           <div class="pg-stats" id="pgStats"></div>
           <ul class="warn-list" id="pgWarn" aria-live="polite"></ul>
         </div>
         <div class="panel">
-          <h2>Хуудсууд</h2>
+          <h2 id="pagesTableH" tabindex="-1">Хуудсууд</h2>
           <p>Долоо хоног бүр 2 хуудас. Үнэ нь сайтын хуудсанд харагдах үнэ.</p>
           <div class="tbl-wrap">
             <table class="tbl tbl--ro" id="pgTable">
@@ -620,7 +642,7 @@
             </table>
           </div>
         </div>
-        <section class="panel"><h2>Хайлтын харагдац</h2><div class="actions"><a class="btn btn--outline btn--sm" href="/sitemap.xml" target="_blank" rel="noopener">Сайтын зураглал</a><a class="btn btn--outline btn--sm" href="https://search.google.com/search-console" target="_blank" rel="noopener">Google хайлтын тайлан</a></div></section>
+        <section class="panel"><h2 id="pagesSeoH" tabindex="-1">Хайлтын харагдац</h2><div class="actions"><a class="btn btn--outline btn--sm" href="/sitemap.xml" target="_blank" rel="noopener">Сайтын зураглал</a><a class="btn btn--outline btn--sm" href="https://search.google.com/search-console" target="_blank" rel="noopener">Google хайлтын тайлан</a></div></section>
       </section>
     </main>
   </div>
@@ -629,6 +651,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=816e42ea"></script>
+  <script type="module" src="/admin/admin.js?v=e86f96fb"></script>
 </body>
 </html>

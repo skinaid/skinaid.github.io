@@ -64,7 +64,10 @@ tabList.addEventListener('click', (e) => { const t = e.target.closest('[role="ta
 tabList.addEventListener('keydown', (e) => {
   const i = tabs.indexOf(document.activeElement);
   if (i < 0) return;
-  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  const vertical = tabList.getAttribute('aria-orientation') === 'vertical';
+  const steps = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 };
+  if (vertical) { steps.ArrowDown = i + 1; steps.ArrowUp = i - 1; }
+  const next = steps[e.key];
   if (next === undefined) return;
   e.preventDefault();
   selectTab(tabs[(next + tabs.length) % tabs.length].dataset.tab, true);
