@@ -486,12 +486,11 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-turns { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; font-size: 12.5px; overflow-wrap: anywhere; }
 .ms-who { font-weight: 800; color: var(--ink-2); }
 .ms-why { font-size: 11.5px; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
-.ms-rate { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 12px; display: grid; gap: 8px; margin: 0; }
+.ms-rate { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; margin: 0; }
 .ms-rate legend { font-size: 12px; font-weight: 800; color: var(--ink-2); padding: 0 4px; }
 .ms-rate__opts { display: flex; gap: 8px; flex-wrap: wrap; }
 .ms-opt { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; min-height: 44px; border: 1.5px solid var(--purple-200); border-radius: 999px; font-weight: 700; font-size: 13px; cursor: pointer; }
 .ms-opt:has(input:checked) { border-color: var(--purple); background: var(--purple-50); }
-.ms-rate textarea { min-height: 64px; }
 .ms-modes { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ms-modes #msModes { display: grid; gap: 10px; margin-bottom: 14px; }
 .ms-mode { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--purple-200); border-radius: 14px; cursor: pointer; }
@@ -774,6 +773,7 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .field input:focus, .is-admin .field select:focus, .is-admin .field textarea:focus,
 .is-admin .select-inline select:focus, .is-admin .search input:focus { border-color: var(--purple); box-shadow: 0 0 0 3px rgba(101, 65, 134, .14); }
 .is-admin .field textarea { min-height: 84px; line-height: 1.5; }
+.is-admin .ms-rate textarea { min-height: 7rem; field-sizing: content; overflow-wrap: anywhere; }
 .is-admin .hint { font-size: 12px; }
 
 /* Чип (шүүлтүүр) */

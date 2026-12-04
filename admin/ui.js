@@ -385,11 +385,11 @@ const growRO = typeof ResizeObserver === 'function'
     }
   })
   : null;
-export function autoGrow(ta) {
+export function autoGrow(ta, maxHeight = 640) {
   const fit = () => {
     if (!ta.isConnected || !ta.offsetWidth) return;   // нуугдсан — харагдахад дахин
     ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight + 2, 640) + 'px';
+    ta.style.height = Math.min(ta.scrollHeight + 2, maxHeight) + 'px';
   };
   if (!ta._grow) {
     ta.addEventListener('input', fit);
