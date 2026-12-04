@@ -17,7 +17,7 @@ import * as catalog from './m-catalog.js?v=5b7a3af2';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=a72fa991';
 
-import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=71be963c';
+import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
 import * as desk from './m-desk.js?v=e0ddabc8';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=f6065961">
-  <link rel="stylesheet" href="/admin/admin.css?v=2a540bd9">
+  <link rel="stylesheet" href="/admin/admin.css?v=ca32f9af">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -57,7 +57,7 @@
     </header>
 
     <aside class="side">
-      <nav class="menu" aria-label="Үндсэн цэс">
+      <nav class="menu" id="moduleRail" aria-label="Үндсэн цэс">
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
         <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/bookings" data-nav="bookings"><span class="nav__ic" data-icon="bookings"></span><span class="nav__label">Захиалга</span><span class="nav__short" aria-hidden="true">Захиалга</span><span class="count" id="newCount"><span class="sr-only">, шинэ: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
@@ -69,6 +69,7 @@
         <span class="nav__group" aria-hidden="true">Удирдлага</span>
         <a href="#/settings" data-nav="settings"><span class="nav__ic" data-icon="settings"></span><span class="nav__label">Тохиргоо</span><span class="nav__short" aria-hidden="true">Тохиргоо</span><span class="nav__dirty sr-only"></span></a>
       </nav>
+      <button class="rail-names" type="button" aria-controls="moduleRail" aria-expanded="false" aria-label="Модулийн нэрс"><span data-icon="chevron"></span><span class="nav__label">Модулийн нэрс</span></button>
     </aside>
     <aside id="moduleMenu" class="module-menu" aria-labelledby="moduleTitle" hidden>
       <div class="module-menu__head"><h2 id="moduleTitle"></h2><button type="button" id="moduleClose" aria-label="Дэд цэсийг хураах" title="Дэд цэсийг хураах"><span data-icon="close"></span></button></div>
@@ -651,6 +652,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=e86f96fb"></script>
+  <script type="module" src="/admin/admin.js?v=7898dbe0"></script>
 </body>
 </html>
