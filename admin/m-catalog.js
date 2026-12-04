@@ -6,7 +6,7 @@
 import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, str, fmtDate, errText, session, setStatus, DEFAULTS, CATS, scrollMode } from './core.js?v=2c361933';
 import { ICON, dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, autoGrow, captureFocus } from './ui.js?v=46f0448f';
-import { normSearch } from './lib.js?v=a9638bd3';
+import { normSearch } from './lib.js?v=380592c0';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import { api, apiMsg } from './messenger-api.js?v=6bf31929';
 import { UB_LINKS, DESC_MAX, applyUbCatalog, fetchUbServices, siteHidden, ubLinkIds } from '../assets/js/ub-catalog.js?v=89ec0850';
