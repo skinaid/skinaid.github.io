@@ -15,9 +15,51 @@ for (const control of Object.values(tools)) {
   slots.set(control, slot);
 }
 for (const link of links) {
-  link.title = $('.nav__label', link).textContent;
   link.setAttribute('aria-controls', panel.id);
 }
+// Дүрсний нэрсийг түр дэлгэх нь модулийг сонгох, дэд цэсийг нээхээс тусдаа.
+const side = $('.side');
+const namesButton = $('.rail-names', side);
+let overRail = false;
+let touchNames = false;
+let namesDismissed = false;
+
+function paintNames() {
+  const open = !compact.matches && !namesDismissed &&
+    (overRail || touchNames || !!side.querySelector(':focus-visible'));
+  side.classList.toggle('shows-names', open);
+  namesButton.setAttribute('aria-expanded', String(open));
+}
+function dismissNames() {
+  touchNames = false;
+  namesDismissed = true;
+  paintNames();
+}
+function enterRail(e) {
+  if (e.pointerType !== 'mouse') return;
+  overRail = true;
+  namesDismissed = false;
+  paintNames();
+}
+side.addEventListener('pointerenter', enterRail);
+for (const link of links) link.addEventListener('pointerenter', enterRail);
+side.addEventListener('pointerleave', () => {
+  overRail = false;
+  paintNames();
+});
+side.addEventListener('focusin', e => {
+  if (e.target.matches(':focus-visible')) namesDismissed = false;
+  paintNames();
+});
+side.addEventListener('focusout', () => queueMicrotask(paintNames));
+namesButton.addEventListener('click', () => {
+  touchNames = !touchNames;
+  namesDismissed = !touchNames;
+  paintNames();
+});
+document.addEventListener('pointerdown', e => {
+  if (touchNames && !side.contains(e.target)) dismissNames();
+});
 let moduleName = '';
 let expanded = false;
 let focusMenuOnRoute = false;
@@ -45,7 +87,7 @@ function paint() {
   for (const link of links) {
     const active = link.dataset.nav === moduleName;
     link.setAttribute('aria-expanded', String(active && expanded));
-    if (active) $('#moduleTitle').textContent = link.title;
+    if (active) $('#moduleTitle').textContent = $('.nav__label', link).textContent;
   }
   for (const group of $$('[data-sections]', panel)) group.hidden = group.dataset.sections !== moduleName;
   for (const a of $$('[data-sections="home"] a', panel)) {
@@ -85,6 +127,8 @@ export function resetModuleMenu() {
   expanded = false;
   moduleName = '';
   account.open = false;
+  overRail = false;
+  dismissNames();
   focusMenuOnRoute = false;
   $('#whoEmail').textContent = '';
   paint();
@@ -92,6 +136,7 @@ export function resetModuleMenu() {
 rail.addEventListener('click', e => {
   const link = e.target.closest('[data-nav]');
   if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  dismissNames();
   if (link.dataset.nav === moduleName) {
     e.preventDefault();
     toggle(!expanded);
@@ -125,12 +170,15 @@ panel.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (account.open) { account.open = false; $('summary', account).focus(); }
+  else if (side.classList.contains('shows-names')) dismissNames();
   else if (expanded && (panel.contains(e.target) || rail.contains(e.target))) closeToModule();
 });
 document.addEventListener('click', e => {
   if (account.open && !account.contains(e.target)) account.open = false;
 });
 compact.addEventListener('change', () => {
+  touchNames = false;
+  paintNames();
   if (!moduleName) return;
   expanded = readPreference();
   paint();
