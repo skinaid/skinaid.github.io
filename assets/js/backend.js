@@ -35,6 +35,15 @@ export async function submitBooking(d) {
   if (payload.name.length < 2 || payload.phone.length < 8 || !payload.service) {
     throw new Error('invalid-booking');
   }
+  // Шинэ дүрэм нийтлэгдээгүй үед хуучин маягтаар хүсэлтийг хүлээн авна.
+  if (window.SkinAidOrigin) {
+    try {
+      const tagged = await addDoc(collection(db, 'bookings'), { ...payload, origin: window.SkinAidOrigin });
+      return tagged.id;
+    } catch (error) {
+      if (error.code !== 'permission-denied') throw error;
+    }
+  }
   const ref = await addDoc(collection(db, 'bookings'), payload);
   return ref.id;
 }
@@ -47,6 +56,7 @@ export async function submitBooking(d) {
 export async function recordUbBooking(d) {
   const rec = ubRecord(d);
   if (!rec) throw new Error('invalid-ub-record');
+  if (window.SkinAidOrigin) rec.data.origin = window.SkinAidOrigin;
   await setDoc(doc(db, 'bookings', rec.id), { ...rec.data, createdAt: serverTimestamp() });
   return rec.id;
 }

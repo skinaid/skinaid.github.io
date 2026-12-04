@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=f6065961">
-  <link rel="stylesheet" href="/admin/admin.css?v=9db00823">
+  <link rel="stylesheet" href="/admin/admin.css?v=6f492fa7">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -54,6 +54,7 @@
       <a class="side__logo" href="/" aria-label="SkinAid сайт руу"><img src="/assets/img/logo-white.png?v=0caecd65" alt="" width="480" height="121"></a>
       <nav class="menu" aria-label="Үндсэн цэс">
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
+        <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/bookings" data-nav="bookings"><span class="nav__ic" data-icon="bookings"></span><span class="nav__label">Захиалга</span><span class="nav__short" aria-hidden="true">Захиалга</span><span class="count" id="newCount"><span class="sr-only">, шинэ: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
         <a href="#/messenger" data-nav="messenger"><span class="nav__ic" data-icon="chat"></span><span class="nav__label">Messenger AI</span><span class="nav__short" aria-hidden="true">Чат</span><span class="nav__dirty sr-only"></span></a>
         <span class="nav__group" aria-hidden="true">Вэбсайт</span>
@@ -70,6 +71,43 @@
     </aside>
 
     <main class="main" id="main" tabindex="-1">
+      <section class="view" id="view-desk" aria-labelledby="h-desk" hidden>
+        <div class="main__head"><div><h1 id="h-desk">Ажлын тойм</h1><p id="deskDate"></p></div><button class="btn btn--outline btn--sm" id="deskReload" type="button">Шинэчлэх</button></div>
+        <nav id="deskNav" aria-label="Ажлын самбарын хэсгүүд">
+          <a href="#/desk">Өнөөдөр</a><a href="#/desk/visits">Захиалгын бүртгэл</a><a href="#/desk/cases">Санал, гомдол</a><a href="#/desk/clients">Үйлчлүүлэгчид</a><a href="#/desk/report">Тайлан</a>
+        </nav>
+        <p id="deskHealth" class="toolbar__meta" role="status"></p>
+        <div data-desk="today">
+          <div id="deskMetrics"></div>
+          <section class="panel"><h2 id="deskQueueH">Өнөөдрийн баталгаажсан цаг</h2><div id="deskQueue"></div></section>
+        </div>
+        <div data-desk="visits" hidden>
+          <div class="toolbar"><button type="button" class="btn btn--primary btn--sm" id="deskNewVisit">Утас, эмнэлгийн захиалга бүртгэх</button><label>Суваг <select id="deskChannel"></select></label><label>Үйлчилгээ хайх <input id="deskSearch" type="search"></label></div>
+          <div class="panel" id="deskVisits"></div>
+        </div>
+        <div data-desk="cases" hidden>
+          <div class="toolbar"><button type="button" class="btn btn--primary btn--sm" id="deskNewCase">Санал, хүсэлт бүртгэх</button><label>Төлөв <select id="deskCaseState"></select></label></div>
+          <div class="panel" id="deskCases"></div>
+        </div>
+        <div data-desk="clients" hidden>
+          <section class="panel"><h2>Үйлчлүүлэгчийн түүх</h2><p>Захиалгын «Дэлгэрэнгүй»-д эмнэлгийн дотоод кодыг оруулбал тухайн хүний бүртгэлүүд энд хамт харагдана.</p>
+            <label>Үйлчлүүлэгчийн код <input id="deskClient" maxlength="32" autocomplete="off" placeholder="Кодоор хайх"></label><div id="deskHistory"></div>
+          </section>
+        </div>
+        <div data-desk="report" hidden>
+          <section class="panel"><h2>Захиалгын тайлан</h2>
+            <div class="toolbar"><label>Эхлэх өдөр <input type="date" id="deskFrom"></label><label>Дуусах өдөр <input type="date" id="deskTo"></label><label>Үйлчилгээ <input type="search" id="deskReportService"></label>
+              <label>Бүлэглэх <select id="deskDimension"><option value="channel">Захиалсан суваг</option><option value="origin">Анх мэдсэн эх үүсвэр</option><option value="service">Үйлчилгээ</option><option value="country">Улс</option><option value="region">Аймаг, хот</option><option value="age">Насны бүлэг</option></select></label></div>
+            <p>Сонгосон хугацааг үзүүлэх өдрөөр тооцно. Ирцийг ажилтны тэмдэглэснээр харуулна.</p><div id="deskReport"></div>
+          </section>
+        </div>
+        <button class="btn btn--outline btn--sm" type="button" id="deskMore" hidden>Хуучин бүртгэлүүд ачаалах</button>
+        <dialog id="deskChatDialog" aria-labelledby="deskChatH"><h2 id="deskChatH">Ярианы сүүлийн мессежүүд</h2><div id="deskMessages" role="status"></div><button class="btn btn--outline btn--sm" type="button" id="deskThreadCase">Энэ ярианаас санал, хүсэлт бүртгэх</button><form method="dialog"><button class="btn btn--outline">Хаах</button></form></dialog>
+        <dialog id="deskDialog" aria-labelledby="deskEditH">
+          <form id="deskForm"><h2 id="deskEditH"></h2><fieldset id="deskFields"></fieldset><p id="deskErr" class="status" role="alert"></p><div class="actions"><button class="btn btn--primary" id="deskSave">Хадгалах</button><button type="button" class="btn btn--outline" id="deskCancel">Буцах</button></div></form>
+        </dialog>
+      </section>
+
       <!-- Модуль: Захиалга -->
       <section class="view" id="view-bookings" aria-labelledby="h-bookings">
         <div class="main__head">
@@ -97,6 +135,7 @@
       <section class="view" id="view-settings" aria-labelledby="h-settings" hidden>
         <div class="main__head"><div><h1 id="h-settings">Тохиргоо</h1><p>Сайтын холбоо барих мэдээлэл, ажлын цаг, хэсгүүдийн асаалт. Хадгалмагц сайт дээр дараагийн ачааллаас шинэчлэгдэнэ.</p></div></div>
         <div class="hm-load" id="siteLoad" role="alert" hidden><span id="siteLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="btnSiteRetry">Дахин оролдох</button></div>
+        <details class="panel" id="deskSystem"><summary>Холболт, эрх, өөрчлөлтийн бүртгэл</summary><div id="deskSystemInfo" role="status"></div><button class="btn btn--outline btn--sm" id="deskSystemReload" type="button">Шинэчлэх</button></details>
         <form id="siteForm" novalidate>
           <div class="err-summary" id="siteErr" hidden></div>
           <div class="panel">
@@ -553,6 +592,7 @@
             </table>
           </div>
         </div>
+        <section class="panel"><h2>Хайлтын харагдац</h2><div class="actions"><a class="btn btn--outline btn--sm" href="/sitemap.xml" target="_blank" rel="noopener">Сайтын зураглал</a><a class="btn btn--outline btn--sm" href="https://search.google.com/search-console" target="_blank" rel="noopener">Google хайлтын тайлан</a></div></section>
       </section>
     </main>
   </div>
@@ -561,6 +601,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=4c0bd4b3"></script>
+  <script type="module" src="/admin/admin.js?v=8e159bc0"></script>
 </body>
 </html>

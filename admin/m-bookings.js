@@ -10,7 +10,7 @@
    ========================================================================== */
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=46f0448f';
+import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=403ff397';
 import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=380592c0';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
@@ -32,6 +32,17 @@ let filter = 'all';
 let q = '';
 let stop = null;
 let loaded = false;
+let deskError = '';
+const deskChanged = () => window.dispatchEvent(new Event('desk-bookings'));
+export function deskSnapshot() {
+  return { ready: loaded, error: deskError, capped: loaded && bookings.length >= pageLimit, rows: bookings.map(b => {
+    const l = live.get(b.ubId);
+    const found = l?.found && !l.error;
+    return { id: b.id, source: b.source, ubId: b.ubId, date: (found && l.date) || b.date,
+      time: (found && l.time) || b.time, service: (found && l.service) || b.service,
+      status: b.status, liveStatus: found ? l.status : '', origin: b.origin };
+  }) };
+}
 const expanded = new Set();      // задалсан мөрүүд (дахин зурахад хадгална)
 const noteDraft = new Map();     // id → хадгалаагүй тэмдэглэл
 const busy = new Set();          // статус бичиж буй мөрүүд (давхар товшилт үл тоох)
@@ -320,7 +331,7 @@ function applyFilter() {
 let lastDay = dayKey(Date.now());
 setInterval(() => {
   const now = Date.now();
-  if (dayKey(now) !== lastDay) { lastDay = dayKey(now); render(); return; }
+  if (dayKey(now) !== lastDay) { lastDay = dayKey(now); render(); deskChanged(); return; }
   $$('.bk__when[data-ms]', list).forEach((s) => { const ms = Number(s.dataset.ms); if (ms) s.textContent = relTime(ms, now); });
   // Төлбөр хүлээж буй онлайн захиалга ≤ 15 минутад төлөгдөнө эсвэл цуцлагдана — таб харагдаж байвал минут тутам чимээгүй шалгана
   if (stop && document.visibilityState !== 'hidden') {
@@ -384,6 +395,7 @@ async function loadLive(ids, { force = false, quiet = false } = {}) {
       live.set(id, { ...keep, ...r, at });
     });
     paintLive(done);
+    deskChanged();
     if (code) return;
   }
 }
@@ -417,16 +429,19 @@ export function start() {
     newestKnownMs = Math.max(newestKnownMs, ...bookings.map((b) => msOf(b.createdAt) || 0));
     more.hidden = snap.size < pageLimit; more.disabled = false;
     loaded = true;
+    deskError = ''; deskChanged();
     render();
     loadLive(liveTargets(bookings));   // ирэх + саяхны онлайн мөрийн төлөв, нэр, утас (уншаагүйг нь л)
   }, (e) => {
     loaded = false;
+    deskError = errText(e); deskChanged();
     list.setAttribute('aria-busy', 'false');
     list.innerHTML = `<div class="empty is-err">${ICON.alert}<p><strong>Захиалгыг ачаалж чадсангүй</strong><br>${esc(errText(e))}</p><button class="btn btn--outline btn--sm" type="button" data-act="retry">Дахин холбогдох</button></div>`;
   });
 }
 export function teardown() {
   if (stop) { stop(); stop = null; }
+  deskError = ''; pageLimit = PAGE;
   bookings = []; byId = new Map(); knownIds = null; loaded = false;
   expanded.clear(); noteDraft.clear(); busy.clear(); deletingHere.clear();
   live.clear(); liveGen++;   // гарсны дараа нэр, утас санах ойд үлдэхгүй

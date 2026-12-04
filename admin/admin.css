@@ -901,3 +901,30 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
   .pp__box { padding: 14px; }
   .pp__grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 }
+
+/* Ажлын самбар */
+#deskNav { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 10px; border-bottom: 1px solid var(--bo-line); }
+#deskNav a, #deskMetrics button { border-radius: 8px; color: var(--ink); font: inherit; text-align: left; }
+#deskNav a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 12px; font-size: 14px; }
+#deskNav a[aria-current="page"] { background: var(--purple-100); color: var(--purple-900); font-weight: 700; }
+#deskHealth { margin: 10px 0 16px; }
+#deskMetrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 10px; margin-bottom: 16px; }
+#deskMetrics button { padding: 12px; background: white; border: 1px solid var(--bo-line); font-size: 13px; }
+#deskMetrics button[aria-pressed="true"] { border-color: var(--purple); background: var(--purple-50); }
+#deskMetrics strong { display: block; font-size: 24px; color: var(--purple-900); }
+#view-desk label { display: grid; gap: 4px; color: var(--ink); font-size: 13px; }
+#view-desk :is(select,input,textarea) { min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--bo-line-strong); border-radius: 6px; background: white; color: var(--ink); font: inherit; }
+#deskFields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); gap: 10px; margin-top: 12px; }
+:is(#deskDialog,#deskChatDialog) { margin: auto; width: min(530px,94vw); max-height: 85dvh; overflow: auto; padding: 20px; border-radius: 12px; border: 1px solid var(--bo-line); }
+:is(#deskDialog,#deskChatDialog)::backdrop { background: rgba(30,20,40,.45); }
+.desk-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--bo-line); overflow-wrap: anywhere; }
+.desk-row small { display: block; color: var(--muted); }
+#view-desk .toolbar { align-items: end; }
+@media (max-width: 500px) {
+  .is-admin .menu { overflow-x: auto; grid-auto-columns: minmax(54px,1fr); }
+  #view-desk :is(input,select,textarea) { font-size: 16px; }
+  #deskMetrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+#deskFields { border: 0; min-width: 0; padding: 0; }
+.desk-help { grid-column: 1/-1; font-size: 12px; color: var(--muted); }
+#deskSystem summary { cursor: pointer; font-weight: 700; min-height: 32px; }

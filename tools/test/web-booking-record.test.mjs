@@ -84,13 +84,13 @@ test('rules: bookings-д хоёр `allow create` — хуучин (нөөц ма
   const [web, ub] = creates;
   // Хуучин дүрэм хөндөгдөөгүй (console-д нийтэлсэн хувилбартай ижил)
   const WEB_KEYS = ['name', 'phone', 'service', 'date', 'message', 'status', 'source', 'createdAt'];
-  assert.deepEqual(keysOf(web, 'hasOnly'), WEB_KEYS);
+  assert.deepEqual(keysOf(web, 'hasOnly'), [...WEB_KEYS, 'origin']);
   assert.deepEqual(keysOf(web, 'hasAll'), WEB_KEYS);
   assert.match(web, /incoming\(\)\.source == 'web'/);
   assert.match(web, /isStr\(incoming\(\)\.name, 2, 80\)/);
   assert.match(web, /incoming\(\)\.phone\.replace\('\[\^0-9\]', ''\)\.size\(\) >= 8/);
   // Шинэ дүрэм: талбарууд = booking-record.js-ийн UB_RECORD_KEYS, яг тэр дарааллаар
-  assert.deepEqual(keysOf(ub, 'hasOnly'), [...UB_RECORD_KEYS]);
+  assert.deepEqual(keysOf(ub, 'hasOnly'), [...UB_RECORD_KEYS, 'origin']);
   assert.deepEqual(keysOf(ub, 'hasAll'), [...UB_RECORD_KEYS]);
   assert.ok(!/\b(?:name|phone|message|note)\b/.test(ub), 'онлайн хуулбарын дүрэмд нэр / утас / мессеж');
   assert.match(ub, /incoming\(\)\.source == 'ub'/);

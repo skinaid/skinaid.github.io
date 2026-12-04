@@ -8,14 +8,16 @@
    ========================================================================== */
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=46f0448f';
-import * as contentEditor from './m-content.js?v=658b76dc';
-import * as bookings from './m-bookings.js?v=e825f988';
-import * as settings from './m-settings.js?v=8c489867';
-import * as home from './m-home.js?v=600ea41b';
-import * as catalog from './m-catalog.js?v=394ee1db';
+import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=403ff397';
+import * as contentEditor from './m-content.js?v=b20746f2';
+import * as bookings from './m-bookings.js?v=c5464e86';
+import * as settings from './m-settings.js?v=2c85c22e';
+import * as home from './m-home.js?v=5e4c4307';
+import * as catalog from './m-catalog.js?v=8deb9ce3';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=ddce7444';
+import * as messenger from './m-messenger.js?v=76a943bf';
+
+import * as desk from './m-desk.js?v=95671151';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
@@ -73,6 +75,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 function teardown() {
   session.user = null;
+  desk.reset();
   bookings.teardown();
   messenger.teardown();
   resetForms();   // хадгалах мөр нэвтрэх хуудсан дээр үлдэхгүй, дараагийн нэвтрэлт цэвэр эхэлнэ
@@ -80,14 +83,15 @@ function teardown() {
 }
 
 /* ---------- Hash routing: #/bookings, #/settings, #/home, #/catalog, #/pages, #/messenger ---------- */
-const VIEWS = ['bookings', 'settings', 'home', 'catalog', 'pages', 'messenger'];
+const VIEWS = ['desk', 'bookings', 'settings', 'home', 'catalog', 'pages', 'messenger'];
 let firstRoute = true;
 const viewFromHash = () => { if (location.hash === '#/home/hero') return 'home-hero'; if (location.hash === '#/content') return 'home';   // хуучин «Мэдээлэл засах» холбоос
-  const v = (location.hash.match(/^#\/([a-z]+)/) || [])[1]; return VIEWS.includes(v) ? v : 'bookings'; };
+  const v = (location.hash.match(/^#\/([a-z]+)/) || [])[1]; return VIEWS.includes(v) ? v : (v ? 'bookings' : 'desk'); };
 let currentRoute = '';
 function route() {
   const view = viewFromHash();
   currentRoute = view;
+  desk.route(view === 'desk');
   const navView = view === 'home-hero' ? 'home' : view;
   $$('.view').forEach((s) => { s.hidden = s.id !== 'view-' + view; });
   $$('[data-nav]').forEach((a) => { if (a.dataset.nav === navView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -106,7 +110,7 @@ function route() {
 // «#/…» эсвэл хоосон hash (Буцах товчоор /admin/ руу) л цэсийг солино; «#main» гэх мэт бусад hash-ийг үл тооно
 window.addEventListener('hashchange', () => {
   const h = location.hash;
-  if (!shell.hidden && (h === '' || h === '#' || /^#\//.test(h)) && viewFromHash() !== currentRoute) route();
+  if (!shell.hidden && (h === '' || h === '#' || /^#\//.test(h)) && (viewFromHash() !== currentRoute || currentRoute === 'desk')) route();
 });
 // Skip link: hash-ийг өөрчлөхгүйгээр үндсэн агуулга руу фокус
 $('.skip').addEventListener('click', (e) => { e.preventDefault(); const m = $('#main'); m.focus(); m.scrollIntoView({ block: 'start' }); });
