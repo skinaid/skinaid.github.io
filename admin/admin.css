@@ -784,6 +784,13 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .side { padding: 18px 12px; gap: 18px; background: #1d1129; }
 .is-admin .side__logo img { height: 26px; }
 .is-admin .menu { gap: 2px; }
+.nav__group { display: none; }
+@media (min-width: 861px) {
+  .nav__group { display: block; padding: 8px 10px 3px; color: rgba(255, 255, 255, .72); font-size: 11.5px; font-weight: 700; }
+  .nav__group:not(:first-child) { margin-top: 8px; border-top: 1px solid rgba(255, 255, 255, .15); }
+  .is-admin .menu a { min-height: 36px; }
+}
+
 .is-admin .menu a { padding: 8px 10px; gap: 10px; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: rgba(255, 255, 255, .72); }
 .is-admin .menu a .ic { width: 18px; height: 18px; }
 .is-admin .menu a:hover { background: rgba(255, 255, 255, .07); color: #fff; }
