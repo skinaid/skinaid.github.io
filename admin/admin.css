@@ -87,7 +87,7 @@ html.has-savebar { scroll-padding-bottom: 104px; }
 .menu a:focus-visible { outline-color: var(--gold); }
 .nav__ic { display: inline-grid; }
 .nav__short { display: none; }
-.menu .count { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--gold); color: var(--purple-950); font-size: 11.5px; font-weight: 800; display: none; place-items: center; }
+.menu .count { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--purple-200); color: var(--purple-950); font-size: 11.5px; font-weight: 800; display: none; place-items: center; }
 .menu .count.is-on { display: grid; }
 .menu a.has-dirty::after { content: ""; position: absolute; top: 9px; left: 26px; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--purple-950); }
 .menu a[aria-current="page"].has-dirty::after { box-shadow: 0 0 0 2px var(--purple); }
@@ -116,7 +116,7 @@ body.has-savebar .main { padding-bottom: 96px; }
   .menu { flex: 1; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
   .menu a { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 6px 2px; font-size: 11px; line-height: 1.15; text-align: center; border-radius: 12px; }
   .menu a[aria-current="page"] { background: rgba(255,255,255,.14); color: #fff; }
-  .menu a[aria-current="page"] .nav__ic { color: var(--gold); }
+  .menu a[aria-current="page"] .nav__ic { color: inherit; }
   .nav__label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .nav__short { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu .count { position: absolute; top: 3px; left: calc(50% + 6px); margin: 0; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; }
@@ -503,7 +503,7 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-modebar.is-off { background: var(--warn-bg); color: var(--warn); }
 .ms-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .ms-tabs [role="tab"] { padding: 10px 16px; min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; font-weight: 700; color: var(--muted); cursor: pointer; margin-bottom: -1px; }
-.ms-tabs [role="tab"][aria-selected="true"] { color: var(--purple-900); border-bottom-color: var(--purple); }
+.ms-tabs [role="tab"][aria-selected="true"] { color: var(--purple-700); border-bottom-color: var(--purple); }
 .ms-tabs [role="tab"]:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; border-radius: 8px; }
 .ms-list { display: grid; gap: 14px; }
 .ms-card { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: clamp(14px, 2.2vw, 22px); box-shadow: var(--shadow-sm); display: grid; gap: 10px; }
@@ -613,6 +613,28 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-tbl th { font-weight: 800; color: var(--ink-2); }
 .ms-good { color: var(--ok); font-weight: 800; }
 .ms-bad { color: var(--err); font-weight: 800; }
+/* «Сургалт»-ын дэд таб (#msSubTabs): үндсэн табын хэв маяг, нэг шат жижиг (шатлал харагдана). Цэг = хадгалаагүй маягт (алтлаг),
+   явж буй eval (нил ягаан, анивчина) — утгыг текстээр ч хэлнэ (товчин доторх .sr-only) */
+.ms-tabs--sub { gap: 2px; margin-bottom: 14px; }
+.ms-tabs--sub [role="tab"] { position: relative; padding: 8px 14px; min-height: 40px; font-size: 13.5px; border-bottom-width: 2px; }
+.ms-tabs--sub [role="tab"].has-dirty::after, .ms-tabs--sub [role="tab"].is-busy::after { content: ""; position: absolute; top: 7px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+.ms-tabs--sub [role="tab"].is-busy::after, .ms-runbar__dot { background: var(--purple); animation: msPulse 1.2s ease-in-out infinite; }
+@keyframes msPulse { 50% { opacity: .25; } }
+@media (pointer: coarse) { .ms-tabs--sub [role="tab"] { min-height: 44px; } }
+/* Босго нь зайтай: вэб фонт (Manrope) ачаалагдаагүй үеийн системийн фонт ~9px өргөн — тэр үед ч 4 таб мөрөндөө багтана
+   (хэмжилт 2026-12-03: 320–400px-д Manrope-оор ≥ 16px, системийн фонтоор ≥ 6px илүү зай) */
+@media (max-width: 400px) { .ms-tabs--sub [role="tab"] { padding-inline: 9px; } }
+@media (max-width: 356px) { .ms-tabs--sub [role="tab"] { padding-inline: 6px; font-size: 13px; } }
+/* Eval явж буй мөр (#msEvalBar) — Messenger AI-ийн бүх табаас харагдана */
+.ms-runbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 14px; border: 1px solid var(--purple-200); border-radius: 14px; background: var(--purple-50); color: var(--purple-900); font-size: 13px; font-weight: 700; }
+.ms-runbar__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.ms-runbar__text { flex: 1 1 220px; min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .ms-tabs--sub [role="tab"].is-busy::after, .ms-runbar__dot { animation: none; } }
+/* «Мэдлэг»-ийн шүүлт: товч + хайлт */
+.ms-kbtools { margin: 4px 0 8px; }
+.ms-kbtools .search { flex: 1 1 220px; }
+/* Утсан дээр 3 товч хэвтээ гүйлгээгүй, бүгд харагдана («Ноорог» таслагдахгүй) — .toolbar .chips-ийн гүйлгэдэг мөрийг дарна */
+@media (max-width: 860px) { .ms-kbtools .chips { flex-wrap: wrap; gap: 6px; overflow: visible; margin: 0; padding: 0; } }
 /* Messenger AI → «Тойм» (нэг өнгө = хэмжээ; тоо, нэр текстээр) */
 .ms-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; margin: 0 0 16px; }
 .ms-tiles > div { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; }
@@ -748,6 +770,11 @@ body.has-savebar .snackbar { bottom: 92px; }
    Утсан дээр (pointer: coarse) талбар 16px хэвээр — iOS фокуслахад томруулахгүй.
    ========================================================================== */
 body.is-admin {
+  --purple: #8752ef;
+  --purple-950: #201437; --purple-900: #341f59; --purple-800: #482977; --purple-700: #6231be;
+  --purple-500: #945ff2; --purple-400: #a684e6; --purple-300: #cbb6ff;
+  --purple-200: #dfd2fa; --purple-100: #eee7fc; --purple-50: #f8f5ff;
+  accent-color: var(--purple);
   --bo-bg: #f5f3f8; --bo-surface: #fff; --bo-line: #e7e2ee; --bo-line-strong: #d3cadf;
   --bo-text: #1e1726; --bo-text-2: #4a4356; --bo-muted: #736b7e;
   --bo-radius: 10px; --bo-radius-lg: 14px;
@@ -803,7 +830,7 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .main { padding: clamp(16px, 2.4vw, 28px) clamp(16px, 2.6vw, 32px); }
 
 /* Хажуугийн цэс: нарийн, тайван */
-.is-admin .side { padding: 18px 12px; gap: 18px; background: #1d1129; }
+.is-admin .side { padding: 18px 12px; gap: 18px; background: var(--purple-950); }
 .is-admin .side__logo img { height: 26px; }
 .is-admin .menu { gap: 2px; }
 .nav__group { display: none; }
@@ -816,9 +843,9 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .menu a { padding: 8px 10px; gap: 10px; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: rgba(255, 255, 255, .72); }
 .is-admin .menu a .ic { width: 18px; height: 18px; }
 .is-admin .menu a:hover { background: rgba(255, 255, 255, .07); color: #fff; }
-.is-admin .menu a[aria-current="page"] { background: rgba(255, 255, 255, .12); color: #fff; box-shadow: inset 3px 0 0 var(--gold); }
+.is-admin .menu a[aria-current="page"] { background: var(--purple); color: #fff; box-shadow: inset 3px 0 0 var(--purple-300); }
 .is-admin .menu .count { min-width: 20px; height: 20px; font-size: 11px; }
-.is-admin .menu a.has-dirty::after { top: 7px; left: 23px; box-shadow: 0 0 0 2px #1d1129; }
+.is-admin .menu a.has-dirty::after { top: 7px; left: 23px; box-shadow: 0 0 0 2px var(--purple-950); }
 .is-admin .side__foot { font-size: 11.5px; }
 .is-admin .side__foot .btn { padding: 7px 12px; font-size: 12.5px; }
 
@@ -846,10 +873,10 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
   .is-admin .btn-icon { width: 40px; height: 40px; }
 }
 @media (max-width: 860px) {
-  .is-admin .side { padding: 6px 4px calc(6px + var(--safe-b)); background: #1d1129; }
+  .is-admin .side { padding: 6px 4px calc(6px + var(--safe-b)); background: var(--purple-950); }
   .is-admin .menu a { padding: 6px 2px; font-size: 10.5px; border-radius: 10px; box-shadow: none; }
   .is-admin .menu a[aria-current="page"] { background: rgba(255, 255, 255, .14); box-shadow: none; }
-  .is-admin .topbar { background: #1d1129; }
+  .is-admin .topbar { background: var(--purple-950); }
   .main__head { padding-bottom: 10px; margin-bottom: 14px; }
 }
 
@@ -906,7 +933,7 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 #deskNav { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 10px; border-bottom: 1px solid var(--bo-line); }
 #deskNav a, #deskMetrics button { border-radius: 8px; color: var(--ink); font: inherit; text-align: left; }
 #deskNav a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 12px; font-size: 14px; }
-#deskNav a[aria-current="page"] { background: var(--purple-100); color: var(--purple-900); font-weight: 700; }
+#deskNav a[aria-current="page"] { background: var(--purple-100); color: var(--purple-700); box-shadow: inset 0 -2px var(--purple); font-weight: 700; }
 #deskHealth { margin: 10px 0 16px; }
 #deskMetrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 10px; margin-bottom: 16px; }
 #deskMetrics button { padding: 12px; background: white; border: 1px solid var(--bo-line); font-size: 13px; }

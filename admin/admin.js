@@ -8,16 +8,16 @@
    ========================================================================== */
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=403ff397';
-import * as contentEditor from './m-content.js?v=b20746f2';
-import * as bookings from './m-bookings.js?v=c5464e86';
-import * as settings from './m-settings.js?v=2c85c22e';
-import * as home from './m-home.js?v=5e4c4307';
-import * as catalog from './m-catalog.js?v=8deb9ce3';
+import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=a1e10bad';
+import * as contentEditor from './m-content.js?v=400e9e44';
+import * as bookings from './m-bookings.js?v=350126f7';
+import * as settings from './m-settings.js?v=e42372ec';
+import * as home from './m-home.js?v=5c970d25';
+import * as catalog from './m-catalog.js?v=5b7a3af2';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=76a943bf';
+import * as messenger from './m-messenger.js?v=1f336519';
 
-import * as desk from './m-desk.js?v=95671151';
+import * as desk from './m-desk.js?v=e0ddabc8';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
