@@ -57,7 +57,8 @@ service cloud.firestore {
     match /bookings/{id} {
       // Хэн ч үүсгэж болно, гэхдээ яг энэ бүтэцтэй, хязгаартай өгөгдөл л орно.
       allow create: if
-        incoming().keys().hasOnly(['name', 'phone', 'service', 'date', 'message', 'status', 'source', 'createdAt'])
+        incoming().keys().hasOnly(['name', 'phone', 'service', 'date', 'message', 'status', 'source', 'createdAt', 'origin'])
+        && incoming().get('origin','unknown') in ['unknown','facebook','instagram','messenger','google','reel']
         && incoming().keys().hasAll(['name', 'phone', 'service', 'date', 'message', 'status', 'source', 'createdAt'])
         && isStr(incoming().name, 2, 80)
         && incoming().name.trim().size() >= 2
@@ -70,6 +71,26 @@ service cloud.firestore {
         && isStr(incoming().message, 0, 1000)
         && incoming().status == 'new'
         && incoming().source == 'web'
+        && incoming().createdAt == request.time;
+
+      // Сайтын онлайн (UB Beauty) захиалгын ХУУЛБАР — admin «Захиалга»-д мөр болж харагдана (assets/js/booking-record.js).
+      // Нэр, утас, мессеж ОРОХГҮЙ (admin тэдгээрийг серверээр дамжуулж UB Beauty-ээс уншина). Баримтын id = 'ub_' + UB
+      // Beauty-ийн захиалгын дугаар: ижил захиалга хоёр удаа бичигдэхгүй (хоёр дахь нь update — нийтэд эрхгүй).
+      allow create: if
+        incoming().keys().hasOnly(['source', 'status', 'ubId', 'service', 'date', 'time', 'doctor', 'createdAt', 'origin'])
+        && incoming().get('origin','unknown') in ['unknown','facebook','instagram','messenger','google','reel']
+        && incoming().keys().hasAll(['source', 'status', 'ubId', 'service', 'date', 'time', 'doctor', 'createdAt'])
+        && incoming().source == 'ub'
+        && incoming().status == 'new'
+        && isStr(incoming().ubId, 36, 36)
+        && incoming().ubId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        && id == 'ub_' + incoming().ubId
+        && isStr(incoming()['service'], 1, 120)
+        && isStr(incoming().date, 10, 10)
+        && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isStr(incoming().time, 5, 5)
+        && incoming().time.matches('^[0-9]{2}:[0-9]{2}$')
+        && isStr(incoming().doctor, 0, 80)
         && incoming().createdAt == request.time;
 
       // Унших, устгах — зөвхөн admin
@@ -295,6 +316,48 @@ service cloud.firestore {
     match /messenger_bookings/{id} {
       allow read: if isAdmin();
       allow write: if false;
+    }
+
+    // Админы дотоод бүртгэл. UB Beauty-ийн захиалга, төлбөрт бичилт хийхгүй.
+    function deskStamp() {
+      return incoming().updatedAt == request.time && incoming().updatedBy == request.auth.token.email
+        && incoming().version is int;
+    }
+    function deskCreate() {
+      return deskStamp() && incoming().createdAt == request.time && incoming().version == 1;
+    }
+    function deskUpdate() {
+      return deskStamp() && incoming().createdAt == resource.data.createdAt && incoming().version == resource.data.version + 1;
+    }
+    function validDeskVisit() {
+      let d = incoming();
+      return d.keys().hasOnly(['manual','channel','service','date','time','recordedStatus','origin','attendance','client','age','country','region','createdAt','updatedAt','updatedBy','version'])
+        && d.manual is bool
+        && d.origin in ['unknown','reel','instagram','facebook','messenger','google','friend','other']
+        && d.attendance in ['unknown','arrived','missed'] && d.age in ['unknown','under18','18-24','25-34','35-44','45-54','55+']
+        && d.client is string && d.client.matches('^[A-Z0-9_-]{0,32}$') && isStr(d.country,0,60) && isStr(d.region,0,60)
+        && ((d.manual && d.channel in ['phone','clinic'] && isStr(d['service'],1,120)
+          && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.get('time','').matches('^$|^([01][0-9]|2[0-3]):[0-5][0-9]$')
+          && d.recordedStatus in ['pending_confirmation','confirmed','cancelled'])
+          || (d.manual == false && d.keys().hasAny(['channel','service','date','time','recordedStatus']) == false));
+    }
+    match /desk_visits/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && deskCreate() && validDeskVisit() && id.matches('^[A-Za-z0-9_-]{1,150}$');
+      allow update: if isAdmin() && deskUpdate() && validDeskVisit() && incoming().manual == resource.data.manual;
+    }
+    function validDeskCase() {
+      let d = incoming();
+      return d.keys().hasOnly(['title','kind','channel','state','subject','owner','note','thread','createdAt','updatedAt','updatedBy','version'])
+        && d.kind in ['request','complaint','idea','staff'] && d.channel in ['phone','clinic','web','messenger']
+        && d.state in ['open','working','closed'] && isStr(d.get('subject',''),0,60) && d.get('thread','').matches('^$|^[0-9a-f]{64}$')
+        && isStr(d.title,1,120) && isStr(d.owner,0,60) && isStr(d.note,0,500);
+    }
+    match /desk_feedback/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && deskCreate() && validDeskCase() && id.matches('^[A-Za-z0-9_-]{1,160}$');
+      allow update: if isAdmin() && deskUpdate() && validDeskCase();
     }
 
     // Бусад бүх зам: хориотой
