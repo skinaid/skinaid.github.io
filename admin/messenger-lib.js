@@ -284,7 +284,7 @@ export const KB_VOICE_ID = 'voice';
 export const KB_REV_ID = '_rev';
 export const KB_VOICE_TITLE = 'Брэнд дуу хоолой, заавар';
 export const KB_STATUS = [
-  { key: 'draft', label: 'Ноорог', hint: 'AI ашиглахгүй. «Туршилтын асуулт»-д «Ноорог (нийтлээгүй) мэдлэгийг хамт турших»-ыг чагталж шалгана.' },
+  { key: 'draft', label: 'Ноорог', hint: 'AI ашиглахгүй. «Шалгалт» хэсгийн «Туршилтын асуулт»-д «Ноорог (нийтлээгүй) мэдлэгийг хамт турших»-ыг чагталж шалгана.' },
   { key: 'published', label: 'Нийтэлсэн', hint: 'AI 1 минутын дотор ашиглаж эхэлнэ.' },
 ];
 /** Сервер prompt-д оруулах хэмжээ (api/_lib/social/catalog-safe.js KB_LIMITS, examples.js EXAMPLE_LIMITS — тест тулгана) */
@@ -399,6 +399,53 @@ export function exampleBudget(rows) {
 export function sortKb(rows) {
   const rank = (r) => (r.id === KB_VOICE_ID ? 0 : r.status === 'published' ? 1 : 2);
   return [...rows].filter((r) => r.id !== KB_REV_ID).sort((a, b) => rank(a) - rank(b) || String(a.title).localeCompare(String(b.title), 'mn'));
+}
+
+/** Мэдлэгийн жагсаалтын шүүлт: all | published | draft. «Нийтэлсэн» биш бүхэн = ноорог (жагсаалтын тэмдэгтэй ижил). */
+export const KB_FILTERS = [
+  { key: 'all', label: 'Бүгд' },
+  { key: 'published', label: 'Нийтэлсэн' },
+  { key: 'draft', label: 'Ноорог' },
+];
+const kbFold = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+/**
+ * Мөр шүүлт + хайлтад тохирох эсэх. Хайлт: гарчиг, агуулга, `extra` (холбосон үйлчилгээний нэр) — том/жижиг үсэг
+ * ялгахгүй; хэд хэдэн үг бол БҮГД орсон байна.
+ */
+export function kbMatches(r, filter = 'all', q = '', extra = '') {
+  const pub = r.status === 'published';
+  if (filter === 'published' && !pub) return false;
+  if (filter === 'draft' && pub) return false;
+  const words = kbFold(q).split(' ').filter(Boolean);
+  if (!words.length) return true;
+  const hay = kbFold(`${r.id === KB_VOICE_ID ? KB_VOICE_TITLE : r.title ?? ''} ${r.body ?? ''} ${extra}`);
+  return words.every((w) => hay.includes(w));
+}
+/**
+ * Ctrl+S / доод хадгалах мөр: «Сургалт»-ын АЛЬ маягтыг хадгалах вэ (мэдлэг, жишээ өөр дэд табд байдаг).
+ *   ганц нь хадгалаагүй → тэр (нуугдсан байсан ч — дэд табыг нь нээгээд хадгална);
+ *   хоёулаа хадгалаагүй → зөвхөн харагдаж буй нь; аль нь ч харагдахгүй (эсвэл `away`: «Сургалт» таб өөрөө харагдаагүй) → null
+ *   (хадгалахгүй — нуугдсан хагас засвар санамсаргүй хадгалагдаж AI-д орохгүй); хадгалах зүйлгүй → ''.
+ * @param {{ key: string, dirty: boolean, shown: boolean }[]} forms  @returns {string|null}
+ */
+export function pickDirtyForm(forms, away = false) {
+  const dirty = forms.filter((f) => f.dirty);
+  if (dirty.length <= 1) return dirty.length ? dirty[0].key : '';
+  const vis = away ? null : dirty.find((f) => f.shown);
+  return vis ? vis.key : null;
+}
+/**
+ * save() татгалзсаны (pickDirtyForm → null) дараах богино хугацаанд дахин ирсэн Ctrl+S / доод «Хадгалах»-ыг үл тооно:
+ * татгалзахдаа мэдлэгийн маягтыг нээдэг тул шууд давтсан даралт (давхар дарсан, хоёр товшсон) түүнийг хадгалчихна.
+ * @param {number} refusedAt  сүүлд татгалзсан мөч (ms; 0 = татгалзаагүй)  @param {number} [now]
+ */
+export const SAVE_REFUSAL_HOLD_MS = 1500;
+export const saveHeld = (refusedAt, now = Date.now()) => refusedAt > 0 && now >= refusedAt && now - refusedAt < SAVE_REFUSAL_HOLD_MS;
+/** Шүүлтийн товчны тоо (жагсаалтад харагдах мөрөөр: «Брэнд дуу хоолой» орно, `_rev` тэмдэг орохгүй) */
+export function kbCounts(rows) {
+  const list = rows.filter((r) => r.id !== KB_REV_ID);
+  const published = list.filter((r) => r.status === 'published').length;
+  return { all: list.length, published, draft: list.length - published };
 }
 
 /** /api/admin-ийн алдааны код → ойлгомжтой текст */

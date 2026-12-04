@@ -591,6 +591,28 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-tbl th { font-weight: 800; color: var(--ink-2); }
 .ms-good { color: var(--ok); font-weight: 800; }
 .ms-bad { color: var(--err); font-weight: 800; }
+/* «Сургалт»-ын дэд таб (#msSubTabs): үндсэн табын хэв маяг, нэг шат жижиг (шатлал харагдана). Цэг = хадгалаагүй маягт (алтлаг),
+   явж буй eval (нил ягаан, анивчина) — утгыг текстээр ч хэлнэ (товчин доторх .sr-only) */
+.ms-tabs--sub { gap: 2px; margin-bottom: 14px; }
+.ms-tabs--sub [role="tab"] { position: relative; padding: 8px 14px; min-height: 40px; font-size: 13.5px; border-bottom-width: 2px; }
+.ms-tabs--sub [role="tab"].has-dirty::after, .ms-tabs--sub [role="tab"].is-busy::after { content: ""; position: absolute; top: 7px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+.ms-tabs--sub [role="tab"].is-busy::after, .ms-runbar__dot { background: var(--purple); animation: msPulse 1.2s ease-in-out infinite; }
+@keyframes msPulse { 50% { opacity: .25; } }
+@media (pointer: coarse) { .ms-tabs--sub [role="tab"] { min-height: 44px; } }
+/* Босго нь зайтай: вэб фонт (Manrope) ачаалагдаагүй үеийн системийн фонт ~9px өргөн — тэр үед ч 4 таб мөрөндөө багтана
+   (хэмжилт 2026-12-03: 320–400px-д Manrope-оор ≥ 16px, системийн фонтоор ≥ 6px илүү зай) */
+@media (max-width: 400px) { .ms-tabs--sub [role="tab"] { padding-inline: 9px; } }
+@media (max-width: 356px) { .ms-tabs--sub [role="tab"] { padding-inline: 6px; font-size: 13px; } }
+/* Eval явж буй мөр (#msEvalBar) — Messenger AI-ийн бүх табаас харагдана */
+.ms-runbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 14px; border: 1px solid var(--purple-200); border-radius: 14px; background: var(--purple-50); color: var(--purple-900); font-size: 13px; font-weight: 700; }
+.ms-runbar__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.ms-runbar__text { flex: 1 1 220px; min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .ms-tabs--sub [role="tab"].is-busy::after, .ms-runbar__dot { animation: none; } }
+/* «Мэдлэг»-ийн шүүлт: товч + хайлт */
+.ms-kbtools { margin: 4px 0 8px; }
+.ms-kbtools .search { flex: 1 1 220px; }
+/* Утсан дээр 3 товч хэвтээ гүйлгээгүй, бүгд харагдана («Ноорог» таслагдахгүй) — .toolbar .chips-ийн гүйлгэдэг мөрийг дарна */
+@media (max-width: 860px) { .ms-kbtools .chips { flex-wrap: wrap; gap: 6px; overflow: visible; margin: 0; padding: 0; } }
 /* Messenger AI → «Тойм» (нэг өнгө = хэмжээ; тоо, нэр текстээр) */
 .ms-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; margin: 0 0 16px; }
 .ms-tiles > div { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; }
