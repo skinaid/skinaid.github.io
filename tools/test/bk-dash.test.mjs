@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dashState, dashRows, dashStats, ranked, niceScale, addDays, weekday } from '../../admin/bk-dash-lib.js';
+import { dashState, dashRows, dashStats, ranked, niceScale, addDays, weekday, payKind } from '../../admin/bk-dash-lib.js';
 
 // 2026-12-11 14:00 Улаанбаатар (UTC+8)
 const NOW = Date.UTC(2026, 11, 11, 6, 0);
@@ -116,4 +116,30 @@ test('Тэнхлэг: цэвэр бүхэл алхам', () => {
   assert.deepEqual(niceScale(8), { max: 8, step: 2 });
   assert.deepEqual(niceScale(23), { max: 30, step: 10 });
   assert.deepEqual(niceScale(130), { max: 150, step: 50 });
+});
+
+test('Төлбөр: бүлэг, орсон мөнгө (төлсөн + төлсөн ч цуцлагдсан), захиалсан нийт дүн', () => {
+  const L = {
+    [U(1)]: { found: true, status: 'confirmed', payStatus: 'paid', amount: 50000 },
+    [U(2)]: { found: true, status: 'confirmed', payStatus: 'paid', amount: 349000 },
+    [U(3)]: { found: true, status: 'cancelled', payStatus: 'paid', amount: 89000 },
+    [U(4)]: { found: true, status: 'cancelled', payStatus: 'expired', amount: 249000 },
+    [U(5)]: { found: true, status: 'cancelled', payStatus: 'cancelled', amount: 30000 },
+    [U(6)]: { found: true, status: 'pending_payment', payStatus: 'pending', amount: 50000 },
+    [U(7)]: { found: true, status: 'confirmed', payStatus: null, amount: null },
+    [U(8)]: { found: true, status: 'cancelled', payStatus: 'refunded', amount: 79000 },
+  };
+  const docs = Object.keys(L).map((id, i) => ({ id: 'o' + i, source: 'ub', ubId: id, createdAt: ts('2026-12-10'), date: '2026-12-15' }));
+  docs.push({ id: 'u', source: 'ub', ubId: U(9), createdAt: ts('2026-12-10') }, { id: 'w', status: 'new', createdAt: ts('2026-12-10') });
+  const rows = dashRows(docs, (id) => L[id], msOf);
+  assert.deepEqual(rows.map(payKind), ['paid', 'paid', 'refund', 'expired', 'unpaid', 'waiting', 'free', 'refunded', '', '']);
+  const s = dashStats(rows, { days: 7, now: NOW });
+  assert.deepEqual(s.pay.paid, { n: 2, sum: 399000 });
+  assert.deepEqual(s.pay.refund, { n: 1, sum: 89000 });
+  assert.deepEqual(s.pay.free, { n: 1, sum: 0 });
+  assert.equal(s.received, 488000);
+  assert.equal(s.receivedN, 3);
+  assert.equal(s.booked, 399000 + 89000 + 249000 + 30000 + 50000 + 79000);
+  assert.equal(s.confirmed, 3);
+  assert.equal(payKind({ online: true, state: 'cancelled', payStatus: 'refund_required' }), 'refund');
 });

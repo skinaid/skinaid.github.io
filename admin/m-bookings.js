@@ -12,7 +12,7 @@ import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDo
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=0c4177b0';
 import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=380592c0';
-import { initDash, paintDash, resetDash } from './bk-dash.js?v=6d7d6405';
+import { initDash, paintDash, resetDash } from './bk-dash.js?v=a865b03a';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
 const PAGE = 300;
