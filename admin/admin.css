@@ -992,7 +992,7 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 .bk-dash__note:empty { display: none; }
 .bk-dash__note { margin-top: 10px; font-size: 12px; color: var(--warn); }
 
-.bk-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.bk-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
 .bk-kpi { display: grid; align-content: start; gap: 2px; padding: 12px 14px; background: var(--bo-surface); border: 1px solid var(--bo-line); border-radius: var(--bo-radius-lg); box-shadow: var(--bo-shadow); min-width: 0; }
 .bk-kpi__label { font-size: 12px; font-weight: 600; color: var(--bo-text-2); }
 .bk-kpi__label em { font-style: normal; font-weight: 500; color: var(--bo-muted); }
@@ -1003,9 +1003,10 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 .bk-kpi__delta[data-dir="up"] { color: var(--ok); font-weight: 650; }
 .bk-kpi__delta[data-dir="down"] { color: var(--err); font-weight: 650; }
 
-.bk-dash__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.bk-dash__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 10px; }
 .bk-card { min-width: 0; padding: 14px 16px 12px; background: var(--bo-surface); border: 1px solid var(--bo-line); border-radius: var(--bo-radius-lg); box-shadow: var(--bo-shadow); }
 .bk-card--wide { grid-column: span 2; }
+.bk-card--full { grid-column: 1 / -1; }
 .bk-card__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 10px; }
 .bk-card__head h3 { font-size: 13px; font-weight: 700; color: var(--bo-text); }
 .bk-card__sub { font-size: 11.5px; color: var(--bo-muted); flex: 1 1 auto; }
@@ -1036,6 +1037,26 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 .bk-states li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; color: var(--bo-text-2); }
 .bk-states strong { color: var(--bo-text); font-variant-numeric: tabular-nums; }
 
+/* Төлбөр: орсон мөнгө (зүүн), дүнгийн нимгэн зурвас + бүлгийн хүснэгт (баруун) */
+.bk-pay { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 14px 32px; align-items: start; }
+.bk-pay__sum { display: grid; gap: 3px; }
+.bk-pay__label { font-size: 12px; font-weight: 600; color: var(--bo-text-2); }
+.bk-pay__value { font-size: 30px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; color: var(--bo-text); }
+.bk-pay__sub { font-size: 12px; color: var(--bo-muted); }
+.bk-seg--thin { height: 10px; }
+.bk-seg--thin .bk-seg__b { padding: 0; border-radius: 3px; min-width: 2px; }
+.bk-pay__tbl { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 12.5px; }
+.bk-pay__tbl thead th { padding: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--bo-muted); text-align: right; border-bottom: 1px solid var(--bo-line); }
+.bk-pay__tbl thead th:first-child { text-align: left; }
+.bk-pay__tbl tbody th { padding: 7px 0; font-weight: 600; color: var(--bo-text-2); text-align: left; }
+.bk-pay__k { display: flex; align-items: flex-start; gap: 8px; }
+.bk-pay__k .bk-key { margin-top: 4px; }
+.bk-pay__tbl tbody th small { display: block; font-weight: 500; font-size: 11.5px; color: var(--bo-muted); }
+.bk-pay__tbl tbody th small a { color: var(--purple-700); text-decoration: underline; text-underline-offset: 2px; }
+.bk-pay__tbl td { padding: 7px 0 7px 16px; text-align: right; vertical-align: top; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--bo-text); }
+.bk-pay__tbl td:last-child { font-weight: 700; }
+.bk-pay__tbl tbody tr + tr > * { border-top: 1px solid var(--bo-line); }
+
 /* Эрэмбэлсэн хэвтээ зурвас: нэр + утга, доор нь зурвас (урт нэр тасрахгүй) */
 .bk-bars { display: grid; gap: 9px; }
 .bk-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; font-size: 12.5px; }
@@ -1056,8 +1077,12 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 @container (max-width: 980px) {
   .bk-dash__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@container (max-width: 980px) {
+  .bk-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @container (max-width: 760px) {
   .bk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bk-pay { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 560px) {
   .bk-dash__grid { grid-template-columns: minmax(0, 1fr); }

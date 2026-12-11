@@ -62,8 +62,33 @@ export function dashRows(bookings, getLive = () => undefined, msOf = () => null)
       doctor: String((found && l.doctor) || b.doctor || '').trim(),
       state: dashState(b, l),
       missing: online && Boolean(l) && l.found === false,   // UB Beauty-д олдоогүй (дахин уншуулахгүй)
+      payStatus: found && typeof l.payStatus === 'string' ? l.payStatus : '',
+      amount: found && typeof l.amount === 'number' && Number.isFinite(l.amount) && l.amount >= 0 ? l.amount : 0,
     };
   });
+}
+
+/** Онлайн төлбөрийн бүлэг (UB Beauty-ийн вэб сувгаар төлсөн/төлөх дүн). Эрэмбэ = харуулах дараалал. */
+export const PAY_KINDS = {
+  paid: 'Төлсөн',
+  refund: 'Төлсөн боловч цуцлагдсан',
+  refunded: 'Буцаан олгосон',
+  waiting: 'Төлбөр хүлээж буй',
+  expired: 'Хугацаа дууссан (төлөөгүй)',
+  unpaid: 'Төлөхөөс өмнө цуцалсан',
+  free: 'Урьдчилгаагүй баталгаажсан',
+};
+/** Тоймын мөрийн төлбөрийн бүлэг; хүсэлт, төлөв уншаагүй онлайн мөр = '' */
+export function payKind(r) {
+  if (!r.online || r.state === 'unknown') return '';
+  const p = r.payStatus;
+  if (p === 'refunded') return 'refunded';
+  if (p === 'refund_required') return 'refund';
+  if (p === 'paid') return r.state === 'cancelled' || r.state === 'expired' ? 'refund' : 'paid';
+  if (p === 'expired' || r.state === 'expired') return 'expired';
+  if (p === 'pending' || r.state === 'pending') return 'waiting';
+  if (r.state === 'cancelled') return 'unpaid';
+  return 'free';
 }
 
 /** Ангиллаар тоолж, эхний `top`-ыг үлдээгээд үлдсэнийг «Бусад»-д нийлүүлнэ */
@@ -124,6 +149,12 @@ export function dashStats(rows, { days = 30, now = Date.now(), capped = false } 
   }
 
   const withDoctor = period.filter((r) => r.doctor);
+  const pay = Object.fromEntries(Object.keys(PAY_KINDS).map((k) => [k, { n: 0, sum: 0 }]));
+  for (const r of period) {
+    const k = payKind(r);
+    if (k) { pay[k].n++; pay[k].sum += r.amount; }
+  }
+  const confirmed = status.confirmed;
   return {
     today, start, days, step,
     complete: covers(start),
@@ -141,6 +172,12 @@ export function dashStats(rows, { days = 30, now = Date.now(), capped = false } 
     services: ranked(period, 'service'),
     doctors: ranked(withDoctor, 'doctor'),
     noDoctor: period.length - withDoctor.length,
+    confirmed,
+    pay,
+    // Орсон мөнгө = төлсөн + төлсөн ч цуцлагдсан (буцаан олгоогүй); захиалсан нийт = бүх онлайн мөрийн дүн
+    received: pay.paid.sum + pay.refund.sum,
+    receivedN: pay.paid.n + pay.refund.n,
+    booked: Object.values(pay).reduce((a, x) => a + x.sum, 0),
   };
 }
 
