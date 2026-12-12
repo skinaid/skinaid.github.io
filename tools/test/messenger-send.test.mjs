@@ -48,6 +48,10 @@ const HASH2 = psidHash(PAGE, PSID2, SALT);
 const SITE = { hours: 'Өдөр бүр 09:00-19:00', phone: '7600-0505', promoEnabled: true, bookingEnabled: true };
 const CATALOG = { services: [{ id: 'exam-1', c: 'exam', n: 'Арьсны үзлэг, оношлогоо', d: 'Цогц оношлогоо', t: '1 цаг', p: '₮50,000' }], packages: [] };
 const AUTO = { mode: 'auto', killSwitch: false, monthlyRunCap: 3000, monthlyCostCapUsd: 50, autoAudience: 'test', testThreads: [HASH] };
+/** «Чатаар цаг захиалах» асаалттай (туршилтын акаунтад) — захиалгын төрлийн илгээлтэд (`booking`, `pay`) */
+const BOOK = { ...AUTO, chatBooking: 'test' };
+/** Ажилтанд шилжсэн яриа */
+const humanThread = (over = {}) => ({ state: 'human', humanSince: new Date(T0 - 2 * H), lastUserAt: new Date(T0 - 5000), ...over });
 
 const proposal = (over = {}) => JSON.stringify({
   intent: 'greeting', confidence: 0.92, needs_human: false, reply: 'Сайн байна уу! Танд юугаар туслах вэ?',
@@ -299,6 +303,22 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
     ['invalid_text', {}, () => ({ kind: 'promo' })],
     ['invalid_text', {}, () => ({ kind: undefined })],
     ['day_cap', {}, (s) => { s.fake.seed(`messenger_usage/${today}`, { day: today, sendClaims: DAILY_SEND_MAX }, encodeFields); return {}; }],
+    // Төлбөрийн төлөвийн хариу (`pay`) — ажилтных (`human`) ярианд явах ГАНЦ төрөл; бусад бүх нөхцөл хэвээр үйлчилнэ
+    ['booking_off', {}, () => ({ kind: 'pay', thread: humanThread() })],
+    ['booking_off', { settings: { ...BOOK, chatBooking: 'off' } }, () => ({ kind: 'pay', thread: humanThread() })],
+    ['booking_off', { settings: { ...BOOK, autoAudience: 'all', testThreads: [] } }, () => ({ kind: 'pay', thread: humanThread() })],
+    ['human_active', { settings: BOOK }, () => ({ kind: 'pay', thread: { ...humanThread(), state: 'paused' } })],
+    ['human_active', { settings: BOOK }, () => ({ kind: 'pay', thread: { lastUserAt: new Date(T0 - 5000) } })],
+    ['human_active', { settings: BOOK }, () => ({ kind: 'booking', thread: humanThread() })],
+    ['human_active', { settings: BOOK }, () => ({ kind: 'reply', thread: humanThread() })],
+    ['human_active', { settings: BOOK }, () => ({ kind: 'handoff', thread: humanThread() })],
+    ['standby', { settings: BOOK }, () => ({ kind: 'pay', standby: true, thread: humanThread() })],
+    ['kill_switch', { settings: { ...BOOK, killSwitch: true } }, () => ({ kind: 'pay', thread: humanThread() })],
+    ['mode', { settings: { ...BOOK, mode: 'shadow' } }, () => ({ kind: 'pay', thread: humanThread() })],
+    ['audience', { settings: { ...BOOK, testThreads: [HASH2] } }, () => ({ kind: 'pay', thread: humanThread() })],
+    ['window', { settings: BOOK }, () => ({ kind: 'pay', thread: { ...humanThread(), lastUserAt: new Date(T0 - 25 * H) } })],
+    ['stale', { settings: BOOK }, () => ({ kind: 'pay', answeredAt: new Date(T0 - MAX_REPLY_AGE_MS - 1000), thread: humanThread() })],
+    ['thread_cap', { settings: BOOK }, () => ({ kind: 'pay', thread: { ...humanThread(), sendDay: today, sendDayCount: THREAD_DAILY_SEND_MAX } })],
   ];
   for (const [reason, opt, over] of cases) {
     const s = setup(opt);
@@ -325,8 +345,44 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   const r2 = await edge.outbound.sendGuarded(guarded(edge, { thread: { state: 'bot', lastUserAt: new Date(T0 - SEND_WINDOW_MS + 1000), sendDay: today, sendDayCount: THREAD_DAILY_SEND_MAX - 1 } }));
   assert.equal(r2.sent, true);
   assert.equal(r2.threadFields.sendDayCount, THREAD_DAILY_SEND_MAX);
-  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking']);
+  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay']);
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
+});
+
+test('sendGuarded: төлбөрийн төлөв (`pay`) ажилтных ярианд ч явна — ярианы төлөв, шилжсэн мөчийг ХӨНДӨХГҮЙ; ажилтан яг одоо хариулж байвал үгүй', async () => {
+  const since = new Date(T0 - 2 * H);
+  const seedHuman = (s) => s.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: since, lastUserAt: new Date(T0 - 5000), lockUntil: new Date(T0 + 120_000) }, encodeFields);
+  const s = setup({ settings: BOOK });
+  seedHuman(s);
+  const r = await s.outbound.sendGuarded(guarded(s, { kind: 'pay', quickReplies: [], text: 'Төлбөр хараахан бүртгэгдээгүй байна.', thread: humanThread({ humanSince: since }) }));
+  assert.equal(r.sent, true);
+  assert.deepEqual(r.threadFields, { lastBotSentAt: new Date(T0), sendDay: ubDay(new Date(T0)), sendDayCount: 1, lastAnsweredAt: new Date(T0 - 5000) }, 'state / humanSince байхгүй');
+  assert.deepEqual([s.thread().state, s.thread().humanSince.getTime()], ['human', since.getTime()], '12 цагийн тоолол шинээр эхлээгүй');
+  assert.equal(s.fake.read(`messenger_outbound/${outboundDocId(EV)}`).kind, 'pay');
+  assert.deepEqual(s.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).sent, { pay: 1 });
+  assertNoLeak(s);
+
+  // Meta: яриаг Page Inbox эзэмшиж байна (thread_owned) — аль хэдийн ажилтных яриаг дахин «шинээр шилжүүлэхгүй»
+  const o = setup({ settings: BOOK, metaSend: () => { throw new MetaApiError('thread_owned', 400, 10, 2018300, 'x'); } });
+  seedHuman(o);
+  const ro = await o.outbound.sendGuarded(guarded(o, { kind: 'pay', quickReplies: [], thread: humanThread({ humanSince: since }) }));
+  assert.deepEqual(ro, { sent: false, reason: 'thread_owned', threadFields: {} });
+  assert.equal(o.thread().humanSince.getTime(), since.getTime());
+
+  // Ажилтан яг одоо хариулсан (echo хүлээгдэж байна) — дээгүүр нь хариулахгүй (5б нөхцөл `pay`-д ч үйлчилнэ)
+  const e = setup({ settings: BOOK });
+  seedHuman(e);
+  // Үйлчлүүлэгч 20 с-ийн өмнө товч дарсан, ажилтан 15 с-ийн дараа хариулсан (Meta-ийн автомат хариу ≤ 8 с биш)
+  const waited = humanThread({ humanSince: since, lastUserAt: new Date(T0 - 20_000) });
+  await e.store.createEvent({ pageId: PAGE, psid: PSID, kind: 'echo', mid: 'm_staff_now', eventKey: 'm_staff_now', eventTime: new Date(T0 - 5000), payload: { text: 'Шалгаад хэлье', app_id: PAGE_INBOX_APP_ID } }, HASH);
+  const re = await e.outbound.sendGuarded(guarded(e, { kind: 'pay', quickReplies: [], thread: waited, answeredAt: new Date(T0 - 20_000) }));
+  assert.deepEqual([re.sent, re.reason, e.sends.length], [false, 'human_active', 0]);
+  // preflight ч мөн адил (UB Beauty-г дуудахаас өмнө)
+  assert.deepEqual(await e.outbound.preflight({ psidHash: HASH, recipient: PSID, kind: 'pay', thread: waited, standby: false, answeredAt: new Date(T0 - 20_000) }), { ok: false, reason: 'human_active' });
+  const p = setup({ settings: BOOK });
+  seedHuman(p);
+  assert.deepEqual(await p.outbound.preflight({ psidHash: HASH, recipient: PSID, kind: 'pay', thread: humanThread({ humanSince: since }), standby: false, answeredAt: new Date(T0 - 5000) }), { ok: true });
+  assert.deepEqual(await p.outbound.preflight({ psidHash: HASH, recipient: PSID, kind: 'booking', thread: humanThread({ humanSince: since }), standby: false, answeredAt: new Date(T0 - 5000) }), { ok: false, reason: 'human_active' });
 });
 
 test('sendGuarded: анхдагч илгээгч — META_PAGE_TOKEN-гүй бол not_configured (Graph руу оролдохгүй)', async () => {
@@ -367,13 +423,15 @@ test('sendGuarded: Meta-ийн алдаа — failed, ДАХИН ОРОЛДОХ�
     const r = await s.outbound.sendGuarded(guarded(s));
     assert.equal(r.sent, false);
     assert.equal(r.reason, kind);
-    assert.deepEqual(r.threadFields, kind === 'thread_owned' ? { state: 'human', humanSince: new Date(T0) } : {}, kind);
+    // (payTextOff: яриа ботын шилжүүлэлтгүйгээр ажилтных болсон — «төлчихлөө» бичвэрийн зам хаалттай; «Төлбөр шалгах» товч хариулна)
+    assert.deepEqual(r.threadFields, kind === 'thread_owned' ? { state: 'human', humanSince: new Date(T0), lastBotSentAt: null, payTextOff: new Date(T0) } : {}, kind);
     assert.equal(s.sends.length, 1, 'нэг л оролдлого');
     const o = s.fake.read(`messenger_outbound/${outboundDocId(EV)}`);
     assert.equal(o.status, 'failed');
     assert.deepEqual(o.error, { kind, code, subcode });
     assert.equal(o.messageDocId, null);
     assert.equal(s.thread().state, kind === 'thread_owned' ? 'human' : 'bot', 'thread_owned → үр дүнгийн commit-д яриа хүнд');
+    assert.deepEqual(s.thread().payTextOff ?? null, kind === 'thread_owned' ? new Date(T0) : null, `${kind}: хаалт үр дүнгийн commit-д`);
     const d = s.fake.read(`messenger_drafts/${DRAFT}`);
     assert.equal(d.sendStatus, 'failed');
     assert.equal(d.sendReason, kind);

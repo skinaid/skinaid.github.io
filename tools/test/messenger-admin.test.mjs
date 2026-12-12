@@ -422,6 +422,15 @@ test('admin (чатаар цаг захиалах): сонголт = серве�
   assert.deepEqual(['all', 'unrated', 'auto', 'handoff', 'flow'].map((f) => ds.filter((d) => A.draftMatches(d, f)).length), [4, 2, 2, 1, 2]);
   assert.ok(A.FILTERS.some((f) => f.key === 'flow'));
   assert.equal(A.isFlowDraft({ flow: 'x' }), false);
+  // Алхмын дунд зураг / файл ирсэн ноорог (`flow.media`): бот захиалгыг үргэлжлүүлсэн ч «Ажилтанд шилжүүлэх» шүүлтэд харагдана
+  // (зургийг хүн үзэх ёстой); «Автомат боломжтой», «Үнэлээгүй»-д орохгүй хэвээр
+  const media = { route: 'auto_candidate', rating: null, flow: { step: 'name', media: true } };
+  assert.deepEqual(['all', 'unrated', 'auto', 'handoff', 'flow'].map((f) => A.draftMatches(media, f)), [true, false, false, true, true]);
+  assert.deepEqual([A.isMediaFlowDraft(media), A.isMediaFlowDraft({ flow: { step: 'name' } }), A.isMediaFlowDraft({ flow: { step: 'name', media: 'yes' } }), A.isMediaFlowDraft({ media: true }), A.isMediaFlowDraft(null)], [true, false, false, false, false]);
+  const card = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  assert.match(card, /isMediaFlowDraft\(d\)/);
+  assert.match(card, /Зураг \/ файл ирсэн/);
+  assert.ok(A.SEND_KIND_TEXT.pay.includes('төлбөрийн төлөв'));
   for (const step of ['cat', 'svc', 'confirmSvc', 'day', 'staff', 'time', 'name', 'phone', 'pay', 'done', 'end']) assert.ok(A.FLOW_STEP_TEXT[step], step);
   // Өдрийн нэгтгэл: захиалгын тоо, алхмын мессеж
   const agg = A.aggregateDays({ '2026-12-01': { drafts: 2, flowSteps: 9, booking: { created: 1, paid: 1 } }, '2026-12-02': { flowSteps: 3, booking: { created: 2, expired: 1 } } }, ['2026-12-01', '2026-12-02']);

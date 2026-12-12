@@ -20,14 +20,34 @@
  * эсвэл урсгал идэвхтэй бол агентын салааны ЭХЭНД (Claude-ийн тоо, хугацааны шалгалтаас өмнө) engine шийднэ — LLM-гүй
  * ноорог (agent.flowDraft) → sendGuarded (kind 'booking'). Дараагийн алхмын төлөв ЗӨВХӨН илгээгдсэн үед бичигдэнэ
  * (`threadFieldsOnSent`). Утас (`livePhones`: event id → дугаар) PSID-тэй адил зөвхөн санах ойгоор, хариулж буй event-ийнх л.
- * Ажилтан оролцсон / ажилтанд шилжүүлсэн бол урсгал цуцлагдана.
+ * Ажилтан оролцсон / ажилтанд шилжүүлсэн бол урсгал цуцлагдана — ТӨЛБӨР ХҮЛЭЭЖ БУЙ төлөвөөс бусад (flow.js cancelFields:
+ * захиалга, hold UB Beauty-д аль хэдийн үүссэн).
+ *
+ * Урсгал тасрахгүй байх (2026-12-07):
+ *   · Идэвхтэй урсгалын дунд ЗӨВХӨН хавсралт (зураг, бичлэг, дуут мессеж, файл) ирвэл — ажилтанд шилжүүлэхийн өмнө НЭГ удаа
+ *     engine.media(): «хараахан хэн ч үзээгүй» сануулга + одоогийн алхам (төлбөрийн алхамд: төлбөрийн төлөв). Ноорогт
+ *     `flow.media` тэмдэг (ажилтан зургийг үзэх ёстойг admin харуулна). Сануулга ИЛГЭЭГДЭЭГҮЙ бол хуучин аюулгүй зам: яриа
+ *     ажилтанд. Хоёр дахь удаад хуучнаар ажилтанд (+ захиалгын тухай нэг мөр).
+ *   · Яриа ажилтных (`human_active`) үед бот дуугүй хэвээр; ганц үл хамаарах зүйл — engine.payStatus(): чатаар авсан
+ *     захиалгын ТӨЛБӨРИЙН ТӨЛӨВ («Төлбөр шалгах» товч; ажилтан хараахан хариулаагүй бол «төлчихлөө»). Илгээх төрөл 'pay' —
+ *     ярианы төлөв, 12 цагийн тооллыг хөндөхгүй; AI дуудагдахгүй, захиалга үүсэхгүй. «Төлчихлөө» гэсэн БИЧВЭРИЙН зам
+ *     `thread.payTextOff` (хамгийн сүүлийн хаах шалтгааны МӨЧ) байвал хаалттай. Зарчим: ярианд хэн ч уншаагүй (эмнэлгийн
+ *     агуулгатай байж болзошгүй) зүйл байвал бот бичвэрт дуугүй. Хаах шалтгаан: эрсдэлийн дохиотой мессеж; зураг / файл
+ *     (ярианы ямар ч төлөвт); ажилтных ярианд ирсэн, төлбөрийн тухай БИШ бичвэр; шилжсэнээс хойш пэйжээс гарсан мессеж
+ *     (ажилтан / автомат); яаралтай зогсоолтын үеийн мессеж; яриа ботын «гэмгүй» шилжүүлэлтгүйгээр ажилтных болсон (ажилтан
+ *     өөрөө бичсэн, Page Inbox авсан, thread_owned, гэмгүй нь батлагдаагүй шилжүүлэлт — агентын `payTextOk` байхгүй).
+ *     Хаалт НААЛДАМХАЙ: ботын ямар ч хариу арилгахгүй — зөвхөн дараагийн «гэмгүй» шилжүүлэлтийн үед, хамгийн сүүлийн
+ *     шалтгаанаас ХОЙШ ажилтан хариулсан байвал (deliver). Товч хэвээр хариулна.
+ *   · Нууцлал: нэр / утасны алхамд (эсвэл тэр алхамд тасарснаас хойших цонхонд) бичсэн нэр, дугаартай мөрийг салаа бүрийн
+ *     ӨМНӨ хадгалалтад «[нэр]» / «[утас]» болгоно (flow.js privateMasks) — ажилтанд шилжсэн, зураг ирсэн, cron замд ч.
  */
 import { FirestoreError } from './firestore.js';
 import { describeError } from './errors.js';
 import { MAX_ATTEMPTS, ubDay } from './store.js';
 import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, echoFingerprint, planBatch } from './social/conversation-logic.js';
+import { detectRiskSignals } from './social/intents.js';
 import { isLive } from './social/settings-logic.js';
-import { holdLive as bookingHoldLive, isActive as bookingActive } from './booking/flow.js';
+import { MEDIA_BURST_MS, cancelFields, holdLive as bookingHoldLive, isActive as bookingActive, isPayTalkOnly, privateMasks } from './booking/flow.js';
 
 export const ROUNDS_MAX = 6;
 /** Claude-ийг дуудахад шаардлагатай үлдэгдэл хугацаа (Claude timeout 25 с + Firestore) */
@@ -47,8 +67,8 @@ export const RETRY_PAUSE_MS = 1000;
 export const THREAD_DAILY_AGENT_MAX = 40;
 /** Webhook-ийн waitUntil-ийн төсөв (maxDuration 60 с) */
 export const WEBHOOK_BUDGET_MS = 50_000;
-/** Захиалгын урсгал цуцлагдахад thread-ээс арилгах талбар */
-const BOOKING_CLEAR = Object.freeze({ booking: null, bkExpireAt: null });
+/** Ажилтан энэ хугацаанаас хойш (шилжсэн мөчөөс тооцож) хариулсан бол «ажилтан оролцож байна» — шилжүүлэлттэй зэрэг ирсэн хариуг ч тооцно */
+const STAFF_ENGAGED_SLACK_MS = 2 * 60_000;
 
 /** Алдааны код (мессежийн агуулга, текстийг логлохгүй) */
 function errorCode(e) {
@@ -56,6 +76,18 @@ function errorCode(e) {
   return String((e && e.message) || 'error').split(/[:\s]/)[0].slice(0, 60) || 'error';
 }
 const asDate = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
+/** Хамгийн сүүлийн мөч (хоосон / буруу утгыг алгасна) */
+const latestOf = (list) => list.reduce((m, v) => { const d = asDate(v); return d && (!m || d.getTime() > m.getTime()) ? d : m; }, /** @type {Date|null} */ (null));
+/**
+ * «Төлчихлөө» бичвэрийн хаалтын (thread.payTextOff — хамгийн сүүлийн хаах шалтгааны мөч) шалтгаан ШИЙДЭГДСЭН эсэх: тэр мөчөөс
+ * хойш (яг тэр мөчид ч) ажилтан энэ ярианд хариулсан. AI-ийн хариу, ботын бусад мессеж шийдэхгүй — уншаагүй зураг, зогсоолтын
+ * үеийн мессеж, ажилтан шаардсан агуулгыг ХҮН үзсэн байх ёстой.
+ */
+const offResolved = (thread) => {
+  const off = asDate(thread?.payTextOff);
+  const staff = asDate(thread?.lastStaffAt);
+  return Boolean(off) && Boolean(staff) && staff.getTime() >= off.getTime();
+};
 
 /**
  * @param {{ store: ReturnType<import('./store.js').createStore>, agent: ReturnType<import('./agent.js').createAgent>,
@@ -77,20 +109,28 @@ export function createPipeline(deps) {
   /**
    * Амьд ярианд агентын үр дүнг хүргэнэ: `send` санал → sendGuarded; ажилтанд шилжүүлсэн бол яриаг хүнд.
    * Буцаах = thread-д бичих талбар (түгжээ тайлахад). Алдаа гарсан ч event аль хэдийн дууссан — дахин оролдохгүй.
+   * `replyToEventId` / `standby` — анхдагч нь төлөвлөгөөний үйлдлийнх; яриа ажилтных үед (үйлдэл «юу ч үгүй») дуудагч өгнө.
+   * `keepState` — ярианы төлөвийг хөндөхгүй (ажилтных ярианд явсан төлбөрийн төлөв). `result.sent` — мессеж хүрсэн эсэх.
    */
-  async function deliver({ psidHash, recipient, r, plan, nextThread, events, actions }) {
+  async function deliver({ psidHash, recipient, r, plan, nextThread, events, actions, replyToEventId = plan.action.replyToEventId, standby = plan.action.standby === true, keepState = false, result = null }) {
     const fields = {};
+    const t = now();
+    // Яриаг ажилтанд шилжүүлж буй хариу эсэх; шалтгаан «гэмгүй» гэдгийг агент батлаагүй бол (`payTextOk`) «төлчихлөө» бичвэрийн
+    // зам хаагдана — хаалтыг мэдэгдэл хүрсэн бол илгээлтийн бүртгэлтэй НЭГ бичилтээр (түгжээ тайлах бичилт унасан ч алдагдахгүй)
+    const handing = r.route === 'handoff' && !r.quiet && !keepState;
+    const closing = handing && r.payTextOk !== true;
     if (r.send) {
-      const replyTo = events.find((e) => e.id === plan.action.replyToEventId);
+      const replyTo = events.find((e) => e.id === replyToEventId);
+      const onSent = { ...(r.send.onSent ?? {}), ...(closing ? { payTextOff: t } : {}) };
       let res;
       try {
         res = await outbound.sendGuarded({
-          psidHash, recipient, eventId: plan.action.replyToEventId, draftId: r.draftId, kind: r.send.kind, text: r.send.text,
-          quickReplies: r.send.quickReplies, thread: nextThread, standby: plan.action.standby === true, answeredAt: replyTo?.eventTime ?? null,
+          psidHash, recipient, eventId: replyToEventId, draftId: r.draftId, kind: r.send.kind, text: r.send.text,
+          quickReplies: r.send.quickReplies, thread: nextThread, standby, answeredAt: replyTo?.eventTime ?? null,
           // Захиалгын алхам: товч, хадгалагдах хувилбар (нэргүй), зөвхөн илгээгдсэн үед бичих дараагийн төлөв
           ...(r.send.buttons ? { buttons: r.send.buttons } : {}),
           ...(r.send.storeText ? { storeText: r.send.storeText } : {}),
-          ...(r.send.onSent ? { threadFieldsOnSent: r.send.onSent } : {}),
+          ...(Object.keys(onSent).length ? { threadFieldsOnSent: onSent } : {}),
         });
       } catch (e) {
         log(`[messenger] илгээх замын алдаа: ${describeError(e)}`);
@@ -98,13 +138,27 @@ export function createPipeline(deps) {
       }
       actions.push(res.sent ? `sent_${r.send.kind}` : `nosend_${res.reason}`);
       Object.assign(fields, res.threadFields);
+      if (result) result.sent = res.sent === true;
     }
     // Ажилтанд шилжүүлсэн (эрсдэлтэй сэдэв, зураг, таг, AI татгалзсан/алдаа): мэдэгдэл хүрсэн эсэхээс үл хамааран бот энэ
     // ярианд чимээгүй болно — ажилтан хариулах хүртэл (эсвэл 12 цаг). Зөвхөн стикер (quiet) бол шилжүүлэхгүй.
-    // Захиалгын урсгал байсан бол цуцлагдана (ажилтан үргэлжлүүлнэ)
-    if (r.route === 'handoff' && !r.quiet) Object.assign(fields, { state: 'human', humanSince: now(), lastBotSentAt: null }, nextThread?.booking ? BOOKING_CLEAR : {});
+    // Захиалгын урсгал байсан бол цуцлагдана (ажилтан үргэлжлүүлнэ) — төлбөр хүлээж буй төлөв хэвээр (cancelFields)
+    if (handing) {
+      Object.assign(fields, toHuman(nextThread));
+      // Шилжүүлсэн шалтгаан «гэмгүй» гэдгийг агент БАТАЛСАН үед л (`payTextOk`: үйлчлүүлэгч өөрөө ажилтан хүссэн, эсвэл AI асуултыг
+      // итгэлтэй уншаад эрсдэлгүй гэсэн) «төлчихлөө» бичвэрийн зам нээлттэй байж болно. Бусад бүх шилжилт (эрсдэлийн дохио —
+      // түүхийн хариулаагүй хэсэгт байсан ч; AI «эрсдэл» гэсэн / эргэлзсэн / уншиж чадаагүй; латин бичвэр; зураг / файл; таг,
+      // алдаа; урсгалын өөрийн шилжүүлэлт) замыг хаана — хариулаагүй эмнэлгийн агуулгатай байж болзошгүй мессежийн ард бот ярихгүй.
+      // Гэмгүй шилжүүлэлт өмнөх хаалтыг ЗӨВХӨН шалтгаан нь шийдэгдсэн (түүнээс хойш ажилтан хариулсан) бол арилгана — эс бөгөөс
+      // хаалт хэвээр (уншаагүй зураг, хариулаагүй эрсдэлтэй мессеж ярианд үлдсэн). Ботын ямар ч хариу хаалтыг арилгахгүй:
+      // хариу бүр түүхийг уншдаггүй (захиалгын алхам, төлбөрийн төлөв) — 4-р шалгалт
+      if (closing) fields.payTextOff = t;
+      else if (offResolved(nextThread)) fields.payTextOff = null;
+    }
     return fields;
   }
+  /** Яриаг ажилтанд шилжүүлэх талбарууд (+ захиалгын урсгалын төлөвт юу болох — flow.js cancelFields) */
+  const toHuman = (thread) => ({ state: 'human', humanSince: now(), lastBotSentAt: null, ...cancelFields(thread?.booking, now()) });
 
   /** Амьд ярианд AI хариулж чадаагүй (алдаа, хязгаар): LLM-гүй «ажилтанд дамжууллаа» ноорог → хүргэнэ → яриа хүнд */
   async function fallback({ psidHash, recipient, plan, nextThread, events, actions, reason, eventStatus, batchText }) {
@@ -140,16 +194,81 @@ export function createPipeline(deps) {
     const echoIds = mode === 'off' ? [] : events.filter((e) => e.kind === 'echo').map((e) => e.id);
     const knownEchoes = echoIds.length ? await store.readEchoMessages(psidHash, echoIds) : new Map();
     const plan = planBatch(conv, events, { mode, ownAppId: deps.ownAppId, now: now(), automationHashes, knownEchoes, echoPolicy: liveIfOn ? 'strict' : 'shadow', stateOnly: paused });
+    /** Багцын хэрэглэгчийн бүх мессеж (текст, хавсралт, товч) — цагийн дарааллаар */
+    const users = events.filter((e) => e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
+    const codeOf = (e) => e.payload.quick_reply || e.payload.postback || null;
+    const asInput = (e) => ({ id: e.id, text: String(e.payload.text ?? ''), code: codeOf(e), at: e.eventTime });
+    // Нууцлал — САЛАА БҮРИЙН ӨМНӨ (агент, зураг, ажилтных яриа, сүүдэр, cron), мөрийг АНХ бичихээс ч өмнө: нэр / утасны алхамд,
+    // эсвэл тэр алхамд тасарснаас хойших цонхонд бичсэн нэр, дугаартай мөр хадгалалтад «[нэр]» / «[утас]» болно (flow.js
+    // privateMasks — багцын ЭХНИЙ төлөв, мессеж ирсэн мөчөөр). Эрсдэлийн дохиотой мөрийг ХЭЗЭЭ Ч үгүй
+    const masks = mode !== 'off' && !paused ? privateMasks(thread.booking, users.map(asInput), now(), asDate(thread.bkMaskUntil)) : [];
+    const maskOf = new Map(masks.map((m) => [m.id, m.mask]));
+    // Ярианы мөрийг нууцалсан хэлбэрээр нь БИЧНЭ (доорх event-ийн маск унасан ч мөрөнд түүхий текст үлдэхгүй)
+    const toSave = masks.length ? { ...plan, messages: plan.messages.map((m) => (m.role === 'user' && maskOf.has(m.eventId) ? { ...m, text: maskOf.get(m.eventId), textHash: null } : m)) } : plan;
+    // Ботын «сүүлд илгээсэн» мөчийг арилгах багц (дараагийн ботын мессеж танилцуулгын мөртэй явна): яриа ажилтных болсон,
+    // ажилтан хариулсан, эсвэл яриа ажилтнаас бот руу буцсан. Ажилтных ярианд зөвхөн үйлчлүүлэгч бичсэн багц арилгахгүй —
+    // тэнд төлбөрийн төлөвийн хариу (`pay`) явсан байж болох бөгөөд товч дарах бүрд танилцуулга давтагдах ёсгүй
+    const returned = conv.state !== 'bot' && plan.conversation.state === 'bot';
+    const staffSpoke = (asDate(plan.conversation.lastStaffAt)?.getTime() ?? 0) !== (conv.lastStaffAt?.getTime() ?? 0);
+    const reintroduce = returned || staffSpoke || (conv.state === 'bot' && plan.conversation.state !== 'bot');
+    // Ажилтных ярианд «төлчихлөө» гэсэн БИЧВЭРТ төлбөрийн төлөвөөр хариулах зам (engine.payStatus (б)) хаалттай эсэх —
+    // `thread.payTextOff` = хамгийн сүүлийн хаах шалтгааны МӨЧ (мессежийн өөрийн мөч; байхгүй = нээлттэй). Зарчим: ярианд хэн ч
+    // уншаагүй, эмнэлгийн агуулгатай байж болзошгүй зүйл байвал бот бичвэрт дуугүй (ботын хариу ажилтны ирсэн хайрцагт яриаг
+    // «хариулсан» мэт харагдуулна). Хаах шалтгаан:
+    //   · эрсдэлийн дохиотой мессеж (гаж нөлөө, гомдол, буцаалт… — «ажилтантай ярих» хүсэлтээс бусад) — ярианы ямар ч төлөвт;
+    //   · зураг / бичлэг / дуут мессеж / файл (стикер биш) — ярианы ямар ч төлөвт: агуулгыг нь AI ч, код ч уншдаггүй;
+    //   · ажилтных ярианд ирсэн, төлбөрийн тухай БИШ бичвэр (flow.js isPayTalkOnly-д таараагүй — латин ч, богино ч): ажилтанд
+    //     хандсан мессеж, кодын дохио танихгүй эмнэлгийн агуулга («Нүд харахгүй болчихлоо») байж болно (4-р шалгалт). Товч биш;
+    //   · шилжсэнээс хойш пэйжээс гарсан ЯМАР Ч мессеж — ажилтан, эсвэл Meta-ийн автомат гэж ангилагдсан (хэрэглэгчийн
+    //     мессежээс ≤ 8 с-ийн дараах хурдан хариуг хатуу бодлого автомат гэдэг) хариу. Манай ботын өөрийн echo биш;
+    //   · яаралтай зогсоолтын үед ирсэн үйлчлүүлэгчийн мессеж — агуулгыг нь хадгалдаггүй (webhook) тул эрсдэлтэй эсэхийг мэдэхгүй;
+    //   · яриа ботын шилжүүлэлтГҮЙГЭЭР ажилтных болсон (ажилтан өөрөө бичсэн, яриаг Page Inbox авсан) — шалтгааныг нь мэдэхгүй;
+    //   · яриаг ажилтанд шилжүүлсэн шалтгаан «гэмгүй» гэдэг нь тодорхой биш (deliver — агентын `payTextOk`), thread_owned (outbound).
+    // НААЛДАМХАЙ: яриа ботод буцсан ч, бот хариулсан ч хэвээр. Арилах цорын ганц зам — дараагийн «гэмгүй» шилжүүлэлтийн үед
+    // хамгийн сүүлийн шалтгаанаас хойш ажилтан хариулсан байх (deliver, offResolved). «Төлбөр шалгах» ТОВЧ-ид хамаагүй.
+    const humanNow = plan.conversation.state !== 'bot';
+    const humanSince = asDate(plan.conversation.humanSince);
+    const sentAtOf = (e) => asDate(e.eventTime) ?? now();
+    const causes = [];
+    if (detectRiskSignals(users.map((e) => String(e.payload.text ?? '')).join('\n')).some((k) => k !== 'human_request')) causes.push(latestOf(users.map(sentAtOf)));
+    for (const e of users) {
+      const file = (e.payload.attachments ?? []).some((a) => a !== 'sticker');
+      const text = String(e.payload.text ?? '').trim();
+      if (file || (humanNow && !codeOf(e) && Boolean(text) && !isPayTalkOnly(text))) causes.push(sentAtOf(e));
+    }
+    for (const m of plan.messages) {
+      if (humanNow && (m.role === 'staff' || m.role === 'automation') && (!humanSince || !asDate(m.sentAt) || m.sentAt.getTime() >= humanSince.getTime())) causes.push(asDate(m.sentAt) ?? now());
+    }
+    if (paused && users.length > 0) causes.push(latestOf(users.map(sentAtOf)));
+    if (conv.state === 'bot' && humanNow) causes.push(humanSince ?? now());
+    const offWas = asDate(thread.payTextOff);
+    const offAt = latestOf([offWas, ...causes]);
+    // Ярианы төлөвтэй НЭГ бичилтээр хадгалах талбарууд: багц дунд тасарч дахин оролдоход (тэр үед төлөв аль хэдийн шинэ тул
+    // дээрх харьцуулалт давтагдахгүй) танилцуулгын мөр, хаалт алдагдахгүй
+    const atomic = {};
+    if (reintroduce && thread.lastBotSentAt) atomic.lastBotSentAt = null;
+    if ((offAt?.getTime() ?? null) !== (offWas?.getTime() ?? null)) atomic.payTextOff = offAt;
     // Зогсоолтын үед мессежийн мөр БИЧИХГҮЙ (текстгүй тэмдэг л ирдэг — ботын урьдчилан бичсэн мөрийг хоосноор дарахгүй)
-    await store.saveBatch(psidHash, paused ? { ...plan, messages: [] } : plan, thread);
-    const nextThread = { ...thread, ...plan.conversation };
-    // Ажилтан оролцож байгаа ярианд ботын «сүүлд илгээсэн» мөчийг арилгана — бот буцаж ирэхдээ дахин танилцуулна
-    const base = plan.conversation.state !== 'bot' && thread.lastBotSentAt ? { lastBotSentAt: null } : {};
-    // Ажилтан энэ ярианд оролцсон — захиалгын урсгал цуцлагдана (ажилтан үргэлжлүүлнэ)
-    if (plan.conversation.state !== 'bot' && thread.booking) Object.assign(base, BOOKING_CLEAR);
+    await store.saveBatch(psidHash, paused ? { ...plan, messages: [] } : toSave, thread, atomic);
+    // Event баримтын текст (webhook аль хэдийн хадгалсан) — мөн маск; унавал багц дахин оролдогдоно
+    for (const m of masks) await store.maskUserMessage(psidHash, m.id, m.mask);
+    const nextThread = { ...thread, ...plan.conversation, ...(reintroduce ? { lastBotSentAt: null } : {}), payTextOff: offAt };
+    const base = {};
+    // Нууцлалын цонх (flow.js cancelFields) дууссан бол талбарыг арилгана
+    if (asDate(thread.bkMaskUntil) && thread.bkMaskUntil.getTime() <= now().getTime()) base.bkMaskUntil = null;
+    // Дараалсан зургийн мөч (engine.media — эхний зургийн хариу урсгалыг дуусгасны дараах дараалал) хуучирсан бол арилгана
+    if (asDate(thread.bkMediaAt) && now().getTime() - thread.bkMediaAt.getTime() > MEDIA_BURST_MS) base.bkMediaAt = null;
+    // Ажилтан энэ ярианд оролцсон — захиалгын урсгал цуцлагдана (ажилтан үргэлжлүүлнэ); төлбөр хүлээж буй төлөв хэвээр
+    if (plan.conversation.state !== 'bot' && thread.booking) Object.assign(base, cancelFields(thread.booking, now()));
     // Энэ багцын ХАРИУЛААГҮЙ хэрэглэгчийн мессежүүд — эрсдэлийн дохионы оролтод заавал орно (дараалал алдагдсан ч);
-    // ажилтны аль хэдийн хариулсан мессеж орохгүй
-    let batchText = plan.unanswered ?? [];
+    // ажилтны аль хэдийн хариулсан мессеж орохгүй. `rawTexts` — engine-д (эрсдэлийн шалгалт, нэр / утасны оролт) ӨӨРЧЛӨӨГҮЙ
+    // хэлбэрээр; `batchText` — агент, ноорогт очих хувилбар (нэр, дугаартай мөрийг нууцалсан)
+    const rawTexts = plan.unanswered ?? [];
+    let batchText = rawTexts;
+    if (masks.length) {
+      const hidden = new Map(masks.map((m) => [users.find((e) => e.id === m.id)?.payload.text, m.mask]));
+      batchText = rawTexts.map((x) => hidden.get(x) ?? x);
+    }
     const ctx = { psidHash, recipient, plan, nextThread, events, actions, batchText };
     // «Ажилтанд дамжууллаа» нөөц хариу ЗӨВХӨН хүлээн авагчтай (webhook) үед: мэдэгдлийг үйлчлүүлэгчид хүргэж чадахгүй
     // нөхөлтөд (cron) яриаг хүнд шилжүүлээд ботыг 12 цаг дуугүй болгохгүй — хуучнаар дахин оролдоно
@@ -163,21 +282,17 @@ export function createPipeline(deps) {
       let flow = null;
       if (bookingOn) {
         if (booking.engaged(nextThread, replyTo, now())) {
-          // Багцын хэрэглэгчийн бүх мессеж (хавсралт ч — асуулт + зураг хамт ирвэл урсгал биш, AI зам шийднэ)
-          const users = events.filter((e) => e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
+          // Багцын хэрэглэгчийн бүх мессеж (хавсралт ч — асуулт + зураг хамт ирвэл урсгал биш, AI зам шийднэ). Текст —
+          // НУУЦЛААГҮЙ хэлбэрээр: эрсдэлийн шалгалт («99112233 нүүр хавдаад байна») нууцалсан текст дээр хийгдэхгүй
           const fr = await booking.handle({
             psidHash, thread: nextThread, event: replyTo, deadline,
-            batch: {
-              texts: batchText,
-              codes: users.map((e) => e.payload.quick_reply || e.payload.postback || null),
-              events: users.map((e) => ({ id: e.id, text: String(e.payload.text ?? ''), code: e.payload.quick_reply || e.payload.postback || null })),
-            },
+            batch: { texts: rawTexts, codes: users.map(codeOf), events: users.map(asInput) },
             // Утас — ЗӨВХӨН хариулж буй мессежийнх (өөр мессежийн дугаартай хэзээ ч хослуулахгүй)
             livePhone: livePhones?.get(replyTo.id) ?? null,
             preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
           });
-          // Нэрийн алхамд бичсэн мөрүүд — үр дүн ямар ч байсан (алдаа, хойшлуулалт, AI зам) хадгалсан текстийг «[нэр]» болгоно;
-          // агентад өгөх багцын текстээс ч арилгана (ноорогийн userText-д нэр үлдэхгүй)
+          // Engine «нэр мөн үү?» гэж асуусан үг (эрсдэлийн язгууртай нэр — privateMasks эрсдэлтэй мөрийг нууцалдаггүй тул энд):
+          // хадгалсан текстийг «[нэр]» болгоно; агентад өгөх багцын текстээс ч арилгана (ноорогийн userText-д нэр үлдэхгүй)
           const maskIds = Array.isArray(fr.maskEventIds) ? fr.maskEventIds : [];
           if (maskIds.length) {
             for (const id of maskIds) await store.maskUserMessage(psidHash, id);
@@ -260,11 +375,77 @@ export function createPipeline(deps) {
       return { release };
     }
     if (plan.action.type === 'media_template') {
-      const r = await agent.mediaDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, live, stickerOnly: plan.action.stickerOnly === true });
+      const replyTo = events.find((e) => e.id === plan.action.replyToEventId) ?? null;
+      const stickerOnly = plan.action.stickerOnly === true;
+      // --- Чатаар цаг захиалах урсгалын дундуур зөвхөн хавсралт ирсэн: захиалгыг таслахгүй (нэг удаа) ---
+      const flowState = bookingActive(nextThread.booking, now()) ? nextThread.booking : null;
+      // (эсвэл эхний зургийн хариу урсгалыг дөнгөж дуусгасан — араас нь дараалан ирсэн зураг: thread.bkMediaAt)
+      const inFlow = Boolean(booking) && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true && !stickerOnly
+        && booking.enabled(settings, psidHash) && (Boolean(flowState) || Boolean(asDate(nextThread.bkMediaAt)));
+      /** Ажилтанд шилжүүлэх загвар хариуны доор нэмэх мөр (захиалга чимээгүй алга болохгүй) */
+      let note = null;
+      if (inFlow) {
+        const fr = await booking.media({
+          psidHash, thread: nextThread, event: replyTo, deadline,
+          preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
+        });
+        if (fr?.type === 'quiet') {
+          // Нэг дор дараалан илгээсэн зургууд — эхнийхэд нь аль хэдийн хариулсан: дахин хариулахгүй, шилжүүлэхгүй
+          await store.finishEvents(plan.eventStatus);
+          actions.push('media_burst');
+          return { release: { ...base } };
+        }
+        if (fr) {
+          const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, media: true });
+          actions.push(`flow_media_${fr.step}`);
+          const result = { sent: false };
+          const fields = await deliver({ ...ctx, r, result });
+          // Сануулга ХҮРЭЭГҮЙ (таг, цонх, хуучирсан мессеж, давхар боловсруулалт, алдаа): «хэн ч үзээгүй, ажилтанд үзүүлэх бол…»
+          // гэдгийг үйлчлүүлэгч аваагүй — хуучин аюулгүй зам: яриа ажилтанд (зураг ирснийг ажилтан харна)
+          if (!result.sent) Object.assign(fields, toHuman(nextThread));
+          return { release: { ...base, ...fr.always, ...fields } };
+        }
+        // Хоёр дахь удаа (эсвэл сануулгыг илгээх боломжгүй / хугацаа бага): хуучнаар ажилтанд + захиалгын тухай нэг мөр.
+        // Цаг хадгалах хугацаа (hold) дууссан бол «захиалга хэвээр» гэж амлахгүй — төлөвийг товчоор шалгуулна
+        note = !flowState ? null : flowState.step !== 'pay' ? 'unfinished' : bookingHoldLive(flowState, now()) ? 'pay' : 'pay_late';
+      }
+      const r = await agent.mediaDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, live, stickerOnly, note });
       actions.push('media');
       const release = { ...base };
       if (live) Object.assign(release, await deliver({ ...ctx, r }));
       return { release };
+    }
+    // --- Яриа ажилтных: бот дуугүй. Ганц үл хамаарах зүйл — чатаар авсан захиалгын ТӨЛБӨРИЙН ТӨЛӨВ (engine.payStatus) ---
+    const waiting = plan.waiting ?? null;
+    if (waiting && !waiting.standby && Boolean(booking) && live && Boolean(recipient) && booking.enabled(settings, psidHash)) {
+      const replyTo = events.find((e) => e.id === waiting.replyToEventId) ?? null;
+      const since = asDate(nextThread.humanSince);
+      const staffAt = asDate(nextThread.lastStaffAt);
+      let fr = null;
+      try {
+        fr = replyTo ? await booking.payStatus({
+          psidHash, thread: nextThread, deadline,
+          events: users.filter((e) => waiting.eventIds.includes(e.id)).map(asInput),
+          // Ажилтан энэ шилжилтээс хойш хариулсан эсэх («төлчихлөө» гэсэн бичвэрт зөвхөн ажилтан хариулаагүй үед)
+          staffEngaged: Boolean(staffAt) && (!since || staffAt.getTime() >= since.getTime() - STAFF_ENGAGED_SLACK_MS),
+          // Бичвэрийн зам хаалттай (ярианд хэн ч уншаагүй зүйл байж болзошгүй — дээрх шалтгаанууд)
+          textOff: Boolean(asDate(nextThread.payTextOff)),
+          preflight: () => outbound.preflight({ psidHash, recipient, kind: 'pay', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
+        }) : null;
+      } catch (e) {
+        // Төлбөрийн шалгалт унасан — ажилтных яриаг дахин боловсруулж саатуулахгүй: дуугүй (ажилтан хариулна)
+        log(`[messenger] ажилтных ярианд төлбөрийн төлөвийг шалгаж чадсангүй: ${describeError(e)}`);
+        fr = null;
+      }
+      if (fr?.type === 'defer') {
+        actions.push('deadline');
+        return { release: { ...base }, stop: true };
+      }
+      if (fr) {
+        const r = await agent.flowDraft({ psidHash, replyToEventId: waiting.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, kind: 'pay' });
+        actions.push('flow_pay_human');
+        return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r, replyToEventId: waiting.replyToEventId, standby: false, keepState: true })) } };
+      }
     }
     await store.finishEvents(plan.eventStatus);
     actions.push(plan.action.reason);

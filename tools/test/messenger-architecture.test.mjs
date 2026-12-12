@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { vercelIgnore } from '../lib/assets.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -140,6 +141,14 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
   assert.ok(src[ENGINE].indexOf('await preflight()') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ preflight');
   assert.ok(src[ENGINE].indexOf('store.reserveBookingPost(') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ таг');
   assert.ok(src[ENGINE].indexOf('store.saveChatBooking(') > src[ENGINE].indexOf('ub.createBooking('));
+  // Зураг / ажилтных ярианы зам (media, payStatus): төлөв уншиж тогтмол текст л буцаана — захиалга үүсгэх, шинэ урсгал эхлүүлэх,
+  // утас авах зам руу ХЭЗЭЭ Ч орохгүй; илгээж чадах эсэхийг (preflight) UB Beauty-г дуудахаас өмнө шалгана
+  const part = (from, to) => src[ENGINE].slice(src[ENGINE].indexOf(from), src[ENGINE].indexOf(to));
+  for (const [name, code] of [['media', part('async media(', 'async payStatus(')], ['payStatus', part('async payStatus(', 'async start(')]]) {
+    assert.ok(code.length > 200, `${name}: биеийг олсонгүй`);
+    assert.ok(!/\bbook\(|createBooking|startFresh|reserveBookingPost|saveChatBooking|livePhone/.test(code), `${name}: захиалга үүсгэх зам`);
+    assert.ok(code.indexOf('await preflight()') > 0 && code.indexOf('await preflight()') < code.indexOf('payCheck('), `${name}: төлбөр шалгахаас ӨМНӨ preflight`);
+  }
   // Cron UB Beauty-ийн захиалгын API-г дуудахгүй (зөвхөн төлөв цэвэрлэнэ)
   assert.match(src['api/_lib/cron.js'], /purgeBookingState\(/);
 });
@@ -266,4 +275,27 @@ test('нууц: api/**-д нууцын утга, түлхүүрийн хэлбэ
     assert.ok(!/console\.(?:log|warn|error)\([^)]*process\.env/.test(s), `${f}: env-ийг логлож байна`);
     assert.ok(!/console\.log\(/.test(s), `${f}: console.log (body/текст алдагдах эрсдэл) — log()/console.warn тогтмол мессежтэй`);
   }
+});
+
+test('тестийн хамгаалалт: тест бодит сүлжээ рүү хандаж чадахгүй — fetch тарьж өгөөгүй дуудлага алдаа шидэж, тестийн файлыг УНАГААНА; хуурамч серверүүд хамгаалалтыг ачаална; `npm test` тестийн файл БҮРД ачаална', () => {
+  const GUARD = join(ROOT, 'tools/test/_no-network.mjs');
+  for (const fake of ['tools/test/_fake-firestore.mjs', 'tools/test/_fake-ub.mjs']) {
+    assert.match(readFileSync(join(ROOT, fake), 'utf8'), /^import '\.\/_no-network\.mjs';$/m, `${fake}: хамгаалалтыг ачаалаагүй`);
+  }
+  // Зан төлөв — ТУСДАА процесст (энэ файлыг унагаахгүйн тулд). Сүлжээ рүү юу ч гарахгүй: хамгаалалт хүсэлт үүсэхээс өмнө шиднэ.
+  // Код алдааг барьж аваад цааш явсан ч гарах код 1 (node --test тэр файлыг унасан гэж тооцно); query (token) хэвлэгдэхгүй
+  const code = `await import(${JSON.stringify(pathToFileURL(GUARD).href)});
+    try { await fetch('https://example.invalid/v1/me?access_token=SECRET'); console.log('reached'); } catch (e) { console.log('caught:' + e.message); }
+    try { await fetch({ url: 'https://example.invalid/obj' }); } catch { console.log('caught-2'); }`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n').map((l) => l.trim()), ['caught:test network guard: real fetch is blocked', 'caught-2']);
+  assert.ok(r.stderr.includes('https://example.invalid/v1/me') && r.stderr.includes('https://example.invalid/obj') && !r.stderr.includes('SECRET'), r.stderr);
+  // `npm test`: хамгаалалтыг `--import`-оор тестийн файл БҮРД ачаална — хуурамч серверүүдийг ашигладаггүй файлд ч (4-р шалгалт).
+  // `node --test` нь `--import`-ийг тестийн дэд процесст дамжуулдаг эсэхийг бодитоор шалгана (fixtures/guard-probe.mjs)
+  assert.equal(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts.test, "node --test --import ./tools/test/_no-network.mjs 'tools/test/*.test.mjs'");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;   // энэ файл өөрөө тестийн дэд процесс — дотор нь шинэ, бие даасан `node --test` ажиллуулна
+  const probe = (args) => spawnSync(process.execPath, ['--test', ...args, join(ROOT, 'tools/test/fixtures/guard-probe.mjs')], { cwd: ROOT, env, encoding: 'utf8' }).status;
+  assert.deepEqual([probe(['--import', './tools/test/_no-network.mjs']), probe([])], [0, 1], '--import-той бол идэвхтэй, үгүй бол идэвхгүй');
 });

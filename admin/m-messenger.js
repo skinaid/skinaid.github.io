@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus, autoGrow } from './ui.js?v=0c4177b0';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=88912222';
-import * as training from './m-messenger-train.js?v=e647b7af';
-import * as overview from './m-messenger-overview.js?v=ff2a1385';
-import { api } from './messenger-api.js?v=9381772c';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, isMediaFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=33e780c0';
+import * as training from './m-messenger-train.js?v=cf4fb6cd';
+import * as overview from './m-messenger-overview.js?v=ba673214';
+import { api } from './messenger-api.js?v=f1c7dcbd';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -124,15 +124,17 @@ function sendRow(d) {
 /** Цаг захиалгын алхмын ноорог (AI-гүй, кодын текст): үнэлгээгүй, жишээ болгохгүй — юу илгээснийг л харуулна */
 function flowCardHtml(d) {
   const id = esc(d.id);
+  // Алхмын дунд зураг / файл ирсэн: бот «хараахан хэн ч үзээгүй» гэж сануулаад захиалгыг үргэлжлүүлсэн — зургийг ажилтан үзнэ
+  const media = isMediaFlowDraft(d);
   return `<article class="ms-card ms-card--flow" data-id="${id}" aria-labelledby="msh-${id}">
     <header class="ms-card__head">
-      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Цаг захиалгын алхам</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}</h2>
+      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Цаг захиалгын алхам</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}${media ? ' <span class="ms-tone ms-tone--warn">Зураг / файл ирсэн</span>' : ''}</h2>
       <span class="muted">${esc(fmtDate(d.createdAt))}</span>
     </header>
-    <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : '<em class="muted">(товч дарсан)</em>'}</p></div>
+    <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : `<em class="muted">${media ? '(зураг / файл илгээсэн)' : '(товч дарсан)'}</em>`}</p></div>
     ${d.wouldSend ? `<div class="ms-block ms-block--send"><span class="ms-label">${d.sendStatus === 'sent' ? 'Үйлчлүүлэгчид илгээсэн текст' : 'Илгээх байсан текст'}</span><p class="ms-text">${esc(d.wouldSend)}</p></div>` : ''}
     ${sendRow(d)}
-    <p class="ms-why">AI-гүй, урьдчилан бичсэн алхам — үнэлэх шаардлагагүй. Үйлчлүүлэгчийн нэр «[нэр]», утас «[утас]» гэж хадгалагдана.</p>
+    <p class="ms-why">${media ? 'Захиалгын дунд зураг / файл ирсэн — үйлчлүүлэгчид «хараахан хэн ч үзээгүй» гэж хэлээд захиалгыг үргэлжлүүлсэн. Зургийг Messenger-ийн ирсэн мессежээс үзнэ үү. ' : ''}AI-гүй, урьдчилан бичсэн алхам — үнэлэх шаардлагагүй. Үйлчлүүлэгчийн нэр «[нэр]», утас «[утас]» гэж хадгалагдана.</p>
   </article>`;
 }
 

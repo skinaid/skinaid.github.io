@@ -245,6 +245,31 @@ test("ажилтан (Page Inbox) хариулсан echo → state human, бо�
   assert.equal(idle.action.type, "agent");
 });
 
+test("яриа ажилтных (human_active): `waiting` = хариулаагүй үлдсэн хэрэглэгчийн мессежүүд — үйлдэл хэвээр «юу ч үгүй»; бусад үед талбар байхгүй", () => {
+  const human = { ...conv0, state: "human", humanSince: new Date(T - 3600_000), lastStaffAt: new Date(T - 3600_000) };
+  const pay = { text: "Төлбөр шалгах", postback: "BK:pay:abcdefghijkl" };
+  const p = plan(human, [ev("a", "message", T, { text: "Төлчихлөө" }), ev("i", "attachment", T + 1000, { attachments: ["image"] }), ev("b", "postback", T + 2000, pay)]);
+  assert.deepEqual(p.action, { type: "none", reason: "human_active" }, "үйлдэл хэвээр — бот дуугүй");
+  assert.deepEqual(p.waiting, { replyToEventId: "b", standby: false, eventIds: ["a", "i", "b"] });
+  assert.deepEqual(p.unanswered, [], "AI-д очих текст байхгүй хэвээр");
+  assert.equal(p.conversation.state, "human");
+  // Ажилтан багцын дунд хариулсан — түүнээс ХОЙШХИ мессеж л хүлээгдэж байна
+  const mid = plan(human, [ev("a", "message", T, { text: "Төлчихлөө" }), ev("e", "echo", T + 60_000, { text: "Шалгая", app_id: PAGE_INBOX_APP_ID }), ev("b", "postback", T + 120_000, pay)]);
+  assert.deepEqual([mid.action.reason, mid.waiting.eventIds], ["human_active", ["b"]]);
+  // Ажилтан хамгийн сүүлд хариулсан → хүлээгдэж буй мессеж алга
+  const done = plan(human, [ev("b", "postback", T, pay), ev("e", "echo", T + 60_000, { text: "Төлбөр орсон байна", app_id: PAGE_INBOX_APP_ID })]);
+  assert.deepEqual([done.action.reason, "waiting" in done], ["already_answered", false]);
+  // Яриаг өөр апп эзэмшиж байна (standby) — тэмдэглэнэ (pipeline тэнд юу ч илгээхгүй)
+  assert.equal(plan(human, [ev("s", "postback", T, { ...pay, standby: true })]).waiting.standby, true);
+  // Ботын яриа, зогсоолт, унтраалттай горим — талбар байхгүй
+  assert.equal("waiting" in plan(conv0, [ev("n", "message", T, { text: "Сайн уу" })]), false);
+  assert.equal("waiting" in planBatch(human, [ev("n", "postback", T, pay)], { mode: "shadow", ownAppId: APP, now: new Date(T + 5000), stateOnly: true }), false);
+  assert.equal("waiting" in planBatch(human, [ev("n", "postback", T, pay)], { mode: "off", ownAppId: APP, now: new Date(T + 5000) }), false);
+  // 12 цаг өнгөрсөн → бот руу буцна: ердийн үйлдэл, `waiting` байхгүй
+  const back = plan(human, [ev("l", "message", T + HUMAN_IDLE_HOURS * 3600_000, { text: "Сайн байна уу" })]);
+  assert.deepEqual([back.conversation.state, back.action.type, "waiting" in back], ["bot", "agent", false]);
+});
+
 test("манай аппын echo (META_APP_ID) = ботын мессеж, төлөв өөрчлөхгүй; take_thread_control → human; standby → оролцохгүй", () => {
   const own = plan(conv0, [ev("e", "echo", T, { text: "AI хариу", app_id: APP })]);
   assert.equal(own.messages[0].role, "bot");

@@ -214,6 +214,12 @@ test('захиалгын урсгалын текст (flow.js) ба хариун
     F.renderStaff(state, [{ name: 'Эмч Сараа', title: 'Арьсны эмч' }], 'эмч'),
     F.renderTimes(state, [{ label: '14:30' }, { label: '15:00' }], { hasMore: true }),
     F.renderName(state),
+    // «“…” — таны нэр мөн үү?» (эрсдэлийн язгууртай нэр)
+    F.renderNameAsk(state, 'Нялхмаа'),
+    // …«Биш / Үгүй» гэж бичсэн → хариуцсан ажилтанд (ерөнхий загвар)
+    F.renderAskNo(),
+    // Үйлчилгээ захиалга авахгүй болсон үед ирсэн зураг: сануулга («үргэлжлүүлье»-гүй) + мэдэгдэл + ангилал
+    F.withNotice(F.withNotice(F.renderCategories(state, ['Арьсны оношлогоо, эмчийн үзлэг', 'Тарилгын эмчилгээ']), F.messageForError('SERVICE_UNAVAILABLE').text), F.mediaNotice(PHONE, { go: false })),
     ...['prepay', 'request', 'auto_confirm'].map((mode) => F.renderSummary(state, { mode })),
     F.renderPayment(info, pay, ctx),
     F.renderPayment(info, { ...pay, url: null }, ctx),
@@ -224,8 +230,13 @@ test('захиалгын урсгалын текст (flow.js) ба хариун
       { status: 'confirmed', payment: { status: 'paid', amount: 20000, holdUntil: hold, url: null } },
       { status: 'cancelled', payment: { status: 'expired', amount: 20000, holdUntil: hold, url: null } },
       { status: 'pending_payment', payment: { status: 'pending', amount: 20000, holdUntil: hold, url: 'https://pay.example.test/x' } },
-    ].map((view) => F.renderPayStatus(info, view, ctx)),
+    ].flatMap((view) => [F.renderPayStatus(info, view, ctx), F.renderPayStatus(info, view, { ...ctx, human: true })]),
     ...['cancelled', 'unknown', 'wait', 'unavailable'].map((kind) => F.renderEnd(kind, { link: 'https://www.skinaid.mn/holboo-barih/', clinicPhone: PHONE })),
+    // Алхмын дунд зураг / файл ирэхэд: сануулга + алхам; төлбөрийн алхамд сануулга + төлбөрийн төлөв (товчтой загвар ≤ 640)
+    F.withNotice(F.renderName(state), F.mediaNotice(PHONE)),
+    F.withNotice(F.renderSummary(state), F.mediaNotice(PHONE)),
+    F.withNotice(F.renderPayStatus(info, { status: 'pending_payment', payment: { status: 'pending', amount: 20000, holdUntil: hold, url: 'https://pay.example.test/x' } }, ctx), F.mediaPayNotice()),
+    { text: F.messageForError('NETWORK', { where: 'check', clinicPhone: PHONE }).text, buttons: F.checkButtons(ctx.ref) },
   ];
   const texts = [];
   for (const m of msgs) {
@@ -245,7 +256,10 @@ test('захиалгын урсгалын текст (flow.js) ба хариун
     }
   }
   texts.push(...Object.values(F.NOTICE), F.BOOK_QR.title, F.RESUME_QR.title, HUMAN_QUICK_REPLY.title, CHAT_BOOK_HINT, CHAT_RESUME_HINT,
-    contactLine({ phone: PHONE, email: 'info@example.test' }));
+    contactLine({ phone: PHONE, email: 'info@example.test' }),
+    // Зураг / файлын сануулга (утастай, утасгүй, «үргэлжлүүлье»-гүй), ажилтанд шилжих үеийн захиалгын мөрүүд
+    F.mediaNotice(PHONE), F.mediaNotice(''), F.mediaNotice(PHONE, { go: false }), F.mediaPayNotice(), F.payKeptNote, F.payLateNote,
+    F.unfinishedNote('https://www.skinaid.mn/#contact'), F.unfinishedNote(''));
   assert.ok(texts.length > 60, `текст ${texts.length}`);
   for (const t of new Set(texts)) {
     assert.equal(typeof t, 'string');

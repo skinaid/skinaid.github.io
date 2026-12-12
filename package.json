@@ -4,7 +4,7 @@
   "type": "module",
   "description": "SkinAid.mn — зөвхөн Vercel Functions (api/) хамаарал. Сайтын build (tools/build.mjs) хамааралгүй хэвээр.",
   "scripts": {
-    "test": "node --test 'tools/test/*.test.mjs'"
+    "test": "node --test --import ./tools/test/_no-network.mjs 'tools/test/*.test.mjs'"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
