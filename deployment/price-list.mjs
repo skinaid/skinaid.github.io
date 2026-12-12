@@ -27,6 +27,23 @@ function rowHTML(name, t, p, note) {
 }
 
 /**
+ * Харагдах мөрүүдийг ангиллаар бүлэглэнэ. /une (энэ файл) ба /emchilgee (hub-list.mjs) хоёулаа ҮҮГЭЭР бүлэглэдэг тул
+ * нэг каталогоос хоёр хуудсанд яг ижил ангиллууд гарна — /une-ийн `/emchilgee#<key>` холбоос бүрийн буух хэсэг
+ * hub дээр заавал байна. Нэргүй мөр, мөргүй ангилал гарахгүй.
+ * @param cats  { key: 'Ангиллын нэр' } — дараалал нь хуудасны дараалал
+ * @param rows  каталогийн харагдах мөрүүд { id, c, n, d, t, p, v? }
+ * @returns {{ key: string, label: string, known: boolean, rows: object[] }[]}
+ */
+export function catalogGroups(cats, rows) {
+  const list = (Array.isArray(rows) ? rows : []).filter((t) => t && text(t.n));
+  const known = Object.keys(cats || {});
+  const groups = known.map((key) => ({ key, label: cats[key], known: true, rows: list.filter((t) => t.c === key) }));
+  // Ангилал нь танигдаагүй мөрийг чимээгүй хаяхгүй — төгсгөлд тусад нь
+  groups.push({ ...OTHER, known: false, rows: list.filter((t) => !known.includes(t.c)) });
+  return groups.filter((g) => g.rows.length);
+}
+
+/**
  * @param cats  { key: 'Ангиллын нэр' } — дараалал нь хуудасны дараалал
  * @param rows  каталогийн харагдах мөрүүд { id, c, n, d, t, p, v? }
  * @param opts  { variants?: SKINAID_RENDER.variants (UB Beauty-ийн хувилбар `v`-г цэвэрлэгч),
@@ -34,12 +51,7 @@ function rowHTML(name, t, p, note) {
  * @returns {string} «Ангилал» гарчгийн жагсаалт + ангилал бүрийн <section> (хүснэгт). Мөргүй бол хоосон мөр.
  */
 export function priceListHTML(cats, rows, opts = {}) {
-  const list = (Array.isArray(rows) ? rows : []).filter((t) => t && text(t.n));
-  const known = Object.keys(cats || {});
-  const groups = known.map((key) => ({ key, label: cats[key], hub: !!opts.hub, rows: list.filter((t) => t.c === key) }));
-  // Ангилал нь танигдаагүй мөрийг чимээгүй хаяхгүй — төгсгөлд тусад нь
-  groups.push({ ...OTHER, hub: false, rows: list.filter((t) => !known.includes(t.c)) });
-  const shown = groups.filter((g) => g.rows.length);
+  const shown = catalogGroups(cats, rows);
   if (!shown.length) return '';
 
   const section = (g) => {
@@ -60,7 +72,7 @@ export function priceListHTML(cats, rows, opts = {}) {
       ...body,
       '    </tbody>',
       '  </table>',
-      ...(g.hub ? [`  <p><a href="/emchilgee#${esc(g.key)}">Эдгээр үйлчилгээний тайлбар →</a></p>`] : []),
+      ...(opts.hub && g.known ? [`  <p><a href="/emchilgee#${esc(g.key)}">Эдгээр үйлчилгээний тайлбар →</a></p>`] : []),
       '</section>',
     ].join('\n');
   };
