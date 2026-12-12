@@ -14,7 +14,7 @@ import { costMicroUsd, MESSENGER_MODEL } from './claude.js';
 import { errorKeys, isRetryable, reasonKey } from './claude-errors.js';
 import { CLINIC } from './clinic-facts.js';
 import { ubMonth } from './store.js';
-import { unansweredUserText } from './social/conversation-logic.js';
+import { unansweredTail, unansweredUserText } from './social/conversation-logic.js';
 import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
 import { handoffTopic } from './social/handoff-topic.js';
 import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
@@ -30,6 +30,8 @@ const CONTACT_INTENT = 'contact';
 const CONTACT_FACT = 'contact';
 /** Ноорогт харуулах контекстын мөр */
 const CONTEXT_TURNS = 6;
+/** Агентын уншдаг ярианы сүүлийн мөр (Claude-ийн контекст, хариулаагүй сүүл) — цонх дүүрэн, сүүл нээлттэй бол эрсдэлд RISK_TURNS */
+const TAIL_TURNS = 10;
 /** Захиалгын урсгалын алхмын (LLM-гүй) ноорогийн тэмдэг — AI-ийн prompt-ийн хувилбар БИШ (хямралын үнэлгээнд тооцогдохгүй) */
 export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
 /**
@@ -165,18 +167,20 @@ export function createAgent(deps) {
 
   /**
    * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + хариулаагүй мессежүүдийн БҮТЭН текст (таслалтгүй шахам — RISK_CHARS):
-   * ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`) ӨМНӨ үлдсэн мессежүүд ч (unansweredUserText pastStatus), энэ
-   * багцын мессежүүд ч (`batchText`). Бүтэн текст `userText`-тэй ижил (ердийн богино яриа) бол `userText` хэвээр.
-   * ЗӨВХӨН кодын шалгалтад (дохио, бодлого, шилжүүлгийн текстийн сэдэв) — Claude-ийн оролт (ярианы мөрүүд), ноорогийн `userText`,
-   * зардал өөрчлөгдөхгүй.
+   * `riskTurns`-ийн өргөн хариулаагүй сүүл (unansweredTail `wide`: ажилтных ярианд явсан төлбөрийн төлөвийн мөр (`statusOnly`),
+   * зөвхөн өөрийн багцад хариулсан захиалгын товчны / зургийн хариу (`readIds`) — тэдгээрийн ӨМНӨ үлдсэн мессежүүд ч; цонх дүүрэн бол
+   * урт цонхоор — riskWindow), `turns`-ийн нарийн сүүл, энэ багцын мессежүүд ч (`batchText`). Бүтэн текст `userText`-тэй ижил
+   * (ердийн богино яриа) бол `userText` хэвээр. ЗӨВХӨН кодын шалгалтад (дохио, бодлогын шалгалт — policy.js decideReply, латин бичвэр
+   * `foreign_script` г.м., шилжүүлгийн текстийн сэдэв) — Claude-ийн оролт (buildSocialRequest), ноорогийн `userText`, зардал
+   * өөрчлөгдөхгүй.
    */
-  const riskInput = (userText, turns, batchText = []) => {
+  const riskInput = (userText, turns, riskTurns = turns, batchText = []) => {
     // Таслалтгүй шахам (RISK_CHARS): анхдагч «эхний 2000 тэмдэгт» таслалт урт цонхтой хамт хуучин урт мессежүүдийн ард бичсэн
     // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно.
     // 2026-12-12 (эзэмшигчийн шийдвэр): ердийн ярианд ч — нэг удаад 2000 тэмдэгтээс урт бичсэн бол (урт мессеж, олон мессеж)
     // `userText`-ийн тасалсан хэсэгт (ихэвчлэн сүүлийн хэсэгт) бичсэн «нүүр хавдаад байна» шалгалтгүй үлддэг байв
     const narrow = unansweredUserText(turns, { max: RISK_CHARS });
-    const wide = unansweredUserText(turns, { pastStatus: true, max: RISK_CHARS });
+    const wide = unansweredTail(riskTurns, { wide: true }).texts.join('\n').slice(0, RISK_CHARS);
     const tail = wide.length > narrow.length ? wide : narrow;
     // Түүхийн сүүлд ороогүй багцын мессеж (дараалал алдагдаж хоцорч ирсэн — baseDraft-тай ижил дүрэм)
     const extra = (Array.isArray(batchText) ? batchText : []).filter((x) => typeof x === 'string' && x && !tail.includes(x));
@@ -184,6 +188,31 @@ export function createAgent(deps) {
     // `userText` (энэ багц) + БҮТЭН текст байгаа дарааллаараа — зөвхөн НЭМЭГДЭНЭ (давхардал дохио хайхад саадгүй; таслалтаар хуваагдсан
     // үг ч, төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч бүтнээрээ үлдэнэ): өмнө шилжүүлдэг байсан мессеж одоо ч шилжинэ
     return full === userText ? userText : [userText, full].filter(Boolean).join('\n');
+  };
+  /**
+   * Эрсдэлийн шалгалтын мөрүүд: TAIL_TURNS-ийн цонх дүүрэн БӨГӨӨД өргөн хариулаагүй сүүл цонхны эхэнд хүртэл үргэлжилсэн (ажилтан /
+   * ботын бүтэн хариуд хүрээгүй) бол урт цонх (RISK_TURNS) — 10-аас олон хариулаагүй мессеж, товч дарсан / төлбөрийн төлөвийн мөрүүд
+   * цонхыг дүүргэж өмнөх хариулаагүй мессежийг гаргадаг байв (5-р шалгалт). Сүүл цонх дотор хаагдсан бол урт цонх ижил үр дүн өгнө —
+   * нэмэлт уншилтгүй (ердийн хариу). ЗӨВХӨН амьд ярианд: сүүдэр ярианд ботын мөр бичигддэггүй тул сүүл ажилтны хариу хүртэл үргэлж
+   * нээлттэй — урт уншилт ноорог бүрд (+110 read) явж, сүүдрийн шилжүүлэлтийн тоог амьд горимд байхгүй шалтгаанаар өсгөдөг (аудит 12-12)
+   */
+  const riskWindow = async (psidHash, turns, live) => (live === true && turns.length >= TAIL_TURNS && unansweredTail(turns, { wide: true }).open ? store.recentTurns(psidHash, RISK_TURNS) : turns);
+  /**
+   * Захиалгын товчны / зургийн хариу (LLM-гүй) — ЗӨВХӨН энэ багцын мессежүүдэд (`batchIds`) хариулсан. Түүнээс ӨМНӨ хариулаагүй мессеж
+   * байвал (эсвэл цонх дүүрэн, сүүл нээлттэй — цонхны цаана байж болзошгүй) ботын мөрт `readIds` тэмдэглүүлнэ (outbound.js): дараагийн
+   * AI-ийн хариу тэр мессежүүдийг эрсдэлийн шалгалтад заавал уншина. Эс бөгөөс (өмнөх бүгд хариулагдсан) — бүтэн хариу (хуучнаар).
+   * `unreadIds` — урсгал УНШИЛГҮЙ залгисан бичвэр (engine `unread`): «хариулсан»-д орохгүй, мөр заавал тунгалаг (хоосон `readIds` ч —
+   * эс бөгөөс бүтэн хариу болж тэр бичвэрийг нууна; аудит 12-12)
+   * @returns {string[]|null}
+   */
+  const readsFor = (turns, batchIds, unreadIds = []) => {
+    const all = (Array.isArray(batchIds) ? batchIds : []).filter((x) => typeof x === 'string' && x);
+    const unread = new Set(Array.isArray(unreadIds) ? unreadIds : []);
+    const ids = all.filter((x) => !unread.has(x));
+    if (ids.length < all.length) return ids;
+    if (!ids.length) return null;
+    const before = unansweredTail(turns, { wide: true, handled: ids });
+    return before.texts.length > 0 || (before.open && turns.length >= TAIL_TURNS) ? ids : null;
   };
 
   const dateOf = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
@@ -338,11 +367,12 @@ export function createAgent(deps) {
      * Зураг + текст нэг багцад ирвэл энд биш — AI-ийн замаар (текстийн дохио, сэдвээр).
      * `note` — чатаар цаг захиалах урсгалын дундуур ирсэн (хоёр дахь) файл: загвар текстийн ДООР захиалгын тухай нэг мөр
      * ('pay' = захиалга, «Төлбөр шалгах» товч хэвээр; 'unfinished' = захиалга дуусаагүй үлдлээ) — захиалга чимээгүй алга болохгүй.
+     * `batchIds` — энэ багцын хариулах мессежүүд (pipeline): загвар хариу ЗӨВХӨН тэдэнд хариулсан (readsFor → `send.readIds`).
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
-     *   live?: boolean, stickerOnly?: boolean, note?: 'pay'|'pay_late'|'unfinished'|null }} input   pay_late — цаг хадгалах хугацаа дууссан
+     *   live?: boolean, stickerOnly?: boolean, note?: 'pay'|'pay_late'|'unfinished'|null, batchIds?: string[] }} input   pay_late — цаг хадгалах хугацаа дууссан
      */
-    async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false, note = null }) {
-      const [turns, clinicPhone] = await Promise.all([store.recentTurns(psidHash, CONTEXT_TURNS), clinicPhoneOrDefault()]);
+    async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false, note = null, batchIds = [] }) {
+      const [turns, clinicPhone] = await Promise.all([store.recentTurns(psidHash, TAIL_TURNS), clinicPhoneOrDefault()]);
       const quiet = Boolean(live && stickerOnly);
       const tpl = handoffTemplate('media', clinicPhone);
       const extra = !live || quiet ? '' : note === 'pay' ? payKeptNote : note === 'pay_late' ? payLateNote : note === 'unfinished' ? unfinishedNote(bookingUrl()) : '';
@@ -360,7 +390,9 @@ export function createAgent(deps) {
         run: null,
       });
       // (`payTextOk` ҮГҮЙ: зураг / файлыг хэн ч үзээгүй — түүний ард «төлчихлөө» бичвэрт бот хариулахгүй; «Төлбөр шалгах» товч хэвээр)
-      return { route: 'handoff', finalized: true, draftId: saved.draftId, quiet, send: saved.created && !quiet ? sendFor(live, 'handoff', wouldSend, 'media') : null };
+      const send = saved.created && !quiet ? sendFor(live, 'handoff', wouldSend, 'media') : null;
+      const readIds = send ? readsFor(turns, batchIds) : null;
+      return { route: 'handoff', finalized: true, draftId: saved.draftId, quiet, send: send && readIds ? { ...send, readIds } : send };
     },
 
     /**
@@ -371,12 +403,16 @@ export function createAgent(deps) {
      * `media` — алхмын дунд зураг / файл ирсэн (сануулга + алхам): ноорогт тэмдэглэнэ (`flow.media`, шалтгаан «media») — admin-ий
      * «Ажилтанд шилжүүлэх» шүүлтэд харагдана (зургийг хүн үзэх ёстой). `kind: 'pay'` — яриа ажилтных үеийн төлбөрийн төлөвийн
      * хариу: илгээх төрөл 'pay' (outbound.js зөвхөн энэ төрлийг ажилтных ярианд зөвшөөрнө), «Ажилтантай ярих» товчгүй.
+     * `batchIds` — энэ багцын хариулах мессежүүд (pipeline): алхмын хариу ЗӨВХӨН тэдэнд хариулсан — engine зөвхөн тэдний эрсдэлийг
+     * шалгасан (readsFor → `send.readIds`; 'pay'-д үгүй — тэр мөр аль хэдийн statusOnly). `unreadIds` — урсгал уншилгүй залгисан
+     * бичвэр (engine `unread`): хариулсанд тооцогдохгүй, мөр тунгалаг.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
-     *     onSent?: Record<string, any>, maskEventIds?: string[] }, media?: boolean, kind?: 'pay'|null }} input
+     *     onSent?: Record<string, any>, maskEventIds?: string[] }, media?: boolean, kind?: 'pay'|null, batchIds?: string[],
+     *   unreadIds?: string[] }} input
      */
-    async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow, media = false, kind = null }) {
-      const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
+    async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow, media = false, kind = null, batchIds = [], unreadIds = [] }) {
+      const turns = await store.recentTurns(psidHash, TAIL_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, true);
       // Зураг / файлын сануулга «Ажилтантай ярих» гэж бичихийг заадаг — нэг товшилтоор хүрэх товчийг ч нэмнэ (багтвал;
       // товчтой загвар, ажилтанд шилжүүлэх мессежид үгүй — withHumanQuick)
@@ -397,7 +433,8 @@ export function createAgent(deps) {
         }),
         run: null,
       });
-      return { route, finalized: true, draftId: saved.draftId, send: saved.created ? flowSend(shown, t, kind) : null };
+      const readIds = saved.created && kind !== 'pay' ? readsFor(turns, batchIds, unreadIds) : null;
+      return { route, finalized: true, draftId: saved.draftId, send: saved.created ? { ...flowSend(shown, t, kind), ...(readIds ? { readIds } : {}) } : null };
     },
 
     /**
@@ -423,17 +460,17 @@ export function createAgent(deps) {
       }
 
       const [turns, k, usage] = await Promise.all([
-        store.recentTurns(psidHash, 10),
+        store.recentTurns(psidHash, TAIL_TURNS),
         knowledge.load(),
         store.readUsage(month),
       ]);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
-      // Эрсдэлийн шалгалтын оролт: ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`) ӨМНӨХ хариулаагүй мессежүүд ч
-      // орно — тэр мөр тэдэнд хариулаагүй (ноорогийн `userText`, төлбөрийн ярианы шалгалт хуучнаар — зөвхөн сүүлийн хэсэг)
-      // Товч олон дарагдсан бол төлөвийн мөрүүд 10 мөрийн цонхыг дүүргэж, өмнөх хариулаагүй мессежийг цонхноос гаргана (5-р шалгалт) —
-      // тийм мөр харагдсан үед л эрсдэлийн оролтод урт цонх уншина (ердийн хариуд нэмэлт уншилтгүй)
-      const riskTurns = turns.some((x) => x.statusOnly === true) ? await store.recentTurns(psidHash, RISK_TURNS) : turns;
-      const riskText = riskInput(base.userText, riskTurns, batchText);
+      // Эрсдэлийн шалгалтын оролт: ажилтных ярианд явсан төлбөрийн төлөвийн мөр (`statusOnly`), өөрийн багцад л хариулсан захиалгын
+      // товчны / зургийн хариу (`readIds`) — тэдгээрийн ӨМНӨХ хариулаагүй мессежүүд ч орно; хариулаагүй мессежүүд БҮТНЭЭРЭЭ (2000
+      // тэмдэгтийн таслалтгүй — ноорогийн `userText`, төлбөрийн ярианы шалгалт хуучнаар). Хариулаагүй сүүл 10 мөрийн цонхны эхэнд
+      // хүртэл үргэлжилсэн бол урт цонх (riskWindow)
+      const riskTurns = await riskWindow(psidHash, turns, live);
+      const riskText = riskInput(base.userText, turns, riskTurns, batchText);
       const signals = detectRiskSignals(riskText);
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
@@ -525,10 +562,11 @@ export function createAgent(deps) {
      *   live?: boolean, reason: 'ai_error'|'thread_cap', batchText?: string[] }} input
      */
     async fallbackDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, reason, batchText = [] }) {
-      const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
+      const turns = await store.recentTurns(psidHash, TAIL_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
-      // Сэдвийн текст сонголт ч бүтэн хариулаагүй текстээр (riskInput) — 2000 тэмдэгтийн цаана бичсэн яаралтай шинж 103-тай текст авна
-      const riskText = riskInput(base.userText, turns, batchText);
+      // Текстийг AI-ийн замтай ИЖИЛ эрсдэлийн оролтоор сонгоно (төлөвийн / товчны хариуны цаана, 10 мөрөөс цааш үлдсэн хариулаагүй
+      // мессеж ч, 2000 тэмдэгтийн цаана бичсэн нь ч): яаралтай асуудалд «яаралтай» (103-тай) текст. Ноорогийн `userText` хуучнаар
+      const riskText = riskInput(base.userText, turns, await riskWindow(psidHash, turns, live), batchText);
       const signals = detectRiskSignals(riskText);
       const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), riskText);
       const wouldSend = templateText(tpl.text, thread, live);
