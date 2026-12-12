@@ -3415,7 +3415,13 @@ test('нэрийн алхмын ӨГҮҮЛБЭР (flow.js isSentenceLike — ц�
     'Их өвдлөө', 'Өвдчихлөө', 'Хаван суугаад', 'Хавагнаад', 'Улайлттай', 'Загатнаад', 'Цус гараад', 'Идээ гарсан', 'Ухаан муудаад', 'uhaan aldlaa', 'amisgal davchdaj bn',
     'Бат Болд, нүүр минь хорсоод',
     // дахин аудит (2026-12-12): «…сан / …сэн байна», гэмтэх, хуурайших, түлэгдэх, шатах, «хүнд»; том үсэгтэй латин үйл үг + «bn»
-    'Гэмтсэн байна', 'Хуурайшсан байна', 'Ширүүссэн байна', 'Шатсан', 'Хуурайшлаа', 'Түлэгдчихлээ', 'Хүнд байна', 'Nuur Havdaad bn', 'Havdaad bn', 'Uhaan bn']) {
+    'Гэмтсэн байна', 'Хуурайшсан байна', 'Ширүүссэн байна', 'Шатсан', 'Хуурайшлаа', 'Түлэгдчихлээ', 'Хүнд байна', 'Nuur Havdaad bn', 'Havdaad bn', 'Uhaan bn',
+    // гурав дахь аудит (2026-12-12): латин шинжийн үйл үг ТОМ үсгээр + «bn / baina» («…san», «…j», «-laa» — нэр болж, эсвэл нэрийг
+    // дахин асуусаар байв); «Бие муу байна», «Хэцүү байна», «Тарьсан газар хатуурсан», «Хөх болсон» (нэр болж байв)
+    'Havdsan bn', 'Havdaj baina', 'Havdchihsan bn', 'Ulaisan bn', 'Ulaij baina', 'Ovdoj bn', 'Uvduj baina', 'Zagatnaj bn', 'Hoorsoj bn', 'Gemtsen bn',
+    'Tuurlaa bn', 'Havdlaa bn', 'Tatsan bn', 'Muu bn', 'Haluun bn',
+    'Бие муу байна', 'Дотор муу байна', 'Дотор эвгүй байна', 'Муу байна', 'Хэцүү байна', 'Халуун байна', 'Хөндүүр байна', 'Сул дорой байна', 'Хатуурсан',
+    'Тарьсан газар хатуурсан', 'Тарьсан газар хатуу', 'Товойсон', 'Яр гарсан', 'Хөх болсон', 'Хар болсон', 'Цайрсан']) {
     assert.equal(F.isSentenceLike(t), true, t);
   }
   // Нэр (жагсаалт — «-лаа / -лээ», «-сан» төгсгөлтэй, «Батг-», «Арсл-» эхлэлтэй, латин), нэрээ хэлсэн хэллэг, асуулт
@@ -3430,11 +3436,35 @@ test('нэрийн алхмын ӨГҮҮЛБЭР (flow.js isSentenceLike — ц�
     'Улаан', 'Улаанаа',
     // дахин аудит (2026-12-12): латин нэр + «bn / baina» (кирилл «Бат Болд байна» шиг), «Aris», «Arsaa», «-гч», орос нэр; товчны үг
     'Bold bn', 'Bold baina', 'Bat-Erdene bn', 'Б.Болд bn', 'Bold Bat baina', 'Aris', 'Arsaa', 'Банзрагч байна', 'Серж байна', 'Иван Петрович байна',
-    'Батсүх байна', 'Хасан байна', 'болих', 'Цуцлах', 'цуцлая', '1', '12']) {
+    'Батсүх байна', 'Хасан байна', 'болих', 'Цуцлах', 'цуцлая', '1', '12',
+    // гурав дахь аудит (2026-12-12): «-сан» нэр (кирилл, латин), «-ж» / «-гч» нэр, «-лаа / -лээ» нэр + латин туслах үг; ганц «Дотор»
+    'Лувсан байна', 'Б.Лувсан байна', 'Баасан байна', 'Luvsan bn', 'Baasan baina', 'Hasan baina', 'Dorj bn', 'Batdorj bn', 'Banzragch bn', 'Jargalaa bn',
+    'Gerlee bn', 'Hulan baina', 'Дотор', 'Хөхөө', 'Хараа']) {
     assert.equal(F.isSentenceLike(t), false, String(t));
+  }
+  // «Bold bn» → «Bold» (engine нэрийн алхам туслах үггүйгээр нэр авна); өгүүлбэр, жижиг үсэг, кирилл туслах үг — null (хуучнаар)
+  for (const [t, want] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Б.Болд bn', 'Б.Болд'], ['Luvsan bn', 'Luvsan'],
+    ['Havdsan bn', null], ['Havdaad bn', null], ['bold bn', null], ['Бат Болд байна', null], ['Bold', null], ['', null], [null, null]]) {
+    assert.equal(F.latinIntroName(t), want, String(t));
   }
   // parseName (нууцлалын маскийн үндэс) өөрчлөгдөөгүй: нэрийн хэлбэртэй өгүүлбэрийг нэр гэж буцаасаар — шалгалт нь тусдаа (engine)
   for (const t of ['Нүүр хорсоод байна', 'Цуцлаарай', 'nuur havdaad bn']) assert.notEqual(F.parseName(t), null, t);
+});
+
+test('нэрийн / утасны алхмын бичвэр — «Тиймээ» + урт «э» цуваа ШУГАМАН хугацаанд (parseAskAnswer; бие даасан аудит 2026-12-12); таних хэлбэр хуучнаар', () => {
+  // ӨМНӨ: төгсгөлийн «ээ|э» хоёрдмол хуваалт — «Тиймээ» + 36 «э» + « шүү дээ» → 5.7 с, 44 «э» → 36 с (Vercel-ийн 60 с хязгаарт ойр,
+  // нэрийн алхмын бичвэр бүр parseAskAnswer / isSentenceLike / parseName-ээр орно). Одоо < 1 мс
+  for (const n of [40, 44, 60, 2000]) {
+    const t = `Тиймээ${'э'.repeat(n)} шүү дээ`;
+    const t0 = process.hrtime.bigint();
+    F.parseAskAnswer(t); F.isSentenceLike(t); F.parseName(t);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.ok(ms < 1000, `${n} «э»: ${ms.toFixed(0)} мс`);
+  }
+  for (const [t, want] of [['Тиймээ', 'y'], ['Тиймэ', 'y'], ['Тийм ээ', 'y'], ['Тиймээээээ', 'y'], ['Тиймээ шүү', 'y'], ['Мөнөө', 'y'], ['Tiim bn', 'y'],
+    ['Үгүй ээ', 'n'], ['Үгүйээээ', 'n'], ['Тийм биш', 'n'], ['Тийм шүү дээ', null], ['Тиймээ?', null]]) {
+    assert.equal(F.parseAskAnswer(t), want, t);
+  }
 });
 
 test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болгож авахгүй, дахин асуухгүй — хариуцсан ажилтанд (AI-гүй, захиалгагүй), хадгалалтад «[нэр]»; «нэр мөн үү» асуултад ч, хоёр мессежтэй багцад ч; жинхэнэ нэр хуучнаар; яаралтай шинж хуучнаар AI замаар (103-тай текст)', async () => {
@@ -3445,7 +3475,9 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
   // davchdaj bn» — кодын дохио латинд байхгүй тул AI замд орохгүй) → 103-тай яаралтай текст
   for (const [text, want] of [['Нүүр хорсоод байна', GENERIC], ['Арьс хуурайшаад байна', GENERIC], ['Батга их гарчихлаа', GENERIC], ['Цуцлаарай', GENERIC],
     ['Миний нүүрэн дээр юм гараад байна яах вэ', GENERIC], ['Их өвдлөө', GENERIC], ['nuur havdaad bn', URGENT], ['uruul havdaad bn', URGENT],
-    ['amisgal davchdaj bn', URGENT], ['uhaan aldlaa', URGENT], ['nud harahgui bolchihloo', URGENT]]) {
+    ['amisgal davchdaj bn', URGENT], ['uhaan aldlaa', URGENT], ['nud harahgui bolchihloo', URGENT],
+    // гурав дахь аудит (2026-12-12): том үсэгтэй латин шинж + «bn», «Бие муу байна» — нэр болохгүй
+    ['Havdsan bn', URGENT], ['Ulaij baina', GENERIC], ['Бие муу байна', GENERIC], ['Тарьсан газар хатуурсан', GENERIC]]) {
     const s = setup();
     await toName(s);
     const m = await say(s, text);
@@ -3455,6 +3487,8 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
       ['human', null, true, 'handoff', { step: 'end' }, 'sent', 1, 0, true], text);
     assert.ok(!stored(s).includes(text) && userRows(s).includes('[нэр]'), `${text}: хадгалалтад «[нэр]»`);
     assert.equal(offAt(s).getTime() - (s.clock().getTime() - 1000), 8000, `${text}: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с`);
+    // Ботын шилжүүлэлтийн мөр бичвэрт «хариулсан» гэж тооцогдохгүй (хоосон readIds — тунгалаг): ажилтан уншаагүй
+    assert.deepEqual([rowsOf(s).at(-1).role, rowsOf(s).at(-1).readIds], ['bot', []], `${text}: readIds`);
   }
   // «“Нялхмаа” — таны нэр мөн үү?» асуултад өгүүлбэр — мөн ажилтанд; асуусан үг хаана ч үлдэхгүй
   const a = setup();
@@ -3486,6 +3520,14 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
     await toName(o);
     assert.ok((await say(o, name)).text.includes(`• Нэр: ${name}\n`), name);
     assert.deepEqual([o.thread().state, o.thread().booking.step, o.thread().booking.name], ['bot', 'phone', name], name);
+  }
+  // Латин туслах үгтэй нэр — туслах үггүйгээр нэр болно (өмнө нь «Bold bn» гэж хадгалж, «Bold baina»-д нэрийг дахин асуусаар байв —
+  // гурав дахь аудит 2026-12-12); «Лувсан байна» — нэр (өгүүлбэр гэж ажилтанд шилжүүлэхгүй)
+  for (const [text, name] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Лувсан байна', 'Лувсан']]) {
+    const o = setup();
+    await toName(o);
+    assert.ok((await say(o, text)).text.includes(`• Нэр: ${name}\n`), text);
+    assert.deepEqual([o.thread().state, o.thread().booking.step, o.thread().booking.name], ['bot', 'phone', name], text);
   }
   // Яаралтай шинж (шинэ кодын дохио) нэрийн алхамд — хуучнаар AI зам: AI «мэнд» гэсэн ч 103-тай яаралтай текст; бичвэр нууцлагдахгүй
   const r = setup();

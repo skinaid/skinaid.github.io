@@ -399,7 +399,9 @@ export function createBookingEngine(deps) {
           note.unread = true;
           return showName(state, F.NOTICE.nameRetry);
         }
-        const name = F.parseName(text);
+        // «Bold bn», «Bold baina» → «Bold» (латин туслах үгийг хасна; өмнө нь «Bold bn»-ийг нэр болгож, «Bold baina»-д нэрийг дахин
+        // асуусаар байв — дахин аудит 2026-12-12). Өгүүлбэр («Havdsan bn») энд хүрэхгүй — handle ажилтанд шилжүүлнэ
+        const name = F.parseName(F.latinIntroName(text) ?? text);
         if (name) return showSummary({ ...state, name, ask: null });
         // Нэрийн алхамд бичсэн бусад бичвэр нэр агуулж болзошгүй («миний овог …») — AI руу ЯВУУЛАХГҮЙ, хадгалалтад «[нэр]»
         // (handle нууцална): дахин асууна. Асуулттай бол «Ажилтантай ярих».

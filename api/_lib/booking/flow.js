@@ -158,7 +158,10 @@ export function parseTyped(text) {
  */
 const foldAnswer = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/ү/g, 'у').replace(/ө/g, 'о').replace(/й/g, 'и')
   .replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-const ANSWER_TAIL = '(?:шуу|шу|баина|бна|ээ|оо|аа|э|shuu|baina|bn|ee|oo|aa)*';
+// Төгсгөлийн «э»-гийн цуваа — нэг л янзаар («э+», цуваа бүтнээрээ): өмнө нь «ээ|э» хоёрдмол хуваалт урт цуваанд ЭКСПОНЕНЦИАЛ удаан
+// байв («Тиймээ» + 36 «э» + « шүү дээ» → 5.7 с, ≈ 45 «э» → функцийн хугацаа хэтэрнэ; бие даасан аудит 2026-12-12 — нэрийн / утасны
+// алхмын бичвэр бүр энд ордог). Таних хэлбэр өөрчлөгдөөгүй («ээ», «э»-гээр ямар ч урттай цуваа бүтдэг байсан)
+const ANSWER_TAIL = '(?:шуу|шу|баина|бна|э+(?!э)|оо|аа|shuu|baina|bn|ee|oo|aa)*';
 const NO_WORD = '(?:угуи|биш|буруу|ugui|ugu|ugvi|bish|buruu|no|nope)';
 const YES_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:мон|зов|тиим|заа?|ок|океи|ok|okay|okey|yes|tiim|zaa?|mun|mon|zuv|zov)(?:мон|зов|тиим)?${ANSWER_TAIL}$`, 'u');
 const NO_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:тиим|мон|зов)?${NO_WORD}${ANSWER_TAIL}$`, 'u');
@@ -315,10 +318,12 @@ export function nameCandidate(text) {
  *   · бие, арьсны үг (үгийн эхлэлээс): нүүр, нүд, арьс, батга, толбо, хамар, уруул, хацар, шарх, сорви, хоолой, толгой, гэдэс,
  *     цээж, хүзүү, нуруу, хумс, зовхи, дух; шинж: өвдөх, хавдах / хаван, улайх, загатнах, тууралт, хорсох, хагарах, гуужих, идээ,
  *     ухаан, амьсгал, цус, гэмтэх, хуурайших, ширүүсэх, түлэгдэх, шатах, хүнд («Их өвдлөө» — «-лөө» төгсгөлтэй тул үйл үгээр
- *     баригддаггүй); «хэрэгтэй / хэрэггүй» («Тусламж хэрэгтэй»);
+ *     баригддаггүй); бие, муу, эвгүй, хэцүү, халуун, хөндүүр, дорой, хатуу, товойх, яр, «хөх / хар болсон»; «хэрэгтэй /
+ *     хэрэггүй» («Тусламж хэрэгтэй»);
  *   · латин галиг: «bn», «bna», «baina», үйл үгийн төгсгөл («havdaad», «ulaigaad», «hgui» — ЖИЖИГ үсгээр эхэлсэн үг: «Mahmood»,
  *     «Saeed» нэр), бие, арьсны үг, шинж («nuur», «batga», «uhaan», «amisgal»; «Aris», «Arsaa» — нэр байж болох тул биш);
- *     «Bold bn», «Bat-Erdene baina» (том үсэгтэй нэр + туслах үг) — нэр.
+ *     «Bold bn», «Bat-Erdene baina» (том үсэгтэй нэр + туслах үг) — нэр; харин нэрийн хэсэг нь шинжийн үйл үг бол («Havdsan bn»,
+ *     «Havdaj baina», «Ovdoj bn», «Tuurlaa bn» — LATIN_INTRO_VERB_RE) — өгүүлбэр.
  * Товчны үг («болих», «цуцлах», дугаар) хэзээ ч өгүүлбэр биш.
  * «… гэж / гээд бичээрэй / бичээд өгөөрэй / оруулаарай / бичнэ үү» (нэрээ хэлж буй) төгсгөлийг тооцохгүй. Цэвэр «тийм» хариу («Tiim bn», «Mun baina» —
  * parseAskAnswer 'y') өгүүлбэр биш: «нэр мөн үү» асуултын хариу — step уншиж, асуусан үгийг нэр болгоно (асуултгүй үед хуучнаар).
@@ -329,8 +334,9 @@ const SENTENCE_VERB_RE = /(?<!\p{L})\p{L}{2,}(?:чих(?:лаа|лоо|лөө|л
 // «…ж / …ч байна / байгаа / байсан» (одоо үргэлжилж буй: «Хорсож байна», «Хагарч байна»); «-дорж» нэр («Дорж байна», «Батдорж байна») биш
 // «-гч» (нэр, үйлдэгч нэр: «Банзрагч байна»), орос нэр «Серж», «…вич» («Петрович байна») биш
 const CONVERB_RE = /(?<!\p{L})\p{L}{2,}(?<!дор)(?<!г)(?<!ер)(?<!ви)[жч]\s+(?:байна|байгаа|байсан|байх|байн|бна|бн)(?!\p{L})/iu;
-// «…сан / …сэн байна» (болсон байдал: «Гэмтсэн байна», «Хуурайшсан байна») — язгуур ≥ 3 үсэг («Хасан байна» нэр биш)
-const PERFECT_RE = /(?<!\p{L})\p{L}{3,}(?:сан|сэн|сон|сөн)\s+(?:байна|байгаа|бна|бн)(?!\p{L})/iu;
+// «…сан / …сэн байна» (болсон байдал: «Гэмтсэн байна», «Хуурайшсан байна») — язгуур ≥ 3 үсэг («Хасан байна» нэр биш); «Лувсан»,
+// «Баасан» (нэр) биш — дахин аудит 2026-12-12
+const PERFECT_RE = /(?<!\p{L})\p{L}{3,}(?<!лув|луб|баа)(?:сан|сэн|сон|сөн)\s+(?:байна|байгаа|бна|бн)(?!\p{L})/iu;
 // «хамр-» зөвхөн «хамраа / хамрыг / хамрын» — «хамрагдах» (даатгалд хамрагдах) биш
 const SENTENCE_BODY_RE = new RegExp(
   String.raw`(?<!\p{L})(?:нүүр|нүд|арьс|батга|батгу|батгы|толбо|толбы|хамар|хамр(?:аа|ыг|ын)(?!\p{L})|уруул|хацар|хацр|шарх|сорв|хоолой|толгой|гэдэс|гэдс|` +
@@ -339,13 +345,19 @@ const SENTENCE_BODY_RE = new RegExp(
     // («Ухаант», «Цусмаа», «Идээбаяр» мэт нэр биш — «ухаан», «цус», «идээ» зөвхөн дагавартай бүтэн үг)
     String.raw`өвд|өвч|хавд|хаван|хавагн|улай|загатн|тууралт|хорс|хагар|гууж|амьсга|гэмт|хуурайш|ширүүс|түлэгд|шат(?:сан|чих|аад)|` +
     String.raw`(?:ухаан(?:аа|ы|ыг|д|гүй)?|цус(?:аа|ан|ны|ыг)?|идээ(?:л\p{L}*|ш\p{L}*|тэй)?|хүнд)(?!\p{L})|` +
+    // «Бие муу байна», «Дотор муу / эвгүй байна», «Хэцүү байна», «Халуун байна», «Хөндүүр байна», «Сул дорой байна», «Тарьсан
+    // газар хатуурсан», «Товойсон», «Яр гарсан», «Хөх болсон» (нэр болж байв — дахин аудит 2026-12-12; «Хөхөө», «Хараа» нэр — тул
+    // «хөх / хар» зөвхөн «бол-»-той; ганц «Дотор» — нэрийн жагсаалтын шалгалтад)
+    String.raw`(?:бие|биеэ|муу|эвгүй|хэцүү|халуун|хөндүүр|дорой|яр|хатуу)(?!\p{L})|хатуур|товой|чинэр|хатгуул|гүвдр|цайр(?:сан|чих|аад)|(?:хөх|хар)\s+бол(?:сон|чих|лоо|оод)|` +
     String.raw`хэрэг(?:тэй|гүй)(?!\p{L}))`,
   'iu',
 );
 const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa', 'uhaan', 'ukhaan', 'amisgal', 'amisgaa', 'zurh', 'zurkh', 'tsus',
   // «Aris», «Arsaa» — нэр байж болно (дахин аудит 2026-12-12): «арьс»-ыг бусад үг (үйл үг, «bn», «nuur») илрүүлнэ
   'nuur', 'nuuree', 'nuurend', 'nuurendee', 'nud', 'nude', 'nuduu', 'nuduud', 'ars', 'arisaa', 'batga', 'batgaa', 'tolbo', 'tolboo',
-  'uruul', 'uruulaa', 'hamar', 'khamar', 'hamraa', 'hooloi', 'khooloi', 'tolgoi', 'tolgoigoo', 'sharh', 'sharx']);
+  'uruul', 'uruulaa', 'hamar', 'khamar', 'hamraa', 'hooloi', 'khooloi', 'tolgoi', 'tolgoigoo', 'sharh', 'sharx',
+  // «Muu bn», «Haluun bn» (бие муу, халуурсан) — нэр биш (дахин аудит 2026-12-12)
+  'muu', 'bie', 'hetsuu', 'khetsuu', 'haluun', 'khaluun', 'hunduur', 'khunduur', 'hatuu', 'khatuu']);
 const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
 /**
@@ -354,11 +366,32 @@ const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэм�
  * өгүүлбэрийн үг байвал («Havdaad bn», «Nuur Havdaad bn», «Mahmood bn» — сүүлийнх нь ховор, аюулгүй тал) өгүүлбэр хэвээр
  */
 const LATIN_NAME_INTRO_RE = /^((?:\p{Lu}\.\s?)?\p{Lu}\p{Ll}+(?:[\s-]\p{Lu}\p{Ll}+){0,2})\s+(?:bn|bna|baina|bainaa)[.!]*$/u;
+/**
+ * Латин галигаар бичсэн шинжийн үйл үг (том үсгээр эхэлсэн ч): «…san / …sen bn» (болсон байдал — «Havdsan bn», «Gemtsen bn»),
+ * «…j / …ch bn» (одоо — «Havdaj baina», «Ulaij baina», «Ovdoj bn»), шинжийн язгуур + «-laa / -lee» («Tuurlaa bn»). Кирилл
+ * PERFECT_RE / CONVERB_RE-тэй ижил үл хамаарах нэр: «Luvsan», «Baasan», «Hasan» (язгуур < 3), «Dorj», «Batdorj», «Banzragch»;
+ * «Jargalaa», «Gerlee» (язгуур шинжийн биш) — нэр. Дахин аудит 2026-12-12: эдгээр нэр болж (эсвэл нэрийг дахин асуусаар) байв
+ */
+const LATIN_INTRO_VERB_RE = /^(?:[a-z]{3,}(?<!luv|lub|baa)s[aeiou]n|[a-z]{2,}(?<!dor)(?<!g)(?<!er)(?<!vi)(?:j|ch)|(?:k?h[ao]vd|ula[iy]|[ou]vd|zagatn|k?hoors|tuur|gemt|k?hagar|guuj|shat|idee|yar)[a-z]*l(?:aa|ee|oo))$/;
+const isLatinSentenceWord = (/** @type {string} */ w) => {
+  const x = w.toLowerCase();
+  return LATIN_SENTENCE_WORDS.has(x) || LATIN_VERB_RE.test(x) || LATIN_INTRO_VERB_RE.test(x);
+};
+/** «Bold bn» → «Bold» (нэрийн хэсэг); нэрийн хэсэгт латин өгүүлбэрийн / шинжийн үг байвал («Havdaad bn», «Havdsan bn») null */
+const latinIntro = (/** @type {string} */ s0) => {
+  const m = LATIN_NAME_INTRO_RE.exec(s0);
+  return m && !(m[1].match(/[A-Za-z]+/g) ?? []).some(isLatinSentenceWord) ? m[1] : null;
+};
+const sentenceText = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().replace(DICTATION_TAIL_RE, '');
+/**
+ * Нэрийн алхамд «Bold bn», «Bat-Erdene baina» → «Bold», «Bat-Erdene» (engine нэрийг үүгээр авна: өмнө нь «Bold bn» гэж хадгалж,
+ * «Bold baina»-д нэрийг дахин асуусаар байв — дахин аудит 2026-12-12); ийм хэлбэр биш бол null. parseName өөрчлөгдөхгүй
+ */
+export const latinIntroName = (text) => latinIntro(sentenceText(text));
 export function isSentenceLike(text) {
-  const s0 = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().replace(DICTATION_TAIL_RE, '');
+  const s0 = sentenceText(text);
   // «Bold bn» — нэр + туслах үг: туслах үгийг хасна (нэрийн хэсэгт латин өгүүлбэрийн үг байвал — «Havdaad bn» — хасахгүй)
-  const intro = LATIN_NAME_INTRO_RE.exec(s0);
-  const s = intro && !(intro[1].match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_VERB_RE.test(w.toLowerCase())) ? intro[1] : s0;
+  const s = latinIntro(s0) ?? s0;
   // Товчны үг («болих», «цуцлах», «1») ба цэвэр «тийм» — өгүүлбэр биш (step өөрөө уншина)
   if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
   if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
