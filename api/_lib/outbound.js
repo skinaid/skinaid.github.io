@@ -44,7 +44,7 @@
  * мэдэгдэл бол `human`) үр дүнгийн commit-д thread-д бичигдэнэ (store.finishOutbound — pipeline-ий түгжээ тайлах бичилт
  * унасан ч алдагдахгүй) ба pipeline-д буцна. Амжилттай илгээсэн мессежийг thread-д ботын мөрөөр шууд бичнэ — echo-г хүлээхгүй.
  */
-import { redactForLlm } from './guardrails.js';
+import { redactChatText } from './guardrails.js';
 import { describeError } from './errors.js';
 import { eventDocId, ubDay } from './store.js';
 import { classifyEchoWhy, echoFingerprint } from './social/conversation-logic.js';
@@ -237,7 +237,7 @@ export function createOutbound(deps) {
       // Хоосон жагсаалт ч хадгалагдана (тунгалаг мөр — юунд ч хариулаагүй); жагсаалтгүй = бүтэн хариу (хуучнаар)
       const readIds = kind !== 'pay' && Array.isArray(input.readIds) ? [...new Set(input.readIds.filter((x) => typeof x === 'string' && EVENT_ID_RE.test(x)))].slice(0, READ_IDS_MAX) : null;
       const botMessage = ok
-        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1),
+        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactChatText(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactChatText(stored)), at: new Date(answeredAt.getTime() + 1),
           // Ажилтных ярианд явсан төлбөрийн төлөв: өмнөх мессежүүдэд «хариулт» БИШ мөр (conversation-logic.js unansweredUserText)
           ...(kind === 'pay' ? { statusOnly: true } : {}),
           ...(readIds ? { readIds } : {}) }

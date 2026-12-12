@@ -576,7 +576,7 @@ export function createAgent(deps) {
      * бичихгүй, хэнд ч илгээхгүй. Хязгаар, тоологчийг дуудагч шалгаж бичнэ (store.saveAdminRun).
      * @param {{ k: Awaited<ReturnType<ReturnType<typeof import('./knowledge.js').createKnowledge>['load']>>, text?: string,
      *   turns?: { role: string, text: string }[], mode?: string, kind?: string }} input
-     *   text — нэг мессеж; turns — олон мөрт яриа (eval). Аль аль нь НУУЦАЛСАН (redactForLlm) байна.
+     *   text — нэг мессеж; turns — олон мөрт яриа (eval). Аль аль нь НУУЦАЛСАН (redactChatText — ярианы мессежийнх шиг) байна.
      */
     async testDraft({ k, text, turns: given, mode = 'shadow', kind = 'admin_test' }) {
       const turns = given ? given.map((t) => ({ role: t.role, text: t.text, attachments: [] })) : [{ role: 'user', text, attachments: [] }];
