@@ -27,7 +27,7 @@ import { detectRiskSignals } from '../../api/_lib/social/intents.js';
 import { MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { HUMAN_REASONS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
 import { bookingLive, normalizeSettings } from '../../api/_lib/social/settings-logic.js';
-import { findPii, redactForLlm } from '../../api/_lib/guardrails.js';
+import { findPii, redactChatText, redactForLlm } from '../../api/_lib/guardrails.js';
 import { maskPhone, normalizeMnMobile, pickLivePhone } from '../../api/_lib/booking/phone.js';
 import { createUbClient } from '../../api/_lib/booking/ub-client.js';
 import { BOOKING_NOTE, createBookingEngine } from '../../api/_lib/booking/engine.js';
@@ -159,6 +159,47 @@ test('phone: Монгол гар утас л; мессежээс ГАНЦ дуг
   assert.equal(pickLivePhone('Сайн байна уу', undefined), null);
   assert.equal(pickLivePhone('99112233 дээр 2 цагт залгаарай', undefined), PHONE, 'жижиг тоо саад биш');
   assert.equal(pickLivePhone('99112233 12345', undefined), null, 'өөр урт тоо хамт — таамаглахгүй');
+  // 2026-12-12 — ярианы шүүлтүүр (scanChatPii): үгэнд зураас / цэгээр наалдсан, өргөн тусгаарлагчтай, богино үгтэй дугаар
+  for (const t of ['Утас-99112233', 'утас.99112233', '9911 - 2233', '9911/2233', '9911–2233', '9911 — 2233', '(9911)-(2233)', '99 - 11 - 22 - 33',
+    '+976 9911–2233', '99\u200b11\u200b22\u200b33', 'За 99112233', 'за 99112233', 'Ок 99112233', 'Дугаар нь 99112233', 'Утас нь 9911/2233 шүү',
+    'Утас-99112233, Утас-9911/2233', 'Миний утас 9911/2233 байна', 'За 99112233 шүү', 'Tel-99112233', 'Утас-99112233 🙏', 'Мэ 99112233', 'Ут 99112233',
+    // богино үгийн араас таб / мөр шилжилт (харагдах зай); эхний үсэг нь л том «Ok»; богино үг ард нь
+    'За\t99112233', 'За\n99112233', 'За 99\u200e11\u200e22\u200e33', 'Ok 9911 - 2233', '9911 - 2233 OK']) {
+    assert.equal(pickLivePhone(t, undefined), PHONE, t);
+  }
+  // ₮-гүй «5000–6000» (утасны алхамд «дугаараа илгээнэ үү» гэсний хариуд): 8 цифр, 4 + 4 — дугаар гэж авна, хуучны «5000-6000»,
+  // «5000 6000» шиг (мэдэж үлдээсэн; мөнгө гэдгийг ₮ / төг л ялгана)
+  for (const t of ['5000–6000', '5000/6000', '5000-6000', '5000 6000']) assert.equal(pickLivePhone(t, undefined), '50006000', t);
+  // Таамаглахгүй: мөнгөний тэмдэгтэй, РД («ЗА / УБ 99112233», зайгүй «За99112233»), гар утас биш, хоёр дугаар (аль нэг нь мөнгөний
+  // тэмдэгтэй ч), 9 орон, таслалтай; РД-тэй ижил цифртэй дугаар
+  for (const t of ['99112233 төг', '99112233₮', 'ЗА 99112233', 'OK 99112233', 'УБ99112233', 'УБ 99112233', 'За99112233', 'За 12345678', 'За 99112233₮',
+    '9911–2233 8811–2233', '9911/2233 эсвэл 8811/2233', '99112233 88112233₮', '99112233 төг 88112233', 'Утас-99112233, Утас-88112233', '991122334', 'За 991122334',
+    '9911–22334', '9911,2233', '9911 2233 төг', 'УБ99112233 99112233', '9911/2233 50000₮', '+82 10-1234-5678 9911/2233',
+    // Хаалт / тусгаарлагч / үл үзэгдэх тэмдэгтийн дараах мөнгө, ₮-ийн араас; keycap эможи (нуугдана, гэхдээ дугаар биш — хуучин шиг)
+    '(9911)(2233) ₮', '(9911) (2233) төг', '(9911)–(2233)төг', '9911\u200b2233\u200b₮', '99112233\u00adтөг', '₮99112233', '9️⃣9️⃣1️⃣1️⃣2️⃣2️⃣3️⃣3️⃣',
+    // Үл үзэгдэх тэмдэгт урт тоог хуваасан / өөр цифртэй залгасан (дифференциал шалгалт 2026-12-12 — өөр дугаар гарч ирдэг байв)
+    'Ок 89051584\u200e7', 'за\n96329067\u20e36\nза', '68\ufe0f56\u200e57\u200d13\n12', '9107\u00ad7901\ufe0f0', '2 цагт 8\u20e361\u200b23\u206000\u200e29',
+    'ЗА\n7616\u00ad7414\u20e3төг', 'УБ 6824\u200b3373\ufe0fтөг', '5)70585\u206006(3 шүү', '59439\u20608-5 1:0', '6\ufeff8991\u200d1948', 'Ок\n63666398(81',
+    '8843\u20608456,60', 'За 73563038*52', '8  88 - 12 – 86.23', 'За 99112233 2 цагт', 'Утас: 8320−1365:3 1', '9911/2233:30', '12,9911/2233']) {
+    assert.equal(pickLivePhone(t, undefined), null, t);
+  }
+  // Шинээр танигдсан хэлбэр (өргөн / богино үгтэй) + туслах бус үг, өөр хувийн мэдээлэл → өмнөх шигээ таамаглахгүй (2026-12-12:
+  // нэрийн хэлбэртэй ч өөр утгатай үгээс захиалга үүсгэж, үгсийг «[утас]» дор нуухгүй)
+  for (const t of ['Утас-99112233 Амьсгал Давчдаад', 'За 99112233 Амьсгал Давчдаад', '9911 - 2233 Амьсгал Давчдаад', 'Ок 99112233 Амьсгал Давчдаад', 'Бат Болд 9911 - 2233',
+    'За 99112233, 2 цагт', 'Утас 9911–2233, 2 цагт', '9911/2233 дээр 2 цагт залгаарай', 'Утас-99112233 та нар хаана байрладаг вэ', 'Утас-99112233 bold@mail.mn',
+    'Утас-99112233 please', 'Дорж 9911/2233',
+    // аудит 2026-12-12: хоёр үсэгтэй үгэнд наалдсан (регистр шиг), «Та / Ба / Би / Ээ + дугаар» (регистрийн үсэг байж болно),
+    // өөр цифр (4+ тусгаарлагчийн цаана), BOM-оор наалдсан богино үг («За﻿99112233» = «За99112233» шиг харагдана)
+    'Ба.85032114', 'Та.85032114', 'Ут.99112233', 'За.99112233', 'Ба\u200b9911 - 2233', 'Ба 85032114', 'Та 99112233', 'Би 99112233', 'Ээ 99112233',
+    'Ок (50) )(52) (64) (87(81', '9\u2060--.58547764', 'Утас-99112233 2', 'Дугаар 1: 9911 - 2233', 'За\uFEFF99112233',
+    // ТОМ хоёр дахь үсэгтэй үг + зай («ЗА», «OK» — РД шиг), үсэгт шууд наалдсан (үл үзэгдэх тэмдэгтээр хуваасан цифр)
+    'ЗА 74\u200e95\u200e18\u200e70', 'OK 9911 - 2233', 'ЗА  9911 - 2233', 'За74\u200e95\u200e18\u200e70']) {
+    assert.equal(pickLivePhone(t, undefined), null, t);
+  }
+  // …хуучин хэлбэр хуучнаараа (утасны алхмын нэрийн шалгалт — тусдаа засвар): «99112233 Амьсгал Давчдаад» өмнө ч дугаар авдаг
+  for (const t of ['99112233 Амьсгал Давчдаад', 'Бат Болд 99112233', '99112233, 2 цагт', '99112233 дээр 2 цагт залгаарай']) {
+    assert.equal(pickLivePhone(t, undefined), PHONE, t);
+  }
   // Зэрэгцээ хоёр дугаар: хоёулаа нуугдана (өмнө нь эхнийх нь ил үлддэг байсан)
   assert.equal(redactForLlm('99112233 88112233'), '[утас] [утас]');
   assert.equal(findPii('99112233 88112233').length, 2);
@@ -178,6 +219,23 @@ test('parseWebhook: утас ЗӨВХӨН `phones`-д (eventKey → дугаар
   assert.equal(events.length, 5);
   assert.ok(events.every((e) => !('phone' in e) && !('contact' in e)));
   assert.deepEqual([...parseWebhook(null).phones], []);
+});
+
+test('parseWebhook (2026-12-12): ярианы шүүлтүүр — «Утас-99112233», «За 99112233», «9911 - 2233» event-д нуугдаж, дугаар `phones`-д; мөнгөний тэмдэгтэй, РД, хоёр дугаар — нуугдана, дугаар болохгүй; мөнгө / цаг / огноо хөндөгдөхгүй; echo, товчны гарчигт ч', () => {
+  const m = (mid, text) => ({ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T0, message: { mid, text } });
+  const cases = [['Утас-99112233', 'Утас-[утас]', PHONE], ['За 99112233', 'За [утас]', PHONE], ['9911 - 2233 шүү', '[утас] шүү', PHONE], ['Дугаар нь 9911/2233', 'Дугаар нь [утас]', PHONE],
+    ['99112233₮', '[утас]₮', null], ['99112233 төг', '[утас] төг', null], ['ЗА 99112233', '[РД]', null], ['9911–2233 8811–2233', '[утас] [утас]', null],
+    ['20 000₮, 12:30, 12/09-нд', '20 000₮, 12:30, 12/09-нд', null], ['9911,2233', '9911,2233', null],
+    ['Утас-99112233 Амьсгал Давчдаад', 'Утас-[утас] Амьсгал Давчдаад', null]];
+  const { events, phones } = parseWebhook({ object: 'page', entry: [{ id: PAGE, time: T0,
+    messaging: [...cases.map(([text], i) => m(`m${i}`, text)),
+      { sender: { id: PAGE }, recipient: { id: PSID }, timestamp: T0, message: { mid: 'e1', is_echo: true, app_id: 1, text: 'Утас-88112233 руу залгаарай' } },
+      { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T0, postback: { mid: 'p1', title: 'Утас 9911/2233', payload: 'HUMAN' } }] }] });
+  assert.deepEqual([...phones], cases.flatMap(([, , phone], i) => (phone ? [[`m${i}`, phone]] : [])));
+  assert.deepEqual(events.slice(0, cases.length).map((e) => e.payload.text), cases.map(([, stored]) => stored));
+  assert.equal(events.find((e) => e.kind === 'echo')?.payload.text, 'Утас-[утас] руу залгаарай');
+  const json = JSON.stringify(events);
+  for (const bad of ['99112233', '88112233', '9911/2233', '9911 - 2233', '9911–2233']) assert.ok(!json.includes(bad), bad);
 });
 
 test('flow: payload — зөвхөн тогтсон хэлбэр, safeCode хаяхгүй (PII биш), parseCode буцааж уншина', () => {
@@ -326,6 +384,8 @@ test('flow: БҮХ мессеж Meta-ийн хязгаарт (товч ≤ 13, �
     }
     // Эмнэлгийн утасгүй текст нууцлалд өөрчлөгдөхгүй (огноо, цаг, дүн «[дугаар]» болохгүй)
     if (!m.text.includes('7600-0505')) assert.equal(redactForLlm(m.text), m.text);
+    // Ботын илгээсэн текстийг ярианы шүүлтүүрээр хадгална (outbound) — эмнэлгийн утаснаас бусад нь өөрчлөгдөхгүй
+    assert.equal(redactChatText(m.text), redactForLlm(m.text), m.text);
   }
   const sum = F.renderSummary({ ...base, name: NAME }, {});
   assert.ok(sum.text.includes(NAME) && !sum.storeText.includes(NAME) && sum.storeText.includes('[нэр]'));
@@ -2527,7 +2587,9 @@ test('нууцлал (3-р шалгалт): утасны алхамд дугаа
     assert.ok(s.drafts().every((d) => !DIGITS_RE.test(`${d.userText}\n${d.wouldSend}\n${JSON.stringify(d.context)}`)), `${text}: дугаар ноорогт үлдсэн`);
   }
 
-  // Дугаар + ӨӨР агуулга (дугаарыг таниагүй): зөвхөн дугаар «[утас]» болно — асуултыг AI уншиж хариулна, урсгал хэвээр
+  // Дугаар + ӨӨР агуулга (дугаарыг таниагүй): зөвхөн дугаар «[утас]» болно — асуултыг AI уншиж хариулна, урсгал хэвээр.
+  // 2026-12-12: «Утас-99112233» хэлбэрийг ярианы шүүлтүүр таньдаг болсон ч туслах бус үгтэй бол утасны алхам дугаар гэж АВАХГҮЙ —
+  // өмнөх шигээ (нэрийн хэлбэртэй ч өөр утгатай үгээс захиалга үүсгэхгүй)
   const m = setup();
   await toSummary(m);
   m.claude = () => claudeOk({ intent: 'location', source_ids: ['address'], reply: 'Бид Чингэлтэй дүүрэгт байрладаг.' });
@@ -2659,15 +2721,16 @@ test('нууцлал — хэзээ, хаана: хуваан бичсэн ду�
   assert.equal(c.thread().booking.step, 'time');
 
   // Event-ийн маск бичигдэхгүй унасан (Firestore түр алдаа): ярианы мөр ЭХНЭЭСЭЭ нууцлагдсан бичигдэнэ; дахин оролдоход event ч
+  // (ерөнхий шүүлтүүр нууцалдаггүй хэлбэр «9911,2233» — webhook event-д түүхийгээр нь хадгалдаг)
   const f = setup();
   await toSummary(f);
   const isEventMask = (u, init) => u.endsWith(':commit') && JSON.parse(init.body).writes.some((w) => String(w.update?.name ?? '').includes('/messenger_events/') && (w.updateMask?.fieldPaths ?? []).includes('payload'));
   for (let i = 0; i < 12; i++) f.fake.failNext.push({ match: isEventMask, status: 503, body: { error: { code: 503, status: 'UNAVAILABLE', message: 'unavailable' } } });
   const sent = f.sends.length;
-  await say(f, 'Утас-99112233');
+  await say(f, '9911,2233');
   assert.equal(f.sends.length, sent, 'маск унасан үед хариу явахгүй');
-  assert.ok(userRows(f).includes('[утас]') && f.messages().every((x) => !String(x.text).includes('99112233')), `мөрөнд түүхий текст: ${userRows(f).join(' | ')}`);
-  assert.ok(f.fake.list('messenger_events/').some((p) => f.fake.read(p).payload?.text === 'Утас-99112233'), 'event хараахан нууцлагдаагүй (дахин оролдоно)');
+  assert.ok(userRows(f).includes('[утас]') && f.messages().every((x) => !String(x.text).includes('9911,2233')), `мөрөнд түүхий текст: ${userRows(f).join(' | ')}`);
+  assert.ok(f.fake.list('messenger_events/').some((p) => f.fake.read(p).payload?.text === '9911,2233'), 'event хараахан нууцлагдаагүй (дахин оролдоно)');
   f.fake.failNext.length = 0;
   await f.pipeline.processThread(HASH, { recipient: PSID });
   assert.ok(f.sends.at(-1).text.startsWith(F.NOTICE.phoneRetry));
@@ -3251,4 +3314,72 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   assert.ok(whole.length > 5000);
   assert.deepEqual([unansweredUserText(many), unansweredUserText(many, { max: 300 }), unansweredUserText(many, { max: 0 }).length, unansweredUserText(many, { max: 300_000 })],
     [whole.slice(0, 2000), whole.slice(0, 300), 2000, whole]);
+});
+
+test('утасны алхам — ярианы шүүлтүүр (2026-12-12): «За 99112233», «Дугаар нь 99112233», «Утас-99112233», «9911 - 2233», «9911/2233» → захиалга; мөнгөний тэмдэгтэй, хоёр дугаар, гадаад, 9 оронтой, РД («ЗА / УБ 99112233»), таслалтай, keycap эможи → дахин асууна, захиалга үүсэхгүй', async () => {
+  // Дугаар + туслах үг л (танигдсан оролт): захиалга үүснэ, AI дуудахгүй, «уншаагүй» тэмдэглэгдэхгүй (төлбөрийн бичвэрийн зам нээлттэй)
+  for (const text of ['За 99112233', 'за 99112233', 'Дугаар нь 99112233', 'Утас нь 99112233 шүү', 'Утас-99112233', 'утас.99112233', '9911 - 2233', 'Утас 9911–2233',
+    'Дугаар 9911/2233 шүү', '(9911)-(2233)', '+976 9911–2233', '99 - 11 - 22 - 33', '99​11​22​33']) {
+    const s = setup();
+    await toSummary(s);
+    const calls = s.claudeCalls.length;
+    assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
+    assert.deepEqual([s.ub.posts().length, s.ub.posts()[0].body.customer, s.claudeCalls.length, s.thread().booking.step, closed(s)], [1, { name: NAME, phone: PHONE }, calls, 'pay', false], text);
+    assert.ok(userRows(s).includes('[утас]'), `${text}: ${userRows(s).join(' | ')}`);
+    assertNoLeak(s, [NAME]);
+    noRaw(s, ['2233', '9911'], text);
+  }
+  // «Ок 99112233»: дугаар танигдаж захиалга үүснэ, гэхдээ «ок» нь урсгалын туслах үгийн жагсаалтад (PR 80) байхгүй тул бичвэрийг
+  // «уншаагүй» гэж тэмдэглэнэ (PR 80-ийн дүрэм — энд өөрчлөхгүй)
+  const ok = setup();
+  await toSummary(ok);
+  assert.match((await say(ok, 'Ок 99112233')).text, /^Цаг түр хадгалагдлаа/);
+  assert.deepEqual([ok.ub.posts().length, closed(ok)], [1, true]);
+  assertNoLeak(ok, [NAME]);
+  // Таниагүй → дахин асууна, захиалга үүсэхгүй, AI руу явахгүй; хадгалалтад «[утас]»
+  for (const text of ['99112233₮', '99112233 төг', 'ЗА 99112233', 'OK 99112233', 'УБ99112233', 'УБ 99112233', 'За99112233', 'За 12345678', 'За 99112233₮', '9911–2233 8811–2233',
+    '99112233 88112233₮', '+82 10-1234-5678', '991122334', 'За 991122334', '9911–22334', '9911,2233', 'Утас-99112233, Утас-88112233', '(9911) (2233) ₮',
+    '9️⃣9️⃣1️⃣1️⃣2️⃣2️⃣3️⃣3️⃣', 'Ок 99112233\u200e4', 'Бат Болд 9911 - 2233']) {
+    const s = setup();
+    await toSummary(s);
+    const calls = s.claudeCalls.length;
+    assert.ok((await say(s, text)).text.startsWith(`${F.NOTICE.phoneRetry}\n\nЗахиалгын мэдээлэл:`), text);
+    assert.deepEqual([s.ub.posts().length, s.claudeCalls.length, s.thread().booking.step, s.thread().state], [0, calls, 'phone', 'bot'], text);
+    assert.ok(userRows(s).includes('[утас]'), `${text}: ${userRows(s).join(' | ')}`);
+    assertNoLeak(s);
+    noRaw(s, ['2233', '9911'], text);
+  }
+});
+
+test('утасны алхам (2026-12-12): шинээр танигдсан хэлбэр + туслах бус үг («Утас-99112233 Амьсгал Давчдаад») — өмнөхөөс муу ажиллахгүй: захиалга үүсэхгүй, дугаар хадгалагдахгүй', async () => {
+  // Өмнө нь («Утас-99112233», «9911 - 2233», «За 99112233»-ыг танихаас өмнө) эдгээрээс захиалга үүсдэггүй байв. Одоо ч үүсэхгүй —
+  // нэрийн хэлбэртэй ч өөр утгатай үгс (шинж тэмдэг г.м.) «[утас]» дор нуугдаж захиалга үүсэхгүйн тулд. Хариуны хэлбэрийг
+  // (дахин асуух / AI / ажилтан) энд шаардахгүй — утасны алхмын засвар (тусдаа ажил) түүнийг өөрчилж болно.
+  for (const text of ['Утас-99112233 Амьсгал Давчдаад', 'За 99112233 Амьсгал Давчдаад', '9911 - 2233 Амьсгал Давчдаад', 'Ок 99112233 Амьсгал Давчдаад', 'утас.99112233 Толгой Өвдөөд',
+    'Бат Болд 9911 - 2233', 'Дорж Сүрэн 9911/2233']) {
+    const s = setup();
+    await toSummary(s);
+    await say(s, text);
+    assert.equal(pickLivePhone(text, undefined), null, text);
+    assert.deepEqual([s.ub.posts().length, s.thread().booking?.step === 'pay'], [0, false], text);
+    noRaw(s, ['2233', '9911'], text);
+  }
+});
+
+test('утасны алхам (2026-12-12, аудит): регистр шиг наалдсан («Ба.85032114»), «Та 99112233», илүү цифртэй, BOM-той богино үг — захиалга үүсэхгүй, дугаар хадгалагдахгүй', async () => {
+  for (const [text, digits] of [['Ба.85032114', '85032114'], ['Та.85032114', '85032114'], ['Ут.99112233', '99112233'], ['Ба 85032114', '85032114'], ['Та 99112233', '99112233'],
+    ['Утас-99112233 2', '99112233'], ['Ок (50) )(52) (64) (87(81', '52648781'], ['9\u2060--.58547764', '58547764']]) {
+    const s = setup();
+    await toSummary(s);
+    await say(s, text);
+    assert.equal(pickLivePhone(text, undefined), null, text);
+    assert.deepEqual([s.ub.posts().length, s.thread().booking?.step === 'pay'], [0, false], text);
+    noRaw(s, [digits.slice(0, 4), digits.slice(4)], text);
+  }
+  // «За﻿99112233» (BOM) — хуучин шиг РД: хадгалалтад «[РД]», захиалга үүсэхгүй
+  const b = setup();
+  await toSummary(b);
+  await say(b, 'За\uFEFF99112233');
+  assert.deepEqual([b.ub.posts().length, b.thread().booking?.step === 'pay'], [0, false]);
+  noRaw(b, ['9911', '2233'], 'BOM');
 });
