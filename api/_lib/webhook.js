@@ -159,7 +159,10 @@ export function createWebhookHandlers(deps) {
       try {
         const deadline = started + WEBHOOK_BUDGET_MS;
         if (heartbeat) await rt.store.patchStatus({ lastWebhookAt: now(), config: configStatus(env) });
-        for (const [h, recipient] of threads) await rt.pipeline.processThread(h, { deadline, recipient, livePhones });
+        // Пэйжийн шинэ echo-г хүлээх (pipeline.js handle — Meta-ийн автомат хариу мессежээсээ түрүүлж ирсэн байж болно) ЗӨВХӨН ганц
+        // ярианы хүсэлтэд: яриануудыг дараалан боловсруулдаг тул хүлээлт бусад үйлчлүүлэгчийн хариуг саатуулж, хугацааг идэхгүй
+        const echoWait = threads.size === 1;
+        for (const [h, recipient] of threads) await rt.pipeline.processThread(h, { deadline, recipient, livePhones, echoWait });
         // Гацсан яриа энэ webhook-ийн өөрийнх нь байвал (түгжээ завгүй байсан) хүлээн авагчтай нь нөхнө
         await rt.pipeline.sweepStale({ maxThreads: 2, deadline, recipients: new Map([...threads].filter(([, p]) => p)), livePhones });
       } catch (e) {

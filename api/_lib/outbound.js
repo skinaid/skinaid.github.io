@@ -71,6 +71,9 @@ export const FINISH_ATTEMPTS = 3;
 const FINISH_RETRY_BUDGET_MS = 6000;
 /** Ажилтанд шилжүүлсэн мэдэгдэл (handoff, зураг) — илгээсний дараа яриа хүнд */
 const HUMAN_KINDS = new Set(['handoff', 'media']);
+/** Ботын мөрийн «зөвхөн эдгээрт хариулсан» хэрэглэгчийн мөрийн id-ийн дээд тоо (илүү бол үлдсэн нь «хариулаагүй» — аюулгүй тал) */
+export const READ_IDS_MAX = 20;
+const EVENT_ID_RE = /^e_[0-9a-f]{40}$/;
 
 const PSID_RE = /^[0-9]{5,30}$/;
 const PLACEHOLDER_RE = /\{[^{}\s]{1,30}\}/u;
@@ -179,10 +182,11 @@ export function createOutbound(deps) {
   /**
    * @param {{ psidHash: string, recipient?: string|null, eventId: string, draftId: string, kind: string, text: string,
    *   storeText?: string|null, quickReplies?: object[], buttons?: object[]|null, thread?: Record<string, any>|null,
-   *   standby?: boolean, answeredAt?: Date|null, threadFieldsOnSent?: Record<string, any>|null }} input
+   *   standby?: boolean, answeredAt?: Date|null, threadFieldsOnSent?: Record<string, any>|null, readIds?: string[]|null }} input
    *   thread — planBatch-ийн дараах төлөв (state, lastUserAt, sendDay, sendDayCount); answeredAt — хариулж буй хэрэглэгчийн
    *   мессежийн мөч (ботын мөрийн логик байрлал); quickReplies — { title, payload } | { type: 'phone' };
-   *   storeText — хадгалагдах хувилбар; threadFieldsOnSent — зөвхөн амжилттай илгээсэн үед thread-д бичих талбар
+   *   storeText — хадгалагдах хувилбар; threadFieldsOnSent — зөвхөн амжилттай илгээсэн үед thread-д бичих талбар;
+   *   readIds — энэ мессеж ЗӨВХӨН эдгээр хэрэглэгчийн мөрт хариулсан (ботын мөрт тэмдэглэнэ; 'pay'-д үгүй — тэр нь statusOnly)
    * @returns {Promise<{ sent: true, threadFields: Record<string, any> }
    *   | { sent: false, reason: string, threadFields: Record<string, any> }>}
    */
@@ -227,10 +231,14 @@ export function createOutbound(deps) {
       const ok = !error;
       // Meta-ийн mid-г хадгалахгүй — зөвхөн ботын мөрийн id (hash; echo-гийн event id-тай ижил). Meta mid буцаагаагүй бол
       // (ховор) бүртгэлийн id-аас: ярианы түүхэнд ботын хариу заавал үлдэнэ (эс бөгөөс дараагийн хариу хуучин асуултыг давтана)
+      // Зөвхөн энэ багцад хариулсан мөр (захиалгын товчны / зургийн хариу — agent.js): хэрэглэгчийн аль мөрүүдэд хариулсныг (id)
+      // тэмдэглэнэ — өмнөх хариулаагүй мессеж түүний ард «хариулсан» болж нуугдахгүй (conversation-logic.js unansweredTail)
+      const readIds = kind !== 'pay' && Array.isArray(input.readIds) ? [...new Set(input.readIds.filter((x) => typeof x === 'string' && EVENT_ID_RE.test(x)))].slice(0, READ_IDS_MAX) : [];
       const botMessage = ok
         ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1),
           // Ажилтных ярианд явсан төлбөрийн төлөв: өмнөх мессежүүдэд «хариулт» БИШ мөр (conversation-logic.js unansweredUserText)
-          ...(kind === 'pay' ? { statusOnly: true } : {}) }
+          ...(kind === 'pay' ? { statusOnly: true } : {}),
+          ...(readIds.length ? { readIds } : {}) }
         : null;
       /** Ярианы төлөв: амжилттай → тоолуур, хариулсан мөч, дуудагчийн `threadFieldsOnSent` (захиалгын дараагийн алхам)
        *  (+ ажилтанд шилжүүлсэн мэдэгдэл бол хүнд — үргэлж давна); thread_owned → хүнд */

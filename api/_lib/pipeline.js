@@ -12,7 +12,14 @@
  * Илгээлт («Автомат» горим): яриа «АМЬД» (`isLive`: горим auto, зогсоолтгүй, үзэгчид таарсан) үед л —
  *   · echo-г `strict` бодлогоор ангилна (тодорхойгүй echo = ажилтан → бот чимээгүй);
  *   · агентын буцаасан `send` саналыг outbound.js `sendGuarded`-аар илгээнэ (илгээх ЦОР ГАНЦ зам; бүх хамгаалалт тэнд);
- *   · ажилтанд шилжүүлсэн (handoff, зураг) бол яриаг `human` болгоно — бот 12 цаг (ажилтан хариулбал түүнээс хойш) чимээгүй.
+ *   · ажилтанд шилжүүлсэн (handoff, зураг) бол яриаг `human` болгоно — бот 12 цаг (ажилтан хариулбал түүнээс хойш) чимээгүй;
+ *   · echo хүлээх (2026-12-12): ботыг дуугүй болгох гэж буй ШИНЭ пэйжийн echo («ажилтан» — мессежээс > 8 с, эсвэл өмнөх мессеж
+ *     тодорхойгүй) ирсэн ч цаана нь үйлчлүүлэгчийн мессеж алга бол багцыг ХАДГАЛАЛГҮЙ echo-гийн мөчөөс ECHO_WAIT_MS (15 с)
+ *     хүлээгээд дахин уншина: Meta-ийн автомат хариу (2–4 с) мессежээсээ ТҮРҮҮЛЖ ирсэн бол хоцорсон мессежтэй нь хамт зөв
+ *     дарааллаар ангилагдана (автомат — бот хариулна). Мессеж ирээгүй бол ажилтан хэвээр. Ганц ярианы webhook-т, нэг дуудлагад
+ *     нэг удаа; хүлээх хооронд түгжээ тайлагдсан (хоцорсон мессежийн webhook өөрөө боловсруулна). Хүлээлт ангиллын дүрмийг
+ *     өөрчлөхгүй — echo-г ирэх ёстой дарааллаар нь ангилна; ажилтны хариу хүлээгдэж буй хооронд pending тул илгээхийн өмнөх
+ *     шалгалт (outbound.js 5б) түүнийг хэвээр харна.
  * Бусад бүх ярианд сүүдэр хэвээр: ноорог л, юу ч илгээхгүй. `recipient` (PSID) зөвхөн webhook-оос санах ойгоор ирнэ —
  * хадгалахгүй, логлохгүй; cron / гацсан event-ийн нөхөлтөд байхгүй тул тэнд хэзээ ч илгээхгүй.
  *
@@ -44,7 +51,7 @@
 import { FirestoreError } from './firestore.js';
 import { describeError } from './errors.js';
 import { MAX_ATTEMPTS, ubDay } from './store.js';
-import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, STRICT_AUTOMATION_ECHO_MS, echoFingerprint, planBatch } from './social/conversation-logic.js';
+import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, ECHO_WAIT_MS, STRICT_AUTOMATION_ECHO_MS, echoFingerprint, planBatch } from './social/conversation-logic.js';
 import { detectRiskSignals } from './social/intents.js';
 import { isLive } from './social/settings-logic.js';
 import { MEDIA_BURST_MS, cancelFields, holdLive as bookingHoldLive, isActive as bookingActive, isPayTalkOnly, privateMasks } from './booking/flow.js';
@@ -69,6 +76,8 @@ export const THREAD_DAILY_AGENT_MAX = 40;
 export const WEBHOOK_BUDGET_MS = 50_000;
 /** Ажилтан энэ хугацаанаас хойш (шилжсэн мөчөөс тооцож) хариулсан бол «ажилтан оролцож байна» — шилжүүлэлттэй зэрэг ирсэн хариуг ч тооцно */
 const STAFF_ENGAGED_SLACK_MS = 2 * 60_000;
+/** Echo хүлээсний дараа (түгжих, ангилах, хадгалах) үлдэх ёстой хугацаа — хүрэлцэхгүй бол хүлээхгүй (хуучнаар ангилна) */
+export const ECHO_WAIT_SPARE_MS = 10_000;
 
 /** Алдааны код (мессежийн агуулга, текстийг логлохгүй) */
 function errorCode(e) {
@@ -134,6 +143,8 @@ export function createPipeline(deps) {
           ...(r.send.buttons ? { buttons: r.send.buttons } : {}),
           ...(r.send.storeText ? { storeText: r.send.storeText } : {}),
           ...(Object.keys(onSent).length ? { threadFieldsOnSent: onSent } : {}),
+          // Зөвхөн энэ багцад хариулсан мөр (захиалгын товчны / зургийн хариу; агент шийднэ) — өмнөх хариулаагүй мессеж нуугдахгүй
+          ...(Array.isArray(r.send.readIds) && r.send.readIds.length ? { readIds: r.send.readIds } : {}),
         });
       } catch (e) {
         log(`[messenger] илгээх замын алдаа: ${describeError(e)}`);
@@ -201,7 +212,20 @@ export function createPipeline(deps) {
     // Өмнөх оролдлогоор аль хэдийн хадгалсан echo (дахин боловсруулалт) — ангиллыг нь хэвээр ашиглана (+1 read/echo; echo цөөн)
     const echoIds = mode === 'off' ? [] : events.filter((e) => e.kind === 'echo').map((e) => e.id);
     const knownEchoes = echoIds.length ? await store.readEchoMessages(psidHash, echoIds) : new Map();
-    const plan = planBatch(conv, events, { mode, ownAppId: deps.ownAppId, now: now(), automationHashes, knownEchoes, echoPolicy: liveIfOn ? 'strict' : 'shadow', stateOnly: paused });
+    // Echo хүлээх (conversation-logic.js planBatch `echoWaitMs`): ЗӨВХӨН амьд ярианд, хүлээн авагчтай (webhook) — тэр webhook ганц
+    // ярианых бол (`round.canWait`: олон ярианы webhook-т бусдынх нь хариуг саатуулахгүй), нэг дуудлагад НЭГ удаа
+    const echoWait = live && Boolean(recipient) && round.canWait === true && !round.waited;
+    const plan = planBatch(conv, events, { mode, ownAppId: deps.ownAppId, now: now(), automationHashes, knownEchoes, echoPolicy: liveIfOn ? 'strict' : 'shadow', stateOnly: paused, ...(echoWait ? { echoWaitMs: ECHO_WAIT_MS } : {}) });
+    if (plan.wait) {
+      // Шинэ пэйжийн echo «ажилтан» болж ботыг дуугүй болгох гэж байна, цаана нь үйлчлүүлэгчийн мессеж хараахан ирээгүй: Meta-ийн
+      // автомат хариу мессежээсээ ТҮРҮҮЛЖ ирсэн байж болно. Юу ч БИЧИХГҮЙ (event pending хэвээр — дараа нь ирсэн мессежийн webhook,
+      // эсвэл хүлээсний дараах тойрог багцыг бүхэлд нь, зөв дарааллаар ангилна). Хугацаа хүрэхгүй бол хүлээхгүй — хуучнаар.
+      const ms = Math.min(plan.wait.getTime() - now().getTime(), ECHO_WAIT_MS);
+      if (ms > 0 && clock() + ms <= deadline - ECHO_WAIT_SPARE_MS) {
+        actions.push('echo_wait');
+        return { release: {}, wait: ms };
+      }
+    }
     /** Багцын хэрэглэгчийн бүх мессеж (текст, хавсралт, товч) — цагийн дарааллаар */
     const users = events.filter((e) => e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback').sort((a, b) => a.eventTime.getTime() - b.eventTime.getTime());
     const codeOf = (e) => e.payload.quick_reply || e.payload.postback || null;
@@ -324,7 +348,8 @@ export function createPipeline(deps) {
             return { release: { ...base, ...fr.always, ...off } };
           }
           if (fr.type === 'reply') {
-            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr });
+            // batchIds — энэ багцын хариулах мессежүүд: алхмын хариу ЗӨВХӨН тэдэнд хариулсан (агент — `readIds`)
+            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, batchIds: plan.answerIds });
             actions.push(`flow_${fr.step}`);
             // `fr.unread` — урсгал бичвэрийг уншилгүй залгисан: хаах шалтгаан (мөч = тэр мессежийнх; дээрх `causeAt`-тай ижил)
             return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r, unreadAt: fr.unread === true ? causeAt(replyTo) : null })) } };
@@ -411,7 +436,7 @@ export function createPipeline(deps) {
           return { release: { ...base } };
         }
         if (fr) {
-          const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, media: true });
+          const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, media: true, batchIds: plan.answerIds });
           actions.push(`flow_media_${fr.step}`);
           const result = { sent: false };
           const fields = await deliver({ ...ctx, r, result });
@@ -424,7 +449,7 @@ export function createPipeline(deps) {
         // Цаг хадгалах хугацаа (hold) дууссан бол «захиалга хэвээр» гэж амлахгүй — төлөвийг товчоор шалгуулна
         note = !flowState ? null : flowState.step !== 'pay' ? 'unfinished' : bookingHoldLive(flowState, now()) ? 'pay' : 'pay_late';
       }
-      const r = await agent.mediaDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, live, stickerOnly, note });
+      const r = await agent.mediaDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, live, stickerOnly, note, batchIds: plan.answerIds });
       actions.push('media');
       const release = { ...base };
       if (live) Object.assign(release, await deliver({ ...ctx, r }));
@@ -498,8 +523,9 @@ export function createPipeline(deps) {
 
   /**
    * @param {string} psidHash
-   * @param {{ deadline?: number, recipient?: string|null }} [opt]  deadline = clock()-ийн дээд хязгаар (мс); recipient = энэ
-   *   ярианы PSID (ЗӨВХӨН webhook-оос, санах ойд — хадгалахгүй, логлохгүй; байхгүй бол илгээхгүй)
+   * @param {{ deadline?: number, recipient?: string|null, livePhones?: Map<string, string>|null, echoWait?: boolean }} [opt]
+   *   deadline = clock()-ийн дээд хязгаар (мс); recipient = энэ ярианы PSID (ЗӨВХӨН webhook-оос, санах ойд — хадгалахгүй,
+   *   логлохгүй; байхгүй бол илгээхгүй); echoWait — пэйжийн шинэ echo-г хүлээж болно (webhook: ганц ярианы хүсэлт; handle)
    * @returns {Promise<{ rounds: number, locked?: boolean, actions: string[] }>}
    */
   async function processThread(psidHash, opt = {}) {
@@ -509,8 +535,8 @@ export function createPipeline(deps) {
     /** event id → тэр мессежийн утас (чатаар цаг захиалах) — зөвхөн webhook-оос, санах ойд; хадгалахгүй, логлохгүй */
     const livePhones = opt.livePhones ?? null;
     /** Энэ дуудлагын дотор хийсэн шууд дахин оролдлого (Claude-ийн түр алдаа ЭСВЭЛ боловсруулалтын алдаа) — НИЙТ ≤ 1:
-     *  нэг мессежид нэг webhook-т Claude ≤ 2 удаа дуудагдана */
-    const state = { again: 0 };
+     *  нэг мессежид нэг webhook-т Claude ≤ 2 удаа дуудагдана. `canWait` / `waited` — echo хүлээх (≤ 1 удаа) */
+    const state = { again: 0, canWait: opt.echoWait === true, waited: false };
     for (let round = 0; round < ROUNDS_MAX; round++) {
       const lock = await acquire(psidHash, deadline, recipient ? LOCK_POLLS_RECIPIENT : LOCK_POLLS);
       if (!lock.ok) return { rounds: round, locked: true, actions };
@@ -518,6 +544,7 @@ export function createPipeline(deps) {
       let release = {};
       let events = [];
       let stop = null;
+      let wait = 0;
       try {
         events = await store.pendingEvents(psidHash);
         if (!events.length) stop = { rounds: round, actions };
@@ -525,6 +552,7 @@ export function createPipeline(deps) {
           const r = await handle(psidHash, thread, events, actions, deadline, recipient, state, livePhones);
           release = r.release;
           if (r.stop) stop = { rounds: round + 1, actions };
+          else if (r.wait > 0) wait = r.wait;
         }
       } catch (e) {
         // Event-үүдийг дахин оролдох (MAX_ATTEMPTS хүрвэл failed) — алдааны мессеж/текстийг логлохгүй
@@ -542,6 +570,12 @@ export function createPipeline(deps) {
         await release_(psidHash, release);
       }
       if (stop) return stop;
+      if (wait) {
+        // Түгжээ ТАЙЛСАН үед хүлээнэ: хоцорсон мессежийн webhook энэ хугацаанд яриаг өөрөө боловсруулж хариулж чадна (энэ дуудлага
+        // дараагийн тойрогт pending хоосон бол зогсоно); ирээгүй бол дараагийн тойрог echo-г хүлээлгүйгээр (ажилтан) ангилна
+        state.waited = true;
+        await sleep(wait);
+      }
       if (clock() > deadline - 5000) return { rounds: round + 1, actions: [...actions, 'deadline'] };
     }
     return { rounds: ROUNDS_MAX, actions };
