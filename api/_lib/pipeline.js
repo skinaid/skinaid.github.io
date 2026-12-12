@@ -143,8 +143,9 @@ export function createPipeline(deps) {
           ...(r.send.buttons ? { buttons: r.send.buttons } : {}),
           ...(r.send.storeText ? { storeText: r.send.storeText } : {}),
           ...(Object.keys(onSent).length ? { threadFieldsOnSent: onSent } : {}),
-          // Зөвхөн энэ багцад хариулсан мөр (захиалгын товчны / зургийн хариу; агент шийднэ) — өмнөх хариулаагүй мессеж нуугдахгүй
-          ...(Array.isArray(r.send.readIds) && r.send.readIds.length ? { readIds: r.send.readIds } : {}),
+          // Зөвхөн энэ багцад хариулсан мөр (захиалгын товчны / зургийн хариу; агент шийднэ) — өмнөх хариулаагүй мессеж нуугдахгүй.
+          // Хоосон жагсаалт ч дамжина (урсгал уншилгүй залгисан бичвэр — тунгалаг мөр, юунд ч хариулаагүй)
+          ...(Array.isArray(r.send.readIds) ? { readIds: r.send.readIds } : {}),
         });
       } catch (e) {
         log(`[messenger] илгээх замын алдаа: ${describeError(e)}`);
@@ -348,8 +349,10 @@ export function createPipeline(deps) {
             return { release: { ...base, ...fr.always, ...off } };
           }
           if (fr.type === 'reply') {
-            // batchIds — энэ багцын хариулах мессежүүд: алхмын хариу ЗӨВХӨН тэдэнд хариулсан (агент — `readIds`)
-            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, batchIds: plan.answerIds });
+            // batchIds — энэ багцын хариулах мессежүүд: алхмын хариу ЗӨВХӨН тэдэнд хариулсан (агент — `readIds`). `fr.unread` — урсгал
+            // хариулж буй бичвэрийг (багцын сүүлийнх; өмнөх нь зөвхөн товч) уншилгүй залгисан: тэр мөр «хариулсан»-д орохгүй — дараагийн
+            // AI-ийн хариуны эрсдэлийн шалгалт уншина (аудит 12-12)
+            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, batchIds: plan.answerIds, unreadIds: fr.unread === true ? [replyTo.id] : [] });
             actions.push(`flow_${fr.step}`);
             // `fr.unread` — урсгал бичвэрийг уншилгүй залгисан: хаах шалтгаан (мөч = тэр мессежийнх; дээрх `causeAt`-тай ижил)
             return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r, unreadAt: fr.unread === true ? causeAt(replyTo) : null })) } };

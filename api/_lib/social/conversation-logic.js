@@ -353,7 +353,8 @@ function lastAnswerAt(sorted, ownAppId, lastUserBefore, automationHashes, policy
  *   · `statusOnly` — ажилтных ярианд явсан төлбөрийн төлөв (илгээх төрөл 'pay' — outbound.js): зөвхөн төлөвийг хэлсэн (4-р шалгалт);
  *   · `readIds` — зөвхөн ӨӨРИЙН багцад хариулсан мөр (захиалгын товчны / зургийн хариу — агентын flowDraft / mediaDraft): тэр
  *     багцын мөрүүд (`readIds`-д байгаа id) «хариулсан», түүнээс өмнөх хариулаагүй мессеж цааш уншигдана. Эс бөгөөс яриа ажилтнаас
- *     буцсаны дараах товчны хариу хэн ч уншаагүй (эрсдэлтэй байж болзошгүй) мессежийг «хариулсан» болгож нуудаг байв.
+ *     буцсаны дараах товчны хариу хэн ч уншаагүй (эрсдэлтэй байж болзошгүй) мессежийг «хариулсан» болгож нуудаг байв. Хоосон
+ *     `readIds` — юунд ч хариулаагүй (урсгал бичвэрийг уншилгүй залгисан): мөр тунгалаг, бүх мессеж уншигдана.
  *   `handled` — нэмж «хариулсан» гэж тооцох мөрийн id (одоо хариулж буй багц).
  * Meta-ийн автомат хариу (`automation`) хэрэглэгчийн асуултад хариулаагүй — үргэлж алгасна.
  * @param {{ role: string, id?: string, text?: string, statusOnly?: boolean, readIds?: string[] }[]} turns
@@ -388,5 +389,6 @@ export function unansweredTail(turns, opt = {}) {
  * @param {{ pastStatus?: boolean, max?: number }} [opt]
  */
 export function unansweredUserText(turns, opt = {}) {
-  return unansweredTail(turns, { wide: opt.pastStatus === true }).texts.join('\n').slice(0, Number.isInteger(opt.max) && opt.max > 0 ? opt.max : 2000);
+  const out = unansweredTail(turns, { wide: opt.pastStatus === true }).texts;
+  return out.join('\n').slice(0, Number.isInteger(opt.max) && opt.max > 0 ? opt.max : 2000);
 }

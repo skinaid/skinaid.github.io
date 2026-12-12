@@ -350,6 +350,27 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
 });
 
+test('sendGuarded readIds: ботын мөрт зөвхөн ярианы event id (e_ + 40 hex), давхардалгүй, ≤ 20; хоосон жагсаалт хадгалагдана (тунгалаг мөр — буцааж уншихад ч); жагсаалтгүй, төлбөрийн төлөвт (pay) тэмдэггүй', async () => {
+  const id = (i) => `e_${String(i).padStart(40, '0')}`;
+  const botRow = (x) => x.fake.read(`messenger_threads/${HASH}/messages/${eventDocId(PAGE, 'm_bot_1')}`);
+  const botTurn = async (x) => (await x.store.recentTurns(HASH, 10)).find((t) => t.role === 'bot');
+  const many = Array.from({ length: 25 }, (_, i) => id(i + 2));
+  const s = setup();
+  assert.equal((await s.outbound.sendGuarded(guarded(s, { readIds: [id(1), id(1), 'bad', `e_${'G'.repeat(40)}`, 42, null, ...many] }))).sent, true);
+  assert.deepEqual(botRow(s).readIds, [id(1), ...many.slice(0, 19)]);
+  const e = setup();
+  await e.outbound.sendGuarded(guarded(e, { readIds: [] }));
+  assert.deepEqual([botRow(e).readIds, (await botTurn(e)).readIds], [[], []]);
+  const n = setup();
+  await n.outbound.sendGuarded(guarded(n));
+  assert.deepEqual(['readIds' in botRow(n), 'readIds' in (await botTurn(n))], [false, false], 'жагсаалтгүй — бүтэн хариу (хуучнаар)');
+  const since = new Date(T0 - 2 * H);
+  const p = setup({ settings: BOOK });
+  p.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: since, lastUserAt: new Date(T0 - 5000), lockUntil: new Date(T0 + 120_000) }, encodeFields);
+  await p.outbound.sendGuarded(guarded(p, { kind: 'pay', quickReplies: [], text: 'Төлбөр хараахан бүртгэгдээгүй байна.', thread: humanThread({ humanSince: since }), readIds: [id(1)] }));
+  assert.deepEqual([botRow(p).statusOnly, 'readIds' in botRow(p)], [true, false]);
+});
+
 test('sendGuarded: төлбөрийн төлөв (`pay`) ажилтных ярианд ч явна — ярианы төлөв, шилжсэн мөчийг ХӨНДӨХГҮЙ; ажилтан яг одоо хариулж байвал үгүй', async () => {
   const since = new Date(T0 - 2 * H);
   const seedHuman = (s) => s.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: since, lastUserAt: new Date(T0 - 5000), lockUntil: new Date(T0 + 120_000) }, encodeFields);
@@ -1039,6 +1060,48 @@ test('echo хүлээх ХИЙГДЭХГҮЙ: ажилтан идэвхтэй, �
   const stale = waitingSetup();
   await stale.post(body([echo('m_old', 'Сайн байна уу', T0 - ECHO_WAIT_MS)]));
   assert.deepEqual([stale.sleeps.length, stale.thread().state], [0, 'human']);
+});
+
+test('echo хүлээх — төсөв: хүлээсний дараах тойрогт AI-д хугацаа хүрэлцэхгүй бол (production: 50 с − ≈ 15 с < 35 с) хоцорсон мессежийг автомат echo-той нь хадгалаад хариулахгүй үлдээнэ — мессежийн өөрийн webhook (түгжээ хүлээж байсан) хариулна; ангилал, тоо давхардахгүй', async () => {
+  const s = waitingSetup({}, (x) => x.store.createEvent({ pageId: PAGE, psid: PSID, kind: 'message', mid: 'm_late', eventKey: 'm_late', eventTime: new Date(T0 - 3000), payload: { text: 'Сайн байна уу' } }, HASH));
+  s.fake.seed(`messenger_threads/${HASH}`, { state: 'bot', humanSince: null, lastStaffAt: null, lastUserAt: new Date(T0 - 2 * H), lockUntil: null }, encodeFields);
+  await s.store.createEvent(echoEvent('m_auto', 'Бид тун удахгүй хариулна.', T0 - 1000), HASH);
+  // deadline бодит цагаар: хүлээлтэд багтана (≥ 10 с нөөц), хүлээсний дараа AI-д (AGENT_MIN_LIVE_MS) хүрэлцэхгүй
+  const r = await s.pipeline.processThread(HASH, { recipient: PSID, echoWait: true, deadline: Date.now() + 30_000 });
+  assert.deepEqual([s.sleeps.length, r.actions.includes('echo_wait'), r.actions.includes('deadline'), s.sends.length, s.claudeCalls.length], [1, true, true, 0, 0]);
+  assert.deepEqual([echoRow(s, 'm_auto').role, echoRow(s, 'm_auto').echoWhy, s.thread().state, s.thread().lastStaffAt], ['automation', 'fast_gap', 'bot', null]);
+  assert.equal((await s.store.pendingEvents(HASH)).length, 2, 'хоёулаа хүлээгдэж буй (хадгалсан ангилалтай)');
+  // Хоцорсон мессежийн webhook — бүтэн төсөвтэй: хадгалсан ангиллаар (автомат) хариулна, дахин хүлээхгүй
+  await s.pipeline.processThread(HASH, { recipient: PSID, echoWait: true });
+  assert.deepEqual([s.sends.length, s.claudeCalls.length, s.thread().state, s.thread().lastStaffAt, s.sleeps.length], [1, 1, 'bot', null, 1]);
+  assert.deepEqual(s.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).echo, { automation_fast_gap: 1 });
+  assert.equal((await s.store.pendingEvents(HASH)).length, 0);
+});
+
+test('echo хүлээх: ажилтан 12 цаг идэвхгүй ярианд Meta-ийн автомат хариу түрүүлж ирвэл — хүлээх хооронд ирсэн мессежээр яриа ботод буцаж, бот хариулна; ажилтны хоёр хариу тус тусын webhook-оор — хоёулаа хүлээгээд нэг л удаа хадгалагдаж, тоологдоно', async () => {
+  const old = new Date(T0 - (HUMAN_IDLE_HOURS + 1) * H);
+  const i = waitingSetup({}, (x) => x.post(body([msg('m_late', 'Сайн байна уу', T0 - 3000)])));
+  i.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: old, lastStaffAt: old, lastUserAt: old, lockUntil: null }, encodeFields);
+  await i.post(body([echo('m_auto', 'Бид тун удахгүй хариулна.', T0 - 1000)]));
+  assert.deepEqual([i.sleeps.length, i.thread().state, i.sends.length, i.thread().lastStaffAt.getTime(), echoRow(i, 'm_auto').role], [1, 'bot', 1, old.getTime(), 'automation']);
+
+  const two = waitingSetup({}, (x) => x.post(body([echo('m_s2', 'Тийм ээ, маргааш 10 цагт', T0 + 1000)])));
+  await two.post(body([msg('m_1', 'Ботокс хэд вэ', T0 - 120_000)]));
+  assert.equal(two.sends.length, 1);
+  await two.post(body([echo('m_s1', 'Сайн байна уу, ажилтан байна', T0 - 1000)]));
+  assert.deepEqual([two.sleeps.length, two.thread().state, two.sends.length, echoRow(two, 'm_s1').role, echoRow(two, 'm_s2').role], [2, 'human', 1, 'staff', 'staff']);
+  assert.deepEqual(two.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).echo, { staff_default: 2 });
+  assert.equal((await two.store.pendingEvents(HASH)).length, 0);
+});
+
+test('урт цонх (120 мөр) ЗӨВХӨН амьд ярианд: сүүдэр ярианд ботын мөр бичигддэггүй (10+ хариулаагүй мессеж ердийн) — нэмэлт уншилтгүй', async () => {
+  const s = setup();
+  const reads = [];
+  const real = s.store.recentTurns;
+  s.store.recentTurns = (h, limit) => { reads.push(limit); return real.call(s.store, h, limit); };
+  for (let k = 0; k < 12; k++) await s.post(body([msg(`m_sh${k}`, `Үнэ хэд вэ (${k})`, T0 - (12 - k) * 60_000, PSID2)]));
+  assert.equal(s.sends.length, 0, 'сүүдэр — илгээхгүй');
+  assert.ok(reads.length >= 12 && reads.every((l) => l === 10), `урт уншилтгүй: ${reads}`);
 });
 
 test('төлөв: бот өөрөө ажилтанд шилжүүлэхэд хуучин lastStaffAt байсан ч 12 цагийн тооцоо ШИНЭ мөчөөс (шууд буцаж бот болохгүй)', () => {

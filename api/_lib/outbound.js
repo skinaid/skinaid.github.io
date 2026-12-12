@@ -186,7 +186,8 @@ export function createOutbound(deps) {
    *   thread — planBatch-ийн дараах төлөв (state, lastUserAt, sendDay, sendDayCount); answeredAt — хариулж буй хэрэглэгчийн
    *   мессежийн мөч (ботын мөрийн логик байрлал); quickReplies — { title, payload } | { type: 'phone' };
    *   storeText — хадгалагдах хувилбар; threadFieldsOnSent — зөвхөн амжилттай илгээсэн үед thread-д бичих талбар;
-   *   readIds — энэ мессеж ЗӨВХӨН эдгээр хэрэглэгчийн мөрт хариулсан (ботын мөрт тэмдэглэнэ; 'pay'-д үгүй — тэр нь statusOnly)
+   *   readIds — энэ мессеж ЗӨВХӨН эдгээр хэрэглэгчийн мөрт хариулсан (ботын мөрт тэмдэглэнэ; 'pay'-д үгүй — тэр нь statusOnly;
+   *   хоосон жагсаалт = юунд ч хариулаагүй тунгалаг мөр — урсгал бичвэрийг уншилгүй залгисан)
    * @returns {Promise<{ sent: true, threadFields: Record<string, any> }
    *   | { sent: false, reason: string, threadFields: Record<string, any> }>}
    */
@@ -233,12 +234,13 @@ export function createOutbound(deps) {
       // (ховор) бүртгэлийн id-аас: ярианы түүхэнд ботын хариу заавал үлдэнэ (эс бөгөөс дараагийн хариу хуучин асуултыг давтана)
       // Зөвхөн энэ багцад хариулсан мөр (захиалгын товчны / зургийн хариу — agent.js): хэрэглэгчийн аль мөрүүдэд хариулсныг (id)
       // тэмдэглэнэ — өмнөх хариулаагүй мессеж түүний ард «хариулсан» болж нуугдахгүй (conversation-logic.js unansweredTail)
-      const readIds = kind !== 'pay' && Array.isArray(input.readIds) ? [...new Set(input.readIds.filter((x) => typeof x === 'string' && EVENT_ID_RE.test(x)))].slice(0, READ_IDS_MAX) : [];
+      // Хоосон жагсаалт ч хадгалагдана (тунгалаг мөр — юунд ч хариулаагүй); жагсаалтгүй = бүтэн хариу (хуучнаар)
+      const readIds = kind !== 'pay' && Array.isArray(input.readIds) ? [...new Set(input.readIds.filter((x) => typeof x === 'string' && EVENT_ID_RE.test(x)))].slice(0, READ_IDS_MAX) : null;
       const botMessage = ok
         ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1),
           // Ажилтных ярианд явсан төлбөрийн төлөв: өмнөх мессежүүдэд «хариулт» БИШ мөр (conversation-logic.js unansweredUserText)
           ...(kind === 'pay' ? { statusOnly: true } : {}),
-          ...(readIds.length ? { readIds } : {}) }
+          ...(readIds ? { readIds } : {}) }
         : null;
       /** Ярианы төлөв: амжилттай → тоолуур, хариулсан мөч, дуудагчийн `threadFieldsOnSent` (захиалгын дараагийн алхам)
        *  (+ ажилтанд шилжүүлсэн мэдэгдэл бол хүнд — үргэлж давна); thread_owned → хүнд */

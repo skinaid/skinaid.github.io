@@ -476,6 +476,9 @@ test("unansweredTail: өргөн горимд зөвхөн өөрийн багц
   assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "bot", text: "т", statusOnly: true }, { role: "user", text: "Б" }], { wide: true }), { texts: ["А", "Б"], open: true });
   assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "staff", text: "х", readIds: ["u"] }, { role: "user", text: "Б" }], { wide: true }), { texts: ["Б"], open: false });
   assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "bot", text: "х", readIds: ["u9"] }, { role: "user", text: "Б" }], { wide: true }), { texts: ["А", "Б"], open: true });
+  // Хоосон readIds — урсгал бичвэрийг уншилгүй залгисан: мөр тунгалаг, юуг ч алгасахгүй
+  assert.deepEqual(unansweredTail([{ id: "x", role: "user", text: "tolbor tolson" }, { role: "bot", text: "Төлбөр хүлээгдэж байна", readIds: [] }, { id: "y", role: "user", text: "Сайн уу" }], { wide: true }), { texts: ["tolbor tolson", "Сайн уу"], open: true });
+  assert.deepEqual(unansweredTail([{ id: "x", role: "user", text: "tolbor tolson" }, { role: "bot", text: "Төлбөр хүлээгдэж байна", readIds: [] }, { id: "y", role: "user", text: "Сайн уу" }]), { texts: ["Сайн уу"], open: false });
   // Олон товчны хариу дараалсан: хариулсан мөрүүд бүгд алгасагдана, хамгийн өмнөх уншаагүй мессеж үлдэнэ
   const many = [{ id: "x", role: "user", text: "Нүд харахгүй болчихлоо" }];
   for (let i = 0; i < 5; i++) many.push({ id: `t${i}`, role: "user", text: "1" }, { role: "bot", text: "алхам", readIds: [`t${i}`] });

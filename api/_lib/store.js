@@ -493,7 +493,7 @@ export function createStore(fs, opt = {}) {
           // Ажилтных ярианд явсан төлбөрийн төлөвийн мөр (finishOutbound) — өмнөх мессежүүдэд «хариулт» биш (unansweredUserText)
           ...(d.data.statusOnly === true ? { statusOnly: true } : {}),
           // Зөвхөн эдгээр хэрэглэгчийн мөрт хариулсан ботын мөр (захиалгын товчны / зургийн хариу — conversation-logic.js unansweredTail)
-          ...(d.data.role === 'bot' && readIds.length ? { readIds } : {}),
+          ...(d.data.role === 'bot' && Array.isArray(d.data.readIds) ? { readIds } : {}),
         };
       });
     },
@@ -811,8 +811,9 @@ export function createStore(fs, opt = {}) {
           role: 'bot', kind: 'text', text: botMessage.text, attachments: [], textHash: botMessage.textHash, sentAt: botMessage.at, expireAt: exp, own: true,
           // Ажилтных ярианд явсан төлбөрийн төлөв (илгээх төрөл 'pay'): өмнөх мессежүүдэд хариулаагүй мөр — тэмдэг л (агуулга биш)
           ...(botMessage.statusOnly === true ? { statusOnly: true } : {}),
-          // Зөвхөн эдгээр хэрэглэгчийн мөрт хариулсан (захиалгын товчны / зургийн хариу) — мөрийн id (event id-ийн hash) л, агуулга биш
-          ...(Array.isArray(botMessage.readIds) && botMessage.readIds.length ? { readIds: botMessage.readIds } : {}),
+          // Зөвхөн эдгээр хэрэглэгчийн мөрт хариулсан (захиалгын товчны / зургийн хариу) — мөрийн id (event id-ийн hash) л, агуулга биш;
+          // хоосон жагсаалт = юунд ч хариулаагүй тунгалаг мөр
+          ...(Array.isArray(botMessage.readIds) ? { readIds: botMessage.readIds } : {}),
         }));
       }
       if (!ok) writes.push(setWrite(`${COL.status}/main`, { lastSendError: { ...err, at: t } }, { mask: ['lastSendError'] }));

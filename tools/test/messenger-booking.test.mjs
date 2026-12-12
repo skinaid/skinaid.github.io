@@ -3282,6 +3282,8 @@ test('товчны / зургийн хариу ЗӨВХӨН өөрийн баг�
   s.claude = GREET;
   assert.match((await say(s, 'Сайн байна уу')).text, HANDOFF_RE, 'товчны хариуны цаана үлдсэн эрсдэлтэй мессеж уншигдсан');
   assert.deepEqual([s.thread().state, lastDraft(s).signals.includes('side_effect'), lastDraft(s).userText], ['human', true, 'Сайн байна уу'], 'ноорогийн userText хуучнаар');
+  // Мөрийн id, readIds Claude-ийн хүсэлтэд ОРОХГҮЙ (зөвхөн хэн / текст)
+  assert.ok(!/readIds|e_[0-9a-f]{40}/.test(JSON.stringify(s.claudeCalls.at(-1))), 'Claude-ийн хүсэлтэд id алга');
 
   // (б) Урсгалын дундах зураг (сануулга + алхам — engine.media) ч зөвхөн зурагт хариулсан
   const m = setup();
@@ -3328,6 +3330,16 @@ test('товчны / зургийн хариу ЗӨВХӨН өөрийн баг�
   a.claude = () => claudeOk();
   assert.ok(await say(a, 'Цаг захиалмаар байна'));
   assert.deepEqual([lastDraft(a).flowStart, 'readIds' in rowsOf(a).at(-1)], [true, false]);
+
+  // (е) Урсгал бичвэрийг УНШИЛГҮЙ залгисан (төлбөрийн алхамд латин бичвэр — төлөвийг дахин харуулсан, engine `unread`): тэр мөр
+  //     «хариулсан»-д орохгүй (хоосон readIds — тунгалаг мөр) → дараагийн AI-ийн хариуны бодлогын шалгалт уншина (латин → ажилтанд)
+  const u = setup();
+  await toPay(u);
+  assert.ok(await say(u, 'tolbor tolson, nuur hawdaad bn'), 'төлөвийг дахин харуулсан');
+  assert.deepEqual([rowsOf(u).at(-1).role, rowsOf(u).at(-1).readIds], ['bot', []]);
+  u.claude = GREET;
+  assert.match((await say(u, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.deepEqual([lastDraft(u).reasons.includes('foreign_script'), lastDraft(u).userText], [true, 'Сайн байна уу']);
   assertNoLeak(s);
 });
 
