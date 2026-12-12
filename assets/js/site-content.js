@@ -198,6 +198,10 @@ export function applyFaq(doc, items) {
 }
 
 export const VIDEO_KEY = 'video-items';
+/** Админаас оруулсан (хадгалах сан дахь) бичлэгүүд — ТУСДАА түлхүүрт: [{ url, title, hidden, at }], at = бүтэн жагсаалт
+ *  дахь байр. `video-items`-д хуучин кодын таньдаг мөр л үлдэнэ → кодыг буцаасан ч «Видео бичлэг» хэсэг хоосрохгүй
+ *  (оруулсан бичлэг л түр харагдахгүй). Энэ кодын танихгүй мөрийг алгасна, устгахгүй (videosToStored буцааж бичнэ). */
+export const VIDEO_EXTRA_KEY = 'video-extra';
 
 /** YouTube холбоосоос бичлэгийн ID (watch?v=, youtu.be/, shorts/, embed/, live/) — танихгүй бол null */
 export function youtubeId(value) {
@@ -215,15 +219,85 @@ export function youtubeId(value) {
 /** Сайт дээрх бичлэг (assets/video/<нэр>.mp4) — замыг буцаана, үгүй бол null. Нүүр зураг нь ижил нэртэй .jpg */
 const LOCAL_VIDEO = /^\/assets\/video\/[a-z0-9][a-z0-9-]{0,60}\.mp4(?:\?v=[a-f\d]+)?$/;
 export const localVideo = (value) => (typeof value === 'string' && LOCAL_VIDEO.test(value.trim()) ? value.trim() : null);
+/** Админаас оруулсан бичлэг: Vercel Blob-ын нийтийн сан, серверийн өгсөн нэр (video/<32 hex>.mp4). Query, порт, өөр зам — үгүй.
+ *  Сангийн ID-г тогтоогоогүй (сан кодоос хойш үүснэ); жагсаалтыг зөвхөн админ бичнэ. */
+const HOSTED_VIDEO = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
+export const hostedVideo = (value) => (typeof value === 'string' && HOSTED_VIDEO.test(value) ? value : null);
+/** Оруулсан бичлэгийн дугаар (сан дахь нэрийн 32 тэмдэгт) — устгах, шалгахад */
+export const hostedVideoId = (value) => (hostedVideo(value) ? value.slice(-36, -4) : null);
+/** Газар дээрээ тоглох эхийн хэв — main.js-ийн тоглуулагч, api/_lib/video-store.js яг ийм хуулбартай (тест тулгана) */
+export const VIDEO_SRC_PATTERNS = [LOCAL_VIDEO, HOSTED_VIDEO];
 export const videoPoster = (src) => src.replace(/\.mp4(?:\?.*)?$/, '.jpg');
 
 /** «Видео бичлэг» хэсгийн дээд тоо (сайт, admin, build) */
 export const MAX_VIDEOS = 20;
 
+const videoMeta = (item) => item && typeof item.title === 'string' && item.title.length <= 120 && typeof item.hidden === 'boolean';
+
+/** ХАДГАЛСАН `video-items` (хуучин кодтой ижил шалгуур): сайтын бичлэг эсвэл YouTube л */
 export function validVideos(items) {
   return Array.isArray(items) && items.length <= MAX_VIDEOS && items.every((item) =>
     item && (youtubeId(item.url) !== null || localVideo(item.url) !== null) &&
     typeof item.title === 'string' && item.title.length <= 120 && typeof item.hidden === 'boolean');
+}
+
+/** БҮТЭН жагсаалт (зурах, засварлагч): дээр нь оруулсан бичлэг орно */
+export function validVideoList(items) {
+  return Array.isArray(items) && items.length <= MAX_VIDEOS && items.every((item) =>
+    videoMeta(item) && (youtubeId(item.url) !== null || localVideo(item.url) !== null || hostedVideo(item.url) !== null));
+}
+
+const knownExtra = (item) => videoMeta(item) && hostedVideo(item.url) !== null && Number.isSafeInteger(item.at) && item.at >= 0;
+const knownExtras = (values) => (Array.isArray(values[VIDEO_EXTRA_KEY]) ? values[VIDEO_EXTRA_KEY].filter(knownExtra).sort((a, b) => a.at - b.at) : []);
+
+/** Бүтэн жагсаалт = суурь (`video-items`, байхгүй бол staticBase) + оруулсан бичлэгүүд байрандаа.
+ *  null — хадгалсан жагсаалт алга (статик хэвээр) эсвэл суурь мэдэгдэхгүй; [] — суурь хүчингүй (өмнөх шиг: хэсэг нуугдана).
+ *  MAX_VIDEOS-оос урт байж болно (хуучин кодоор нэмсэн бол) — зурахдаа эхний 20-ийг авна, засварлагч цөөлөхийг хүснэ. */
+export function videoList(values, staticBase) {
+  const hasBase = Object.hasOwn(values, VIDEO_KEY);
+  const extras = knownExtras(values);
+  if (!hasBase && !extras.length) return null;
+  const base = hasBase ? values[VIDEO_KEY] : staticBase;
+  if (!validVideos(base)) return hasBase ? [] : null;
+  const list = base.map((item) => ({ ...item }));
+  for (const { at, ...item } of extras) list.splice(Math.min(at, list.length), 0, item);
+  return list;
+}
+
+/** Хадгалсан хэлбэр → ажлын хэлбэр (admin): `video-items`-д БҮТЭН жагсаалт (оруулсан бичлэг байрандаа), `video-extra`-д
+ *  зөвхөн энэ кодын танихгүй үлдэгдэл (хөндөхгүй). Жагсаалтыг бүтээж чадахгүй бол (суурь хүчингүй) юуг ч өөрчлөхгүй —
+ *  тэр үед оруулсан бичлэгүүд `video-extra`-даа үлдэж, хадгалахад хэвээр бичигдэнэ (алдагдахгүй). */
+export function videosToMemory(values, staticBase) {
+  const raw = values[VIDEO_EXTRA_KEY];
+  if (!Array.isArray(raw) || !raw.some(knownExtra)) return values;
+  const list = videoList(values, staticBase);
+  if (!list || !list.length) return values;
+  const out = { ...values, [VIDEO_KEY]: list };
+  const unknown = raw.filter((item) => !knownExtra(item));
+  if (unknown.length) out[VIDEO_EXTRA_KEY] = unknown;
+  else delete out[VIDEO_EXTRA_KEY];
+  return out;
+}
+
+/** Ажлын хэлбэр → хадгалах хэлбэр (videosToMemory-ийн урвуу): `video-items` = хуучин кодын таних мөрүүд (анхдагчтай
+ *  ижил бол түлхүүргүй — «анхдагч» хэвээр), `video-extra` = оруулсан бичлэгүүд байрын дугаартай + танихгүй үлдэгдэл. */
+export function videosToStored(values, staticBase) {
+  if (!Array.isArray(values[VIDEO_KEY])) return values;
+  const base = [];
+  const extras = [];
+  values[VIDEO_KEY].forEach((item, at) => {
+    if (hostedVideo(item?.url) !== null) extras.push({ ...item, at });
+    else base.push(item);
+  });
+  const rest = values[VIDEO_EXTRA_KEY];
+  if (!extras.length && !Array.isArray(rest)) return values;   // оруулсан бичлэггүй: өмнөх хэлбэр яг хэвээр
+  const out = { ...values };
+  if (JSON.stringify(base) === JSON.stringify(staticBase)) delete out[VIDEO_KEY];
+  else out[VIDEO_KEY] = base;
+  const kept = [...extras, ...(Array.isArray(rest) ? rest : [])];
+  if (kept.length) out[VIDEO_EXTRA_KEY] = kept;
+  else delete out[VIDEO_EXTRA_KEY];
+  return out;
 }
 
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -235,12 +309,13 @@ export function videoCardsHTML(items) {
     const label = escHtml((title || 'Видео бичлэг') + ' — тоглуулах');
     const caption = title ? `<span class="video__title">${escHtml(title)}</span>` : '';
     const play = '<span class="video__play" aria-hidden="true"></span>';
-    const src = localVideo(item.url);
+    const src = localVideo(item.url) ?? hostedVideo(item.url);   // сайтын файл эсвэл админаас оруулсан — ижил карт
     if (src) {
       return `<a class="video video--short" href="${escHtml(src)}" data-video-src="${escHtml(src)}" aria-label="${label}">` +
         `<span class="video__media"><img src="${escHtml(videoPoster(src))}" alt="" loading="lazy" width="540" height="960">${play}</span>${caption}</a>`;
     }
     const id = youtubeId(item.url);
+    if (!id) return '';
     return `<a class="${/\/shorts\//.test(item.url) ? 'video video--short' : 'video'}" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener" data-video-id="${id}" aria-label="${label}">` +
       `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">${play}${caption}</a>`;
   }).join('');
@@ -262,10 +337,15 @@ function rememberHidden(el) {
   el.setAttribute('data-content-original', JSON.stringify(entries));
 }
 
+/** Зочин бичлэг тоглуулж байна уу (main.js картыг <video>/<iframe>-ээр сольсон). Тэр үед жагсаалтыг доороос нь дахин
+ *  зурахгүй: амьд өгөгдөл эхний үйлдлийн дараа ирдэг тул яг дарсан бичлэг нь тасрах байсан. Дараагийн ачааллаар шинэчлэгдэнэ. */
+const videoOpen = (doc) => !!doc.querySelector('#videos [data-videos] video, #videos [data-videos] iframe');
+
 /** «Видео бичлэг» хэсэг ба цэсний «Бичлэг» холбоос: харагдах бичлэг байвал харагдана, үгүй бол нуугдана.
  *  remember — build-ийн snapshot (deployment/build.mjs): restoreContent статик хувилбарыг сэргээнэ. */
 export function applyVideos(doc, items, remember = false) {
-  const visible = validVideos(items) ? items.filter((item) => !item.hidden) : [];
+  if (videoOpen(doc)) return;
+  const visible = validVideoList(items) ? items.filter((item) => !item.hidden) : [];
   const section = doc.querySelector('#videos');
   const grid = section?.querySelector('[data-videos]');
   const links = [...doc.querySelectorAll('[data-videos-link]')];
@@ -350,7 +430,9 @@ export function renderPublicContent(doc, path, values, common, remember = false)
   applyContent(fields, changes, remember);
   if (home) {
     for (const list of cardLists) applyCards(doc, list, values[list.key]);
-    if (Object.hasOwn(values, VIDEO_KEY)) applyVideos(doc, values[VIDEO_KEY], remember);
+    // Суурь жагсаалт хадгалаагүй ч оруулсан бичлэг байж болно: тэр үед суурь = хуудсан дээрх статик картууд
+    const videos = videoList(values, videoItems(doc));
+    if (videos) applyVideos(doc, videos.slice(0, MAX_VIDEOS), remember);
     if (validFaq(values[FAQ_KEY])) {
       const faq = doc.querySelector('#faq .faq');
       if (remember && faq) {
@@ -361,7 +443,12 @@ export function renderPublicContent(doc, path, values, common, remember = false)
       }
       applyFaq(doc, values[FAQ_KEY]);
     }
-  } else if (Object.hasOwn(common, VIDEO_KEY)) applyVideos(doc, common[VIDEO_KEY], remember);   // дэд хуудас: зөвхөн цэсний «Бичлэг» холбоос
+  } else {
+    // Дэд хуудас: зөвхөн цэсний «Бичлэг» холбоос. Суурь хадгалаагүй (= статик, мэдэгдэхгүй) бол харагдах оруулсан бичлэг
+    // байвал л холбоосыг ил гаргана, үгүй бол статик төлөв хэвээр.
+    const videos = Object.hasOwn(common, VIDEO_KEY) ? videoList(common) : knownExtras(common).filter((item) => !item.hidden);
+    if (videos && (Object.hasOwn(common, VIDEO_KEY) || videos.length)) applyVideos(doc, videos.slice(0, MAX_VIDEOS), remember);
+  }
 }
 
 // Only remove baked changes when a newer record arrives. An unavailable read keeps the snapshot.
@@ -379,7 +466,7 @@ export function restoreContent(doc) {
   }
   doc.querySelectorAll('[data-added-card]').forEach(el => el.remove());
   const videos = doc.querySelector('template[data-content-videos]');
-  if (videos) {
+  if (videos && !videoOpen(doc)) {
     doc.querySelector('#videos [data-videos]').innerHTML = videos.innerHTML;
     videos.remove();
   }

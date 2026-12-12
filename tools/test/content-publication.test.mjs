@@ -146,3 +146,31 @@ test('the contact page takes phone, e-mail and hours from the saved settings and
   const graph = JSON.parse(doc.querySelector('[type="application/ld+json"]').textContent)['@graph'];
   assert.equal(graph.find(node => node['@type'] === 'ContactPage').name, 'Холбоо барих | SkinAid');
 });
+
+test('an uploaded video is baked into the home page, the menu link of sub pages follows, and the live pass agrees', async () => {
+  const { videoItems, videosToStored, VIDEO_KEY } = await import('../../assets/js/site-content.js');
+  const url = 'https://abcd1234efgh5678.public.blob.vercel-storage.com/video/0123456789abcdef0123456789abcdef.mp4';
+  const statics = videoItems(parse(home));
+  const stored = videosToStored({ [VIDEO_KEY]: [{ url, title: 'Шинэ <бичлэг>', hidden: false }, ...statics] }, statics);
+  const html = bakeHome(stored);
+  const doc = parse(html);
+  const cards = [...doc.querySelectorAll('#videos [data-videos] > a.video')];
+  assert.equal(cards.length, statics.length + 1);
+  assert.equal(cards[0].dataset.videoSrc, url);
+  assert.equal(cards[0].querySelector('img').getAttribute('src'), url.replace(/\.mp4$/, '.jpg'));
+  assert.equal(cards[0].querySelector('.video__title').textContent, 'Шинэ <бичлэг>');
+  assert.deepEqual(cards.slice(1).map(a => a.dataset.videoSrc), statics.map(v => v.url), 'static videos keep their order after it');
+  assert.ok(doc.querySelector('script[data-content-snapshot]'));
+  // Хөтөч дээрх амьд дамжлага (site-content-live.js): сэргээгээд ижил өгөгдлөөр дахин зурахад ижил картууд
+  const before = doc.querySelector('#videos [data-videos]').innerHTML;
+  restoreContent(doc);
+  assert.deepEqual(videoItems(doc).map(v => v.url), statics.map(v => v.url));
+  renderPublicContent(doc, '/', JSON.parse(JSON.stringify(stored)), {});
+  assert.equal(doc.querySelector('#videos [data-videos]').innerHTML, before);
+  // Дэд хуудас: нүүрний бичлэгийг common-оор авна
+  const privacy = readFileSync(new URL('../../privacy/index.html', import.meta.url), 'utf8');
+  const only = { [VIDEO_KEY]: [], 'video-extra': [{ url, title: '', hidden: false, at: 0 }] };
+  const sub = parse(bake(privacy, '/privacy', new Map([['public_content/home', { data: { values: JSON.stringify(only) } }]])));
+  assert.ok([...sub.querySelectorAll('[data-videos-link]')].every(el => !el.hidden));
+  assert.equal(sub.querySelector('[data-video-src], a.video'), null, 'sub pages carry no video card (only the snapshot names the file)');
+});

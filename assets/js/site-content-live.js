@@ -1,4 +1,4 @@
-import { parseContent, renderPublicContent, restoreContent } from './site-content.js?v=f01c6c35';
+import { parseContent, renderPublicContent, restoreContent } from './site-content.js?v=01973cbe';
 
 const baked = document.querySelector('script[data-content-snapshot]');
 const snapshot = baked ? JSON.parse(baked.textContent) : {};
@@ -18,7 +18,7 @@ function apply(settings) {
 document.addEventListener('skinaid:settings', (event) => apply(event.detail));
 if (window.SkinAidBackend?.settings) apply(window.SkinAidBackend.settings);
 if (!document.querySelector('#bookForm')) {
-  const loadContent = () => import('./backend.js?v=b4c7be93').catch(() => {});
+  const loadContent = () => import('./backend.js?v=ac892507').catch(() => {});
   if (document.readyState === 'complete') loadContent();
   else window.addEventListener('load', loadContent, { once: true });
 }

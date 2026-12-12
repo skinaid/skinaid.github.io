@@ -236,7 +236,36 @@
     });
   });
 
-  /* ---------- Видео бичлэг: зураг дээр дарахад тоглуулагчийг газар дээр нь нээнэ (сайтын бичлэг эсвэл YouTube) ---------- */
+  /* ---------- Видео бичлэг: зураг дээр дарахад тоглуулагчийг газар дээр нь нээнэ (сайтын бичлэг, админаас оруулсан
+     бичлэг эсвэл YouTube). Газар дээрээ тоглох эхийн хоёр хэв нь site-content.js-ийнхтэй ЯГ ижил байх ёстой
+     (tools/test/video-gates.test.mjs тулгана): зөвхөн сайтын файл эсвэл хадгалах сангийн серверээс өгсөн нэр. ---------- */
+  const VIDEO_LOCAL = /^\/assets\/video\/[a-z0-9][a-z0-9-]{0,60}\.mp4(?:\?v=[a-f\d]+)?$/;
+  const VIDEO_HOSTED = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
+  // Оруулсан бичлэгийг админ устгасны дараа ч хуудасны өмнөх хувилбарт карт нь үлдсэн байж болно (файл нь алга).
+  // Тэр картыг авна (нуухгүй — :only-child / :has() загвар хэвээр ажиллана); сүүлчийнх бол хэсэг, цэсний холбоосыг нууна.
+  const dropVideo = (el) => {
+    const grid = el.parentElement;
+    el.remove();
+    if (!grid || !grid.matches('[data-videos]') || grid.children.length) return;
+    const section = grid.closest('#videos');
+    if (section) section.hidden = true;
+    document.querySelectorAll('[data-videos-link]').forEach((link) => { link.hidden = true; });
+  };
+  const hostedCard = (img) => {
+    const card = img.closest('a.video[data-video-src]');
+    return card && VIDEO_HOSTED.test(card.dataset.videoSrc) ? card : null;
+  };
+  // Зургийн `error` дээш хөөрдөггүй тул барих шатанд сонсоно: нүүр зураг нь алга = бичлэг устсан (сүлжээ тасарсан үед хэвээр үлдээнэ)
+  document.addEventListener('error', (event) => {
+    const card = navigator.onLine !== false && event.target && event.target.tagName === 'IMG' && hostedCard(event.target);
+    if (card) dropVideo(card);
+  }, true);
+  // Энэ скрипт ажиллахаас өмнө аль хэдийн ачаалагдаж чадаагүй зураг
+  document.querySelectorAll('#videos a.video[data-video-src] img').forEach((img) => {
+    const card = img.complete && !img.naturalWidth && hostedCard(img);
+    if (card) dropVideo(card);
+  });
+
   document.addEventListener('click', (event) => {
     const card = event.target.closest && event.target.closest('a.video[data-video-id], a.video[data-video-src]');
     if (!card || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
@@ -244,7 +273,8 @@
     box.className = card.className;
     const src = card.dataset.videoSrc;
     if (src) {
-      if (!/^\/assets\/video\/[a-z0-9-]+\.mp4(?:\?v=[a-f\d]+)?$/.test(src)) return;
+      const hosted = VIDEO_HOSTED.test(src);
+      if (!hosted && !VIDEO_LOCAL.test(src)) return;
       event.preventDefault();
       // Нэг удаад нэг бичлэг тоглоно
       document.querySelectorAll('#videos video').forEach((v) => v.pause());
@@ -258,6 +288,12 @@
       if (poster) video.poster = poster.currentSrc || poster.src;
       video.setAttribute('aria-label', card.getAttribute('aria-label') || 'Видео бичлэг');
       video.addEventListener('play', () => document.querySelectorAll('#videos video').forEach((v) => { if (v !== video) v.pause(); }));
+      // Оруулсан бичлэгийн файл алга (устгасан) бол хоосон тоглуулагч үлдээхгүй; сүлжээ тасарсан үед хэвээр үлдээнэ
+      if (hosted) {
+        video.addEventListener('error', () => {
+          if (video.error && video.error.code === 4 && navigator.onLine !== false) dropVideo(box);
+        });
+      }
       // Холбоосыг (a) div болгоно — тоглуулагчийн товч холбоос дотор байж болохгүй; гарчиг хэвээр доор нь үлдэнэ
       while (card.firstChild) box.append(card.firstChild);
       (box.querySelector('.video__media') || box).replaceChildren(video);
@@ -464,7 +500,7 @@
   let backendPromise = null;
   const loadBackend = () => {
     if (!backendPromise) {
-      backendPromise = import('/assets/js/backend.js?v=b4c7be93')
+      backendPromise = import('/assets/js/backend.js?v=ac892507')
         .then(() => window.SkinAidBackend || null)
         .catch(() => { document.dispatchEvent(new Event('skinaid:backend-failed')); return null; });
     }
