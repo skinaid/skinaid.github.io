@@ -364,6 +364,10 @@ const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina
   // «Ulaan Bolson», «Hoh Bolloo» (өнгө өөрчлөгдсөн), «Emch heregtei», «Tuslamj» — нэр биш (эцсийн аудит 2026-12-12)
   'bolson', 'bolloo', 'bolchihson', 'bolchihloo', 'bolchson', 'bolchloo', 'emch', 'emchid', 'heregtei', 'kheregtei', 'xeregtei']);
 const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
+/** Латин туслах үг «байна» — утасны алхамд өгүүлбэрийн шинж БИШ («99112233 bn» = дугаар өгсөн) */
+const LATIN_COPULA = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa']);
+/** Латин «…j / …ch bn» (хавдаж байна, гарч байна) — туслах үгийг тооцохгүй үед ч өгүүлбэр; «Dorj bn», «Batdorj bn» (нэр) биш */
+const LATIN_CONVERB_RE = /(?<![a-z])[a-z]{2,}(?<!dor)(?:j|ch)\s+(?:bn|bna|bnaa|baina|bainaa)(?![a-z])/i;
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
 /**
  * Нэрээ хэлсэн латин хэлбэр: том үсгээр эхэлсэн ≤ 3 үг (эсвэл «Б.» эхний үсэг) + латин туслах үг «bn / baina» — «Bold bn»,
@@ -418,17 +422,29 @@ const sentenceText = (text) => String(text ?? '').normalize('NFKC').replace(/\s+
  * «Bold baina»-д нэрийг дахин асуусаар байв — дахин аудит 2026-12-12); ийм хэлбэр биш бол null. parseName өөрчлөгдөхгүй
  */
 export const latinIntroName = (text) => latinIntro(sentenceText(text));
-export function isSentenceLike(text) {
+export function isSentenceLike(text, { copula = true } = {}) {
   const s0 = sentenceText(text);
   // «Bold bn» — нэр + туслах үг: туслах үгийг хасна (нэрийн хэсэгт латин өгүүлбэрийн үг байвал — «Havdaad bn» — хасахгүй)
   const s = latinIntro(s0) ?? s0;
   // Товчны үг («болих», «цуцлах», «1») ба цэвэр «тийм» — өгүүлбэр биш (step өөрөө уншина)
   if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
   if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
-  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч
-  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_SYMPTOM_RE.test(w.toLowerCase()) ||
-    (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
+  if (!copula && LATIN_CONVERB_RE.test(s)) return true;
+  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч;
+  // `copula: false` — «bn / baina» тооцохгүй
+  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => {
+    const l = w.toLowerCase();
+    return (LATIN_SENTENCE_WORDS.has(l) && (copula || !LATIN_COPULA.has(l))) || LATIN_SYMPTOM_RE.test(l) || (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w));
+  });
 }
+
+/**
+ * Утасны алхамд бичсэн бичвэр ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12, PR 80-ийн шалгалтын MAJOR 2): нэрийн алхмын
+ * дүрэм (isSentenceLike), гэхдээ дугаар өгөх ердийн хэлбэр тооцохгүй — латин туслах үг «bn / baina» («99112233 bn»), «… руу /
+ * дээр залгаарай», «холбогдоорой» («99112233 руу залгаарай» — дугаар өгсөн). Тийм бол engine захиалга ҮҮСГЭХГҮЙ, ажилтанд.
+ */
+const CONTACT_PHRASE_RE = /(?<!\p{L})(?:(?:руу|рүү|луу|лүү|дээр)\s+)?(?:залга|холбогд)\p{L}*(?:\s+(?:уу|үү))?(?!\p{L})/giu;
+export const isPhoneStepSentence = (text) => isSentenceLike(String(text ?? '').replace(CONTACT_PHRASE_RE, ' '), { copula: false });
 
 /**
  * Урсгалын өөрийн шилжүүлэлтийн текст (нэрийн алхамд өгүүлбэр г.м.) — сэдвийг бичвэрээр нь сонгоно: AI замын кодын дохиогүй
@@ -1041,9 +1057,13 @@ export function renderPayStatus(info, view, { ref, clinicPhone = '', human = fal
     return { ...msg(`Төлбөрийн хугацаа дууссан тул цаг чөлөөлөгдлөө. Хэрэв та төлсөн бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}. Дахин захиалах бол «Цаг захиалах»-ыг дарна уу.`, [BOOK_QR, HUMAN_QR]), done: true, outcome: 'expired' };
   }
   const until = hhmmUb(view?.payment?.holdUntil);
-  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу.`;
+  // 2026-12-12 (эзэмшигч, PR 80-ийн шалгалтын F2): төлчихөөд «бүртгэгдээгүй» гэж харсан хүн ДАХИН төлөхгүй (QPay товч хэвээр)
+  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу. ${PAY_TWICE_NOTE}`;
   return { text: cap(text, MSG_LIMITS.buttonText), quickReplies: [], buttons: payButtons(ref, view?.payment?.url ?? null), done: false, outcome: 'pending' };
 }
+
+/** Төлөгдөөгүй төлөвийн хариуны сүүлийн мөр — гүйлгээ QPay / UB Beauty-д хэдэн минут хоцорч бүртгэгдэж болно */
+export const PAY_TWICE_NOTE = 'Төлсөн бол дахин төлөх шаардлагагүй — гүйлгээ бүртгэгдэхэд хэдэн минут болж магадгүй, хэсэг хүлээгээд дахин шалгана уу.';
 
 /** Тогтмол мэдэгдлүүд */
 export const NOTICE = Object.freeze({
