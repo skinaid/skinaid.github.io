@@ -346,9 +346,10 @@ export function createBookingEngine(deps) {
 
   /**
    * `note.unread` — урсгал энэ чөлөөт бичвэрийг УНШИЛГҮЙ залгисан (латин / үсэггүй бичвэрт алхмыг дахин харуулсан; нэрийн алхамд
-   * нэр ч биш, тийм / үгүй ч биш бичвэрт нэрийг дахин асуусан; утасны алхамд дугаар + латин бичвэр): AI руу ч яваагүй, ажилтан ч
-   * үзээгүй — эмнэлгийн агуулгатай байж болзошгүй. `handle` үр дүнд `unread: true` болгож дамжуулна (pipeline: «төлчихлөө»
-   * бичвэрийн зам хаагдана). Танигдсан оролт (товч, дугаар, сонголтын тоо / нэр, нэр гэж авсан бичвэр, тийм / үгүй) тэмдэглэгдэхгүй.
+   * нэр ч биш, тийм / үгүй ч биш бичвэрт нэрийг дахин асуусан; утасны алхамд дугаар + өөр агуулга — зөв дугаараар захиалга үүссэн
+   * ч; утасны алхамд хэлбэрээр нь л «нэр» гэж тааварлаад хаясан — өгсөн нэртэй таараагүй — бичвэр (дан, эсвэл дугаарын хажууд);
+   * хугацаа нь дууссан нэрийн алхамд ирсэн бичвэр): AI руу ч яваагүй, ажилтан ч үзээгүй — эмнэлгийн агуулгатай байж болзошгүй.
+   * `handle` үр дүнд `unread: true` болгож дамжуулна (pipeline: «төлчихлөө» бичвэрийн зам хаагдана). Танигдсан оролт (товч, дугаар, сонголтын тоо / нэр, нэр гэж авсан бичвэр, тийм / үгүй) тэмдэглэгдэхгүй.
    */
   async function step({ psidHash, thread, event, livePhone, deadline, preflight }, note = {}) {
     const t = now();
@@ -363,8 +364,9 @@ export function createBookingEngine(deps) {
     // оролт → одоогийн захиалгын төлөв (өөрийн hold-той мөргөлдөх шинэ захиалга эхлүүлэхгүй)
     if (state?.step === 'pay') {
       if (!input && text && !F.parseTyped(text) && !F.isUnreadable(text)) return { type: /** @type {const} */ ('pass'), always: {} };
-      // Уншигдахгүй (латин) чөлөөт бичвэр: төлөвийг дахин харуулна — гэхдээ бичвэрийг хэн ч уншаагүй
-      if (!input && text && !F.parseTyped(text)) note.unread = true;
+      // Уншигдахгүй (латин) чөлөөт бичвэр: төлөвийг дахин харуулна — гэхдээ бичвэрийг хэн ч уншаагүй. Цэвэр төлбөрийн яриа
+      // («QPay-ээр төлсөн» — латин үсэгтэй ч зөвшөөрөгдсөн үгс л) танигдсан оролт: төлөв нь яг түүний хариу
+      if (!input && text && !F.parseTyped(text) && !F.isPayTalkOnly(text)) note.unread = true;
       if (F.holdLive(state, t) || input?.kind !== 'start') return payCheck(psidHash, state, state.ref, false);
       return startFresh(null);
     }
@@ -372,6 +374,9 @@ export function createBookingEngine(deps) {
     if (!state) {
       // Хуучин цэсний «Болих» — шинэ урсгал эхлүүлэхгүй
       if (input?.kind === 'verb' && input.verb === 'x') return end(F.renderEnd('cancelled', ctx()));
+      // Чөлөөт бичвэр энд зөвхөн engaged-ийн 4-р нөхцөлөөр ирнэ (хугацаа нь дууссан нэрийн алхамд нэр шиг бичвэр): нэр болгож авахгүй,
+      // «[нэр]» болгож хаяна — хэн ч уншаагүй
+      if (!input && text) note.unread = true;
       // Урсгалгүй үед: «Цаг захиалах» → эхэл; хуучин товч → хугацаа дууссаныг хэлээд эхнээс нь
       return startFresh(null, input?.kind === 'start' || input?.kind === 'resume' ? undefined : F.NOTICE.expired);
     }
@@ -403,23 +408,35 @@ export function createBookingEngine(deps) {
       }
       if (state.step === 'phone') {
         const phone = normalizeMnMobile(livePhone);
-        if (phone) return book({ psidHash, thread, state, phone, eventId: event.id, deadline, preflight });
-        // «Нэр засах» гэж гараар бичсэн = хураангуйн товч
-        if (F.isNameFixTyped(text)) return showName(state);
         // Хадгалалтын маск (pipeline → flow.js privateMasks)-тай ИЖИЛ ангилал — хариу, хадгалалт зөрөхгүй:
         const c = F.classifyPrivate(text, { knownName: state.name, fragments: true });
+        // «Тааварласан нэр»: хэлбэрээр нь л нэр гэж авсан (өгсөн нэртэй таараагүй) — тэр хэсэг хаягдана (нэр болохгүй, «[нэр]» /
+        // «[утас]» болж нуугдана); «Ухаан Алдлаа», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч байж болох тул хэн ч уншаагүйд тооцно
+        const guess = F.isNameGuess(text, state.name);
+        if (phone) {
+          // Зөв дугаартай хамт ӨӨР агуулга бичсэн («99112233 нүд харахгүй болчихлоо»): захиалга хуучнаар үүснэ, гэхдээ үлдсэн
+          // бичвэрийг AI ч, ажилтан ч уншаагүй (дугаар + туслах үг / өгсөн нэр л бол танигдсан оролт)
+          if (c?.kind === 'mixed' || guess) note.unread = true;
+          return book({ psidHash, thread, state, phone, eventId: event.id, deadline, preflight });
+        }
+        // «Нэр засах» гэж гараар бичсэн = хураангуйн товч
+        if (F.isNameFixTyped(text)) return showName(state);
         // Дугаар л ирсэн ч санах ойд алга (гадаад / хоёр дугаар / «За 99112233» / 9 орон / «9911 - 2233» / хуваасан хэсэг /
         // хожимдсон боловсруулалт) — AI руу явуулахгүй, дахин асууна (хадгалалтад «[утас]»). Дугаар + латин бичвэр ч мөн
         // (AI зам foreign_script-ээр урсгалыг таслана)
         if (c?.kind === 'phone' || (c?.kind === 'mixed' && F.isUnreadable(text))) {
-          if (c.kind === 'mixed') note.unread = true;
+          if (c.kind === 'mixed' || guess) note.unread = true;
           return showSummary(state, F.NOTICE.phoneRetry);
         }
         // ТОДОРХОЙ нэр (өгсөн нэртэйгээ таарсан, «Б. Дорж», «миний нэр …», том үсгээр эхэлсэн хоёр үг) — AI руу явуулахгүй
         // (хадгалалтад «[нэр]»): нэрийг ЭНД солихгүй — «Нэр засах» товч руу заана. Нэрийн хэлбэртэй бусад богино бичвэр
         // («Нүд харахгүй болчихлоо») нэр БИШ байж болзошгүй тул доор хуучнаар AI замд (эмнэлгийн агуулгыг AI ажилтанд шилжүүлнэ);
         // дугаар + өөр агуулга ('mixed') мөн AI замд — түүнд очих текстэд дугаарын оронд «[утас]»
-        if (c?.kind === 'name') return showSummary(state, F.NOTICE.nameFix);
+        // Тэр бичвэр хаягдана (нэр болохгүй, хураангуйд харагдахгүй) — тааварласан нэр бол «хэн ч уншаагүй» гэж тэмдэглэнэ
+        if (c?.kind === 'name') {
+          if (guess) note.unread = true;
+          return showSummary(state, F.NOTICE.nameFix);
+        }
       }
       if (state.step === 'day') {
         const n = F.matchLabel(text, (state.options ?? []).map((d) => F.dayLabel(d)));
@@ -565,9 +582,9 @@ export function createBookingEngine(deps) {
       } catch (e) {
         r = await onError(e, state);
       }
-      // Урсгал энэ бичвэрийг уншилгүй залгисан (step-ийн `note`) — үсэгтэй бичвэр л (дан тоо, тэмдэгт агуулга биш); AI замд
-      // шилжсэн ('pass') бол AI уншина
-      return note.unread && r?.type === 'reply' && /\p{L}/u.test(text) ? { ...r, unread: true } : r;
+      // Урсгал энэ бичвэрийг уншилгүй залгисан (step-ийн `note`) — үсэгтэй, ГАРААР бичсэн бичвэр л (дан тоо, тэмдэгт агуулга биш;
+      // товч дарсан мессежийн текст нь товчны гарчиг — танигдаагүй хуучин код байсан ч бичвэр биш); AI замд шилжсэн ('pass') бол AI уншина
+      return note.unread && !code && r?.type === 'reply' && /\p{L}/u.test(text) ? { ...r, unread: true } : r;
     },
 
     /**

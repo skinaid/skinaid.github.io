@@ -56,6 +56,8 @@ const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply'
  */
 /** Эрсдэлийн оролтын урт цонх (мөр): ажилтных ярианд өдрийн тагийн хэмжээний төлөвийн хариу + товч дарсан мөрүүдийг давна */
 const RISK_TURNS = 120;
+/** Эрсдэлийн урт оролтын дээд урт (тэмдэгт): RISK_TURNS мөр × Messenger-ийн мессежийн дээд урт (2000) — практикт таслахгүй (хамгаалалт л) */
+const RISK_CHARS = 300_000;
 const BENIGN_HANDOFF = new Set(['intent_human:human_request', 'signal:human_request', 'llm_needs_human', 'empty_reply', 'invented_price', 'invented_percent', 'invented_offer']);
 const benignIntent = (key) => isIntent(key) && (intentDef(key).risk !== 'human' || key === 'human_request');
 const benignHandoff = (f, aiIntent) => f.route === 'handoff' && Array.isArray(f.reasons) && f.reasons.length > 0 && f.reasons.every((r) => BENIGN_HANDOFF.has(r))
@@ -166,11 +168,13 @@ export function createAgent(deps) {
    * ӨМНӨ үлдсэн хариулаагүй мессежүүд (unansweredUserText pastStatus). Тийм мөр байхгүй бол `userText` хэвээр.
    */
   const riskInput = (userText, turns) => {
-    const narrow = unansweredUserText(turns);
-    const wide = unansweredUserText(turns, { pastStatus: true });
+    // Таслалтгүй шахам (RISK_CHARS): анхдагч «эхний 2000 тэмдэгт» таслалт урт цонхтой хамт хуучин урт мессежүүдийн ард бичсэн
+    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно
+    const narrow = unansweredUserText(turns, { max: RISK_CHARS });
+    const wide = unansweredUserText(turns, { pastStatus: true, max: RISK_CHARS });
     if (wide.length <= narrow.length) return userText;
     const older = narrow && wide.endsWith(narrow) ? wide.slice(0, wide.length - narrow.length).trim() : wide;
-    return [userText, older].filter(Boolean).join('\n').slice(0, 4000);
+    return [userText, older].filter(Boolean).join('\n');
   };
 
   const dateOf = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);

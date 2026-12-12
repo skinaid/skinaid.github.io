@@ -397,6 +397,12 @@ function nearKnown(w, k) {
   if (short.length >= 3 && long.startsWith(short)) return true;
   return short.length >= 4 && oneEdit(w, k);
 }
+/** Бичсэн үгс захиалгад аль хэдийн өгсөн нэртэй таарах эсэх (үг бүр таарсан, эсвэл нэг үсгийн товчлол) */
+function matchesKnown(words, knownName) {
+  const plain = words.map((w) => w.toLowerCase().replace(/[.-]/g, '')).filter(Boolean);
+  const known = String(knownName ?? '').toLowerCase().split(/[\s.-]+/u).filter((k) => k.length >= 2);
+  return known.length > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.some((k) => nearKnown(w, k)));
+}
 /**
  * Үгс нь ТОДОРХОЙ нэр мөн үү (нэрийн хэлбэрийг parseName шалгасны дараа). Богино өгүүлбэр («Нүд харахгүй болчихлоо», «Толгой
  * эргээд», «Цуцлаарай») нэрийн хэлбэртэй ч нэр БИШ — тэдгээрийг нууцалж, AI-гүй хариулбал эмнэлгийн агуулга алдагдана. Иймээс
@@ -408,9 +414,7 @@ function nearKnown(w, k) {
 function nameShape(words, knownName, marked, titledOk) {
   if (!words.length) return false;
   if (marked) return true;
-  const plain = words.map((w) => w.toLowerCase().replace(/[.-]/g, '')).filter(Boolean);
-  const known = String(knownName ?? '').toLowerCase().split(/[\s.-]+/u).filter((k) => k.length >= 2);
-  if (known.length && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.some((k) => nearKnown(w, k)))) return true;
+  if (matchesKnown(words, knownName)) return true;
   // Товчлол: «Б.Дорж» (нэг үг), «Б. Дорж», «Дорж Б.»
   if (words.length === 1) return /^\p{L}\.\p{L}{2,}$/u.test(words[0]);
   if (words.some((w) => /^\p{L}\.$/u.test(w)) && words.every((w) => /^\p{L}\.$/u.test(w) || w.replace(/[.-]/g, '').length >= 2)) return true;
@@ -442,6 +446,20 @@ export function isClearlyName(text, knownName = null) {
  * @returns {null | { kind: 'phone'|'mixed'|'name', mask: string, raw?: boolean }}  raw ('mixed') — түүхий цифр сольсон эсэх
  */
 export function classifyPrivate(text, opt = {}) {
+  const c = classify(text, opt);
+  if (!c) return null;
+  const { guess: _guess, ...rest } = c;
+  return rest;
+}
+/**
+ * Утасны алхамд `classifyPrivate` «нэр» гэж авсан хэсэг (дан нэр, эсвэл дугаарын хажуугийн нэр) нь захиалгад аль хэдийн өгсөн
+ * нэртэй ТААРААГҮЙ юу — хэлбэрээр нь л (том үсгээр эхэлсэн үгс, «… гэдэг», «миний нэр …», «Б. Дорж») нэр гэж ТААСАН. Тийм бичвэр
+ * хаягддаг (нэр болохгүй, «[нэр]» / «[утас]» болж нуугдана) — «Ухаан Алдлаа», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч энд ордог тул
+ * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
+ */
+export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
+/** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй таараагүй — хэлбэрээр нь л таасан) талбартай */
+function classify(text, opt = {}) {
   const s = tidy(text);
   if (!s) return null;
   const parts = phoneParts(s);
@@ -450,16 +468,24 @@ export function classifyPrivate(text, opt = {}) {
   const words = rest.match(/\p{L}[\p{L}.-]*/gu) ?? [];
   const plain = (w) => w.toLowerCase().replace(/[.-]+$/u, '');
   const extra = words.filter((w) => !PHONE_FILLER.has(plain(w)) && !(parts.length && MONEY_WORDS.has(plain(w))));
+  // Нэрийн хэлбэр: null (нэр биш) | { guess } — guess: өгсөн нэртэй таараагүй (хэлбэрээр нь л нэр гэж авсан)
+  const shaped = (core, marked) => {
+    const w = core ? core.split(' ') : [];
+    if (!w.length || !nameShape(w, opt.knownName, marked, oneLine(text))) return null;
+    return { guess: !matchesKnown(w, opt.knownName) };
+  };
   if (parts.length) {
     const named = extra.filter((w) => !NAME_WORDS.has(plain(w)));
-    const core = named.length ? parseName(named.join(' ')) : null;
-    if (!named.length || (Boolean(core) && nameShape(core.split(' '), opt.knownName, named.length < extra.length, oneLine(text)))) return { kind: 'phone', mask: PHONE_MASK };
-    return { kind: 'mixed', mask: maskParts(s, parts), raw: parts.some((p) => p.raw) };
+    const sh = named.length ? shaped(parseName(named.join(' ')), named.length < extra.length) : null;
+    if (!named.length || sh) return { kind: 'phone', mask: PHONE_MASK, guess: sh?.guess === true };
+    return { kind: 'mixed', mask: maskParts(s, parts), raw: parts.some((p) => p.raw), guess: false };
   }
   // (огноо / цаг / мөнгөн дүнгийн шалгалт — туслах үгсийг хассан хэсэг дээр: «За 14:30», «14:30 байна» дугаарын хэсэг биш)
   if (opt.fragments && !extra.length && (rest.match(/\p{Nd}/gu) ?? []).length >= 3
-    && !notNumberPiece(s.replace(/\p{L}[\p{L}.-]*/gu, ' ').replace(/\s+/g, ' ').trim())) return { kind: 'phone', mask: PHONE_MASK };
-  return isClearlyName(text, opt.knownName) ? { kind: 'name', mask: NAME_MASK } : null;
+    && !notNumberPiece(s.replace(/\p{L}[\p{L}.-]*/gu, ' ').replace(/\s+/g, ' ').trim())) return { kind: 'phone', mask: PHONE_MASK, guess: false };
+  // (isClearlyName-тай ижил нөхцөл)
+  const sh = shaped(parseName(s), NAME_MARKER_RE.test(s));
+  return sh ? { kind: 'name', mask: NAME_MASK, guess: sh.guess } : null;
 }
 
 /**

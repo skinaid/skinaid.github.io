@@ -23,6 +23,7 @@ import { aiIntro, allHandoffTemplates, HUMAN_QUICK_REPLY } from '../../api/_lib/
 import { socialReasonText, socialRouteText } from '../../api/_lib/social/labels.js';
 import { parseProposal } from '../../api/_lib/social/policy.js';
 import { unansweredUserText } from '../../api/_lib/social/conversation-logic.js';
+import { detectRiskSignals } from '../../api/_lib/social/intents.js';
 import { MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { HUMAN_REASONS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
 import { bookingLive, normalizeSettings } from '../../api/_lib/social/settings-logic.js';
@@ -3083,4 +3084,132 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
   await quietly(u, up.calls, () => say(u, 'буцааж авмаар байна'), 'үргэлжлэл');
   await quietly(u, up.calls, () => say(u, 'Төлчихлөө'), 'хаагдсаны дараа');
   assert.ok((await tapPay(u, up.ref)).text.endsWith(PAY_PENDING));
+});
+
+test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (2026-12-12): уншилгүй залгисан бичвэрийн үлдсэн оролтын цэгүүд (зөв дугаар + өөр агуулга, утасны алхамд хаягдсан «нэр», хугацаа нь дууссан нэрийн алхам); латин үсэгтэй цэвэр төлбөрийн яриа хаахгүй; урт хуучин мессежүүд шинэ эрсдэлтэй мессежийг таслахгүй', async () => {
+  // (а) Утасны алхам: ЗӨВ дугаар + өөр агуулга нэг мессежид → захиалга хуучнаар үүснэ (AI дуудахгүй), гэхдээ үлдсэн бичвэрийг хэн ч
+  // уншаагүй → хаалттай; дараа нь «Ажилтантай ярих» (гэмгүй) → «Төлчихлөө»: бот дуугүй, товч хариулна
+  for (const text of ['99112233 gehdee nuur ulaigaad bn', '99112233 нүд харахгүй болчихлоо', 'Ухаан Алдлаа 99112233', 'Нэр Дорж Сүрэн 99112233']) {
+    const v = setup();
+    await toSummary(v);
+    const vCalls = v.claudeCalls.length;
+    assert.match((await say(v, text)).text, /^Цаг түр хадгалагдлаа/, text);
+    assert.deepEqual([v.thread().state, v.thread().booking.step, closed(v), v.claudeCalls.length, v.ub.posts().length], ['bot', 'pay', true, vCalls, 1], `зөв дугаар + өөр агуулга: ${text}`);
+    v.claude = HUMAN_ASK;
+    assert.match((await say(v, 'Ажилтантай ярих')).text, HANDOFF_RE);
+    await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн уншаагүй агуулгын дараа: ${text}`);
+    assert.ok((await tapPay(v, v.records()[0].id.slice(3))).text.endsWith(PAY_PENDING));
+  }
+  // …дугаар + туслах үг / ӨГСӨН нэр л бол танигдсан оролт — хаахгүй, бичвэрийн зам нээлттэй
+  for (const text of [`${NAME} ${PHONE}`, `Утас ${PHONE} шүү`, `Миний нэр ${NAME}, утас ${PHONE}`]) {
+    const v = setup();
+    await toSummary(v);
+    assert.match((await say(v, text)).text, /^Цаг түр хадгалагдлаа/, text);
+    assert.deepEqual([v.thread().booking.step, offAt(v)], ['pay', null], text);
+    v.claude = HUMAN_ASK;
+    assert.match((await say(v, 'Ажилтантай ярих')).text, HANDOFF_RE);
+    assert.equal((await say(v, 'Төлчихлөө')).text, `${AI_INTRO}\n\n${PAY_PENDING}`, text);
+  }
+
+  // (б) Утасны алхамд «тодорхой нэр» гэж ангилагдсан боловч ӨГСӨН нэртэй таараагүй бичвэр (том үсгээр бичсэн өгүүлбэр, «… гэдэг»,
+  // өөр нэр): «Нэр засах» руу заагаад ХАЯГДАНА — нэр болохгүй, хураангуйд харагдахгүй, AI уншихгүй → хаалттай. Өгсөн нэрээ давтсан
+  // бол танигдсан оролт; гараар бичсэн «Нэр засах» бол тушаал — хаахгүй
+  for (const [text, guess] of [['Ухаан Алдлаа', true], ['НҮД ХАРАХГҮЙ БОЛЧИХЛОО', true], ['нүүр хорсоод гэдэг', true], ['Миний нэр Дорж Сүрэн', true], ['Б. Дорж', true],
+    [NAME, false], ['Бат', false], [`Миний нэр ${NAME}`, false], ['Б. Болд', false]]) {
+    assert.equal(F.isNameGuess(text, NAME), guess, text);
+    const k = setup();
+    await toSummary(k);
+    const kCalls = k.claudeCalls.length;
+    assert.ok((await say(k, text)).text.startsWith(F.NOTICE.nameFix), text);
+    assert.deepEqual([k.thread().booking.step, k.thread().booking.name, closed(k), k.claudeCalls.length], ['phone', NAME, guess, kCalls], text);
+  }
+  // …дугаар нь буруу (9 орон) + тааварласан нэр: дугаарыг дахин асууна, нэр шиг хэсэг хаягдсан → хаалттай; өгсөн нэртэй бол үгүй
+  for (const [text, guess] of [['Ухаан Алдлаа 991122334', true], [`${NAME} 991122334`, false]]) {
+    const k = setup();
+    await toSummary(k);
+    assert.ok((await say(k, text)).text.startsWith(F.NOTICE.phoneRetry), text);
+    assert.deepEqual([k.thread().booking.step, closed(k), k.ub.posts().length], ['phone', guess, 0], text);
+  }
+  // (isNameGuess нь classifyPrivate-ийн хариуг өөрчлөхгүй — маск хуучнаар)
+  assert.deepEqual([F.classifyPrivate('Ухаан Алдлаа', { knownName: NAME, fragments: true }), F.classifyPrivate('Ухаан Алдлаа 99112233', { knownName: NAME, fragments: true }),
+    F.isNameGuess('99112233 нүд харахгүй болчихлоо', NAME), F.isNameGuess('нүд харахгүй болчихлоо', NAME), F.isNameGuess(PHONE, NAME), F.isNameGuess('', NAME)],
+  [{ kind: 'name', mask: '[нэр]' }, { kind: 'phone', mask: '[утас]' }, false, false, false, false]);
+  const k2 = setup();
+  await toSummary(k2);
+  await say(k2, 'Нэр засах');
+  assert.deepEqual([k2.thread().booking.step, offAt(k2)], ['name', null], 'гараар бичсэн «Нэр засах» — танигдсан тушаал');
+
+  // (в) Хугацаа нь дууссан нэрийн алхамд (31 минутын дараа) ирсэн нэр шиг бичвэр: «хугацаа дууссан, эхнээс нь» — бичвэр «[нэр]»
+  // болж хаягдана, хэн ч уншаагүй → хаалттай
+  const x = setup();
+  await toName(x);
+  x.advance(31 * 60_000);
+  const xCalls = x.claudeCalls.length;
+  assert.ok((await say(x, 'Нүд харахгүй болчихлоо')).text.startsWith(F.NOTICE.expired));
+  assert.deepEqual([closed(x), x.claudeCalls.length, x.messages().some((m) => m.role === 'user' && m.text.includes('харахгүй'))], [true, xCalls, false], 'хугацаа нь дууссан нэрийн алхам');
+  // …харин тэр үед бичсэн тушаал («цаг авъя») танигдсан оролт
+  const x2 = setup();
+  await toName(x2);
+  x2.advance(31 * 60_000);
+  await say(x2, 'цаг авъя');
+  assert.equal(offAt(x2), null, 'хугацаа дууссаны дараах «цаг авъя»');
+
+  // (г) Төлбөрийн алхамд латин үсэгтэй ч ЦЭВЭР төлбөрийн яриа («QPay-ээр төлсөн»): төлөв нь яг түүний хариу — хаахгүй, дараагийн
+  // гэмгүй шилжүүлэлтийн дараа «Төлчихлөө»-д хариулна (өмнө нь «уншаагүй латин бичвэр» гэж хаадаг байв)
+  const y = setup();
+  await toPay(y);
+  for (const text of ['QPay-ээр төлсөн', 'Qpay төлчихлөө']) {
+    assert.equal(F.isPayTalkOnly(text), true, text);
+    assert.ok((await say(y, text)).text.endsWith(PAY_PENDING), text);
+  }
+  assert.equal(offAt(y), null, 'латин үсэгтэй цэвэр төлбөрийн яриа — танигдсан оролт');
+  y.claude = HUMAN_ASK;
+  assert.match((await say(y, 'Ажилтантай ярих')).text, HANDOFF_RE);
+  assert.equal((await say(y, 'Төлчихлөө')).text, `${AI_INTRO}\n\n${PAY_PENDING}`);
+
+  // (г2) Товч дарсан мессежийн текст = товчны гарчиг: код нь танигдаагүй (хуучин хувилбарын) байсан ч «уншаагүй бичвэр» БИШ — хаахгүй.
+  // Төлбөрийн алхамд латин гарчигтай хуучин товч → төлөв; урсгалгүй үед хуучин товч → «хугацаа дууссан, эхнээс нь»
+  const q1 = setup();
+  await toPay(q1);
+  assert.ok((await say(q1, 'Legacy', { qr: 'BK:legacy' })).text.endsWith(PAY_PENDING));
+  assert.equal(offAt(q1), null, 'төлбөрийн алхамд танигдаагүй кодтой товч');
+  assert.ok((await say(q1, 'Legacy')).text.endsWith(PAY_PENDING));
+  assert.equal(closed(q1), true, '…харин ижил үгийг ГАРААР бичсэн бол уншаагүй латин бичвэр');
+  const q2 = setup();
+  assert.equal((await say(q2, 'Хуучин товч', { qr: 'BK:legacy' })).text.split('\n\n')[1], F.NOTICE.expired, 'танилцуулгын мөрийн дараа «хугацаа дууссан»');
+  assert.equal(offAt(q2), null, 'урсгалгүй үед танигдаагүй кодтой товч');
+
+  // (д) Ажилтных ярианд 70 урт (≈ 190 тэмдэгт) хариулаагүй мессеж → эрсдэлтэй мессеж → «Төлбөр шалгах» нэг удаа → яриа ботод буцсан →
+  // «Сайн байна уу»: урт цонхоор уншсан оролт СҮҮЛИЙН хэсгээ хадгална — хуучин мессежүүд эрсдэлтэй мессежийг таслахгүй (өмнө нь
+  // «эхний 2000 тэмдэгт» таслалтаар 12 урт мессеж л эрсдэлтэй мессежийг гээж, бот ердийн хариу өгдөг байв)
+  const LONG = 'Маргааш ажиллах уу, хэдэн цагаас хэдэн цаг хүртэл ажилладаг вэ, амралтын өдөр ажилладаг уу, хаана байрладаг вэ, машины зогсоол байгаа юу, картаар тооцоо хийж болох уу гэж асуух гэсэн юм';
+  assert.ok(LONG.length >= 180 && detectRiskSignals(LONG).length === 0 && !F.isPayTalkOnly(LONG));
+  for (const count of [12, 70]) {
+    const h = setup();
+    const hp = await toHumanAtPay(h);
+    for (let i = 0; i < count; i++) await quietly(h, hp.calls, () => say(h, `${LONG} (${i})`), `урт мессеж ${i}`);
+    await quietly(h, hp.calls, () => say(h, 'Нүүр хавдаад улайгаад байна'), 'эрсдэлтэй мессеж');
+    assert.ok((await tapPay(h, hp.ref)).text.endsWith(PAY_PENDING));
+    toBot(h);
+    h.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+    assert.match((await say(h, 'Сайн байна уу')).text, HANDOFF_RE, `${count} урт мессеж`);
+    assert.deepEqual([h.thread().state, lastDraft(h).signals.includes('side_effect'), lastDraft(h).userText], ['human', true, 'Сайн байна уу'], `${count} урт мессежийн ард эрсдэлтэй мессеж уншигдсан`);
+  }
+  // …эрсдэлтэй мессеж ЭХЭНД, ард нь 70 урт (нийт ≈ 13 000 тэмдэгт) мессеж: оролтыг таслахгүй — эхний мессеж ч уншигдана
+  const e = setup();
+  const ep = await toHumanAtPay(e);
+  await quietly(e, ep.calls, () => say(e, 'Нүүр хавдаад улайгаад байна'), 'эрсдэлтэй мессеж (эхэнд)');
+  for (let i = 0; i < 70; i++) await quietly(e, ep.calls, () => say(e, `${LONG} (${i})`), `урт мессеж ${i}`);
+  assert.ok((await tapPay(e, ep.ref)).text.endsWith(PAY_PENDING));
+  toBot(e);
+  e.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+  assert.match((await say(e, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.deepEqual([e.thread().state, lastDraft(e).signals.includes('side_effect')], ['human', true], 'эхэнд бичсэн эрсдэлтэй мессеж 70 урт мессежийн цаанаас уншигдсан');
+
+  // unansweredUserText: анхдагч таслалт хуучнаар (ЭХНИЙ 2000 тэмдэгт — ноорогийн userText өөрчлөгдөөгүй); `max` — өөр дээд урт
+  const many = Array.from({ length: 30 }, (_, i) => ({ role: 'user', text: `${LONG} (${i})` }));
+  const whole = many.map((m) => m.text).join('\n');
+  assert.ok(whole.length > 5000);
+  assert.deepEqual([unansweredUserText(many), unansweredUserText(many, { max: 300 }), unansweredUserText(many, { max: 0 }).length, unansweredUserText(many, { max: 300_000 })],
+    [whole.slice(0, 2000), whole.slice(0, 300), 2000, whole]);
 });

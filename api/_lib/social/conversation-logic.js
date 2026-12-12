@@ -316,7 +316,9 @@ function lastAnswerAt(sorted, ownAppId, lastUserBefore, automationHashes, policy
  * `opt.pastStatus` — ажилтных ярианд явсан төлбөрийн төлөвийн мөрийг (`statusOnly`: илгээх төрөл 'pay' — outbound.js) мөн алгасна:
  * тэр мөр зөвхөн төлбөрийн төлөвийг хэлсэн, өмнөх мессежүүдэд ХАРИУЛААГҮЙ (ажилтных ярианд ирээд хэн ч уншаагүй үлдсэн эрсдэлтэй
  * мессеж түүний ард «хариулсан» болж алга болохгүй — яриа ботод буцахад эрсдэлийн шалгалт түүнийг дахин харна; 4-р шалгалт).
- * @param {{ role: string, text?: string, statusOnly?: boolean }[]} turns  @param {{ pastStatus?: boolean }} [opt]
+ * Урт: анхдагчаар ЭХНИЙ 2000 тэмдэгт (хуучнаар — ноорогийн `userText`). `opt.max` — өөр дээд урт: урт цонхоор уншсан эрсдэлийн оролтыг
+ * 2000 тэмдэгтээр таславал хуучин урт мессежүүд шинэ (эрсдэлтэй) мессежийг гээдэг байв (6-р шалгалт) — тэнд бараг таслахгүй.
+ * @param {{ role: string, text?: string, statusOnly?: boolean }[]} turns  @param {{ pastStatus?: boolean, max?: number }} [opt]
  */
 export function unansweredUserText(turns, opt = {}) {
   const out = [];
@@ -328,5 +330,5 @@ export function unansweredUserText(turns, opt = {}) {
     if (t.role !== 'user') break;
     if (t.text) out.unshift(t.text);
   }
-  return out.join('\n').slice(0, 2000);
+  return out.join('\n').slice(0, Number.isInteger(opt.max) && opt.max > 0 ? opt.max : 2000);
 }
