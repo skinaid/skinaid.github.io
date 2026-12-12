@@ -1,0 +1,191 @@
+/* ==========================================================================
+   SKIN AID admin — bk-dash-lib.js: «Захиалга» хэсгийн тоймын тооцоо (DOM, Firebase-гүй цэвэр функц;
+   node --test-ээр шалгагдана: tools/test/bk-dash.test.mjs). Зураглал нь bk-dash.js.
+   Өгөгдөл = «Захиалга»-д ачаалсан мөрүүд (Firestore bookings) + онлайн мөрийн амьд төлөв (UB Beauty, санах ойд).
+   Нэр, утас энд хэрэглэгдэхгүй. Өдрийг Улаанбаатарын цагаар тооцно (lib.js dayKey).
+   ========================================================================== */
+import { dayKey, isOnline } from './lib.js?v=380592c0';
+
+/** Тоймын төлөв (ubBadge-ийн нарийн төлвийг 5 бүлэгт нэгтгэнэ). expired = төлбөрөө төлөөгүй, хугацаа дуусаж
+ *  автоматаар цуцлагдсан (UB Beauty payStatus 'expired') — жинхэнэ цуцлалтаас тусад нь тоолно. */
+export const DASH_STATES = { confirmed: 'Баталгаажсан', pending: 'Хүлээгдэж буй', expired: 'Төлөөгүй (хугацаа дууссан)', cancelled: 'Цуцалсан', unknown: 'Төлөв уншаагүй' };
+export const DASH_PERIODS = [7, 30, 90];
+const WEEKDAYS = ['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'];
+const UB_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const dayIdx = (key) => Math.round(Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10)) / 864e5);
+const keyOf = (idx) => new Date(idx * 864e5).toISOString().slice(0, 10);
+/** 'YYYY-MM-DD' + n хоног */
+export const addDays = (key, n) => keyOf(dayIdx(key) + n);
+/** '2026-12-11' → 'Баасан' */
+export const weekday = (key) => WEEKDAYS[new Date(dayIdx(key) * 864e5).getUTCDay()];
+const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/**
+ * Мөрийн тоймын төлөв. Онлайн мөр: зөвхөн UB Beauty-ээс уншсан (found) амьд утгаар; уншаагүй, олдоогүй = unknown.
+ * Нөөц маягтын хүсэлт: Шинэ/Холбогдсон = хүлээгдэж буй.
+ */
+export function dashState(b, live) {
+  if (isOnline(b)) {
+    if (!live || live.found !== true) return 'unknown';
+    if (live.status === 'confirmed') return 'confirmed';
+    if (live.status === 'pending_payment' || live.status === 'pending_confirmation') return 'pending';
+    if (live.status === 'cancelled') return live.payStatus === 'expired' ? 'expired' : 'cancelled';
+    return 'unknown';
+  }
+  if (b.status === 'new' || b.status === 'contacted') return 'pending';
+  if (b.status === 'confirmed' || b.status === 'cancelled') return b.status;
+  return 'unknown';
+}
+
+/**
+ * Firestore мөр + амьд утга → тоймын мөр.
+ * @param {object[]} bookings
+ * @param {(ubId: string) => object|undefined} getLive
+ * @param {(ts: any) => number|null} msOf  Firestore Timestamp → ms (core.js msOf)
+ */
+export function dashRows(bookings, getLive = () => undefined, msOf = () => null) {
+  return bookings.map((b) => {
+    const online = isOnline(b);
+    const l = online ? getLive(b.ubId) : undefined;
+    const found = Boolean(l) && l.found === true;
+    const created = msOf(b.createdAt) || 0;
+    return {
+      id: b.id,
+      ubId: online && typeof b.ubId === 'string' ? b.ubId : '',
+      online,
+      created,
+      createdDay: created ? dayKey(created) : '',
+      // Цаг UB Beauty-д өөрчлөгдсөн бол амьд утга давуу (lib.js withLive-тэй ижил)
+      date: String((found && l.date) || b.date || ''),
+      service: String(b.service || (found && l.service) || '').trim(),
+      doctor: String((found && l.doctor) || b.doctor || '').trim(),
+      state: dashState(b, l),
+      missing: online && Boolean(l) && l.found === false,   // UB Beauty-д олдоогүй (дахин уншуулахгүй)
+      payStatus: found && typeof l.payStatus === 'string' ? l.payStatus : '',
+      amount: found && typeof l.amount === 'number' && Number.isFinite(l.amount) && l.amount >= 0 ? l.amount : 0,
+    };
+  });
+}
+
+/** Онлайн төлбөрийн бүлэг (UB Beauty-ийн вэб сувгаар төлсөн/төлөх дүн). Эрэмбэ = харуулах дараалал. */
+export const PAY_KINDS = {
+  paid: 'Төлсөн',
+  refund: 'Төлсөн боловч цуцлагдсан',
+  refunded: 'Буцаан олгосон',
+  waiting: 'Төлбөр хүлээж буй',
+  expired: 'Хугацаа дууссан (төлөөгүй)',
+  unpaid: 'Төлөхөөс өмнө цуцалсан',
+  free: 'Урьдчилгаагүй баталгаажсан',
+};
+/** Тоймын мөрийн төлбөрийн бүлэг; хүсэлт, төлөв уншаагүй онлайн мөр = '' */
+export function payKind(r) {
+  if (!r.online || r.state === 'unknown') return '';
+  const p = r.payStatus;
+  if (p === 'refunded') return 'refunded';
+  if (p === 'refund_required') return 'refund';
+  if (p === 'paid') return r.state === 'cancelled' || r.state === 'expired' ? 'refund' : 'paid';
+  if (p === 'expired' || r.state === 'expired') return 'expired';
+  if (p === 'pending' || r.state === 'pending') return 'waiting';
+  if (r.state === 'cancelled') return 'unpaid';
+  return 'free';
+}
+
+/** Ангиллаар тоолж, эхний `top`-ыг үлдээгээд үлдсэнийг «Бусад»-д нийлүүлнэ */
+export function ranked(rows, field, top = 6) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = r[field];
+    if (k) m.set(k, (m.get(k) || 0) + 1);
+  }
+  const all = [...m.entries()].map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  if (all.length <= top + 1) return all;
+  const rest = all.slice(top);
+  return [...all.slice(0, top), { label: `Бусад (${rest.length})`, count: rest.reduce((s, x) => s + x.count, 0), other: true }];
+}
+
+/**
+ * Тоймын бүх тоо.
+ * @param {ReturnType<typeof dashRows>} rows
+ * @param {{ days?: number, now?: number, capped?: boolean }} opt
+ *   capped: ачаалсан мөр хязгаартаа хүрсэн (хуучин захиалга ачаалаагүй байж болно)
+ */
+export function dashStats(rows, { days = 30, now = Date.now(), capped = false } = {}) {
+  const today = dayKey(now);
+  const start = addDays(today, -(days - 1));
+  const prevStart = addDays(start, -days);
+  const prevEnd = addDays(start, -1);
+  const dated = rows.filter((r) => r.createdDay);
+  const oldest = dated.reduce((m, r) => (r.createdDay < m ? r.createdDay : m), today);
+  // Хязгаарт хүрсэн бол ачаалсан хамгийн хуучин өдөр (тэр өдөр ч дутуу байж болно) хугацааны эхнээс хойш байвал дутуу
+  const covers = (from) => !capped || oldest < from;
+  const period = dated.filter((r) => r.createdDay >= start && r.createdDay <= today);
+  const prev = dated.filter((r) => r.createdDay >= prevStart && r.createdDay <= prevEnd);
+
+  // Ирсэн захиалга: ≤ 31 хоногт өдрөөр, түүнээс урт бол 7 хоногоор (сүүлийнх нь өнөөдрөөр дуусна)
+  const step = days > 31 ? 7 : 1;
+  const buckets = [];
+  for (let end = today; end >= start; end = addDays(end, -step)) {
+    const from = step === 1 ? end : (addDays(end, -(step - 1)) < start ? start : addDays(end, -(step - 1)));
+    buckets.unshift({ from, to: end, online: 0, web: 0 });
+  }
+  for (const r of period) {
+    const bk = buckets.find((x) => r.createdDay >= x.from && r.createdDay <= x.to);
+    if (bk) bk[r.online ? 'online' : 'web']++;
+  }
+
+  const status = { confirmed: 0, pending: 0, expired: 0, cancelled: 0, unknown: 0 };
+  for (const r of period) status[r.state]++;
+  const known = status.confirmed + status.pending + status.expired + status.cancelled;
+  const unknownIds = [...new Set(period.filter((r) => r.online && r.state === 'unknown' && !r.missing && UB_ID_RE.test(r.ubId)).map((r) => r.ubId))];
+
+  // Ирэх 14 хоногийн цаг (ачаалсан бүх мөрөөс, хугацааны шүүлтээс үл хамаарна); цуцлагдсан, төлөөгүйг тоолохгүй
+  const upcoming = Array.from({ length: 14 }, (_, i) => ({ day: addDays(today, i), count: 0 }));
+  for (const r of rows) {
+    if (!isDay(r.date) || r.state === 'cancelled' || r.state === 'expired') continue;
+    const u = upcoming.find((x) => x.day === r.date);
+    if (u) u.count++;
+  }
+
+  const withDoctor = period.filter((r) => r.doctor);
+  const pay = Object.fromEntries(Object.keys(PAY_KINDS).map((k) => [k, { n: 0, sum: 0 }]));
+  for (const r of period) {
+    const k = payKind(r);
+    if (k) { pay[k].n++; pay[k].sum += r.amount; }
+  }
+  const confirmed = status.confirmed;
+  return {
+    today, start, days, step,
+    complete: covers(start),
+    total: period.length,
+    online: period.filter((r) => r.online).length,
+    web: period.filter((r) => !r.online).length,
+    prev: covers(prevStart) ? prev.length : null,
+    buckets,
+    status, known,
+    cancelRate: known ? status.cancelled / known : null,
+    expiredRate: known ? status.expired / known : null,
+    unknownIds,
+    upcoming,
+    next7: upcoming.slice(0, 7).reduce((s, x) => s + x.count, 0),
+    services: ranked(period, 'service'),
+    doctors: ranked(withDoctor, 'doctor'),
+    noDoctor: period.length - withDoctor.length,
+    confirmed,
+    pay,
+    // Орсон мөнгө = төлсөн + төлсөн ч цуцлагдсан (буцаан олгоогүй); захиалсан нийт = бүх онлайн мөрийн дүн
+    received: pay.paid.sum + pay.refund.sum,
+    receivedN: pay.paid.n + pay.refund.n,
+    booked: Object.values(pay).reduce((a, x) => a + x.sum, 0),
+  };
+}
+
+/** Тоо ширхгийн тэнхлэг: бүхэл алхам 1·2·5×10ⁿ, ≤ 5 шугам */
+export function niceScale(max) {
+  if (!(max > 0)) return { max: 4, step: 1 };
+  const raw = max / 4;
+  const pow = 10 ** Math.floor(Math.log10(Math.max(raw, 1)));
+  const step = [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw);
+  return { max: Math.ceil(max / step) * step, step };
+}
