@@ -135,6 +135,8 @@ export function decideReply(input) {
   return out('auto_candidate', []);
 }
 
+const HUMAN_REASON_SET = new Set(['none', 'no_availability', 'risk', 'other']);
+
 /** LLM-ийн JSON-ийг төрөл, хязгаараар цэвэрлэнэ (буруу хэлбэр = null) @returns {AgentProposal | null} */
 export function parseProposal(raw) {
   let v = raw;
@@ -159,6 +161,8 @@ export function parseProposal(raw) {
     intent: o.intent.trim().slice(0, 40),
     confidence: Number.isFinite(conf) ? Math.min(1, Math.max(0, conf)) : 0,
     needs_human: o.needs_human === true,
+    // AI-ийн хэлсэн шалтгаан; танигдаагүй / байхгүй бол 'other' (fail-closed: захиалгын урсгал эхлэхгүй)
+    human_reason: o.needs_human !== true ? 'none' : (HUMAN_REASON_SET.has(o.human_reason) && o.human_reason !== 'none' ? o.human_reason : 'other'),
     reply: o.reply.trim().slice(0, 2000),
     source_ids: strs(o.source_ids, 20, 80),
     // Messenger quick reply-ийн гарчиг ≤ 20 тэмдэгт

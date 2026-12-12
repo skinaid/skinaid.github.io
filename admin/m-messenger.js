@@ -11,11 +11,11 @@
    ========================================================================== */
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
-import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus } from './ui.js?v=46f0448f';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, AUTO_STOP_TEXT, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, sendBlocker, settingsDoc } from './messenger-lib.js?v=f1b6cdfb';
-import * as training from './m-messenger-train.js?v=dfa20e43';
-import * as overview from './m-messenger-overview.js?v=4d798088';
-import { api } from './messenger-api.js?v=abb093a7';
+import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus, autoGrow } from './ui.js?v=0c4177b0';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=88912222';
+import * as training from './m-messenger-train.js?v=e647b7af';
+import * as overview from './m-messenger-overview.js?v=ff2a1385';
+import { api } from './messenger-api.js?v=9381772c';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -64,7 +64,10 @@ tabList.addEventListener('click', (e) => { const t = e.target.closest('[role="ta
 tabList.addEventListener('keydown', (e) => {
   const i = tabs.indexOf(document.activeElement);
   if (i < 0) return;
-  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  const vertical = tabList.getAttribute('aria-orientation') === 'vertical';
+  const steps = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 };
+  if (vertical) { steps.ArrowDown = i + 1; steps.ArrowUp = i - 1; }
+  const next = steps[e.key];
   if (next === undefined) return;
   e.preventDefault();
   selectTab(tabs[(next + tabs.length) % tabs.length].dataset.tab, true);
@@ -179,6 +182,9 @@ function renderDrafts() {
     list.innerHTML = '<div class="empty"><p><strong>Ноорог алга.</strong></p><p class="muted">Meta апп холбогдож, горим «Сүүдэр» эсвэл «Автомат» болсны дараа Messenger-т ирсэн асуулт бүрт AI ноорог энд гарна. «Сүүдэр» горимд үйлчлүүлэгч рүү юу ч илгээгдэхгүй.</p></div>';
   } else {
     list.innerHTML = shown.length ? shown.map(cardHtml).join('') : '<div class="empty"><p class="muted">Энэ шүүлтэд ноорог алга.</p></div>';
+    if (!CSS.supports('field-sizing', 'content')) {
+      $$('textarea[data-note]', list).forEach((ta) => autoGrow(ta, Infinity));
+    }
   }
   meta.textContent = drafts.length ? `${drafts.length} ноорог ачаалсан${cursor ? '' : ' (бүгд)'} · үнэлээгүй ${counts.unrated}` : '';
 }
@@ -229,7 +235,7 @@ $('#btnMsReload').addEventListener('click', async () => {
   ratingPick.clear(); noteDraft.clear(); cardErr.clear();
   const onTrain = !$('#msPanelTrain').hidden;
   const onOverview = !$('#msPanelOverview').hidden;
-  training.teardown();
+  training.teardown({ keepSub: true });   // «Сургалт»-ын сонгосон дэд таб хэвээр
   overview.teardown();
   loadDrafts(false); loadSettings();
   if (onTrain) training.openTraining(); else training.loadExamples().catch(() => {});
@@ -425,7 +431,9 @@ function renderState(st, usage, settings) {
     return `<li class="${ok ? 'is-ok' : 'is-miss'}"><span aria-hidden="true">${ok ? '✓' : '—'}</span> ${esc(label)}<span class="sr-only">: ${ok ? 'тохируулсан' : 'тохируулаагүй'}</span></li>`;
   }).join('');
   const s = settings || saved || normalizeSettings(null);
-  const err = st && st.lastError && st.lastError.code ? `<p class="ms-err">Сүүлийн алдаа: <code>${esc(st.lastError.code)}</code> · ${esc(fmtDate(st.lastError.at))}</p>` : '';
+  // Claude-ийн алдаанд сервер шалтгааны түлхүүр (кредит, хязгаар, түлхүүр…) хадгалдаг — кодын өмнө тайлбар + хаана засахыг харуулна
+  const leWhy = st && st.lastError ? lastErrorText(st.lastError) : '';
+  const err = st && st.lastError && st.lastError.code ? `<p class="ms-err">Сүүлийн алдаа: ${leWhy ? `${esc(leWhy)} ` : ''}<code>${esc(st.lastError.code)}</code> · ${esc(fmtDate(st.lastError.at))}</p>` : '';
   const sendErr = st && st.lastSendError && st.lastSendError.kind ? `<p class="ms-err">Сүүлийн илгээлтийн алдаа: ${esc(sendReasonText(st.lastSendError.kind))}${st.lastSendError.code ? ` <code>${esc(String(st.lastSendError.code))}${st.lastSendError.subcode ? `/${esc(String(st.lastSendError.subcode))}` : ''}</code>` : ''} · ${esc(fmtDate(st.lastSendError.at))}</p>` : '';
   stateBox.innerHTML = `
     ${!st ? '<p class="ms-banner">Сервер хараахан холбогдоогүй байна. Vercel болон Google Cloud-ийн тохиргоог (нууц түлхүүр, Firebase-ийн эрх) хийсний дараа энд төлөв гарна. Тохиргоог одоо хадгалж болно — сервер холбогдмогц мөрдөнө.</p>' : ''}
@@ -434,7 +442,7 @@ function renderState(st, usage, settings) {
       <div><dt>Өдрийн cron сүүлд</dt><dd>${st && st.lastCronAt ? esc(fmtDate(st.lastCronAt)) : '—'}</dd></div>
       <div><dt>Энэ сард AI хариу бичсэн</dt><dd>${usage.runs} / ${s.monthlyRunCap}</dd></div>
       <div><dt>Энэ сарын зардал</dt><dd>${esc(usd(usage.costMicroUsd))} / $${esc(String(s.monthlyCostCapUsd))}</dd></div>
-      <div><dt>Пэйжийн token (илгээхэд)</dt><dd>${cfg && cfg.metaPageToken === true ? esc(metaTokenText(st && st.metaToken)) : 'тохируулаагүй — «Автомат» горим илгээж чадахгүй'}</dd></div>
+      <div><dt>Пэйжийн token (илгээхэд)</dt><dd>${cfg && cfg.metaPageToken === true ? `${esc(metaTokenText(st && st.metaToken))}${st && st.metaToken !== 'ok' && metaTokenCode(st.metaTokenDetail) ? ` <code>${esc(metaTokenCode(st.metaTokenDetail))}</code>` : ''}` : 'тохируулаагүй — «Автомат» горим илгээж чадахгүй'}</dd></div>
     </dl>
     ${err}${sendErr}
     <details class="ms-cfg-wrap"><summary>Серверийн тохиргоо (нууц түлхүүрүүд — утга биш, зөвхөн тавьсан эсэх)</summary><ul class="ms-cfg">${cfg ? rows : '<li>Мэдээлэл алга</li>'}</ul></details>`;
@@ -453,7 +461,7 @@ function crisisCheck() {
       return;
     }
     if (r && r.trip && r.stopped) {
-      snack(`AI автоматаар зогслоо: ${AUTO_STOP_TEXT[r.reason] || r.reason}. «Тохиргоо»-оос шалгаад дахин асаана уу.`, { error: true });
+      snack(`AI автоматаар зогслоо: ${autoStopText({ reason: r.reason, detail: r.detail })}. «Тохиргоо»-оос шалгаад дахин асаана уу.`, { error: true });
       refreshAfterStop(g);
     }
   }).catch(() => {});
@@ -537,7 +545,7 @@ function renderBanner() {
     : n ? `AI АВТОМАТ горимд — туршилтын ${n} акаунтад шууд хариулж байна. Бусад үйлчлүүлэгчид юу ч илгээхгүй (сүүдэр хэвээр).`
       : 'AI «Автомат» горимд боловч туршилтын акаунт алга — хэнд ч илгээхгүй (сүүдэртэй адил ноорог л бичнэ).';
   b.textContent = auto
-    ? `AI-Г СИСТЕМ АВТОМАТААР ЗОГСООСОН: ${AUTO_STOP_TEXT[auto.reason] || 'хямралын шалгуур'}${auto.at ? ` (${fmtDate(auto.at)})` : ''}. Шалгаад «Тохиргоо»-оос яаралтай зогсоолтыг унтрааж хадгална уу.`
+    ? autoStopBanner(auto, auto.at ? fmtDate(auto.at) : '')
     : saved.killSwitch ? 'AI ЗОГСООСОН (яаралтай зогсоолт асаалттай).' : !on ? 'AI унтраалттай — мессеж хадгалагдахгүй.'
       : saved.mode === 'auto' ? live : 'AI сүүдэр горимд ажиллаж байна — ноорог бичнэ, үйлчлүүлэгч рүү юу ч илгээхгүй.';
   btnStop.hidden = saved.killSwitch;
@@ -680,7 +688,7 @@ async function save() {
     if (!(await dialog({
       title: 'БҮХ үйлчлүүлэгчид шууд хариулах уу?',
       body: ['Хадгалмагц AI пэйж рүү бичсэн хүн бүрд зөвшөөрсөн сэдвээр шууд хариулж эхэлнэ.', blockedNote],
-      list: ['Туршилтын акаунтаар шалгаж, хариу зөв байсан', 'Meta Business Suite-ийн автомат хариуг (Instant reply, Away message, FAQ) унтраасан', 'Ажилтнууд «ажилтанд дамжууллаа» гэсэн яриаг Meta Inbox-оос хариулахаа мэдэж байгаа'],
+      list: ['Туршилтын акаунтаар шалгаж, хариу зөв байсан', 'Meta Business Suite-ийн автомат хариуг (Instant reply, Away message, FAQ) унтраасан', 'Ажилтнууд «хариуцсан ажилтанд шилжүүллээ» гэсэн яриаг Meta Inbox-оос хариулахаа мэдэж байгаа'],
       confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
     }))) return;
   } else if (willAuto && !wasAuto) {
@@ -688,7 +696,7 @@ async function save() {
     if (!(await dialog({
       title: '«Автомат» горимыг асаах уу?',
       body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. Ноорогийн картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
-        'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «ажилтанд дамжууллаа» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
+        'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «хариуцсан ажилтанд шилжүүллээ» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
       confirm: '«Автомат» асаах', cancel: 'Болих', safe: true,
     }))) return;
   }
@@ -784,7 +792,7 @@ registerForm('messenger', {
     const onTrain = !$('#msPanelTrain').hidden;
     if (onTrain && training.isDirty()) await training.save();
     else if (settingsDirty()) await save();
-    else if (training.isDirty()) { selectTab('train'); await training.save(); }
+    else if (training.isDirty()) { selectTab('train'); await training.save({ away: true }); }
     else if (notesDirty()) {
       selectTab('drafts');
       const id = [...ratingPick.keys(), ...noteDraft.keys()].find((k) => $(`[data-save="${CSS.escape(k)}"]`, list));

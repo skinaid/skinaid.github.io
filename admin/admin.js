@@ -8,14 +8,17 @@
    ========================================================================== */
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=46f0448f';
-import * as contentEditor from './m-content.js?v=d334bd8f';
-import * as bookings from './m-bookings.js?v=46f680a6';
-import * as settings from './m-settings.js?v=8c489867';
-import * as home from './m-home.js?v=600ea41b';
-import * as catalog from './m-catalog.js?v=ec948af3';
+import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=0c4177b0';
+import * as contentEditor from './m-content.js?v=7a60ea00';
+import * as bookings from './m-bookings.js?v=106027d0';
+import * as settings from './m-settings.js?v=dfe98e2e';
+import * as home from './m-home.js?v=08f2675a';
+import * as catalog from './m-catalog.js?v=5ce5e515';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=dcc7a5e3';
+import * as messenger from './m-messenger.js?v=c7fc221c';
+
+import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
+import * as desk from './m-desk.js?v=26aee1ef';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
@@ -61,7 +64,7 @@ onAuthStateChanged(auth, async (user) => {
   session.user = user;
   $('#whoEmail').textContent = user.email;
   $$('[data-logout]').forEach((b) => b.setAttribute('title', `Гарах (${user.email})`));
-  $('.topbar__out').setAttribute('aria-label', `Гарах (${user.email})`);
+
   splash.hidden = true; gate.hidden = true; shell.hidden = false;
   route();
   bookings.start();
@@ -73,6 +76,8 @@ onAuthStateChanged(auth, async (user) => {
 });
 function teardown() {
   session.user = null;
+  resetModuleMenu();
+  desk.reset();
   bookings.teardown();
   messenger.teardown();
   resetForms();   // хадгалах мөр нэвтрэх хуудсан дээр үлдэхгүй, дараагийн нэвтрэлт цэвэр эхэлнэ
@@ -80,14 +85,15 @@ function teardown() {
 }
 
 /* ---------- Hash routing: #/bookings, #/settings, #/home, #/catalog, #/pages, #/messenger ---------- */
-const VIEWS = ['bookings', 'settings', 'home', 'catalog', 'pages', 'messenger'];
+const VIEWS = ['desk', 'bookings', 'settings', 'home', 'catalog', 'pages', 'messenger'];
 let firstRoute = true;
 const viewFromHash = () => { if (location.hash === '#/home/hero') return 'home-hero'; if (location.hash === '#/content') return 'home';   // хуучин «Мэдээлэл засах» холбоос
-  const v = (location.hash.match(/^#\/([a-z]+)/) || [])[1]; return VIEWS.includes(v) ? v : 'bookings'; };
+  const v = (location.hash.match(/^#\/([a-z]+)/) || [])[1]; return VIEWS.includes(v) ? v : (v ? 'bookings' : 'desk'); };
 let currentRoute = '';
 function route() {
   const view = viewFromHash();
   currentRoute = view;
+  desk.route(view === 'desk');
   const navView = view === 'home-hero' ? 'home' : view;
   $$('.view').forEach((s) => { s.hidden = s.id !== 'view-' + view; });
   $$('[data-nav]').forEach((a) => { if (a.dataset.nav === navView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -101,12 +107,13 @@ function route() {
     h1.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  showModuleMenu(navView);
   firstRoute = false;
 }
 // «#/…» эсвэл хоосон hash (Буцах товчоор /admin/ руу) л цэсийг солино; «#main» гэх мэт бусад hash-ийг үл тооно
 window.addEventListener('hashchange', () => {
   const h = location.hash;
-  if (!shell.hidden && (h === '' || h === '#' || /^#\//.test(h)) && viewFromHash() !== currentRoute) route();
+  if (!shell.hidden && (h === '' || h === '#' || /^#\//.test(h)) && (viewFromHash() !== currentRoute || currentRoute === 'desk')) route();
 });
 // Skip link: hash-ийг өөрчлөхгүйгээр үндсэн агуулга руу фокус
 $('.skip').addEventListener('click', (e) => { e.preventDefault(); const m = $('#main'); m.focus(); m.scrollIntoView({ block: 'start' }); });

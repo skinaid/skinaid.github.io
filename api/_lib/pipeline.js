@@ -27,7 +27,7 @@ import { describeError } from './errors.js';
 import { MAX_ATTEMPTS, ubDay } from './store.js';
 import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, echoFingerprint, planBatch } from './social/conversation-logic.js';
 import { isLive } from './social/settings-logic.js';
-import { isActive as bookingActive } from './booking/flow.js';
+import { holdLive as bookingHoldLive, isActive as bookingActive } from './booking/flow.js';
 
 export const ROUNDS_MAX = 6;
 /** Claude-ийг дуудахад шаардлагатай үлдэгдэл хугацаа (Claude timeout 25 с + Firestore) */
@@ -205,6 +205,10 @@ export function createPipeline(deps) {
         const th = { ...nextThread, ...base };
         flow = {
           active: bookingActive(th.booking, now()),
+          // Идэвхтэй урсгалын одоогийн алхам (агент: төлбөр хүлээж буй үед зөвхөн төлбөрийн ярианд алхмыг дахин харуулна)
+          step: bookingActive(th.booking, now()) ? String(th.booking.step ?? '') : null,
+          // Төлбөрийн hold амьд эсэх (алхам 'pay' үед): дууссан бол «сул цаг байна уу» дахин захиалга руу хөтөлнө
+          holdLive: bookingHoldLive(th.booking, now()),
           start: (ubServiceId) => booking.start({ psidHash, thread: th, ubServiceId, deadline }),
           resume: () => booking.resume({ psidHash, thread: th, deadline }),
         };

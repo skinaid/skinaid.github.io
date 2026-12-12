@@ -1,5 +1,6 @@
 /**
- * Messenger AI — хямралын автомат зогсолт. ЦЭВЭР модуль (I/O-гүй; store.js, admin-api.js, agent.js, cron.js дуудна).
+ * Messenger AI — хямралын автомат зогсолт. ЦЭВЭР модуль (I/O-гүй; store.js, admin-api.js, agent.js, cron.js дуудна;
+ * import: зөвхөн цэвэр ./claude-errors.js).
  *
  * Эзэмшигчийн шийдвэр (2026-11-26): сүүдэр горимд ч БОДИТООР зогсооно — `messenger_settings/main.killSwitch = true`
  * (горим, хязгаар хэвээр, `updatedBy: 'system'`) + `messenger_audit` (`action: 'auto_stop'`) нэг commit-д. Дахин асаах =
@@ -10,10 +11,14 @@
  *     (эзэмшигч олон хуучин ноорогийг нэг дор үнэлдэг тул хувиар — цөөн «Буруу» зогсоохгүй). Автомат зогсолтын дараа
  *     эзэмшигч дахин асаасан бол түүнээс ӨМНӨ үүссэн ноорогийг тоолохгүй (хуучин ноорогийг үнэлээд дахин зогсохгүй — аудит)
  *   · error_streak — Claude дараалан ≥ 5 удаа ЗАСАГДАХГҮЙ алдаа (түлхүүр, кредит, хүсэлт буруу). Түр зуурын алдаа (timeout,
- *     429, 5xx/529) дахин оролдогддог тул тоологдохгүй — богино тасалдал зогсоохгүй (аудит)
+ *     429, 5xx/529) дахин оролдогддог тул тоологдохгүй — богино тасалдал зогсоохгүй (аудит). Зогсолтын `detail`-д сүүлийн
+ *     алдааны шалтгааны ТҮЛХҮҮР (`errorReason`: credit_low, spend_limit, auth… — claude-errors.js) ба код (`errorCode`)
+ *     хадгалагдана: admin-ий тууз «кредит дууссан — хаана засах»-ыг шууд хэлнэ (2026-11-30: шалтгаан зөвхөн Vercel-ийн лог-д байв)
  *   · day_cost — өнөөдрийн (УБ) зардал ≥ сарын зардлын хязгаарын 20%. Өнөөдөр ЭНЭ шалтгаанаар зогсоосны дараа эзэмшигч
  *     дахин асаасан бол маргааш хүртэл үгүй (бусад хадгалалт энэ шалгуурыг унтраахгүй — аудит)
  */
+
+import { errorKeys, isClaudeCode, reasonKey } from './claude-errors.js';
 
 export const CRISIS = Object.freeze({ wrongMin: 5, wrongRatio: 0.5, windowMs: 24 * 3600_000, errorStreak: 5, dayCostShare: 0.2 });
 
@@ -76,6 +81,18 @@ export function evaluateCrisis(input) {
   return { trip: false };
 }
 
+/**
+ * «Дараалсан алдаа»-ны шалтгаан: саяын алдаатай ажиллагаа (`errorReason`, `errorCode`), эс бөгөөс статусын сүүлийн алдаа —
+ * зөвхөн Claude-ийн дуудлагынх бол (lastError-т Firestore / cron-ын код ч бичигддэг: тэднийг шалтгаан гэж бүү бич).
+ * @returns {{ errorReason?: string, errorCode?: string }}
+ */
+function streakCause(run, lastError) {
+  const names = { reason: 'errorReason', code: 'errorCode' };
+  if (run && run.status === 'error') return errorKeys({ reason: run.errorReason, code: run.errorCode }, names);
+  if (lastError && (reasonKey(lastError.reason) || isClaudeCode(lastError.code))) return errorKeys(lastError, names);
+  return {};
+}
+
 /** УБ-ын өнөөдрийн эхлэл (00:00 +08:00) — Монгол DST-гүй */
 export function ubDayStart(date) {
   const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ulaanbaatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -94,10 +111,13 @@ export function createCrisisGuard({ store, now = () => new Date(), log = (m) => 
     async afterRun(run) {
       // Түр зуурын алдаа (дахин оролдогдоно) тоологчийг өөрчлөхгүй — шалгах шаардлагагүй
       if (!run || (run.status === 'error' ? run.retryable === true : !run.billable)) return { trip: false };
-      return this.check({ ratings: false });
+      return this.check({ ratings: false, run });
     },
-    /** @param {{ ratings?: boolean }} [opt] ratings — сүүлийн 24 цагийн үнэлгээг ч (≤ CRISIS_RATINGS_READ read) */
-    async check({ ratings = true } = {}) {
+    /**
+     * @param {{ ratings?: boolean, run?: Record<string, any>|null }} [opt] ratings — сүүлийн 24 цагийн үнэлгээг ч (≤ CRISIS_RATINGS_READ
+     *   read); run — саяын ажиллагаа (алдаа бол түүний шалтгааны түлхүүр зогсолтын тэмдэглэлд орно)
+     */
+    async check({ ratings = true, run = null } = {}) {
       const t = now();
       const meta = await store.readSettingsMeta();
       if (!meta.settings.active) return { trip: false };
@@ -116,9 +136,12 @@ export function createCrisisGuard({ store, now = () => new Date(), log = (m) => 
         dayCostStopAt: counters.dayCostStopAt,
       });
       if (!r.trip) return r;
-      const stopped = await store.autoStop({ reason: r.reason, detail: r.detail, updateTime: meta.updateTime });
-      if (stopped) log(`[messenger] АВТОМАТ ЗОГСОЛТ: ${r.reason}`);
-      return { ...r, stopped };
+      // «Дараалсан алдаа»: ЯАГААД гэдгийг (сүүлийн алдааны шалтгааны түлхүүр + код) тэмдэглэнэ — саяын ажиллагаанаас, эс бөгөөс
+      // (cron / admin-ий шалгалт) статусын сүүлийн Claude-ийн алдаанаас. Зөвхөн тогтмол түлхүүр/код (errorKeys шүүнэ).
+      const detail = r.reason === 'error_streak' ? { ...r.detail, ...streakCause(run, counters.lastError) } : r.detail;
+      const stopped = await store.autoStop({ reason: r.reason, detail, updateTime: meta.updateTime });
+      if (stopped) log(`[messenger] АВТОМАТ ЗОГСОЛТ: ${r.reason}${detail.errorReason ? ` (${detail.errorReason})` : ''}`);
+      return { ...r, detail, stopped };
     },
   };
 }

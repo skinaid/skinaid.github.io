@@ -24,6 +24,10 @@ const UB_CLIENT = 'api/_lib/booking/ub-client.js';
 const ENGINE = 'api/_lib/booking/engine.js';
 const FLOW = 'api/_lib/booking/flow.js';
 const PHONE = 'api/_lib/booking/phone.js';
+// Admin «Захиалга»-ийн амьд төлөв (Messenger-ээс ТУСДАА зам): UB Beauty-ээс НЭГ захиалгыг уншигч + түүний admin route
+const UB_READER = 'api/_lib/ub-booking-reader.js';
+const ADMIN_BOOKINGS_API = 'api/_lib/admin-bookings-api.js';
+const ADMIN_BOOKINGS = 'api/admin-bookings.js';
 /** Файл бүрийн харьцангуй import-ууд → api/-аас эхэлсэн зам */
 const localImports = (f) => [...src[f].matchAll(/(?:from\s+|import\()\s*['"](\.[^'"]+)['"]/g)]
   .map((m) => join(f, '..', m[1]).split('\\').join('/'));
@@ -93,6 +97,8 @@ test('архитектур: захиалгын (bookings) өгөгдөлд хү�
     // UB Beauty-ийн вэб сувгийн API-ийн зам (`…/bookings`) — ЗӨВХӨН ub-client.js-д (доорх тест хязгаарлана); Firestore-ийн
     // хуучин `bookings` цуглуулга (сайтын маягтын хүсэлт: нэр, утас) биш
     if (f === UB_CLIENT) continue;
+    // …ба admin «Захиалга»-ийн уншигч (ЗӨВХӨН `GET …/bookings/{id}` — доорх «admin захиалгын амьд төлөв» тест хязгаарлана)
+    if (f === UB_READER) continue;
     assert.ok(!/['"`/]bookings['"`/]/.test(s), `${f}: bookings collection`);
   }
   // store.js-д psid (hash-гүй) талбар бичигдэхгүй
@@ -128,7 +134,7 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
   const PHONE_PATH = new Set(['api/_lib/webhook.js', PIPELINE, ENGINE]);
   for (const [f, s] of Object.entries(src)) if (!PHONE_PATH.has(f)) assert.ok(!/livePhone/.test(s), `${f}: livePhone`);
   assert.ok(!/phone/i.test(src['api/_lib/store.js']), 'store.js утас хүлээж авахгүй (хадгалахгүй)');
-  assert.ok(!/\bphone\b/i.test(src['api/_lib/agent.js'].replace(/k\.phone|phone: k\.phone|\(phone\)|clinicPhone|, phone\b|phone = ''|phone = \(await knowledge\.load\(\)\)\.phone/g, '')), 'агент үйлчлүүлэгчийн утсыг мэдэхгүй (эмнэлгийн утас л)');
+  assert.ok(!/\bphone\b/i.test(src['api/_lib/agent.js'].replace(/phone: k\.phone|k\.phone|clinicPhone/g, '')), 'агент үйлчлүүлэгчийн утсыг мэдэхгүй (эмнэлгийн утас л)');
   // Гаж нөлөөний өмнөх хаалт: preflight-ийг зөвхөн pipeline дуудаж engine-д closure-оор өгнө
   for (const [f, s] of Object.entries(src)) if (![OUTBOUND, PIPELINE, ENGINE].includes(f)) assert.ok(!/\bpreflight\b/.test(s), `${f}: preflight`);
   assert.ok(src[ENGINE].indexOf('await preflight()') < src[ENGINE].indexOf('ub.createBooking('), 'захиалга үүсгэхээс ӨМНӨ preflight');
@@ -187,6 +193,46 @@ test('сан: npm install хийсэн бол бодит API манай хэрэ
   assert.equal(typeof fns.waitUntil, 'function');
 });
 
+test('архитектур (admin захиалгын амьд төлөв): уншигч ЗӨВХӨН GET, юу ч хадгалахгүй/логлохгүй/илгээхгүй; зөвхөн api/admin-bookings.js хүрнэ; Messenger-ийн зам хүрэхгүй', () => {
+  const importers = (target) => API.filter((f) => localImports(f).includes(target));
+  const r = src[UB_READER];
+  // Уншигч: нэг л зам (`/bookings/${id}`), нэг л арга (GET) — үүсгэх, өөрчлөх, төлбөр шалгах хүсэлтгүй
+  assert.deepEqual([...r.matchAll(/\/bookings[^`'"]*/g)].map((m) => m[0]), ['/bookings/${id}']);
+  assert.deepEqual([...r.matchAll(/method:\s*['"`](\w+)['"`]/g)].map((m) => m[1]), ['GET']);
+  assert.ok(!/POST|PUT|PATCH|DELETE|Idempotency|\bbody\s*:/.test(r), 'уншигч бичих хүсэлт явуулахгүй');
+  assert.equal((r.match(/fetchImpl\(/g) || []).length, 1, 'нэг л сүлжээний дуудлага');
+  assert.equal((r.match(/X-Api-Key/g) || []).length, 1, 'түлхүүр ганц газар — толгойд');
+  assert.ok(!/Origin|console\./.test(r), 'Origin илгээхгүй, юу ч логлохгүй');
+  // Юу ч хадгалахгүй, юу ч илгээхгүй: store / firestore / outbound / Messenger-ийн клиентийг импортлохгүй
+  assert.deepEqual(localImports(UB_READER), ['api/_lib/ub-catalog-sync.js']);
+  assert.ok(!/recipient|\bpsid\b|sendGuarded|createOutbound|createMetaSender|firestore|store\.js|\bstore\./i.test(r), 'уншигч: хадгалалт / илгээх зам');
+  // UB Beauty-ийн хариунаас авах ёсгүй талбар (QR, банкны холбоос, нуусан үнэ, тэмдэглэл) — уншигчид огт байхгүй
+  assert.ok(!/internal_price|qr_image|qr_text|deeplinks|short_url|invoice|\.note\b|allow_duplicate/.test(r), 'уншигч: авах ёсгүй талбар');
+  // Уншигчид ЗӨВХӨН admin-bookings entry хүрнэ; handler нь зөвхөн token шалгагчийг импортолно (runtime, store, агентгүй)
+  assert.deepEqual(importers(UB_READER), [ADMIN_BOOKINGS]);
+  assert.deepEqual(importers(ADMIN_BOOKINGS_API), [ADMIN_BOOKINGS]);
+  assert.deepEqual(localImports(ADMIN_BOOKINGS_API), ['api/_lib/admin-auth.js']);
+  assert.deepEqual(localImports(ADMIN_BOOKINGS).sort(), [ADMIN_BOOKINGS_API, UB_READER].sort());
+  assert.deepEqual(importers(ADMIN_BOOKINGS), [], 'entry-г хэн ч импортлохгүй');
+  for (const [f, s] of Object.entries(src)) {
+    if (f === UB_READER || f === ADMIN_BOOKINGS) continue;
+    assert.ok(!/ub-booking-reader|createUbBookingReader/.test(s), `${f}: admin-ий уншигчид хүрч байна`);
+    if (f !== ADMIN_BOOKINGS_API) assert.ok(!/admin-bookings-api|createAdminBookingsHandler/.test(s), `${f}: admin захиалгын handler`);
+  }
+  // Admin route: нэр, утас, дугаар, token-ийг логлохгүй — логийн мөр бүр тогтмол угтвартай, зөвхөн алдааны код орно
+  const h = src[ADMIN_BOOKINGS_API];
+  assert.deepEqual([...h.matchAll(/\blog\(([^)]*)\)/g)].map((m) => m[1].trim()), ['`[bookings] admin: нэвтрэлт татгалзсан (${code}'], 'ганц лог — тогтмол мессеж + код');
+  assert.ok(!/console\.(?:log|error)\(/.test(h + src[ADMIN_BOOKINGS]));
+  assert.match(h, /'Cache-Control': 'no-store'/);
+  // Хамгаалалтын дараалал: Origin → Content-Type → token → биеийн хэмжээ → ids → түлхүүр → унших
+  const at = (re) => { const i = h.search(re); assert.ok(i >= 0, String(re)); return i; };
+  assert.ok(at(/fail\(403, 'origin'\)/) < at(/fail\(415, 'content_type'\)/));
+  assert.ok(at(/fail\(415, 'content_type'\)/) < at(/await verify\(/));
+  assert.ok(at(/await verify\(/) < at(/await request\.text\(\)/), 'token шалгахаас өмнө биеийг уншихгүй');
+  assert.ok(at(/cleanIds\(body\.ids\)/) < at(/reader\.read\(/));
+  assert.equal((h.match(/reader\.read\(/g) || []).length, 1);
+});
+
 test('архитектур: Claude-д зураг/видео/дуу явахгүй — хүсэлтэд зөвхөн текст (image/document блокгүй)', () => {
   const c = src['api/_lib/claude.js'] + src['api/_lib/social/prompt.js'];
   assert.ok(!/type:\s*['"](?:image|document)['"]/.test(c));
@@ -209,8 +255,9 @@ test('deploy: .vercelignore api/, package.json-ийг хаадаггүй; packag
   assert.deepEqual(v.crons, [{ path: '/api/cron/daily', schedule: '0 20 * * *' }]);
   assert.match(readFileSync(join(ROOT, '.gitignore'), 'utf8'), /^\/node_modules\/$/m);
   // api/-ийн доорх entry (Vercel функц) = зөвхөн эдгээр; туслах код «_»-тай хавтсанд
-  assert.deepEqual(API.filter((f) => !relative('api', f).split('/').some((p) => p.startsWith('_'))).sort(), ['api/admin.js', 'api/content-image.js', 'api/cron/daily.js', 'api/messenger.js']);
+  assert.deepEqual(API.filter((f) => !relative('api', f).split('/').some((p) => p.startsWith('_'))).sort(), ['api/admin-bookings.js', 'api/admin.js', 'api/content-image.js', 'api/cron/daily.js', 'api/messenger.js']);
   assert.equal(v.functions['api/admin.js'].maxDuration, 60);
+  assert.equal(v.functions['api/admin-bookings.js'].maxDuration, 30);
 });
 
 test('нууц: api/**-д нууцын утга, түлхүүрийн хэлбэр алга; env-ийн утгыг логлохгүй', () => {

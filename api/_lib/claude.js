@@ -11,11 +11,13 @@
  */
 import { SOCIAL_OUTPUT_SCHEMA } from './social/prompt.js';
 import { scrub } from './errors.js';
+import { claudeErrorReason } from './claude-errors.js';
 
 const CYRILLIC_RUN = /[Ѐ-ӿ][Ѐ-ӿ\s.,!?'"«»-]*/g;
 
 /**
- * Anthropic API-ийн алдааны тайлбар — ЗӨВХӨН Vercel-ийн лог-д (Firestore-д код л). SDK-ийн APIError-ийн бүтэцлэгдсэн
+ * Anthropic API-ийн алдааны тайлбар — ЗӨВХӨН Vercel-ийн лог-д (Firestore-д код + шалтгааны ТҮЛХҮҮР л: claude-errors.js).
+ * SDK-ийн APIError-ийн бүтэцлэгдсэн
  * биеэс (`error.error.type`, `error.error.message`) авна; `e.message`-ийг ашиглахгүй. Кирилл текстийг (үйлчлүүлэгчийн
  * мессеж байж болзошгүй) «…» болгож, token/урт тоог scrub хасна, ≤160 тэмдэгт. 2026-11-26: анхны бодит дуудлага
  * `api_400` буцаасан ч шалтгаан нь хаана ч харагдаагүй.
@@ -78,7 +80,8 @@ export function buildParams(req, model = MESSENGER_MODEL) {
 /**
  * @typedef {{ status: 'ok', text: string, model: string, usage: any }
  *   | { status: 'refusal', category: string|null, model: string, usage: any }
- *   | { status: 'error', code: string, model: string, usage: any }} ClaudeResult
+ *   | { status: 'error', code: string, reason: string, model: string, usage: any }} ClaudeResult
+ *   reason — шалтгааны түлхүүр (claude-errors.js CLAUDE_ERROR_REASONS); алдааны мессеж хэзээ ч буцахгүй
  */
 
 /**
@@ -105,15 +108,17 @@ export function createClaudeCaller(opts = {}) {
       const usage = res.usage ?? null;
       const used = String(res.model || model);
       if (res.stop_reason === 'refusal') return { status: 'refusal', category: res.stop_details?.category ?? null, model: used, usage };
-      if (res.stop_reason === 'max_tokens') return { status: 'error', code: 'max_tokens', model: used, usage };
+      if (res.stop_reason === 'max_tokens') return { status: 'error', code: 'max_tokens', reason: 'other', model: used, usage };
       const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
       return { status: 'ok', text, model: used, usage };
     } catch (e) {
-      // Firestore-д (ai_runs) зөвхөн код; шалтгаан нь лог-д л, үйлчлүүлэгчийн текстгүй (apiErrorDetail)
+      // Firestore-д (ai_runs) зөвхөн код + шалтгааны түлхүүр (admin-д «кредит дууссан» г.м. харуулна); алдааны мессеж нь
+      // лог-д л, үйлчлүүлэгчийн текстгүй (apiErrorDetail)
       const status = Number(e?.status);
       const code = Number.isFinite(status) && status > 0 ? `api_${status}` : e?.name === 'APIConnectionTimeoutError' ? 'timeout' : 'network';
+      const reason = claudeErrorReason(e, code);
       log(`[messenger] Claude алдаа ${code}: ${apiErrorDetail(e)}`);
-      return { status: 'error', code, model, usage: null };
+      return { status: 'error', code, reason, model, usage: null };
     }
   };
 }

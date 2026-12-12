@@ -15,7 +15,7 @@ import { buildParams, costMicroUsd, createClaudeCaller, MESSENGER_MODEL } from '
 import { buildSocialRequest } from '../../api/_lib/social/prompt.js';
 import { buildSocialCatalog } from '../../api/_lib/social/catalog-safe.js';
 import { SOCIAL_OUTPUT_SCHEMA } from '../../api/_lib/social/prompt.js';
-import { MEDIA_REPLY } from '../../api/_lib/social/disclosure.js';
+import { mediaReply } from '../../api/_lib/social/disclosure.js';
 import { createGcpAuth } from '../../api/_lib/gcp-auth.js';
 import { describeError, safeErrorReason, scrub } from '../../api/_lib/errors.js';
 
@@ -231,7 +231,8 @@ test('урсгал: зөвхөн зураг → LLM-гүй загвар ноор
   const d = s.fake.read(s.fake.list('messenger_drafts/')[0]);
   assert.equal(d.route, 'handoff');
   assert.equal(d.intent, 'media');
-  assert.equal(d.wouldSend, MEDIA_REPLY);
+  assert.equal(d.wouldSend, mediaReply('7600-0505'), 'зургийн текстэд эмнэлгийн утсыг код нэмнэ');
+  assert.equal(d.templateKey, 'media');
   assert.ok(!allDocsJson(s.fake).includes('fbcdn'));
 });
 
@@ -426,7 +427,7 @@ test('Claude: claude-opus-5-5, effort low, json_schema гаралт, fallbacks "
   assert.deepEqual(await mk({ stop_reason: 'refusal', stop_details: { category: 'cyber' }, model: 'claude-opus-4-8', usage: {} })(req), { status: 'refusal', category: 'cyber', model: 'claude-opus-4-8', usage: {} });
   assert.equal((await mk({ stop_reason: 'max_tokens', model: 'm', usage: {}, content: [] })(req)).code, 'max_tokens');
   const e = Object.assign(new Error('secret prompt text'), { status: 529 });
-  assert.deepEqual(await mk(e)(req), { status: 'error', code: 'api_529', model: 'claude-opus-5-5', usage: null });
+  assert.deepEqual(await mk(e)(req), { status: 'error', code: 'api_529', reason: 'temporary', model: 'claude-opus-5-5', usage: null });
   assert.equal(clogs.at(-1), '[messenger] Claude алдаа api_529: no_detail', 'e.message (хүсэлтийн текст байж болзошгүй) логт орохгүй');
   // SDK-ийн APIError хэлбэр: 400 — шалтгаан лог-д, кирилл (үйлчлүүлэгчийн текст) ба token/урт тоо хасагдана
   const bad = Object.assign(new Error('400 Сайн уу secret'), {
@@ -435,7 +436,9 @@ test('Claude: claude-opus-5-5, effort low, json_schema гаралт, fallbacks "
   });
   const r400 = await mk(bad)(req);
   assert.equal(r400.code, 'api_400');
-  assert.ok(!('detail' in r400), 'Firestore руу шалтгаан явахгүй');
+  assert.ok(!('detail' in r400), 'Firestore руу шалтгааны МЕССЕЖ явахгүй');
+  assert.equal(r400.reason, 'credit_low', 'зөвхөн тогтмол түлхүүр (claude-errors.js) — admin тайлбар болгоно');
+  assert.deepEqual(Object.keys(r400).sort(), ['code', 'model', 'reason', 'status', 'usage']);
   const line = clogs.at(-1);
   assert.match(line, /^\[messenger\] Claude алдаа api_400: invalid_request_error: Your credit balance is too low\. Echo: …/);
   const body = line.slice('[messenger] Claude алдаа'.length);

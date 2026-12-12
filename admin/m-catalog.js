@@ -5,10 +5,10 @@
    ========================================================================== */
 import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, str, fmtDate, errText, session, setStatus, DEFAULTS, CATS, scrollMode } from './core.js?v=2c361933';
-import { ICON, dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, autoGrow, captureFocus } from './ui.js?v=46f0448f';
-import { normSearch } from './lib.js?v=a9638bd3';
+import { ICON, dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, autoGrow, captureFocus } from './ui.js?v=0c4177b0';
+import { normSearch } from './lib.js?v=380592c0';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import { api, apiMsg } from './messenger-api.js?v=abb093a7';
+import { api, apiMsg } from './messenger-api.js?v=9381772c';
 import { UB_LINKS, DESC_MAX, applyUbCatalog, fetchUbServices, siteHidden, ubLinkIds } from '../assets/js/ub-catalog.js?v=89ec0850';
 import { API_BASE, PUBLISHABLE_KEY } from '../assets/js/ubbeauty-config.js?v=8eb0f74a';
 
@@ -187,7 +187,7 @@ function fill(services, packages) {
   // Багц: id-г HTML картуудтай (p1..p5) тааруулж, анхны жагсаалтыг суурь болгоно
   const byId = new Map(packages.map(normPkg).map((p) => [p.id, p]));
   pkgBody.replaceChildren(...DEFAULTS.packages.map((d) => pkgRow(byId.get(d.id) || normPkg(d))));
-  $$('textarea', svcBody).forEach(autoGrow);
+  $$('textarea', svcBody).forEach((ta) => autoGrow(ta));
   applyFilter();
 }
 function applyFilter() {

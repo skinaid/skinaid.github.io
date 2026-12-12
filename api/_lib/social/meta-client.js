@@ -2,8 +2,8 @@
  * Meta Graph API клиент — хувилбар БЭХЭЛСЭН (`GRAPH_VERSION`). Runtime import-гүй (fetch-ийг тарьж болно).
  * Эх сурвалж: skinaid/ubbeauty@1a43c95c src/lib/social/meta-client.ts.
  *
- * Энэ файл: ЗӨВХӨН уншдаг/бүртгэлийн дуудлага — `getPage` (cron-ын token шалгалт), `subscribeApp` (пэйжийг webhook-д
- * бүртгэх) + алдааны ангилал. Үйлчлүүлэгч рүү мессеж илгээх нь ./meta-send.js (зөвхөн ../outbound.js дуудна).
+ * Энэ файл: ЗӨВХӨН уншдаг/бүртгэлийн дуудлага — `getSelf` + `checkPageToken` (cron-ын token шалгалт), `subscribeApp`
+ * (пэйжийг webhook-д бүртгэх) + алдааны ангилал. Үйлчлүүлэгч рүү мессеж илгээх нь ./meta-send.js (зөвхөн ../outbound.js дуудна).
  * senderAction (mark_seen/typing), pass/take/release thread control хаана ч БАЙХГҮЙ —
  * tools/test/messenger-architecture.test.mjs шалгана.
  *
@@ -73,7 +73,7 @@ const ID_RE = /^[0-9]{5,30}$/;
 
 /**
  * @param {{ pageToken: string, fetchImpl?: typeof fetch, timeoutMs?: number }} opts
- * @returns {{ getPage(pageId: string): Promise<{id: string, name: string}>, subscribeApp(pageId: string): Promise<boolean> }}
+ * @returns {{ getSelf(): Promise<{id: string}>, subscribeApp(pageId: string): Promise<boolean> }}
  */
 export function createMetaClient(opts) {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -108,10 +108,16 @@ export function createMetaClient(opts) {
   }
 
   return {
-    async getPage(pageId) {
-      if (!ID_RE.test(pageId)) throw new MetaApiError('invalid', 0, null, null, META_ERROR_TEXT.invalid);
-      const r = await call('GET', `/${pageId}?fields=id,name`);
-      return { id: String(r.id ?? ''), name: String(r.name ?? '').slice(0, 200) };
+    /**
+     * Token ХЭНИЙХ вэ: `GET /me?fields=id` — пэйжийн token-д `me` = тэр пэйж. Зөвхөн id (нэр, бусад талбар хүсэхгүй).
+     * Хуучин шалгалт `GET /<META_PAGE_ID>?fields=id,name` байсан: (1) амжилттай бол буцах id нь ҮРГЭЛЖ асуусан id тул «өөр
+     * пэйжийн token»-ыг хэзээ ч илрүүлж чадахгүй; (2) пэйжийг id-аар унших нь `pages_read_engagement` шаарддаг — Messenger-ийн
+     * «Generate token»-оор авсан (`pages_messaging`) token-д тэр эрх байхгүй байж болох тул илгээлт ажиллаж байхад шалгалт
+     * Graph #100-аар унадаг байв (production 2026-11-30: `metaToken: 'invalid'`, жинхэнэ илгээлт амжилттай).
+     */
+    async getSelf() {
+      const r = await call('GET', '/me?fields=id');
+      return { id: String(r.id ?? '') };
     },
     async subscribeApp(pageId) {
       if (!ID_RE.test(pageId)) throw new MetaApiError('invalid', 0, null, null, META_ERROR_TEXT.invalid);
@@ -119,4 +125,32 @@ export function createMetaClient(opts) {
       return r.success === true;
     },
   };
+}
+
+/** Cron-ын шалгалтын төлөв (messenger_status/main.metaToken) — admin/messenger-lib.js META_TOKEN_TEXT-тэй ижил түлхүүр (тест тулгана) */
+export const PAGE_TOKEN_STATES = Object.freeze(['ok', 'page_mismatch', 'token_invalid', 'unverified', 'network', 'rate_limit', 'unknown']);
+
+/**
+ * Пэйжийн token-ийн өдрийн шалгалт (cron): token манай пэйжийнх мөн үү.
+ *   · ok / page_mismatch — Meta token-ыг хүлээн авч id буцаасан; манай META_PAGE_ID-тай тулгана
+ *   · token_invalid — Graph 190 / HTTP 401: token хүчингүй эсвэл хугацаа дууссан (илгээлт ч ажиллахгүй)
+ *   · unverified — Meta ХАРИУЛСАН, token-ыг татгалзаагүй (190 биш) боловч унших хүсэлтийг зөвшөөрөөгүй (Graph #100 / #10 /
+ *     #200…): token-ийн унших эрх дутуу гэсэн үг — ИЛГЭЭХ эрх (`pages_messaging`) тусдаа тул «илгээж чадахгүй» гэж дүгнэхгүй.
+ *     Жинхэнэ илгээлтийн алдаа messenger_status/main.lastSendError-т тусдаа бичигддэг.
+ *   · network / rate_limit / unknown — шалгаж чадаагүй
+ * `status`, `code`, `subcode` — Graph-ийн тоон код (token, мессеж, fbtrace-гүй): admin-д шалтгааныг шууд харуулна.
+ * @param {{ getSelf(): Promise<{ id: string }> }} client
+ * @param {string} pageId
+ * @returns {Promise<{ state: typeof PAGE_TOKEN_STATES[number], status?: number, code?: number|null, subcode?: number|null }>}
+ */
+export async function checkPageToken(client, pageId) {
+  try {
+    const me = await client.getSelf();
+    return { state: me.id === pageId ? 'ok' : 'page_mismatch' };
+  } catch (e) {
+    if (!(e instanceof MetaApiError)) return { state: 'unknown' };
+    const state = e.kind === 'invalid' || e.kind === 'permission' ? 'unverified'
+      : e.kind === 'token_invalid' || e.kind === 'network' || e.kind === 'rate_limit' ? e.kind : 'unknown';
+    return { state, ...(e.status ? { status: e.status, code: e.code, subcode: e.subcode } : {}) };
+  }
 }

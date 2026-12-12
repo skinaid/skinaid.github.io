@@ -387,10 +387,12 @@ test("Graph клиент: хувилбар бэхэлсэн (v27.0), token ЗӨ�
   const token = "EAAtest-page-token-not-real";
   const m = mockFetch([{ body: { id: PAGE, name: "SkinAid" } }, { body: { success: true } }]);
   const c = createMetaClient({ pageToken: token, fetchImpl: m.fn });
-  assert.deepEqual(await c.getPage(PAGE), { id: PAGE, name: "SkinAid" });
+  // Token-ийн шалгалт: token ХЭНИЙХ вэ (`/me`) — зөвхөн id (нэр хадгалахгүй, буцаахгүй)
+  assert.deepEqual(await c.getSelf(), { id: PAGE });
   assert.equal(await c.subscribeApp(PAGE), true);
   assert.equal(GRAPH_VERSION, "v27.0");
-  assert.equal(m.calls[0].url, `${GRAPH_BASE}/${PAGE}?fields=id,name`);
+  assert.equal(m.calls[0].url, `${GRAPH_BASE}/me?fields=id`);
+  assert.equal(m.calls[0].init.method, "GET");
   assert.ok(m.calls[0].url.startsWith("https://graph.facebook.com/v27.0/"));
   for (const call of m.calls) {
     assert.ok(!call.url.includes(token));
@@ -411,9 +413,10 @@ test("Graph алдааны ангилал: 190 token, 10/2018300 routing, 551 ц
   const token = "EAAsecret-token-xyz";
   const m = mockFetch([{ status: 400, body: { error: { code: 190, message: `Invalid token ${token}` } } }, new Error("ECONNRESET")]);
   const c = createMetaClient({ pageToken: token, fetchImpl: m.fn });
-  await assert.rejects(c.getPage(PAGE), (e) => e instanceof MetaApiError && e.kind === "token_invalid" && !e.message.includes(token));
-  await assert.rejects(c.getPage(PAGE), (e) => e instanceof MetaApiError && e.kind === "network");
-  await assert.rejects(createMetaClient({ pageToken: "", fetchImpl: m.fn }).getPage(PAGE), (e) => e.kind === "token_invalid");
-  await assert.rejects(c.getPage("../me"), (e) => e.kind === "invalid");
+  await assert.rejects(c.getSelf(), (e) => e instanceof MetaApiError && e.kind === "token_invalid" && !e.message.includes(token));
+  await assert.rejects(c.getSelf(), (e) => e instanceof MetaApiError && e.kind === "network");
+  await assert.rejects(createMetaClient({ pageToken: "", fetchImpl: m.fn }).getSelf(), (e) => e.kind === "token_invalid");
+  await assert.rejects(c.subscribeApp("../me"), (e) => e.kind === "invalid");
+  assert.equal(m.calls.length, 2, "буруу id / token-гүй дуудлага Graph руу явахгүй");
 });
 

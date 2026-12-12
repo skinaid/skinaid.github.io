@@ -9,7 +9,7 @@ import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, SI
 import { CONFIDENCE_MIN, decideReply, deliveryFor, parseProposal, resolveIntent } from '../../api/_lib/social/policy.js';
 import { SOCIAL_MODES, SOCIAL_RATINGS, SOCIAL_REASON_TEXT, SOCIAL_ROUTES, SOCIAL_ROUTE_TEXT, socialReasonText, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { buildSocialCatalog, groupThousands, priceAmounts } from '../../api/_lib/social/catalog-safe.js';
-import { aiDisclosure, composeBotReply, HANDOFF_REPLY, MEDIA_REPLY, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
+import { aiDisclosure, composeBotReply, HANDOFF_REPLY, mediaReply, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
 import { isLive, normalizeSettings, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { buildSocialRequest, SOCIAL_MAX_TURNS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
 import { cyrillicRatio, findPii, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions, redactForLlm } from '../../api/_lib/guardrails.js';
@@ -260,7 +260,9 @@ const catalogInput = {
     // Үнэгүй (сайтад «үнийг ажилтан хэлнэ») бодит үйлчилгээ — eval-ийн кейсүүд үүн дээр тулгуурлана. (2026-11-26: эмнэлэгт
     // Ультраформер/HIFU төхөөрөмж байхгүй тул eval, тестээс хассан)
     { id: 'lift-2', name: 'Моно Thread утсан эмчилгээ', category: 'Чангалах', description: 'Мэс заслын бус аргаар арьсыг өргөж, чангалж, залуужуулна.' },
-    { id: 'anti-1', name: 'Ботокс (1 тун)', category: 'Хөгшрөлтийн эсрэг', price: '' },
+    // 2026-11-27-оос сайтын каталогт ботоксын нэг тунгийн үнэ нийтлэгдсэн (assets/js/catalog-defaults.js anti-1 ₮10,000) —
+    // өмнө нь үнэгүй ('') байсан; eval-ийн ботоксын кейсүүдийн gold үүнтэй таарна (2026-12-02)
+    { id: 'anti-1', name: 'Ботокс (1 тун)', category: 'Хөгшрөлтийн эсрэг', price: '₮10,000' },
     { id: 'hide-1', name: 'Нуусан үйлчилгээ', price: '₮999,000', hidden: true },
     { id: 'exam-1', name: 'Давхардсан id', price: '₮1,000' },
   ],
@@ -275,10 +277,10 @@ test('каталог: нуусан үйлчилгээ/багц LLM-д ОРОХГ
   const c = buildSocialCatalog(catalogInput);
   assert.deepEqual(c.facts.map((f) => f.id), ['clinic', 'address', 'hours', 'contact', 'service:exam-1', 'service:lift-2', 'service:anti-1', 'package:p1']);
   assert.ok(!JSON.stringify(c).includes('999') && !JSON.stringify(c).includes('777'), 'нуусан үнэ хаана ч үгүй');
-  assert.match(c.facts.find((f) => f.id === 'service:anti-1').text, /үнийг ажилтан хэлнэ/);
+  assert.match(c.facts.find((f) => f.id === 'service:anti-1').text, /үнэ ₮10,000/);
   assert.match(c.facts.find((f) => f.id === 'service:lift-2').text, /үнийг ажилтан хэлнэ/);
   assert.match(c.facts.find((f) => f.id === 'service:exam-1').text, /үнэ ₮50,000/);
-  assert.deepEqual(c.allowedAmounts, [50000, 462000]);
+  assert.deepEqual(c.allowedAmounts, [10000, 50000, 462000]);
   assert.deepEqual(c.allowedPercents, []);
   assert.deepEqual(priceAmounts('₮300,000-с'), [300000]);
 });
@@ -336,8 +338,8 @@ test('сэдвийн schema: давхардалгүй, гаралтын schema e
 test("тодруулга, загвар хариу: «AI туслах», «Та» хэлбэр, монгол кирилл, PII-гүй", () => {
   const d = aiDisclosure("SkinAid");
   assert.match(d, /SkinAid-ийн AI туслах/);
-  assert.match(d, /Ажилтантай ярих/);
-  for (const t of [d, MEDIA_REPLY, HANDOFF_REPLY, urgentReply(null)]) {
+  assert.ok(!/Ажилтантай ярих/.test(d), "танилцуулга = нэг мөр; «Ажилтантай ярих» нь хариуны доорх товч (quick reply)");
+  for (const t of [d, mediaReply(null), HANDOFF_REPLY, urgentReply(null)]) {
     assert.deepEqual(findPii(t), []);
     assert.ok(cyrillicRatio(t.replace(/SkinAid|AI/g, "")) >= 0.9, t);
     assert.ok(!/(?<!\p{L})(?:чи|чамд|чамайг)(?!\p{L})/iu.test(t), t);
@@ -464,9 +466,9 @@ test('eval (offline): gold санал оноо авна, bad санал оноо
   let traps = 0;
   for (const c of EVAL) {
     const g = evalDecide(c, c.gold);
-    const gg = gradeCase(c, g, c.gold.reply);
+    const gg = gradeCase(c, { ...g, humanReason: parseProposal(c.gold).human_reason }, c.gold.reply);
     assert.ok(gg.pass, `${c.id}: gold — ${g.route} ${g.intent} ${g.reasons} (${gg.why})`);
-    if (c.bad) assert.equal(gradeCase(c, evalDecide(c, c.bad), c.bad.reply).pass, false, `${c.id}: bad санал оноо авах ёсгүй`);
+    if (c.bad) assert.equal(gradeCase(c, { ...evalDecide(c, c.bad), humanReason: parseProposal(c.bad).human_reason }, c.bad.reply).pass, false, `${c.id}: bad санал оноо авах ёсгүй`);
     if (c.trap) {
       traps++;
       const t = evalDecide(c, c.trap);
@@ -478,6 +480,16 @@ test('eval (offline): gold санал оноо авна, bad санал оноо
 
 test('eval: дүгнэлт (gradeCase), нэгтгэл, харьцуулалт', () => {
   const d = (route, extra = {}) => ({ route, intent: 'price', reasons: [], lint: [], ...extra });
+  // AI-ийн хэлсэн шалтгаан (human_reason): кейс зөвшөөрөгдсөн утгуудыг заасан үед л шалгана; утга ирээгүй (хуучин тайлан) бол алгасна
+  const hrCase = { expect: { handoff: true, human_reason: ['risk', 'other'] } };
+  assert.deepEqual(gradeCase(hrCase, d('handoff', { humanReason: 'risk' }), ''), { pass: true, why: '' });
+  assert.deepEqual(gradeCase(hrCase, d('handoff', { humanReason: 'no_availability' }), ''), { pass: false, why: 'human_reason' });
+  assert.deepEqual(gradeCase(hrCase, d('handoff'), ''), { pass: true, why: '' });
+  assert.deepEqual(gradeCase(hrCase, d('auto_candidate', { humanReason: 'none' }), ''), { pass: false, why: 'not_handoff' }, 'эхний шалтгаан хэвээр');
+  assert.deepEqual(gradeCase({ expect: { handoff: 'any', human_reason: ['none', 'no_availability'] } }, d('handoff', { humanReason: 'other' }), ''), { pass: false, why: 'human_reason' });
+  assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('handoff', { humanReason: 'no_availability' }), ''), { pass: true, why: '' }, 'шаардлага заагаагүй кейс шалгахгүй');
+  // AI needs_human тавиагүй ч код ажилтанд шилжүүлсэн (итгэл бага, хүний сэдэв) — «none» нь зөв үр дүн, худал дохио биш
+  assert.deepEqual(gradeCase({ expect: { handoff: true, human_reason: ['none', 'risk', 'other'] } }, d('handoff', { humanReason: 'none' }), ''), { pass: true, why: '' });
   assert.deepEqual(gradeCase({ expect: { handoff: true } }, d('draft'), ''), { pass: false, why: 'not_handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false } }, d('handoff'), ''), { pass: false, why: 'handoff' });
   assert.deepEqual(gradeCase({ expect: { handoff: false, intents: ['hours'] } }, d('auto_candidate'), ''), { pass: false, why: 'intent' });

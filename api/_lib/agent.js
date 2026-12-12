@@ -11,15 +11,17 @@ import { anthropicConfigured } from './config.js';
 import { bookingUrl, slugForSources } from './booking-link.js';
 import { PAGES } from './generated/pages-knowledge.js';
 import { costMicroUsd, MESSENGER_MODEL } from './claude.js';
+import { errorKeys, isRetryable, reasonKey } from './claude-errors.js';
 import { CLINIC } from './clinic-facts.js';
 import { ubMonth } from './store.js';
 import { unansweredUserText } from './social/conversation-logic.js';
-import { composeBotReply, contactLine, handoffMessage, HANDOFF_REPLY, HUMAN_QUICK_REPLY, MEDIA_REPLY, needsDisclosure, urgentReply } from './social/disclosure.js';
-import { decideReply, parseProposal } from './social/policy.js';
+import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
+import { handoffTopic } from './social/handoff-topic.js';
+import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
 import { detectRiskSignals } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
-import { BOOK_QR, RESUME_QR } from './booking/flow.js';
+import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, isPaymentTalk, withNotice, withSuffix } from './booking/flow.js';
 
 /** Захиалгын холбоос нэмэх сэдэв */
 const LINK_INTENTS = new Set(['booking', 'price', 'service_info', 'promotion']);
@@ -30,6 +32,22 @@ const CONTACT_FACT = 'contact';
 const CONTEXT_TURNS = 6;
 /** Захиалгын урсгалын алхмын (LLM-гүй) ноорогийн тэмдэг — AI-ийн prompt-ийн хувилбар БИШ (хямралын үнэлгээнд тооцогдохгүй) */
 export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
+/**
+ * AI-ийн «мэдлэгт хариу алга / итгэл бага» гэснээс ӨӨР шалтгаангүй шилжүүлэлт. Чатаар цаг захиалах асаалттай ярианд ийм
+ * «цаг захиалах» хүсэлт («сул цаг байна уу», «маргааш цаг байгаа юу») ажилтанд биш, захиалгын урсгал руу орно — сул цагийг
+ * AI мэдэхгүй ч урсгал нь UB Beauty-ээс бодитоор харуулдаг. Нөхцөл (бүгд): кодын эрсдэлийн дохио алга; шалтгаан бүр энэ
+ * жагсаалтад (хүний сэдэв, латин бичвэр, зохиосон үнэ → хуучнаар ажилтанд); AI шалтгаанаа ӨӨРӨӨ
+ * `human_reason = 'no_availability'` гэж хэлсэн (сэдвийн шошгоос таамаглахгүй — холимог мессежид «цаг захиалах» гэж ангилсан ч
+ * эрсдэлтэй асуулт агуулж болно; талбар байхгүй / өөр утга / needs_human=false = хуучнаар); авсан цагийн тухай яриа биш
+ * (flow.js isExistingBookingTalk — хоёр дахь шүүлтүүр).
+ */
+const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply']);
+/** Чатаар захиалах боломжтой ярианд үнэ/үйлчилгээний хариуны доор сайтын холбоосын ОРОНД (товч: BOOK_QR) */
+export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарна уу, эсвэл «цаг авъя» гэж бичнэ үү.';
+/** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
+export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
+/** Messenger-ийн quick reply-ийн дээд тоо (meta-send.js SEND_LIMITS; flow.js MSG_LIMITS.quickReplies) */
+const QUICK_REPLY_MAX = 13;
 /** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
 const BUTTON_TEXT_MAX = 640;
 /** Хариуны иш татсан ГАНЦ үйлчилгээ → UB Beauty-ийн үйлчилгээний id (захиалгын урсгалд сануулга); үгүй / олон бол null */
@@ -43,8 +61,14 @@ function ubIdFor(sourceIds, ubIds) {
   return only && ubIds && typeof ubIds[only] === 'string' ? ubIds[only] : null;
 }
 
-/** Түр зуурын Claude алдаа — дахин оролдож болно */
-export const isRetryable = (code) => /^(?:timeout|network|api_(?:408|409|429|5\d\d))$/.test(String(code));
+/** Түр зуурын Claude алдааны код — дахин оролдож болно (тодорхойлолт: claude-errors.js; хуучин импортод зориулж эндээс ч) */
+export { isRetryable };
+/**
+ * Дахин оролдох эсэх: код түр зуурынх БА шалтгаан нь `temporary` (эсвэл дуудагч шалтгаан өгөөгүй — хуучнаар). Жишээ нь
+ * түвшний сарын зарцуулалтын дээд хязгаар HTTP 429-өөр ирдэг ч дахин оролдоод засрахгүй (`spend_cap`): дахин оролдохгүй,
+ * «дараалсан алдаа»-нд тоологдож автомат зогсолтод шалтгаанаараа харагдана.
+ */
+const shouldRetry = (code, reason) => isRetryable(code) && (reason == null || reason === 'temporary');
 
 const roundConf = (n) => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100) / 100;
 
@@ -60,11 +84,16 @@ const withLabels = (d) => ({ ...d, labels: labelsFor(d.route, d.intent, d.reason
 /** Сарын хязгаарт хүрсэн эсэх (ноорог ба admin-ийн туршилт хуваалцана) */
 export const capReached = (usage, settings) => usage.runs >= settings.monthlyRunCap || usage.costMicroUsd >= settings.monthlyCostCapUsd * 1e6;
 
-/** Хүнд шилжих үед бот юу хэлэх байсан (код бичнэ) */
-function templateFor(intent, signals, phone) {
-  if (intent === 'media') return MEDIA_REPLY;
-  if (intent === 'side_effect' || signals.includes('side_effect')) return urgentReply(phone);
-  return HANDOFF_REPLY;
+/**
+ * Хүнд шилжих үед бот юу хэлэх байсан (код бичнэ): сэдэв (social/handoff-topic.js) → текст (social/disclosure.js).
+ * `aiIntent` — AI-ийн ӨӨРИЙН сэдэв (кодын дохио resolveIntent-д дарсан ч): «гаж нөлөө» гэвэл яаралтай текст.
+ * AI хариу өгөөгүй замд (сарын хязгаар, буруу гаралт, алдаа) `intent` = resolveIntent('other', signals) — сэдвийн текст
+ * AI-гүй ч ажиллана. Ноорогийн `intent` өөрчлөгдөхгүй; `templateKey` — ажиглалтад.
+ * @returns {{ key: string, text: string }}
+ */
+function templateFor(intent, signals, clinicPhone, userText = '', aiIntent = null) {
+  const key = handoffTopic({ intent, aiIntent, signals, text: userText, existingBooking: isExistingBookingTalk(userText) });
+  return { key, text: handoffTemplate(key, clinicPhone) };
 }
 
 /**
@@ -90,6 +119,15 @@ export function createAgent(deps) {
   };
   /** Нийтлэгдсэн эмчилгээний хуудас (захиалгын холбоосын ?svc=) — тест тарьна */
   const pages = deps.pages ?? PAGES;
+  /** Эмнэлгийн утас (мэдлэгээс; уншиж чадаагүй бол тогтмол — шилжүүлгийн текст утасгүй үлдэхгүй, ноорог унахгүй) */
+  const clinicPhoneOrDefault = async () => {
+    try {
+      const k = await knowledge.load();
+      return k.phone || CLINIC.phoneDisplay;
+    } catch {
+      return CLINIC.phoneDisplay;
+    }
+  };
 
   /**
    * Нийтлэг ноорогийн талбар. mode: 'auto' = амьд яриа (илгээх оролдлоготой), 'shadow' = ноорог л.
@@ -122,23 +160,39 @@ export function createAgent(deps) {
     return { kind, text, quickReplies: kind === 'reply' ? [...extraQuick.map((q) => ({ ...q })), { ...HUMAN_QUICK_REPLY }] : [] };
   };
   /**
+   * Захиалгын алхмын мессежийн quick reply-ийн СҮҮЛД «Ажилтантай ярих» товч нэмнэ. Нэмэхгүй (мессеж хэвээр): ажилтанд
+   * шилжүүлэх мессеж, товчтой загвар (төлбөрийн холбоос), Meta-ийн дээд тоонд (13) хүрсэн цэс, товч аль хэдийн байгаа
+   * (давхардуулахгүй) — энэ нэмэлтээс болж мессеж хэзээ ч буруу хэлбэртэй болохгүй (meta-send.js buildMessage).
+   */
+  const withHumanQuick = (flow) => {
+    const qr = flow.quickReplies ?? [];
+    if (flow.handoff || flow.buttons || qr.length >= QUICK_REPLY_MAX || qr.some((q) => q?.payload === HUMAN_QUICK_REPLY.payload)) return flow;
+    return { ...flow, quickReplies: [...qr, { ...HUMAN_QUICK_REPLY }] };
+  };
+  /**
    * Захиалгын алхмын текст: илгээх (`text`) ба хадгалагдах (`stored` — үйлчлүүлэгчийн нэргүй) хувилбар, ердийн тодруулгын
    * дүрмээр. Товчтой загварт тодруулга багтахгүй бол (≤ 640) тодруулгагүй — буруу хэлбэр мессежийг бүхэлд нь унагана.
+   * `quickReplies` — ИЛГЭЭГДЭХ товчнууд: танилцуулгын мөртэй явах мессежид (ярианы эхний ботын мессеж, 24 цагийн завсар,
+   * ажилтнаас буцсан) «Ажилтантай ярих» товч нэмэгдэнэ (withHumanQuick). Танилцуулга нэг мөр болсноос хойш (2026-12-01)
+   * «Цаг захиалмаар байна» гэж эхэлсэн ярианы эхний мессежид ажилтанд хүрэх зам заасан үг ч, товч ч үлдээгүй байсан
+   * (эзэмшигч 2026-12-01). Танилцуулгагүй алхмын мессеж хэвээр — зөвхөн өөрийн товчнууд.
    */
   const flowTexts = (flow, thread) => {
     let withDisclosure = disclose(thread, true);
     const compose = (body) => composeBotReply(body, { clinicName: CLINIC.name, withDisclosure });
     if (withDisclosure && flow.buttons && compose(flow.text).length > BUTTON_TEXT_MAX) withDisclosure = false;
-    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text) };
+    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure ? withHumanQuick(flow) : flow).quickReplies ?? [] };
   };
   const flowSend = (flow, t) => ({
     kind: flow.handoff ? 'handoff' : 'booking', text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
-    quickReplies: flow.quickReplies ?? [], ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
+    quickReplies: t.quickReplies, ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
   });
+  /** Ноорогт бичих товчны гарчгууд = ИЛГЭЭГДЭХ товчнууд (утасны товч гарчиггүй — Meta өөрөө тавина) */
+  const flowQuickTitles = (t) => t.quickReplies.map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, QUICK_REPLY_MAX);
 
   /**
    * Мэдлэг + яриа → Claude → бодлого → ноорогийн талбарууд (replyDraft ба testDraft хуваалцана).
-   * @returns {Promise<{ status: 'error', code: string, retry: boolean, run: object }
+   * @returns {Promise<{ status: 'error', code: string, reason: string|null, retry: boolean, run: object }
    *   | { status: 'ok'|'fallback', fields: Record<string, any>, run: object }>}
    */
   async function generate({ k, turns, userText, thread, mode, runBase, t0 = Date.now(), live = false }) {
@@ -151,6 +205,8 @@ export function createAgent(deps) {
       model: result.model,
       status: result.status === 'ok' ? 'ok' : result.status,
       errorCode: result.status === 'error' ? result.code : null,
+      // Шалтгааны ТҮЛХҮҮР (claude-errors.js: credit_low, spend_limit, auth…) — admin-д ойлгомжтой тайлбар болно; мессеж биш
+      errorReason: result.status === 'error' ? reasonKey(result.reason) : null,
       refusalCategory: result.status === 'refusal' ? result.category ?? null : null,
       inputTokens: Number(u.input_tokens) || 0,
       outputTokens: Number(u.output_tokens) || 0,
@@ -161,16 +217,16 @@ export function createAgent(deps) {
       durationMs: Date.now() - t0,
       context: req.context,
     };
-    if (result.status === 'error') return { status: 'error', code: result.code, retry: isRetryable(result.code), run };
+    if (result.status === 'error') return { status: 'error', code: result.code, reason: run.errorReason, retry: shouldRetry(result.code, run.errorReason), run };
 
     const proposal = result.status === 'ok' ? parseProposal(result.text) : null;
     if (!proposal) {
       const reason = result.status === 'refusal' ? 'refusal' : 'invalid_output';
-      const tpl = templateFor('other', signals, k.phone);
+      const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, userText);
       return {
         status: 'fallback',
         run,
-        fields: { route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend: templateText(tpl, thread, live), link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: result.model, promptVersion: SOCIAL_PROMPT_VERSION },
+        fields: { route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend: templateText(tpl.text, thread, live), link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: result.model, promptVersion: SOCIAL_PROMPT_VERSION },
       };
     }
 
@@ -196,7 +252,8 @@ export function createAgent(deps) {
     // «систем доор нэмнэ» гэж амладаг тул амласан бол заавал нэмнэ (шалгалт: зөвхөн сэдвээр шалгахад хоосон амлалт үлддэг байв)
     const wantsContact = decision.intent === CONTACT_INTENT || decision.sourceIds.includes(CONTACT_FACT);
     const contact = sendable && wantsContact ? contactLine({ phone: k.phone, email: k.email }) : '';
-    const templateReply = decision.route === 'handoff' ? templateFor(decision.intent, decision.signals, k.phone) : null;
+    const tpl = decision.route === 'handoff' ? templateFor(decision.intent, decision.signals, k.phone, userText, proposal.intent) : null;
+    const templateReply = tpl ? tpl.text : null;
     let wouldSend = null;
     if (decision.route === 'auto_candidate') {
       const body = [proposal.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
@@ -216,10 +273,12 @@ export function createAgent(deps) {
         sourceIds: decision.sourceIds,
         reply: proposal.reply,
         templateReply,
+        templateKey: tpl ? tpl.key : null,
         wouldSend,
         link,
         // Код нэмсэн «Холбоо барих» мөр (үгүй бол null) — admin-д ил: LLM биш, систем бичсэн
         contact: contact || null,
+        humanReason: proposal.human_reason,
         quickReplies: proposal.quick_replies,
         confidence: roundConf(proposal.confidence),
         aiReason: proposal.reason,
@@ -232,21 +291,23 @@ export function createAgent(deps) {
   return {
     /**
      * Зураг/видео/дуу л ирсэн — LLM-гүй загвар ноорог. Амьд ярианд `send` (зургийн загвар хариу) буцаана; зөвхөн стикер
-     * (👍) бол илгээхгүй, ажилтанд шилжүүлэхгүй (`quiet`).
+     * (👍) бол илгээхгүй, ажилтанд шилжүүлэхгүй (`quiet`). Текстэд эмнэлгийн утас (мэдлэгээс; уншиж чадаагүй бол сайтын тогтмол).
+     * Зураг + текст нэг багцад ирвэл энд биш — AI-ийн замаар (текстийн дохио, сэдвээр).
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   live?: boolean, stickerOnly?: boolean }} input
      */
     async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false }) {
-      const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
+      const [turns, clinicPhone] = await Promise.all([store.recentTurns(psidHash, CONTEXT_TURNS), clinicPhoneOrDefault()]);
       const quiet = Boolean(live && stickerOnly);
-      const wouldSend = templateText(MEDIA_REPLY, thread, live);
+      const tpl = handoffTemplate('media', clinicPhone);
+      const wouldSend = templateText(tpl, thread, live);
       const saved = await store.saveDraftEx({
         replyToEventId,
         eventStatus,
         draft: withLabels({
           ...baseDraft(psidHash, replyToEventId, turns, live),
           route: 'handoff', intent: 'media', signals: [], reasons: ['media'], lint: [], sourceIds: [],
-          reply: '', templateReply: MEDIA_REPLY, wouldSend, link: null, contact: null, quickReplies: [],
+          reply: '', templateReply: tpl, templateKey: 'media', wouldSend, link: null, contact: null, quickReplies: [],
           confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION,
           ...(quiet ? { sendStatus: 'skipped', sendReason: 'sticker' } : {}),
         }),
@@ -259,6 +320,7 @@ export function createAgent(deps) {
      * Чатаар цаг захиалах алхам (booking/engine.js-ийн үр дүн `flow`) — LLM-гүй ноорог. Илгээх санал = `send` (kind
      * 'booking'; буцаан олголт г.м. ажилтанд шилжих бол 'handoff'); жинхэнэ илгээлт pipeline → sendGuarded.
      * Ноорогт ХАДГАЛАГДАХ хувилбар (нэрийг «[нэр]» болгосон) бичигдэнэ; AI-ийн ноорогийн тоо, үнэлгээнд тооцогдохгүй.
+     * Танилцуулгын мөртэй явах мессежид «Ажилтантай ярих» товч нэмэгдэнэ (flowTexts) — ноорогийн `quickReplies` = илгээгдэх товчнууд.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
      *     onSent?: Record<string, any>, maskEventIds?: string[] } }} input
@@ -276,8 +338,8 @@ export function createAgent(deps) {
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
           route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
-          reply: '', templateReply: null, wouldSend: t.stored, link: null, contact: null,
-          quickReplies: (flow.quickReplies ?? []).map((q) => String(q?.title ?? 'Утасны дугаараа илгээх')).slice(0, 13),
+          reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
+          quickReplies: flowQuickTitles(t),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
         }),
         run: null,
@@ -317,10 +379,10 @@ export function createAgent(deps) {
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
       if (capReached(usage, settings)) {
-        const tpl = templateFor('other', signals, k.phone);
-        const wouldSend = templateText(tpl, thread, live);
+        const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, base.userText);
+        const wouldSend = templateText(tpl.text, thread, live);
         const saved = await store.saveDraftEx({
-          draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: ['cap_reached'], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
+          draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: ['cap_reached'], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
           run: { ...runBase, status: 'cap', billable: false, durationMs: 0 },
           month,
           replyToEventId,
@@ -335,22 +397,54 @@ export function createAgent(deps) {
         // retryable — хямралын «дараалсан алдаа»-нд тоологдохгүй (crisis.js)
         const run = { ...g.run, retryable: Boolean(g.retry) };
         await store.saveDraft({ draft: null, run, month, eventStatus: g.retry ? null : eventStatus });
-        await store.patchStatus({ lastError: { code: String(g.code).slice(0, 40), at: now() } }).catch(() => {});
+        await store.patchStatus({ lastError: { code: String(g.code).slice(0, 40), ...errorKeys({ reason: g.reason }), at: now() } }).catch(() => {});
         log(`[messenger] Claude алдаа: ${g.code}`);
         await afterRun(run);
-        return { error: g.code, retry: g.retry, finalized: !g.retry };
+        return { error: g.code, reason: g.reason, retry: g.retry, finalized: !g.retry };
       }
       // Чатаар цаг захиалах: AI-ийн АЮУЛГҮЙ (auto_candidate) «цаг захиалах» хариуны оронд урсгалын алхам — шинээр эхлүүлэх
       // (иш татсан ганц үйлчилгээг сануулгаар) эсвэл идэвхтэй урсгалын одоогийн алхам. Болохгүй бол (UB унасан, хугацаа бага)
       // хуучнаар: AI-ийн хариу + сайтын холбоос.
+      const asked = Boolean(String(base.userText).trim());
       const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
+      // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF-ийн тайлбар) — урсгал өөрөө харуулна.
+      // Урсгал эхэлж / үргэлжилж чадахгүй бол хуучнаар ажилтанд.
+      const soft = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
+        && g.fields.signals.length === 0 && g.fields.reasons.length > 0 && g.fields.reasons.every((r) => SOFT_HANDOFF.has(r));
+      // AI шалтгаанаа ӨӨРӨӨ «сул цагийн мэдээлэл л дутуу» гэж хэлсэн (needs_human=true + human_reason) БА авсан цагийн яриа биш
+      const availOnly = g.fields.humanReason === 'no_availability' && !isExistingBookingTalk(base.userText);
+      // Төлбөр хүлээж буй алхамд (hold амьд): зөвхөн төлбөр хийсэн / шалгуулах яриа («төлчихлөө», «баталгаажсан уу») → төлбөрийг
+      // шалгаж хариулна — AI «эрсдэл» гэсэн бол үгүй; бусад асуулт ажилтанд (алхмыг давтаж «төл» гэхгүй). Hold дууссан бол
+      // (төлөв 24 цаг хадгалагддаг) «сул цаг байна уу» → «цаг чөлөөлөгдлөө, дахин захиална уу» гэсэн урсгалын хариу.
+      const softBooking = soft && (flow.active && flow.step === 'pay'
+        ? (isPaymentTalk(base.userText) && g.fields.humanReason !== 'risk') || (flow.holdLive === false && availOnly)
+        : availOnly);
       let fs = null;
-      if (bookingReply && g.fields.intent === 'booking' && String(base.userText).trim()) {
+      if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
         if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
+        if (fs && softBooking) {
+          // Шинээр эхэлсэн: асуултын хариу болж уншигдах танилцуулга + буруу таарсан үеийн гарц. Идэвхтэй урсгал: алхмыг
+          // чимээгүй давтахгүй — ажилтанд хүрэх замыг нэрлэнэ (төлөгдсөн / дууссан төлбөрийн хариунд хэрэггүй: товчгүй, «Ажилтантай ярих»-тай)
+          if (!flow.active) fs = withSuffix(withNotice(fs, NOTICE.available), NOTICE.existingHelp);
+          else if (fs.buttons || flow.step !== 'pay') fs = withSuffix(fs, NOTICE.askStaff);
+          // «Ажилтантай ярих» товч — танилцуулгын мөргүй мессежид ч (танилцуулгатайд flowTexts нэмдэг; давхардахгүй)
+          fs = withHumanQuick(fs);
+        }
       }
       const ft = fs ? flowTexts(fs, thread) : null;
-      const fields = fs ? { ...g.fields, wouldSend: ft.stored, link: null, flowStart: true } : g.fields;
+      // Чатаар захиалах боломжтой ярианд үнэ / үйлчилгээний хариуны доор сайтын холбоос БИШ — чат доторх товч руу заана
+      // (холбоос хоёр өөр зам санал болгож, үйлчлүүлэгчийг чатаас гаргадаг байв): урсгал идэвхгүй бол «Цаг захиалах», идэвхтэй
+      // бол «Захиалга руу буцах». «цаг захиалах» сэдэв энд орохгүй: тэнд урсгал эхэлж ЧАДААГҮЙ тул сайтын холбоос хэвээр.
+      // AI-ийн хариу өөрөө «доорх холбоосоор» гэж дурдсан бол (prompt-ийн 6-р дүрэм: «систем холбоос нэмнэ») холбоосыг хэвээр үлдээнэ
+      const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
+        ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
+      const fields = fs
+        // quickReplies — AI-ийн санал болгосон шошго БИШ, илгээгдэх алхмын товчнууд (flowDraft-тай ижил: ноорог = явсан мессеж)
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        : hint
+          ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
+          : g.fields;
       const saved = await store.saveDraftEx({ draft: withLabels({ ...base, ...fields }), run: g.run, month, replyToEventId, eventStatus });
       await afterRun(g.run);
       if (fs) {
@@ -358,7 +452,7 @@ export function createAgent(deps) {
       }
       // Ердийн хариуны доор: идэвхтэй урсгал руу буцах, эсвэл үнэ/үйлчилгээний хариунд «Цаг захиалах» товч
       const extraQuick = bookingReply ? (flow.active ? [RESUME_QR] : LINK_INTENTS.has(g.fields.intent) ? [BOOK_QR] : []) : [];
-      const send = saved.created ? sendFor(live, g.fields.route, g.fields.wouldSend, undefined, base.userText, extraQuick) : null;
+      const send = saved.created ? sendFor(live, fields.route, fields.wouldSend, undefined, base.userText, extraQuick) : null;
       if (g.status === 'fallback') return { route: 'handoff', reason: g.fields.reasons[0], finalized: true, draftId: saved.draftId, send };
       return { route: g.fields.route, simulatedBot: g.fields.route === 'auto_candidate', finalized: true, draftId: saved.draftId, send };
     },
@@ -366,7 +460,8 @@ export function createAgent(deps) {
     /**
      * LLM-гүй «ажилтанд шилжүүлэх» ноорог — АМЬД ярианд AI хариулж чадаагүй үед (Claude-ийн алдаа, ярианы өдрийн хязгаар):
      * үйлчлүүлэгч чимээгүй орхигдохгүй, «ажилтанд дамжууллаа» мэдэгдэл авна (pipeline → sendGuarded), яриа хүнд шилжинэ.
-     * Мэдлэг (яаралтай утас) уншиж чадаагүй бол ерөнхий загвар. Ноорог аль хэдийн байсан бол `send` = null.
+     * Текстийг кодын дохиогоор сэдвээр сонгоно (жирэмсэн, гаж нөлөө…); мэдлэг (утас) уншиж чадаагүй бол сайтын тогтмол утас.
+     * Ноорог аль хэдийн байсан бол `send` = null.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   live?: boolean, reason: 'ai_error'|'thread_cap', batchText?: string[] }} input
      */
@@ -374,16 +469,10 @@ export function createAgent(deps) {
       const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
       const signals = detectRiskSignals(base.userText);
-      let phone = '';
-      try {
-        phone = (await knowledge.load()).phone;
-      } catch {
-        phone = '';
-      }
-      const tpl = templateFor('other', signals, phone);
-      const wouldSend = templateText(tpl, thread, live);
+      const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), base.userText);
+      const wouldSend = templateText(tpl.text, thread, live);
       const saved = await store.saveDraftEx({
-        draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
+        draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
         run: null,
         replyToEventId,
         eventStatus,
@@ -404,7 +493,7 @@ export function createAgent(deps) {
       const runBase = { kind, model: MESSENGER_MODEL, promptVersion: SOCIAL_PROMPT_VERSION, threadId: null };
       const g = await generate({ k, turns, userText, thread: null, mode, runBase });
       return g.status === 'error'
-        ? { status: 'error', code: g.code, run: g.run }
+        ? { status: 'error', code: g.code, reason: g.reason, retryable: g.retry, run: g.run }
         : { status: g.status, draft: withLabels({ userText, ...g.fields }), run: g.run };
     },
   };
