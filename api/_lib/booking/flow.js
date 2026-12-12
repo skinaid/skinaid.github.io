@@ -370,9 +370,10 @@ const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэм�
  * «Bat-Erdene baina», «Б.Болд bn» (кирилл «Бат Болд байна» шиг нэр; бие даасан дахин аудит 2026-12-12). Нэрийн хэсэгт латин
  * өгүүлбэрийн үг байвал («Havdaad bn», «Nuur Havdaad bn», «Mahmood bn» — сүүлийнх нь ховор, аюулгүй тал) өгүүлбэр хэвээр
  */
-// Том үсгээр бичсэн нэр («BOLD BN», «BAT-ERDENE BAINA»), хоёр эхний үсэг («B. B. Bold bn») — эцсийн аудит 2026-12-12 (өмнө нь
-// ажилтанд шилждэг байв). Жижиг үсгээр бичсэн нэр («bold bn») — ажилтанд хэвээр (нэр эсвэл өгүүлбэр гэдгийг ялгах шинж алга)
-const LATIN_NAME_WORD = String.raw`(?:\p{Lu}\p{Ll}+|\p{Lu}{2,})`;
+// Хоёр эхний үсэг («B. B. Bold bn»), туслах үгийн том үсэг («Bold BN») — эцсийн аудит 2026-12-12. БҮХЭЛДЭЭ том үсгээр бичсэн нэр
+// («BOLD BN») — ажилтанд хэвээр: жагсаалтад ороогүй том үсэгтэй шинж («OVCHTEI BN», «UHAANGUI BN») нэр болж байв (дахин шалгалт
+// 2026-12-12). Жижиг үсгээр бичсэн нэр («bold bn») — ажилтанд хэвээр (нэр эсвэл өгүүлбэр гэдгийг ялгах шинж алга)
+const LATIN_NAME_WORD = String.raw`\p{Lu}\p{Ll}+`;
 const LATIN_NAME_INTRO_RE = new RegExp(String.raw`^((?:\p{Lu}\.\s?){0,2}${LATIN_NAME_WORD}(?:[\s-]${LATIN_NAME_WORD}){0,2})\s+` +
   String.raw`(?:bn|bna|baina|bainaa|Bn|Bna|Baina|Bainaa|BN|BNA|BAINA|BAINAA)[.!]*$`, 'u');
 /**
@@ -388,12 +389,20 @@ const LATIN_INTRO_VERB_RE = /^(?:[a-z]{3,}(?<!luv|lub|baa|kha|has|[bcdfghjklmnpq
  * Латин галигийн ШИНЖИЙН язгуур — том үсгээр эхэлсэн ч («Havdsan», «Havantai», «Harshlaa», «Tsairlaa», «Yaaraltai baina»), англи
  * үг («Swelling», «Emergency», «Help»). Эцсийн аудит 2026-12-12: эдгээр нэрийн алхамд нэр болж (эсвэл «Havantai baina» → «Havantai»),
  * утасны алхамд дугаартай хамт захиалга үүсгэж байв. Нэрэнд түгээмэл эхлэлтэй давхцахгүй язгуур л («Idee-», «Tsus-» — «Идээбаяр»,
- * «Цусмаа» нэр тул зөвхөн дагавартай; «Tuul», «Khaliun», «Ulaanaa», «Khorloo» — нэр хэвээр; 4500+ нэрийн хэлбэрээр шалгасан)
+ * «Цусмаа» нэр тул зөвхөн дагавартай; «Tuul», «Khaliun», «Ulaanaa», «Khorloo» — нэр хэвээр; 4500+ нэрийн хэлбэрээр шалгасан).
+ * Дахин шалгалт (2026-12-12): «-тай / -тэй / -той» тэмдэг нэр («Ovchtei», «Batgatai», «Tolbotoi», «Sharhtai» — язгуур ≥ 3 үсэг:
+ * «Altai» нэр), «-гүй» («Uhaangui» — язгуур ≥ 4: «Nergui» нэр), «өвч», «хүнд», «дордсон», «чинэрсэн», «ширүүссэн», англи
+ * sore / acne / nausea / red / hot / dry / headache…; англи богино үг БҮТЭН үгээр л («hurt» — «Hurtsbaatar» нэр биш; «Red baina»
+ * main дээр нэрийг дахин асуудаг байсан — «Bold bn» → «Bold» дүрмээс хойш нэр болж байв)
  */
-const LATIN_SYMPTOM_RE = new RegExp('^(?:(?:k?h|x)(?:avd|avan|avagn|arsh|oors|ors[oj]|agar|o(?:k?h|x)or|aluur|aluun|uurai|und(?:e?r)|atuur)|' +
-  'ulai|ulay|zagatn|tuur|[ou]vd|gemt|guuj|muud|tsair|dordl|ya{1,2}ral|tulegd|tovoi|shat(?:aad|san|sen|chih|laa|j$)|idee(?:tei|l|sh)|' +
-  'tsus(?:tai|ar|ra)|tusla|temperatur|swell|swollen|allerg|rash(?:es)?$|itch|pain|hurt|burn|bleed|blood|breath|emergenc|urgent|help$|sos$|infect|' +
-  'fever|dizz|faint|sick$|injur|wound|bruis|numb$)');
+const LATIN_SYMPTOM_RE = new RegExp('^(?:(?:k?h|x)(?:avd|avan|avagn|arsh|oors|ors[oj]|agar|o(?:k?h|x)or|aluur|aluun|uurai|und(?:e?r|$)|atuur)|' +
+  'ulai|ulay|zagatn|tuur|[ou]vd|[ou]vch|gemt|guuj|muud|tsair|dord(?:l|s|oo|ch)|ya{1,2}ral|tulegd|tovoi|chiner|shir[uv][uv]s|' +
+  'shat(?:aad|san|sen|chih|laa|j$)|idee(?:tei|l|sh)|tsus(?:tai|ar|ra)|tusla|temperatur|[a-z]{3,}(?:tai|tei|toi)$|[a-z]{4,}gui$|' +
+  'swell(?:s|ed|ing)?$|swollen$|allerg|rash(?:es)?$|itch(?:y|ing|es)?$|pain(?:s|ful)?$|hurts?$|hurting$|burn(?:s|ed|ing|t)?$|' +
+  'bleed(?:s|ing)?$|blood(?:y)?$|breath(?:e|es|ing|less)?$|emergenc|urgent|help$|sos$|infect|fever|dizz|faint|sick$|injur|wound|' +
+  'bruis|numb$|sore$|aches?$|aching$|acne$|pimples?$|pus$|hives$|blisters?$|nause|vomit|unwell$|irritat|inflam|red(?:ness)?$|hot$|warm$|' +
+  'dry$|ill$|scars?$|bumps?$|lumps?$|sting(?:s|ing)?$|tender(?:ness)?$|puff(?:y|ed|iness)$|swole$|peel(?:s|ed|ing)?$|tingl|headaches?$|' +
+  'discharge$|ooz(?:e|es|ing)$|crust(?:y|s)?$|crack(?:ed|s)?$|emergens)');
 const isLatinSentenceWord = (/** @type {string} */ w) => {
   const x = w.toLowerCase();
   return LATIN_SENTENCE_WORDS.has(x) || LATIN_VERB_RE.test(x) || LATIN_INTRO_VERB_RE.test(x) || LATIN_SYMPTOM_RE.test(x);

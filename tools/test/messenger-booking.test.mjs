@@ -3426,7 +3426,11 @@ test('нэрийн алхмын ӨГҮҮЛБЭР (flow.js isSentenceLike — ц�
     // «Havantai» болж байв), англи үг, том үсгээр бичсэн өгүүлбэр, «Ulaan Bolson»; кирилл «Хүндэрсэн», «Цайрлаа», «Муудсан»
     'Havantai baina', 'Yaaraltai baina', 'Tuuralttai baina', 'Harshlaa', 'Havdsan', 'Muudsan', 'Tsairlaa', 'Havantai', 'Havdana', 'Ovdolttei',
     'Swelling', 'Help', 'Emergency', 'SOS', 'Ulaan Bolson', 'Hoh Bolloo', 'Tuslaach', 'Tuslaarai', 'HAVDAAD BN', 'Unasan bn', 'Унасан байна', 'Хүндэрсэн', 'Цайрлаа',
-    'Муудсан', 'Муудлаа']) {
+    'Муудсан', 'Муудлаа',
+    // дахин шалгалт (2026-12-12): БҮХЭЛДЭЭ том үсэгтэй нэр + туслах үг — ажилтанд хэвээр (жагсаалтад ороогүй том үсэгтэй шинж нэр
+    // болж байв); «-тай / -тэй / -той», «-гүй» тэмдэг нэр, «өвч», «дордсон», англи sore / acne / nausea
+    'BOLD BN', 'BAT-ERDENE BAINA', 'OVCHTEI BN', 'UHAANGUI BN', 'BATGATAI BAINA', 'Uvchtei Bn', 'Ovchtei', 'Tolbotoi', 'Sharhtai', 'Uhaangui',
+    'Dordson', 'Chinersen', 'Shiruussen', 'Sore', 'Acne', 'Nausea', 'Hund bn', 'Red baina', 'Hot baina', 'Dry', 'Headache', 'Peeling bn', 'Emergensy']) {
     assert.equal(F.isSentenceLike(t), true, t);
   }
   // Нэр (жагсаалт — «-лаа / -лээ», «-сан» төгсгөлтэй, «Батг-», «Арсл-» эхлэлтэй, латин), нэрээ хэлсэн хэллэг, асуулт
@@ -3445,18 +3449,21 @@ test('нэрийн алхмын ӨГҮҮЛБЭР (flow.js isSentenceLike — ц�
     // гурав дахь аудит (2026-12-12): «-сан» нэр (кирилл, латин), «-ж» / «-гч» нэр, «-лаа / -лээ» нэр + латин туслах үг; ганц «Дотор»
     'Лувсан байна', 'Б.Лувсан байна', 'Баасан байна', 'Luvsan bn', 'Baasan baina', 'Hasan baina', 'Dorj bn', 'Batdorj bn', 'Banzragch bn', 'Jargalaa bn',
     'Gerlee bn', 'Hulan baina', 'Дотор', 'Хөхөө', 'Хараа',
-    // эцсийн аудит (2026-12-12): ТОМ үсгээр бичсэн нэр, хоёр эхний үсэг, «-san / -nasan» нэр (өмнө нь ажилтанд шилждэг байв);
-    // шинжийн язгууртай төстэй эхлэлтэй нэр
-    'BOLD BN', 'BAT-ERDENE BAINA', 'Bold BN', 'B. B. Bold bn', 'Khasan bn', 'Hassan bn', 'Enkhnasan bn', 'Энхнасан байна', 'Батнасан байна',
-    'Khaliun', 'Tuul', 'Altai', 'Ulaanaa', 'Khorloo', 'Ideebayar', 'Tsusmaa', 'Ider bn', 'Bolor bn']) {
+    // эцсийн аудит (2026-12-12): туслах үгийн том үсэг, хоёр эхний үсэг, «-san / -nasan» нэр (өмнө нь ажилтанд шилждэг байв);
+    // шинжийн язгууртай төстэй эхлэлтэй нэр («Hurtsbaatar» — англи «hurt» биш, «Nergui», «Altai» — «-гүй / -тай» төгсгөлтэй нэр)
+    'Bold BN', 'B. B. Bold bn', 'Khasan bn', 'Hassan bn', 'Enkhnasan bn', 'Энхнасан байна', 'Батнасан байна',
+    'Khaliun', 'Tuul', 'Altai', 'Ulaanaa', 'Khorloo', 'Ideebayar', 'Tsusmaa', 'Ider bn', 'Bolor bn', 'Hurtsbaatar', 'Hurtsbaatar bn', 'Nergui',
+    'Nergui bn', 'BOLD']) {
     assert.equal(F.isSentenceLike(t), false, String(t));
   }
   // «Bold bn» → «Bold» (engine нэрийн алхам туслах үггүйгээр нэр авна); өгүүлбэр, жижиг үсэг, кирилл туслах үг — null (хуучнаар)
   for (const [t, want] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Б.Болд bn', 'Б.Болд'], ['Luvsan bn', 'Luvsan'],
     ['Havdsan bn', null], ['Havdaad bn', null], ['bold bn', null], ['Бат Болд байна', null], ['Bold', null], ['', null], [null, null],
     // эцсийн аудит (2026-12-12): том үсгээр, хоёр эхний үсэг, «-san» нэр — нэр; шинжийн тэмдэг нэр + «baina» — null (өмнө нь нэр болж байв)
-    ['BOLD BN', 'BOLD'], ['Bold BN', 'Bold'], ['BAT-ERDENE BAINA', 'BAT-ERDENE'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'],
-    ['Enkhnasan bn', 'Enkhnasan'], ['Havantai baina', null], ['Yaaraltai baina', null], ['Tuuralttai baina', null], ['Unasan bn', null], ['HAVDAAD BN', null]]) {
+    ['Bold BN', 'Bold'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'],
+    ['Enkhnasan bn', 'Enkhnasan'], ['Havantai baina', null], ['Yaaraltai baina', null], ['Tuuralttai baina', null], ['Unasan bn', null], ['HAVDAAD BN', null],
+    // дахин шалгалт (2026-12-12): бүхэлдээ том үсэгтэй нэр — null (ажилтанд), «-тэй» тэмдэг нэр
+    ['BOLD BN', null], ['BAT-ERDENE BAINA', null], ['OVCHTEI BN', null], ['Uvchtei Bn', null], ['Hurtsbaatar bn', 'Hurtsbaatar']]) {
     assert.equal(F.latinIntroName(t), want, String(t));
   }
   // parseName (нууцлалын маскийн үндэс) өөрчлөгдөөгүй: нэрийн хэлбэртэй өгүүлбэрийг нэр гэж буцаасаар — шалгалт нь тусдаа (engine)
@@ -3490,8 +3497,9 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
     ['amisgal davchdaj bn', URGENT], ['uhaan aldlaa', URGENT], ['nud harahgui bolchihloo', URGENT],
     // гурав дахь аудит (2026-12-12): том үсэгтэй латин шинж + «bn», «Бие муу байна» — нэр болохгүй
     ['Havdsan bn', URGENT], ['Ulaij baina', GENERIC], ['Бие муу байна', GENERIC], ['Тарьсан газар хатуурсан', GENERIC],
-    // эцсийн аудит (2026-12-12): «Havantai baina» (нэр «Havantai» болж байв), том үсэгтэй латин шинж ганцаараа, «Хүндэрсэн»
-    ['Havantai baina', GENERIC], ['Harshlaa', GENERIC], ['Havdsan', URGENT], ['Хүндэрсэн', GENERIC]]) {
+    // эцсийн аудит (2026-12-12): «Havantai baina» (нэр «Havantai» болж байв), том үсэгтэй латин шинж ганцаараа, «Хүндэрсэн»;
+    // дахин шалгалт: жагсаалтад ороогүй том үсэгтэй шинж + туслах үг («OVCHTEI BN» — нэр «OVCHTEI» болж байв)
+    ['Havantai baina', GENERIC], ['Harshlaa', GENERIC], ['Havdsan', URGENT], ['Хүндэрсэн', GENERIC], ['OVCHTEI BN', GENERIC], ['BATGATAI BAINA', GENERIC]]) {
     const s = setup();
     await toName(s);
     const m = await say(s, text);
@@ -3538,8 +3546,8 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
   // Латин туслах үгтэй нэр — туслах үггүйгээр нэр болно (өмнө нь «Bold bn» гэж хадгалж, «Bold baina»-д нэрийг дахин асуусаар байв —
   // гурав дахь аудит 2026-12-12); «Лувсан байна» — нэр (өгүүлбэр гэж ажилтанд шилжүүлэхгүй)
   for (const [text, name] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Лувсан байна', 'Лувсан'],
-    // эцсийн аудит (2026-12-12): том үсгээр, хоёр эхний үсэг, «-san / -nasan» нэр — нэр болно (өмнө нь ажилтанд шилждэг байв)
-    ['BOLD BN', 'BOLD'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'], ['Энхнасан байна', 'Энхнасан']]) {
+    // эцсийн аудит (2026-12-12): туслах үгийн том үсэг, хоёр эхний үсэг, «-san / -nasan» нэр — нэр болно (өмнө нь ажилтанд шилждэг байв)
+    ['Bold BN', 'Bold'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'], ['Энхнасан байна', 'Энхнасан'], ['Hurtsbaatar bn', 'Hurtsbaatar']]) {
     const o = setup();
     await toName(o);
     assert.ok((await say(o, text)).text.includes(`• Нэр: ${name}\n`), text);
