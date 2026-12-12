@@ -772,6 +772,8 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .prose .row h3 { margin: 0; }
 .prose .hub-card h3 { margin-top: 0; }
 .prose .row p, .prose .hub-card p { margin-bottom: 0; }
+.prose .row__vars li { margin: 0; }   /* hub дээрх олон сонголттой мөр нүүрнийхтэй ижил харагдана (.prose-ийн li, strong дүрэм давхцахгүй) */
+.prose .row__vars strong { color: inherit; }
 .prose .meta { color: var(--muted); font-size: 14px; }
 
 .steps-list { list-style: none; padding-left: 0; margin-bottom: 14px; counter-reset: step; }
@@ -804,7 +806,7 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .prose > h2:first-child { margin-top: 0; }
 
 /* Үнийн жагсаалт (/une): .facts хүснэгт — нэр зүүн, үнэ баруун; гар утсанд ч нэг мөрөнд (deployment/price-list.mjs) */
-.price-list > section { margin-top: clamp(36px, 5vw, 52px); }
+.price-list > section, .hub-list > section { margin-top: clamp(36px, 5vw, 52px); }   /* .prose > section-тэй ижил зай: bake-ийн боолт дотор */
 .facts--price th { width: auto; }
 .facts--price td { width: 1%; white-space: nowrap; text-align: right; font-weight: 700; color: var(--purple-900); }
 .facts--price th .meta { white-space: nowrap; }

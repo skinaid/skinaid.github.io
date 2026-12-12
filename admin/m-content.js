@@ -10,7 +10,7 @@ import { uploadControl, openPhotoPicker, setImageValue, queueImage, imagePreview
 import { doc, getDocFromServer, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { $, $$, db, session, errText } from './core.js?v=2c361933';
 import { registerForm, refreshDirty, snack, dialog } from './ui.js?v=0c4177b0';
-import { contentFields, parseContent, safeValue, pageKey, MAX_PAYLOAD, MAX_VALUE, FAQ_KEY, faqItems, validFaq, VIDEO_KEY, MAX_VIDEOS, youtubeId, localVideo, videoPoster, videoItems, validVideos, applyVideos, applyContent, applyFaq, cardLists, validCards, applyCards, restoreContent } from '../assets/js/site-content.js?v=f01c6c35';
+import { contentFields, parseContent, safeValue, pageKey, MAX_PAYLOAD, MAX_VALUE, FAQ_KEY, faqItems, validFaq, VIDEO_KEY, MAX_VIDEOS, youtubeId, localVideo, videoPoster, videoItems, validVideos, applyVideos, applyContent, applyFaq, cardLists, validCards, applyCards, restoreContent } from '../assets/js/site-content.js?v=d1fbbc8d';
 import { findClaims } from './claims.js?v=b71d5c91';
 
 const PATH = '/';

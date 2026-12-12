@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { offerGroups, nameAndPrice, priceRange } from './offers.mjs';
 import { priceListHTML, PRICE_LIST_ID } from './price-list.mjs';
+import { hubListHTML, HUB_LIST_ID } from './hub-list.mjs';
 import { PUBLIC_FILES } from './public-files.mjs';
 import { JSDOM } from 'jsdom';
 import { createGcpAuth } from '../api/_lib/gcp-auth.js';
@@ -58,6 +59,21 @@ function renderSettings(doc, records) {
   if (priceList && services) {
     priceList.innerHTML = priceListHTML(defaults.cats, services, {
       variants: browserGlobals.SKINAID_RENDER.variants, hub: priceList.dataset.hub === '1',
+    });
+  }
+  // /emchilgee (hub): ангилал бүрийн мөрүүд — нүүр, /une-тэй ижил `services`-ээс, статик build-тэй ижил загвараар
+  // (hub-list.mjs). Ангиллын чиглүүлэх текст, нийтлэгдсэн хуудасны карт каталогт байхгүй тул хуудаснаас нь авч үлдээнэ
+  // (текстийн засвар, data-content-original-тай нь). Мөргүй болсон ангиллын хэсэг, «Ангилал»-ын мөр гарахгүй.
+  const hubList = doc.getElementById(HUB_LIST_ID);
+  if (hubList && services) {
+    let pages = {};
+    try { pages = JSON.parse(hubList.dataset.pages || '{}') || {}; } catch { /* тулгалтгүй бол мөр бүр захиалга руу */ }
+    const extras = {};
+    for (const section of [...hubList.children].filter(el => el.matches('section[id]'))) {
+      extras[section.id] = [...section.children].filter(el => !el.matches('h2, .list')).map(el => el.outerHTML).join('\n');
+    }
+    hubList.innerHTML = hubListHTML(defaults.cats, services, {
+      row: item => browserGlobals.SKINAID_RENDER.row(item, defaults.cats, { pages, book: '/#contact' }), extras,
     });
   }
   const hideFor = (el, key) => {
@@ -138,6 +154,14 @@ export function bake(html, path, records) {
   return dom.serialize();
 }
 
+/** Хуудасны sitemap lastmod-д нөлөөлөх Firestore бичлэгүүд: bake тэр хуудсанд юуг шингээдэг вэ */
+export function lastmodKeys(path) {
+  const keys = ['public_content/' + pageKey(path), 'settings/site'];
+  if (path === '/') keys.push('settings/home');
+  if (['/', '/une', '/emchilgee'].includes(path)) keys.push('settings/catalog');   // каталогийн мөр зурагддаг хуудсууд
+  return keys;
+}
+
 async function build() {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const out = join(root, 'dist');
@@ -156,10 +180,7 @@ async function build() {
   for (const url of sitemap.window.document.querySelectorAll('url')) {
     const path = new URL(url.querySelector('loc').textContent).pathname;
     const lastmod = url.querySelector('lastmod');
-    const keys = ['public_content/' + pageKey(path), 'settings/site'];
-    if (path === '/') keys.push('settings/home', 'settings/catalog');
-    if (path === '/une') keys.push('settings/catalog');
-    for (const key of keys) {
+    for (const key of lastmodKeys(path)) {
       const time = records.get(key)?.updateTime;
       if (!time || !lastmod) continue;
       const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ulaanbaatar' }).format(new Date(time));
