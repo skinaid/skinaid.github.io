@@ -364,10 +364,11 @@ const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina
   // «Ulaan Bolson», «Hoh Bolloo» (өнгө өөрчлөгдсөн), «Emch heregtei», «Tuslamj» — нэр биш (эцсийн аудит 2026-12-12)
   'bolson', 'bolloo', 'bolchihson', 'bolchihloo', 'bolchson', 'bolchloo', 'emch', 'emchid', 'heregtei', 'kheregtei', 'xeregtei']);
 const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
-/** Латин туслах үг «байна» — утасны алхамд өгүүлбэрийн шинж БИШ («99112233 bn» = дугаар өгсөн) */
+/** Латин туслах үг «байна» — утасны алхамд дугаартай хамт ганцаараа / сул үгтэй / латин нэртэй бол өгүүлбэрийн шинж БИШ («99112233 bn») */
 const LATIN_COPULA = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa']);
-/** Латин «…j / …ch bn» (хавдаж байна, гарч байна) — туслах үгийг тооцохгүй үед ч өгүүлбэр; «Dorj bn», «Batdorj bn» (нэр) биш */
-const LATIN_CONVERB_RE = /(?<![a-z])[a-z]{2,}(?<!dor)(?:j|ch)\s+(?:bn|bna|bnaa|baina|bainaa)(?![a-z])/i;
+/** Утасны алхамд дугаартай хамт бичдэг латин сул үг («utas 99112233», «Ene 99112233 dugaar shuu», «Minii utas bol 99112233 bn») */
+const PHONE_FILLER_LATIN = new Set(['utas', 'utasnii', 'utsaa', 'dugaar', 'dugaaraa', 'dugaaraar', 'dugaart', 'dugaariin', 'minii', 'mini', 'ene', 'bol', 'l', 'n',
+  'shuu', 'shu', 'dee', 'de', 'yum', 'za', 'zaa', 'ok', 'okay', 'tel', 'phone', 'number', 'ruu', 'luu', 'deer']);
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
 /**
  * Нэрээ хэлсэн латин хэлбэр: том үсгээр эхэлсэн ≤ 3 үг (эсвэл «Б.» эхний үсэг) + латин туслах үг «bn / baina» — «Bold bn»,
@@ -422,29 +423,54 @@ const sentenceText = (text) => String(text ?? '').normalize('NFKC').replace(/\s+
  * «Bold baina»-д нэрийг дахин асуусаар байв — дахин аудит 2026-12-12); ийм хэлбэр биш бол null. parseName өөрчлөгдөхгүй
  */
 export const latinIntroName = (text) => latinIntro(sentenceText(text));
-export function isSentenceLike(text, { copula = true } = {}) {
+export function isSentenceLike(text) {
   const s0 = sentenceText(text);
   // «Bold bn» — нэр + туслах үг: туслах үгийг хасна (нэрийн хэсэгт латин өгүүлбэрийн үг байвал — «Havdaad bn» — хасахгүй)
   const s = latinIntro(s0) ?? s0;
   // Товчны үг («болих», «цуцлах», «1») ба цэвэр «тийм» — өгүүлбэр биш (step өөрөө уншина)
   if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
   if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
-  if (!copula && LATIN_CONVERB_RE.test(s)) return true;
-  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч;
-  // `copula: false` — «bn / baina» тооцохгүй
-  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => {
-    const l = w.toLowerCase();
-    return (LATIN_SENTENCE_WORDS.has(l) && (copula || !LATIN_COPULA.has(l))) || LATIN_SYMPTOM_RE.test(l) || (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w));
-  });
+  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч
+  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_SYMPTOM_RE.test(w.toLowerCase()) ||
+    (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
 }
 
 /**
- * Утасны алхамд бичсэн бичвэр ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12, PR 80-ийн шалгалтын MAJOR 2): нэрийн алхмын
- * дүрэм (isSentenceLike), гэхдээ дугаар өгөх ердийн хэлбэр тооцохгүй — латин туслах үг «bn / baina» («99112233 bn»), «… руу /
- * дээр залгаарай», «холбогдоорой» («99112233 руу залгаарай» — дугаар өгсөн). Тийм бол engine захиалга ҮҮСГЭХГҮЙ, ажилтанд.
+ * Утасны алхамд дугаартай хамт бичдэг холбогдох / захиалах хэллэг — өгүүлбэрийн шинжид ТООЦОХГҮЙ (хасаад шалгана): «… руу
+ * залгаарай / залгаад өгөөрэй / залгаад өгнө үү», «… дээр холбогдоорой / холбогдож өгөөрэй», «… дугаараар захиалаарай / захиалъя»,
+ * «… бүртгээрэй / оруулаарай / тэмдэглээрэй», «… руу мессеж / смс бичээрэй / явуулаарай / илгээгээрэй», «… цаг авмаар байна /
+ * аваарай»; латин хос нь («ruu zalgaarai», «zalgaad ugnu uu», «zahialmaar bn», «tsag avmaar bn», «sms bichiarai»). PR B-ийн бие
+ * даасан шалгалт (2026-12-12, MINOR): эдгээр дугаар өгөх ердийн хэлбэр ажилтанд шилжиж байв. Зөвхөн эдгээр үгийг хасна — бусад
+ * үг хуучнаар шалгагдана («99112233 залгаарай, нүүр хавдаад байна» — өгүүлбэр)
  */
-const CONTACT_PHRASE_RE = /(?<!\p{L})(?:(?:руу|рүү|луу|лүү|дээр)\s+)?(?:залга|холбогд)\p{L}*(?:\s+(?:уу|үү))?(?!\p{L})/giu;
-export const isPhoneStepSentence = (text) => isSentenceLike(String(text ?? '').replace(CONTACT_PHRASE_RE, ' '), { copula: false });
+const CONTACT_PHRASE_RE = new RegExp(String.raw`(?<!\p{L})(?:(?:залга|холбогд|захиал|бүртгэ|оруул|тэмдэглэ)\p{L}*|(?:мессеж|мсж|смс|sms|msg|msj)\s+(?:бич|явуул|илгээ)\p{L}*|` +
+  String.raw`цаг\s+ав\p{L}*)(?:\s+өг\p{L}*)?(?!\p{L})`, 'giu');
+const LATIN_CONTACT_RE = /(?<![a-z])(?:(?:zalga|holbog|kholbog|zahial|zakhial|burtge|oruul|temdegle)[a-z]*|(?:msj|msg|sms|mesej|messej|message)\s+(?:bich|yavuul|ilgee)[a-z]*|(?:tsag|tsg)\s+av[a-z]*)(?:\s+ug[a-z]*)?(?![a-z])/gi;
+/**
+ * Утасны алхамд бичсэн бичвэр ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12, PR 80-ийн шалгалтын MAJOR 2) — тийм бол engine
+ * захиалга ҮҮСГЭХГҮЙ (дугаартай ч), ажилтанд. Нэрийн алхмын кирилл дүрэм (isSentenceLike) + утасны алхмын латин дүрэм:
+ *  - латин туслах үг «bn / baina» өгүүлбэрийн шинж БИШ зөвхөн бусад латин үг нь дугаар өгөх сул үг («99112233 bn», «Minii utas
+ *    99112233 bn») эсвэл том үсгээр эхэлсэн нэр («99112233 Bold bn», «Batdorj bn 99112233», «Banzragch bn») бол; бусад үед
+ *    («99112233 havdsan bn», «… jiremsen bn», «… bold bn») нэрийн алхмынх шиг өгүүлбэр;
+ *  - латин үйл үг, шинжийн хэлбэр («…aad», «…san / …sen», «…j / …ch», «…laa», «…maar», «…hgui») ТОМ үсгээр ч өгүүлбэр («99112233
+ *    Havdaad bn», «HAVDAAD BN», «Uvduud bn») — нэр аль хэдийн өгсөн тул нэрийн хэлбэртэй «Mahmood 99112233» ч ажилтанд (аюулгүй тал).
+ * PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): өмнө нь том үсэгтэй / болсон байдлын латин өгүүлбэр захиалга үүсгэж байв.
+ * Мэдэж үлдээсэн: «99112233 болж байна уу», «bolj bn» — өгүүлбэр (ажилтанд; «хар болж байна» мэт шинжийг алгасахгүйн тулд)
+ */
+export const isPhoneStepSentence = (text) => {
+  const s = sentenceText(String(text ?? '').replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' '));
+  if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
+  if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
+  const words = s.match(/[A-Za-z]+/g) ?? [];
+  // Том үсгээр эхэлсэн, өгүүлбэрийн үг биш латин үг — нэр («Bold», «Batdorj», «Banzragch»); латин нэрийн бусад хэлбэр LATIN_NAME_INTRO_RE шиг
+  const nameLike = (/** @type {string} */ w) => /^[A-Z][a-z]+$/.test(w) && !isLatinSentenceWord(w);
+  const copulaFree = words.every((w) => LATIN_COPULA.has(w.toLowerCase()) || PHONE_FILLER_LATIN.has(w.toLowerCase()) || nameLike(w));
+  return words.some((w) => {
+    const l = w.toLowerCase();
+    if (LATIN_COPULA.has(l)) return !copulaFree;
+    return LATIN_SENTENCE_WORDS.has(l) || LATIN_VERB_RE.test(l) || LATIN_INTRO_VERB_RE.test(l);
+  });
+};
 
 /**
  * Урсгалын өөрийн шилжүүлэлтийн текст (нэрийн алхамд өгүүлбэр г.м.) — сэдвийг бичвэрээр нь сонгоно: AI замын кодын дохиогүй
@@ -797,6 +823,18 @@ const PAY_Q_BEFORE_RE = /^(?:ор(?:сон|лоо|чи?х(?:сон|лоо))|тө
  *  орсон уу», «Мөнгөө төлчихлөө шүү» — нэр үгийн ард өгүүлэхүүнтэй */
 const PAY_NOUN_RE = /^(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\p{L}*$/iu;
 const PAY_PREDICATE_RE = new RegExp(`^(?:${[...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))', 'шалга(?:арай|ач|ж|ад|на|х)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))'].join('|')})$`, 'iu');
+/**
+ * Латин «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «okey», «oki», «k», «zaa», «za za», «ok ok», «Tiim shuu») — товчны
+ * «тийм» («ok», «za» — parseTyped) шиг танигдсан хариу: төлбөрийн алхамд төлөвийг харуулна, ажилтанд шилжүүлэхгүй (PR B-ийн бие
+ * даасан шалгалт 2026-12-12, NIT: эдгээр ажилтанд шилжиж байв). Талархал, мэндчилгээ («thanks», «bayrlalaa»), «tulsun» — хамаарахгүй
+ */
+const ACK_EXTRA = new Set(['oki', 'okk', 'okkk', 'okie', 'okei', 'k', 'kk']);
+export const isAckOnly = (text) => {
+  if (parseAskAnswer(text) === 'y') return true;
+  const words = String(text ?? '').normalize('NFKC').toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
+  return words.length > 0 && words.length <= 3 && words.every((w) => parseAskAnswer(w) === 'y' || ACK_EXTRA.has(w));
+};
+
 export function isPayTalkOnly(text) {
   const t = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 60 || !isPaymentTalk(t) || detectRiskSignals(t).length) return false;

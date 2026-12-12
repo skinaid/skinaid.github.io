@@ -370,14 +370,16 @@ export function createBookingEngine(deps) {
       // төлвийг үлдээнэ). Өмнө нь төлөвийг л дахин харуулж, бичвэрийг хэн ч уншдаггүй байв — ажилтанд шилжээд 12 цагийн дараа
       // ботод буцсан ярианд ч. Үсэггүй бичвэр («👍», «?», цифр) хуучнаар. `note.unread` — бичвэрийг ажилтан хараахан уншаагүй:
       // «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с (pipeline causeAt — дараалал алдагдсан автомат хариу шалтгааныг шийдэхгүй)
-      // Товч (хуучин, танигдаагүй код — гарчиг нь бичвэр биш) хамаарахгүй
-      if (!input && !code && text && !F.parseTyped(text) && !F.isPayTalkOnly(text) && /\p{L}/u.test(text)) {
+      // Товч (хуучин, танигдаагүй код — гарчиг нь бичвэр биш) хамаарахгүй. «ok / za»-гийн бичлэгийн хувилбар («okay», «zaa», «za
+      // za» — isAckOnly) «ok» шиг төлөв авна (PR B-ийн бие даасан шалгалт 2026-12-12)
+      const ack = !input && F.isAckOnly(text);
+      if (!input && !code && text && !ack && !F.parseTyped(text) && !F.isPayTalkOnly(text) && /\p{L}/u.test(text)) {
         note.unread = true;
         return out('pay', F.withSuffix(F.renderHandoff(text, ctx().clinicPhone), F.holdLive(state, t) ? F.payKeptNote : F.payLateNote), { handoff: true });
       }
       // Уншигдахгүй (үсэггүй) чөлөөт бичвэр: төлөвийг дахин харуулна — гэхдээ бичвэрийг хэн ч уншаагүй. Цэвэр төлбөрийн яриа
       // («QPay-ээр төлсөн» — латин үсэгтэй ч зөвшөөрөгдсөн үгс л) танигдсан оролт: төлөв нь яг түүний хариу
-      if (!input && text && !F.parseTyped(text) && !F.isPayTalkOnly(text)) note.unread = true;
+      if (!input && text && !ack && !F.parseTyped(text) && !F.isPayTalkOnly(text)) note.unread = true;
       if (F.holdLive(state, t) || input?.kind !== 'start') return payCheck(psidHash, state, state.ref, false);
       return startFresh(null);
     }
@@ -432,7 +434,8 @@ export function createBookingEngine(deps) {
         // ҮҮСГЭХГҮЙ (дугаартай ч), хариуцсан ажилтанд (сэдвийн текст). Өмнө нь нэр гэж таагдаж «[нэр]» болж, эсвэл дугаартай бол
         // захиалга үүсэж үлдсэн бичвэрийг хэн ч уншдаггүй байв. AI замд очдог бичвэр (дугааргүй, нэрийн хэлбэргүй кирилл — «нүүр
         // хорсоод байна») хуучнаар AI замаар. `note.unread` — хаалтын мөч = мессеж + 8 с (төлбөрийн алхмын салаатай ижил)
-        const toAi = !phone && c?.kind !== 'phone' && c?.kind !== 'name' && !F.isUnreadable(text) && !F.isNameFixTyped(text);
+        // `!code` — хуучин / танигдаагүй товчны гарчиг үйлчлүүлэгчийн бичвэр биш (хамгаалалт: одоогийн товчны гарчиг өгүүлбэр биш)
+        const toAi = !phone && c?.kind !== 'phone' && c?.kind !== 'name' && !F.isUnreadable(text);
         if (!toAi && !code && F.isPhoneStepSentence(text)) {
           note.unread = true;
           return end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true });

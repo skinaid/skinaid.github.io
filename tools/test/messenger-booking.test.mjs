@@ -3651,9 +3651,9 @@ test('эрсдэлийн шалгалт БҮТЭН хариулаагүй тек
 test('төлбөрийн алхамд ЛАТИН бичвэр (2026-12-12, MAJOR 1): хариуцсан ажилтанд — сэдвийн текст (хүнд шинж → 103) + «Захиалга тань хэвээр…»; захиалга, «Төлбөр шалгах» товч хэвээр, «Төлчихлөө»-д бот дуугүй; «ok / za», үсэггүй, кирилл, төлбөрийн яриа, товч хуучнаар', async () => {
   const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
   const GENERIC = allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text;
-  // Хүнд шинж (латин) → 103-тай текст; бусад (талархал, «tulchihluu», «zaa») → ерөнхий текст — бүгд ажилтанд, AI-гүй, UB Beauty-гүй
+  // Хүнд шинж (латин) → 103-тай текст; бусад (талархал, «tulchihluu», «ok?») → ерөнхий текст — бүгд ажилтанд, AI-гүй, UB Beauty-гүй
   for (const [text, tpl] of [['uruul havdaad bn', URGENT], ['amisgal davchdaj bn', URGENT], ['nuur havdaad zagatnaad bn', URGENT], ['tulchihluu', GENERIC],
-    ['bayrlalaa', GENERIC], ['thanks', GENERIC], ['zaa', GENERIC], ['Qpay-r tulsun shuu, hezee irehe ve', GENERIC]]) {
+    ['bayrlalaa', GENERIC], ['thanks', GENERIC], ['ok?', GENERIC], ['Ok bayrlalaa', GENERIC], ['Qpay-r tulsun shuu, hezee irehe ve', GENERIC]]) {
     const s = setup();
     const sp = await toPay(s);
     const calls = s.claudeCalls.length;
@@ -3673,10 +3673,13 @@ test('төлбөрийн алхамд ЛАТИН бичвэр (2026-12-12, MAJOR
   assert.equal(late.text, `${GENERIC}\n\n${F.payLateNote}`);
   assert.deepEqual([l.thread().state, l.thread().booking.step, closed(l)], ['human', 'pay', true]);
   assert.match((await tapPay(l, lp.ref)).text, /цаг чөлөөлөгдлөө/);
-  // Хуучнаар: «ok / za» (тийм) → төлөв; үсэггүй («👍», «50000») → төлөв; латин үсэгтэй цэвэр төлбөрийн яриа → төлөв — ботынх, хаахгүй
+  // Хуучнаар: «ok / za» (тийм) → төлөв; үсэггүй («👍», «50000») → төлөв; латин үсэгтэй цэвэр төлбөрийн яриа → төлөв — ботынх, хаахгүй.
+  // «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «zaa», «za za», «Tiim shuu») ч төлөв (PR B-ийн бие даасан шалгалт 2026-12-12)
   const o = setup();
   await toPay(o);
-  for (const text of ['ok', 'za', 'Za', 'OK', '👍', '50000', 'QPay-ээр төлсөн']) assert.ok((await say(o, text)).text.endsWith(PAY_PENDING), text);
+  for (const text of ['ok', 'za', 'Za', 'OK', '👍', '50000', 'QPay-ээр төлсөн', 'zaa', 'okay', 'okey', 'oki', 'k', 'za za', 'ok ok', 'Tiim shuu', 'Yes!']) {
+    assert.ok((await say(o, text)).text.endsWith(PAY_PENDING), text);
+  }
   assert.deepEqual([o.thread().state, o.thread().booking.step, offAt(o)], ['bot', 'pay', null]);
   // …кирилл чөлөөт бичвэр → AI хариулна (захиалга хэвээр)
   const c = setup();
@@ -3688,8 +3691,11 @@ test('төлбөрийн алхамд ЛАТИН бичвэр (2026-12-12, MAJOR
 });
 
 test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэрийн алхмын дүрмээр өгүүлбэр бол дугаартай ч захиалга ҮҮСГЭХГҮЙ — хариуцсан ажилтанд (хүнд шинж → 103); дугаар өгөх ердийн хэлбэр («… bn», «… руу залгаарай», нэр + дугаар) хуучнаар захиална', async () => {
-  // Захиална (дугаар өгсөн ердийн хэлбэр). («… руу залгаарай» — хуучнаас «ажилтантай ярих» хүсэлт (human_request) тул AI замаар)
-  for (const text of [PHONE, `${PHONE} bn`, `${PHONE} baina`, `${PHONE} байна`, `${NAME} ${PHONE}`, `${PHONE} дээр холбогдоорой`, `Утас ${PHONE} шүү`, `Миний дугаар ${PHONE}`]) {
+  // Захиална (дугаар өгсөн ердийн хэлбэр). («… руу залгаарай» — хуучнаас «ажилтантай ярих» хүсэлт (human_request) тул AI замаар).
+  // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): захиалах / бүртгэх хэллэг, латин нэр + «bn» (дугаарын ард) ч захиална
+  for (const text of [PHONE, `${PHONE} bn`, `${PHONE} baina`, `${PHONE} байна`, `${NAME} ${PHONE}`, `${PHONE} дээр холбогдоорой`, `Утас ${PHONE} шүү`, `Миний дугаар ${PHONE}`,
+    `${PHONE} дугаараар захиалаарай`, `${PHONE} оруулаарай`, `${PHONE} цаг авмаар байна`, `${PHONE} zahialmaar bn`, `${PHONE} tsag avmaar bn`, `${PHONE} Batdorj bn`,
+    `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `Minii utas ${PHONE} bn`]) {
     const s = setup();
     await toSummary(s);
     assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
@@ -3705,7 +3711,9 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
   // Ажилтанд, захиалгагүй: дугаар + өгүүлбэр (кирилл / латин / том үсгээр), дугааргүй том үсэгтэй өгүүлбэр, буруу дугаар + өгүүлбэр
   const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
   for (const [text, urgent] of [[`${PHONE} nuur havdaad bn`, true], [`${PHONE} uruul havdaad bn`, true], [`${PHONE} havdaj bn`, true], [`${PHONE} нүүр хорсоод байна`, false],
-    [`Нүүр Хорсоод ${PHONE}`, false], ['Нүүр Хорсоод', false], ['991122334 nuur havdaad bn', true]]) {
+    [`Нүүр Хорсоод ${PHONE}`, false], ['Нүүр Хорсоод', false], ['991122334 nuur havdaad bn', true],
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэгтэй / болсон байдлын латин өгүүлбэр захиалга үүсгэж байв
+    [`${PHONE} havdsan bn`, true], [`${PHONE} Havdaad bn`, true], [`${PHONE} HAVDAAD BN`, true], [`${PHONE} Uvduud bn`, true], [`${PHONE} jiremsen bn`, false]]) {
     const s = setup();
     await toSummary(s);
     const calls = s.claudeCalls.length;
@@ -3724,9 +3732,20 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
   assert.deepEqual([a.claudeCalls.length, a.ub.posts().length], [aCalls + 1, 0], 'AI уншсан');
   // Цэвэр функц
   for (const t of [PHONE, `${PHONE} bn`, `${PHONE} bainaa`, `${PHONE} руу залгаарай`, `${PHONE} руу залгаарай уу`, `${PHONE} лүү холбогдоорой`, `Бат Болд ${PHONE}`, `Bold bn ${PHONE}`,
-    `Batdorj bn ${PHONE}`, `Dorj baina ${PHONE}`, 'Утас 99112233 шүү']) assert.equal(F.isPhoneStepSentence(t), false, t);
+    `Batdorj bn ${PHONE}`, `Dorj baina ${PHONE}`, 'Утас 99112233 шүү',
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): холбогдох / захиалах хэллэг (кирилл, латин), сул үг, латин нэр
+    `${PHONE} руу залгаад өгөөрэй`, `${PHONE} руу залгаад өгнө үү`, `${PHONE} дугаар руу холбогдож өгөөрэй`, `${PHONE} дугаарт бүртгээрэй`, `${PHONE} руу мессеж бичээрэй`,
+    `${PHONE} руу смс илгээгээрэй`, `${PHONE} энэ дугаараар цаг аваарай`, `${PHONE} энэ дугаараар захиалъя`, `${PHONE} ruu zalgaarai`, `${PHONE} zalgaad ugnu uu`,
+    `${PHONE} sms bichiarai`, `${PHONE} deer holbogdooroi`, `Ene ${PHONE} dugaar shuu`, `${PHONE} baina shuu dee`, `${PHONE} Banzragch bn`, `${PHONE} Б.Болд bn`,
+    `${PHONE} Банзрагч байна`]) assert.equal(F.isPhoneStepSentence(t), false, t);
   for (const t of [`${PHONE} havdaj bn`, `${PHONE} garch bn`, `${PHONE} nuur havdaad bn`, `${PHONE} нүүр хорсоод байна`, `${PHONE} хавдаж байна`, `Нүүр Хорсоод ${PHONE}`,
-    `${PHONE} залгаарай, нүүр хавдаад байна`]) assert.equal(F.isPhoneStepSentence(t), true, t);
+    `${PHONE} залгаарай, нүүр хавдаад байна`,
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэг, болсон байдал, «-laa», нэр үг; хэллэгийг хассан ч шинж үлдэнэ
+    `${PHONE} jiremsen bn`, `${PHONE} havdsan bn`, `${PHONE} Havdaad bn`, `${PHONE} HAVDAAD BN`, `${PHONE} Uvduud bn`, `${PHONE} HAVDAAD`, `Havdaad bn ${PHONE}`,
+    `${PHONE} Ulaisan bn`, `${PHONE} Tuurlaa bn`, `${PHONE} Muu bn`, `${PHONE} bold bn`, `${PHONE} Mahmood`, `${PHONE} zalgaarai nuur havdaad bn`,
+    `Батга гараад байна ${PHONE} дугаараар захиалаарай`, `${PHONE} руу залгаад өгөөрэй, нүүр хавдаад байна`, `${PHONE} хар болж байна`,
+    // мэдэж үлдээсэн: «болж байна» — өгүүлбэр (ажилтанд; «хар болж байна» мэт шинжийг алгасахгүйн тулд)
+    `${PHONE} bolj bn`, `${PHONE} болж байна уу`]) assert.equal(F.isPhoneStepSentence(t), true, t);
 });
 
 test('төлөгдөөгүй төлөвийн хариу (2026-12-12, F2): «Төлсөн бол дахин төлөх шаардлагагүй…» мөртэй, QPay товч хэвээр; урт үйлчилгээний нэр, зургийн сануулга, танилцуулгатай ч товчтой мессежийн 640 тэмдэгтэд бүтнээрээ багтана', () => {
