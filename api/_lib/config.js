@@ -39,6 +39,21 @@ export function cronSecret(env = process.env) {
   return s.length >= 16 ? s : '';
 }
 
+/**
+ * Vercel Blob — нүүр хуудасны видеоны хадгалалт (video-store.js). SDK-ийн хүлээн авдаг хоёр нэвтрэлтийн аль нэг нь env-д
+ * байх ёстой: `BLOB_STORE_ID` (нэвтрэлт = Vercel OIDC, урт хугацааны нууцгүй — анхдагч) эсвэл `BLOB_READ_WRITE_TOKEN`
+ * (нөөц зам; хоёулаа байвал token давуу — шалтгааныг video-store.js-ээс үз). Буруу хэлбэртэй утга = тохируулаагүй.
+ * Token-ийн утга зөвхөн video-store.js-ээр SDK-д дамжина.
+ */
+export function blobConfig(env = process.env) {
+  const storeId = t(env, 'BLOB_STORE_ID');
+  const token = t(env, 'BLOB_READ_WRITE_TOKEN');
+  return {
+    storeId: /^[A-Za-z0-9_-]{4,100}$/.test(storeId) ? storeId : '',
+    token: /^vercel_blob_rw_[A-Za-z0-9]+_\S+$/.test(token) ? token : '',
+  };
+}
+
 /** Admin «Тохиргоо»-д харагдах тохиргооны төлөв — ЗӨВХӨН boolean, утга биш */
 export function configStatus(env = process.env) {
   const m = metaConfig(env);
