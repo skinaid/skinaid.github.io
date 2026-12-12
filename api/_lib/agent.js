@@ -172,9 +172,9 @@ export function createAgent(deps) {
     // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно
     const narrow = unansweredUserText(turns, { max: RISK_CHARS });
     const wide = unansweredUserText(turns, { pastStatus: true, max: RISK_CHARS });
-    if (wide.length <= narrow.length) return userText;
-    const older = narrow && wide.endsWith(narrow) ? wide.slice(0, wide.length - narrow.length).trim() : wide;
-    return [userText, older].filter(Boolean).join('\n');
+    // Төлөвийн мөрийн цаана хариулаагүй мессеж байвал: `userText` (энэ багц) + БҮТЭН өргөн текст байгаа дарааллаараа (сүүлийн хэсэг
+    // давхардана — дохио хайхад саадгүй; төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч зэрэгцээ үлдэнэ)
+    return wide.length > narrow.length ? [userText, wide].filter(Boolean).join('\n') : userText;
   };
 
   const dateOf = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
