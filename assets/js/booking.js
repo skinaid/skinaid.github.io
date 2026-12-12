@@ -15,6 +15,8 @@
      15 минут цаг хадгалагдана; хариуны `payment` (QR зураг, банкны аппын холбоос, богино холбоос)-ийг харуулж,
      GET /bookings/{id}-ээр (4 сек) төлөвийг, POST /bookings/{id}/payment/check-ээр (товч + 30 сек тутам) QPay-г
      шалгана; confirmed болмогц «баталгаажлаа». Хуудас дахин ачаалагдвал sessionStorage-оос үргэлжилнэ.
+   - Захиалга үүсмэгц admin «Захиалга»-д харагдах нэр-утасгүй хуулбарыг Firestore-д үлдээнэ (recordCopy → backend.js);
+     амжилтгүй бол чимээгүй — захиалгын урсгалд нөлөөлөхгүй.
    Локал хөгжүүлэлт: README → «Онлайн цаг захиалга» (tools/ub-mock-server.mjs).
    ========================================================================== */
 import { API_BASE, PUBLISHABLE_KEY } from './ubbeauty-config.js?v=8eb0f74a';
@@ -31,6 +33,7 @@ function setup(form) {
   const PHONE_TXT = '7600-0505';
   const MESSENGER = 'https://m.me/Skinaid.mn';
   const RANGE_DAYS = 14;          // API: /availability муж ≤ 14 хоног
+  const AVAIL_REFRESH_MS = 30000;
   const NOTE_MAX = 300;
   const WD_SHORT = ['Да', 'Мя', 'Лх', 'Пү', 'Ба', 'Бя', 'Ня'];
   const WD_LONG = ['Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба', 'Ням'];
@@ -363,12 +366,28 @@ function setup(form) {
   }
 
   /* ---------- Сул цаг ---------- */
+  let nextLiveAt = 0;
+  let liveInFlight = false;
+  let formInView = !('IntersectionObserver' in window);
+
+  function weekRange(today, last) {
+    const end = addDays(S.week, RANGE_DAYS - 1);
+    return { from: S.week > today ? S.week : today, to: end < last ? end : last };
+  }
+
   async function fetchAvailability(from, to) {
     const sid = S.serviceId;
     // «Аль нь ч болно» = ЗӨВХӨН энэ үйлчилгээг хийдэг хүмүүс (S.doctors); ажилтангүй эмнэлэг = doctor_id-гүй нэг хүсэлт
     const ids = S.doctor === 'any' ? S.doctors.map((d) => d.id) : [S.doctor];
     const q = (id) => `/availability?service_id=${encodeURIComponent(sid)}&from=${from}&to=${to}${id ? '&doctor_id=' + encodeURIComponent(id) : ''}`;
+    // Таб руу буцах давхардсан үйл явдал болон олон ажилтны хүсэлтийг 60/мин хязгаарт багтаана.
+    nextLiveAt = Math.max(nextLiveAt, Date.now() + Math.max(5000, ids.length * 2000));
     const results = await Promise.allSettled(ids.map((id) => api(q(id))));
+    for (const result of results) {
+      if (result.status === 'rejected' && result.reason.code === 'RATE_LIMITED') {
+        nextLiveAt = Math.max(nextLiveAt, Date.now() + (result.reason.retryAfter || 60) * 1000);
+      }
+    }
     const okCount = results.filter((r) => r.status === 'fulfilled').length;
     // DOCTOR_UNAVAILABLE = OS-ийн тохиргоо эсвэл ажилтны төлөв зочлолтын явцад өөрчлөгдсөн (loadWeek → S.allStale)
     const stale = results.find((r) => r.status === 'rejected' && r.reason && r.reason.code === 'DOCTOR_UNAVAILABLE');
@@ -390,7 +409,7 @@ function setup(form) {
     });
     const out = new Map();
     byDate.forEach((m, d) => out.set(d, Array.from(m.values()).sort((a, b) => (a.start < b.start ? -1 : 1))));
-    return { avail: out, stale: Boolean(stale) };
+    return { avail: out, stale: Boolean(stale), complete: okCount === ids.length };
   }
 
   // Сонгосон 2 долоо хоногийн сул цагийг татна. auto = хоосон бол дараагийн 2 долоо хоног руу автоматаар шилжинэ.
@@ -402,9 +421,7 @@ function setup(form) {
     const seq = ++S.seq;
     const today = ubToday();
     const last = lastDay();
-    const from = S.week > today ? S.week : today;
-    const end = addDays(S.week, RANGE_DAYS - 1);
-    const to = end < last ? end : last;
+    const { from, to } = weekRange(today, last);
     S.avail = null; S.slot = null;
     if (!keepDate) S.date = '';
     renderCalendar(); renderSlots(); renderSummary();
@@ -437,6 +454,54 @@ function setup(form) {
     // Ганц хүнтэй үйлчилгээ: сонгох товчгүй тул дэлгэц уншигчид хэн хийхийг хэлнэ (үйлчилгээ сонгоход л)
     const solo = auto && S.doctorRequired && S.doctors.length === 1 && docName(S.doctors[0].id) ? `Энэ үйлчилгээг ${docName(S.doctors[0].id)} хийнэ. ` : '';
     announce(solo + (S.date ? `${dateLong(S.date)}: ${n} сул цаг` : 'Энэ хугацаанд сул цаг алга'));
+  }
+
+  function viewingCalendar() {
+    return formInView && !document.hidden && !form.hidden && !form.classList.contains('is-sent')
+      && S.ready && S.avail && staffReady() && (!S.doctorRequired || S.doctors.length)
+      && !S.busy && !S.pay && !S.pending;
+  }
+
+  async function refreshOpenCalendar() {
+    if (!viewingCalendar() || liveInFlight || Date.now() < nextLiveAt) return;
+    const seq = S.seq;
+    const today = ubToday();
+    const { from, to } = weekRange(today, lastDay());
+    if (from > to) { S.week = monday(today); await loadWeek(false); return; }
+    liveInFlight = true;
+    try {
+      const { avail, complete } = await fetchAvailability(from, to);
+      // Хэрэглэгч өөр сонголт хийсэн эсвэл зарим ажилтны хариу дутуу бол хуанлийг дарахгүй.
+      if (seq !== S.seq || !complete || !viewingCalendar()) return;
+      if (JSON.stringify([...avail]) === JSON.stringify([...S.avail])) return;
+      const focused = document.activeElement;
+      const group = el.days.contains(focused) ? el.days : el.slots.contains(focused) ? el.slots : null;
+      const previous = S.slot;
+      S.avail = avail;
+      if (!S.date || S.date < from) S.date = [...avail.keys()].sort().find(d => avail.get(d).length) || '';
+      const updated = (avail.get(S.date) || []).find(s => s.start === previous?.start);
+      S.slot = updated || null;
+      // «Аль нь ч болно»-д өмнө нь сонгогдсон мэргэжилтнийг боломжтой хэвээр бол хадгална.
+      const doctor = previous?.docs[0];
+      if (S.slot && doctor && S.slot.docs.includes(doctor)) {
+        S.slot = { ...S.slot, docs: [doctor, ...S.slot.docs.filter(id => id !== doctor)] };
+      }
+      renderCalendar(); renderSlots(); renderSummary();
+      if (group) {
+        const options = [...group.querySelectorAll('input:enabled')];
+        const target = options.find(input => input.value === focused.value) || options[0] || el.service;
+        target.focus({ preventScroll: true });
+      }
+      if (previous && !S.slot) {
+        const msg = 'Сонгосон цаг захиалах боломжгүй боллоо. Өөр сул цаг сонгоно уу.';
+        showAlert(msg);
+        announce(msg);
+      }
+    } catch (_) {
+      // Түр алдаа гарвал одоогийн сонголт хадгалагдаж, дараагийн уншилтаар шинэчлэгдэнэ.
+    } finally {
+      liveInFlight = false;
+    }
   }
 
   // Мэргэжилтэн (/doctors?service_id=) эсвэл сул цаг (/availability) ачаалахад гарсан алдаа
@@ -518,6 +583,10 @@ function setup(form) {
       return;
     }
     const list = S.avail.get(S.date) || [];
+    if (!list.length) {
+      el.slots.innerHTML = `<p class="ub__hint">${esc(dateLong(S.date))} өдөр сул цаг алга. Өөр өдөр сонгоно уу.</p>`;
+      return;
+    }
     const radio = (s) => `<label class="ub__slot"><input type="radio" name="ub-slot" value="${esc(s.start)}"${S.slot && S.slot.start === s.start ? ' checked' : ''}><span>${esc(s.label)}</span></label>`;
     const am = list.filter((s) => s.label < '12:00');
     const pm = list.filter((s) => s.label >= '12:00');
@@ -641,6 +710,30 @@ function setup(form) {
     }
   }
 
+  // Admin «Захиалга»-д харагдах ХУУЛБАР (Firestore `bookings/ub_<дугаар>`, backend.js → booking-record.js): захиалга
+  // UB Beauty-д үүссэний дараа дугаар, үйлчилгээ, огноо, цаг, мэргэжилтнийг л үлдээнэ — нэр, утас, тэмдэглэл ДАМЖУУЛАХГҮЙ
+  // (admin тэдгээрийг UB Beauty-ээс уншина). Хариу хүлээхгүй, алдааг залгина: үйлчлүүлэгчийн урсгалд (төлбөр,
+  // баталгаажуулалт) огт нөлөөлөхгүй. Ижил захиалгыг (Idempotency давталт) хоёр удаа бичихгүй.
+  const copied = new Set();
+  function recordCopy(b) {
+    try {
+      if (typeof b.id !== 'string' || copied.has(b.id)) return;
+      copied.add(b.id);
+      const s = svc();
+      const copy = {
+        id: b.id,
+        service: (b.service && b.service.name) || (s && s.name) || '',
+        date: typeof b.date === 'string' ? b.date : S.date,
+        time: typeof b.label === 'string' ? b.label : ((S.slot && S.slot.label) || ''),
+        doctor: (b.doctor && typeof b.doctor.name === 'string' && b.doctor.name) || '',
+      };
+      const load = typeof window.SkinAidLoadBackend === 'function' ? window.SkinAidLoadBackend() : window.SkinAidBackend;
+      Promise.resolve(load)
+        .then((backend) => (backend && typeof backend.recordUbBooking === 'function' ? backend.recordUbBooking(copy) : null))
+        .catch(() => { /* Firestore/App Check ажиллаагүй — захиалга UB Beauty-д хэвээр, admin-ий жагсаалтад л дутна */ });
+    } catch (_) { /* хуулбар бичигдээгүй — захиалгын урсгал хэвээр үргэлжилнэ */ }
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (S.busy || !S.ready) return;
@@ -685,6 +778,7 @@ function setup(form) {
       S.pending = null;
       S.dupOk = '';
       if (!data.booking || typeof data.booking !== 'object') throw new ApiError('INTERNAL', 200);
+      recordCopy(data.booking);
       if (data.booking.status === 'pending_payment' && data.booking.payment) showPayment(data.booking, name, phone);
       else showDone(data.booking, name, phone);
     } catch (err) {
@@ -952,9 +1046,18 @@ function setup(form) {
       if (entries.some((x) => x.isIntersecting)) { io.disconnect(); start(); }
     }, { rootMargin: '600px 0px' });
     io.observe(form);
+    const visible = new IntersectionObserver(([entry]) => {
+      formInView = entry.isIntersecting;
+      if (formInView) refreshOpenCalendar();
+    });
+    visible.observe(form);
   } else {
     start();
   }
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a[href="#contact"]')) start(); });
   if (location.hash === '#contact') start();
+  window.setInterval(refreshOpenCalendar, AVAIL_REFRESH_MS);
+  window.addEventListener('focus', refreshOpenCalendar);
+  window.addEventListener('pageshow', refreshOpenCalendar);
+  document.addEventListener('visibilitychange', refreshOpenCalendar);
 }

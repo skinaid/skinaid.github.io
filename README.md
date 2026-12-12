@@ -16,6 +16,7 @@ assets/js/catalog-render.js   — Үйлчилгээний мөрийн HTML з�
 assets/js/home-render.js      — Нүүрний hero + «Зөвлөгөө» картын HTML загвар, norm()/хязгаар (main.js, build, admin ашиглана)
 assets/js/firebase-config.js  — Firebase төслийн нийтийн тохиргоо, admin и-мэйлийн жагсаалт (UI-д), reCAPTCHA сайтын түлхүүр
 assets/js/app-check.js        — Firebase App Check (reCAPTCHA): сайт + admin хоёулаа Firestore-оос өмнө дуудна
+assets/js/booking-record.js   — Онлайн (UB Beauty) захиалгын admin-д харагдах нэр-утасгүй хуулбарын хэлбэр (цэвэр модуль; backend.js бичнэ)
 assets/js/backend.js          — Firestore-lite: захиалга бичих, settings/site + settings/catalog (+ нүүрэнд settings/home) унших
                                 (main.js `loadBackend()` хэрэглэгчийн эхний үйлдэл, нөөц маягтад хүрэх эсвэл load-аас 8 с-ийн дараа импортлоно —
                                 эхэнд БҮҮ ачаал: PageSpeed FCP 6+ с болдог)
@@ -149,6 +150,13 @@ admin → «Эмчилгээний хуудас» цэс төлөв, хуваа�
    Firestore ч ажиллахгүй (CDN блок, offline, квот дууссан) эсвэл admin-аас "Онлайн захиалга" модулийг унтраасан үед
    уг маягт хүсэлтийг бэлтгээд Messenger / и-мэйл / SMS / утас сувгаар дамжуулах товчнууд харуулна. Admin-ийн тэр
    тохиргоо зөвхөн нөөц маягтад хамаарна — онлайн захиалгыг түр зогсоох бол UB Beauty OS → Холболт → Вэб суваг.
+   **Онлайн захиалга admin-д:** захиалга UB Beauty-д үүсмэгц `booking.js` (`recordCopy`) нэр-утасгүй хуулбарыг
+   (`bookings/ub_<UB дугаар>`: үйлчилгээ, огноо, цаг, мэргэжилтэн — `booking-record.js`) Firestore-д үлдээнэ; амжилтгүй бол
+   чимээгүй (захиалгын урсгал, төлбөрт нөлөөлөхгүй). `/admin/` → Захиалга тэр мөрийг «Онлайн» гэж харуулж, төлөв, төлбөр,
+   нэр, утсыг `POST /api/admin-bookings`-ээр (Firebase ID token; `api/_lib/admin-bookings-api.js`, `ub-booking-reader.js` —
+   Vercel-ийн `UBBEAUTY_SECRET_KEY`) UB Beauty-ээс тухайн мөчид уншина: хадгалахгүй, зөвхөн харуулна. Жагсаалт бүрэн биш
+   байж болно (хөтөч бичиж чадаагүй, дүрэм нийтлэхээс өмнөх захиалга) — эх сурвалж = UB Beauty OS → Ирсэн захиалгууд.
+   Цаг өөрчлөх, цуцлах мөн OS-д; admin-аас «Жагсаалтаас хасах» нь зөвхөн хуулбарыг устгана.
 5. **Өнгө, фонт** — `style.css` дээд хэсгийн `:root` хувьсагчид (`--purple: #654186` брэндийн ягаан).
    Фонт (Manrope, Montserrat) Google Fonts-оос асинхрон (`media="print" onload`) ачаалагдана. ⚠ Өөрийн домэйноос
    ачаалах туршилт (2026-11-24/25, PR #8–#10: preload, local() size-adjust fallback, асинхрон fonts.css) гурван хэлбэрээрээ
@@ -313,6 +321,9 @@ Production-д оруулахдаа `firestore.rules`-ийг Firebase console-о�
 
 - `bookings/{id}` — `name, phone, service, date, message, status(new|contacted|confirmed|cancelled), source('web'), createdAt`, admin нэмдэг: `note, updatedAt, updatedBy`.
   Хэн ч **зөвхөн үүсгэж** чадна (талбар бүр дүрмээр шалгагдана); унших/засах/устгах — зөвхөн admin.
+- `bookings/ub_{ubId}` — сайтын онлайн (UB Beauty) захиалгын хуулбар: `source('ub'), status('new'), ubId, service, date, time, doctor, createdAt`
+  — **нэр, утас, мессежгүй**; id нь UB Beauty-ийн захиалгын дугаараас тогтдог тул давхардахгүй. Admin нэмдэг: `note, updatedAt, updatedBy`
+  (`status`-ыг admin ашиглахгүй — жинхэнэ төлөв UB Beauty-ээс уншигдана).
 - `settings/site` — `hours, phone, email, promoEnabled, bookingEnabled` — нийтэд уншигдана, admin бичнэ.
 - `settings/catalog` — `services[] (id,c,n,d,t,p,hidden,hiddenSite,ub?,ubOff?), packages[] (id,name,price,hidden)`, `ubSyncedAt` — нийтэд уншигдана, admin бичнэ.
 - `settings/home` — `hero{badge,titlePre,titleEm,titlePost,text,btnPrimary,btnSecondary,stats[≤3]{num,suffix,label}}, posts[≤12]{id,cat,title,text,by,img,url,hidden}, baseRev` —
@@ -563,7 +574,14 @@ AI туслах цагийг **Messenger дотор нь** захиалж өгн
 
 ### Сургалт (2-р үе шат, 2026-11-27)
 
-Admin → **Messenger AI → «Сургалт»**. Модель дахин сургадаггүй — AI-д өгөх мэдлэг, жишээг эзэмшигч өөрөө удирдана:
+Admin → **Messenger AI → «Сургалт»**. Модель дахин сургадаггүй — AI-д өгөх мэдлэг, жишээг эзэмшигч өөрөө удирдана.
+Хуудас 4 дэд табтай (2026-12-03, `#msSubTabs`): **«Мэдлэг»** (анхдагч; жагсаалтыг «Бүгд / Нийтэлсэн / Ноорог» + хайлтаар шүүнэ) ·
+**«Үйлчилгээ»** (каталог мөр бүрээр) · **«Жишээ»** · **«Шалгалт»** (туршилтын асуулт, «AI-д юу орж байна», Eval). Хэсгүүд DOM-д
+үргэлж байдаг (зөвхөн `hidden`), хэсэг, маягт, товчны id хэвээр: дэд таб солиход нээлттэй маягт, явж буй eval алдагдахгүй
+(хадгалаагүй маягттай дэд таб цэгтэй; eval явж байхад `#msEvalBar` мөр бүх табаас харагдана, төгсгөл бүрийг — алдаатайг ч —
+төлөвийн мөр харагдахгүй үед мэдэгдлээр хэлнэ). Мэдлэг, жишээний маягт хоёулаа хадгалаагүй бол Ctrl+S / доод хадгалах мөр
+зөвхөн харагдаж буйг нь хадгална (`pickDirtyForm`). Сонгосон дэд таб зөвхөн хуудас
+нээлттэй үед хадгалагдана (үндсэн таб шиг — localStorage ашиглахгүй).
 
 - **Мэдлэг (FAQ, бодлого).** Зогсоол, төлбөрийн хэлбэр, цуцлах нөхцөл г.м. «Нийтэлсэн» бичлэг AI-ийн мэдлэгт `kb:<id>` баримт
   болж орно (≤ 1 минутад — доорх «кэш»). Эзэмшигчийн шийдвэр (2026-11-26): нийтэлсэн мэдлэгт бичсэн ₮ дүн, хувь, хөнгөлөлтийг AI

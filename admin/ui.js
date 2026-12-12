@@ -11,6 +11,7 @@ import { $, $$, session, scrollMode } from './core.js?v=2c361933';
 /* ---------- Дүрс (inline SVG, Lucide маягийн 24px stroke) ---------- */
 const svg = (d, extra = '') => `<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"${extra}>${d}</svg>`;
 export const ICON = {
+  desk: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/>'),
   bookings: svg('<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="m9 15 2 2 4-4"/>'),
   settings: svg('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
   home: svg('<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
@@ -286,6 +287,7 @@ document.addEventListener('keydown', (e) => {
   const f = forms.get(currentView);
   if (!f || !f.save || !session.user) return;
   e.preventDefault();
+  if (e.repeat) return;   // товч дарагдсан хэвээр (автомат давталт) — нэг даралт = нэг хадгалалт
   if (f.isDirty() && !document.querySelector('dialog[open]')) f.save();
 });
 
@@ -383,11 +385,11 @@ const growRO = typeof ResizeObserver === 'function'
     }
   })
   : null;
-export function autoGrow(ta) {
+export function autoGrow(ta, maxHeight = 640) {
   const fit = () => {
     if (!ta.isConnected || !ta.offsetWidth) return;   // нуугдсан — харагдахад дахин
     ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight + 2, 640) + 'px';
+    ta.style.height = Math.min(ta.scrollHeight + 2, maxHeight) + 'px';
   };
   if (!ta._grow) {
     ta.addEventListener('input', fit);

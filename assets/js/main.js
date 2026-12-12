@@ -1,3 +1,16 @@
+// Табын хугацаанд анхны танигдсан кампанит сувгийг л санана. URL, зарын ID болон хайлтын үгийг хадгалахгүй.
+(() => {
+  const tags = new URLSearchParams(location.search);
+  const tagsToSource = new Map([['ig','instagram'],['fb','facebook'],['facebook','facebook'],['instagram','instagram'],['google','google'],['messenger','messenger']]);
+  let origin = tagsToSource.get((tags.get('utm_source') || '').toLowerCase());
+  if (['instagram','facebook'].includes(origin) && /^reels?$/i.test(tags.get('utm_content') || '')) origin = 'reel';
+  try {
+    const first = sessionStorage.getItem('skinAidFirstSource');
+    if (['instagram','facebook','messenger','reel','google'].includes(first)) origin = first;
+    else if (origin) sessionStorage.setItem('skinAidFirstSource',origin);
+  } catch (_) { /* Одоогийн холбоосын тэмдэглэгээ хүчинтэй. */ }
+  if (origin) window.SkinAidOrigin = origin;
+})();
 /* ==========================================================================
    SKIN AID — main.js
    Header, mobile nav, reveal animations, counters, treatment filter (rows: catalog-render.js),
@@ -451,12 +464,14 @@
   let backendPromise = null;
   const loadBackend = () => {
     if (!backendPromise) {
-      backendPromise = import('/assets/js/backend.js?v=48cfe2aa')
+      backendPromise = import('/assets/js/backend.js?v=b4c7be93')
         .then(() => window.SkinAidBackend || null)
         .catch(() => { document.dispatchEvent(new Event('skinaid:backend-failed')); return null; });
     }
     return backendPromise;
   };
+  // booking.js (онлайн захиалга амжилттай болсны дараах хуулбар) ижил ачаалагчийг ашиглана — backend.js нэг л удаа ачаалагдана
+  window.SkinAidLoadBackend = loadBackend;
   if ($('#bookForm')) {
     const FIRST_INPUT = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'];
     const kick = () => {

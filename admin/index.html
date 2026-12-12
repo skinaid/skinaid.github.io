@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=f6065961">
-  <link rel="stylesheet" href="/admin/admin.css?v=121925ca">
+  <link rel="stylesheet" href="/admin/admin.css?v=8c7fec7c">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -43,42 +43,107 @@
 
   <!-- ===== 2. Апп ===== -->
   <div class="shell" id="shell" hidden>
-    <!-- Утсан дээр: нимгэн дээд мөр (цэс нь доод navigation bar) -->
-    <header class="topbar">
-      <a class="topbar__logo" href="/" aria-label="SkinAid сайт руу"><img src="/assets/img/logo-white.png?v=0caecd65" alt="" width="480" height="121"></a>
-      <span class="topbar__title" id="topTitle" aria-hidden="true"></span>
-      <button class="topbar__out" type="button" data-logout aria-label="Гарах"><span data-icon="logout"></span></button>
+    <header class="workspace-bar">
+      <a class="workspace-brand" href="#/desk" aria-label="SkinAid — ажлын тойм"><img src="/assets/img/logo.png?v=8f412ce0" alt="SkinAid" width="480" height="121"></a>
+      <details id="workspaceAccount">
+        <summary>Эмнэлгийн удирдлага <span data-icon="chevron"></span></summary>
+        <div class="workspace-account">
+          <strong id="whoEmail"></strong>
+          <a href="/">SkinAid сайт руу</a>
+          <button type="button" data-logout><span data-icon="logout"></span> Гарах</button>
+        </div>
+      </details>
+      <span class="workspace-path" id="topTitle"></span>
     </header>
 
     <aside class="side">
-      <a class="side__logo" href="/" aria-label="SkinAid сайт руу"><img src="/assets/img/logo-white.png?v=0caecd65" alt="" width="480" height="121"></a>
-      <nav class="menu" aria-label="Үндсэн цэс">
+      <nav class="menu" id="moduleRail" aria-label="Үндсэн цэс">
+        <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
+        <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/bookings" data-nav="bookings"><span class="nav__ic" data-icon="bookings"></span><span class="nav__label">Захиалга</span><span class="nav__short" aria-hidden="true">Захиалга</span><span class="count" id="newCount"><span class="sr-only">, шинэ: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
-        <a href="#/settings" data-nav="settings"><span class="nav__ic" data-icon="settings"></span><span class="nav__label">Тохиргоо</span><span class="nav__short" aria-hidden="true">Тохиргоо</span><span class="nav__dirty sr-only"></span></a>
+        <a href="#/messenger" data-nav="messenger"><span class="nav__ic" data-icon="chat"></span><span class="nav__label">Messenger AI</span><span class="nav__short" aria-hidden="true">Чат</span><span class="nav__dirty sr-only"></span></a>
+        <span class="nav__group" aria-hidden="true">Вэбсайт</span>
         <a href="#/home" data-nav="home" data-nav-also="content"><span class="nav__ic" data-icon="home"></span><span class="nav__label">Нүүр хуудас</span><span class="nav__short" aria-hidden="true">Нүүр</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/catalog" data-nav="catalog"><span class="nav__ic" data-icon="catalog"></span><span class="nav__label">Үйлчилгээ / Багц</span><span class="nav__short" aria-hidden="true">Үйлчилгээ</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/pages" data-nav="pages"><span class="nav__ic" data-icon="pages"></span><span class="nav__label">Эмчилгээний хуудас</span><span class="nav__short" aria-hidden="true">Хуудас</span><span class="nav__dirty sr-only"></span></a>
-        <a href="#/messenger" data-nav="messenger"><span class="nav__ic" data-icon="chat"></span><span class="nav__label">Messenger AI</span><span class="nav__short" aria-hidden="true">Чат</span><span class="nav__dirty sr-only"></span></a>
+        <span class="nav__group" aria-hidden="true">Удирдлага</span>
+        <a href="#/settings" data-nav="settings"><span class="nav__ic" data-icon="settings"></span><span class="nav__label">Тохиргоо</span><span class="nav__short" aria-hidden="true">Тохиргоо</span><span class="nav__dirty sr-only"></span></a>
       </nav>
-      <div class="side__foot">
-        <span class="side__who">Нэвтэрсэн<br><strong id="whoEmail"></strong></span>
-        <button class="btn btn--outline btn--sm" type="button" data-logout><span data-icon="logout"></span> Гарах</button>
-      </div>
+      <button class="rail-names" type="button" aria-controls="moduleRail" aria-expanded="false" aria-label="Модулийн нэрс"><span data-icon="chevron"></span><span class="nav__label">Модулийн нэрс</span></button>
+    </aside>
+    <aside id="moduleMenu" class="module-menu" aria-labelledby="moduleTitle" hidden>
+      <div class="module-menu__head"><h2 id="moduleTitle"></h2><button type="button" id="moduleClose" aria-label="Дэд цэсийг хураах" title="Дэд цэсийг хураах"><span data-icon="close"></span></button></div>
+      <div id="moduleTools"></div>
+      <nav data-sections="home" aria-label="Нүүр хуудасны хэсгүүд" hidden>
+        <a href="#/home">Бичвэр ба зураг</a><a href="#/home/hero">Эхний баннер ба зөвлөгөө</a>
+      </nav>
+      <nav data-sections="settings" aria-label="Тохиргооны хэсгүүд" hidden>
+        <button type="button" data-jump="siteContactH">Ажлын цаг, холбоо барих</button>
+        <button type="button" data-jump="siteSectionsH">Сайтын хэсгүүд</button>
+        <button type="button" data-jump="deskSystem">Холболт, эрх, бүртгэл</button>
+      </nav>
+      <nav data-sections="catalog" aria-label="Каталогийн хэсгүүд" hidden>
+        <button type="button" data-jump="catalogServicesH">Үйлчилгээ</button>
+        <button type="button" data-jump="catalogPackagesH">Шинэ жилийн багцууд</button>
+      </nav>
+      <nav data-sections="pages" aria-label="Эмчилгээний хуудасны хэсгүүд" hidden>
+        <button type="button" data-jump="pagesSummaryH">Товч</button>
+        <button type="button" data-jump="pagesTableH">Хуудсууд</button>
+        <button type="button" data-jump="pagesSeoH">Хайлтын харагдац</button>
+      </nav>
     </aside>
 
     <main class="main" id="main" tabindex="-1">
+      <section class="view" id="view-desk" aria-labelledby="h-desk" hidden>
+        <div class="main__head"><div><h1 id="h-desk">Ажлын тойм</h1><p id="deskDate"></p></div><button class="btn btn--outline btn--sm" id="deskReload" type="button">Шинэчлэх</button></div>
+        <nav id="deskNav" aria-label="Ажлын самбарын хэсгүүд">
+          <a href="#/desk">Өнөөдөр</a><a href="#/desk/visits">Захиалгын бүртгэл</a><a href="#/desk/cases">Санал, гомдол</a><a href="#/desk/clients">Үйлчлүүлэгчид</a><a href="#/desk/report">Тайлан</a>
+        </nav>
+        <p id="deskHealth" class="toolbar__meta" role="status"></p>
+        <div data-desk="today">
+          <div id="deskMetrics"></div>
+          <section class="panel"><h2 id="deskQueueH">Өнөөдрийн баталгаажсан цаг</h2><div id="deskQueue"></div></section>
+        </div>
+        <div data-desk="visits" hidden>
+          <div class="toolbar"><button type="button" class="btn btn--primary btn--sm" id="deskNewVisit">Утас, эмнэлгийн захиалга бүртгэх</button><label>Суваг <select id="deskChannel"></select></label><label>Үйлчилгээ хайх <input id="deskSearch" type="search"></label></div>
+          <div class="panel" id="deskVisits"></div>
+        </div>
+        <div data-desk="cases" hidden>
+          <div class="toolbar"><button type="button" class="btn btn--primary btn--sm" id="deskNewCase">Санал, хүсэлт бүртгэх</button><label>Төлөв <select id="deskCaseState"></select></label></div>
+          <div class="panel" id="deskCases"></div>
+        </div>
+        <div data-desk="clients" hidden>
+          <section class="panel"><h2>Үйлчлүүлэгчийн түүх</h2><p>Захиалгын «Дэлгэрэнгүй»-д эмнэлгийн дотоод кодыг оруулбал тухайн хүний бүртгэлүүд энд хамт харагдана.</p>
+            <label>Үйлчлүүлэгчийн код <input id="deskClient" maxlength="32" autocomplete="off" placeholder="Кодоор хайх"></label><div id="deskHistory"></div>
+          </section>
+        </div>
+        <div data-desk="report" hidden>
+          <section class="panel"><h2>Захиалгын тайлан</h2>
+            <div class="toolbar"><label>Эхлэх өдөр <input type="date" id="deskFrom"></label><label>Дуусах өдөр <input type="date" id="deskTo"></label><label>Үйлчилгээ <input type="search" id="deskReportService"></label>
+              <label>Бүлэглэх <select id="deskDimension"><option value="channel">Захиалсан суваг</option><option value="origin">Анх мэдсэн эх үүсвэр</option><option value="service">Үйлчилгээ</option><option value="country">Улс</option><option value="region">Аймаг, хот</option><option value="age">Насны бүлэг</option></select></label></div>
+            <p>Сонгосон хугацааг үзүүлэх өдрөөр тооцно. Ирцийг ажилтны тэмдэглэснээр харуулна.</p><div id="deskReport"></div>
+          </section>
+        </div>
+        <button class="btn btn--outline btn--sm" type="button" id="deskMore" hidden>Хуучин бүртгэлүүд ачаалах</button>
+        <dialog id="deskChatDialog" aria-labelledby="deskChatH"><h2 id="deskChatH">Ярианы сүүлийн мессежүүд</h2><div id="deskMessages" role="status"></div><button class="btn btn--outline btn--sm" type="button" id="deskThreadCase">Энэ ярианаас санал, хүсэлт бүртгэх</button><form method="dialog"><button class="btn btn--outline">Хаах</button></form></dialog>
+        <dialog id="deskDialog" aria-labelledby="deskEditH">
+          <form id="deskForm"><h2 id="deskEditH"></h2><fieldset id="deskFields"></fieldset><p id="deskErr" class="status" role="alert"></p><div class="actions"><button class="btn btn--primary" id="deskSave">Хадгалах</button><button type="button" class="btn btn--outline" id="deskCancel">Буцах</button></div></form>
+        </dialog>
+      </section>
+
       <!-- Модуль: Захиалга -->
       <section class="view" id="view-bookings" aria-labelledby="h-bookings">
         <div class="main__head">
-          <div><h1 id="h-bookings">Захиалга</h1><p>Сайтын маягтаар ирсэн хүсэлтүүд — бодит цагт шинэчлэгдэнэ. Мөрийг дарж дэлгэрэнгүйг нээнэ.</p></div>
+          <div><h1 id="h-bookings">Захиалга</h1><p>Сайтаар хийсэн <strong>онлайн захиалга</strong> (UB Beauty) болон нөөц маягтын <strong>хүсэлт</strong> — бодит цагт шинэчлэгдэнэ. Мөрийг дарж дэлгэрэнгүйг нээнэ. Онлайн захиалгын бүрэн жагсаалт, цаг өөрчлөх, цуцлах: <a href="https://os.ubbeauty.mn/clinic/bookings" target="_blank" rel="noopener">UB Beauty OS</a>.</p></div>
           <button class="btn btn--outline btn--sm" id="btnNotify" type="button" hidden><span data-icon="bell"></span> Шинэ захиалгын мэдэгдэл асаах</button>
         </div>
+        <section class="bk-dash" id="bkDash" aria-labelledby="bkDashH"></section>
         <div class="toolbar">
           <div class="search">
             <span class="search__ic" data-icon="search"></span>
-            <input type="search" id="bkSearch" placeholder="Нэр, утас, үйлчилгээгээр хайх" aria-label="Захиалга хайх (нэр, утас, үйлчилгээ, тэмдэглэл)" autocomplete="off" enterkeyhint="search">
+            <input type="search" id="bkSearch" placeholder="Нэр, утас, үйлчилгээгээр хайх" aria-label="Захиалга хайх (нэр, утас, үйлчилгээ, мэргэжилтэн, тэмдэглэл)" autocomplete="off" enterkeyhint="search">
           </div>
-          <div class="chips" id="bkChips" role="group" aria-label="Статусаар шүүх"></div>
+          <div class="chips" id="bkChips" role="group" aria-label="Төрөл, төлөвөөр шүүх"></div>
         </div>
         <div class="toolbar toolbar--meta">
           <span class="toolbar__meta" id="bkMeta" role="status"></span>
@@ -94,10 +159,11 @@
       <section class="view" id="view-settings" aria-labelledby="h-settings" hidden>
         <div class="main__head"><div><h1 id="h-settings">Тохиргоо</h1><p>Сайтын холбоо барих мэдээлэл, ажлын цаг, хэсгүүдийн асаалт. Хадгалмагц сайт дээр дараагийн ачааллаас шинэчлэгдэнэ.</p></div></div>
         <div class="hm-load" id="siteLoad" role="alert" hidden><span id="siteLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="btnSiteRetry">Дахин оролдох</button></div>
+        <details class="panel" id="deskSystem"><summary>Холболт, эрх, өөрчлөлтийн бүртгэл</summary><div id="deskSystemInfo" role="status"></div><button class="btn btn--outline btn--sm" id="deskSystemReload" type="button">Шинэчлэх</button></details>
         <form id="siteForm" novalidate>
           <div class="err-summary" id="siteErr" hidden></div>
           <div class="panel">
-            <h2>Ажлын цаг, холбоо барих</h2>
+            <h2 id="siteContactH" tabindex="-1">Ажлын цаг, холбоо барих</h2>
             <div class="form__grid">
               <div class="field field--full">
                 <label for="s-hours">Ажлын цаг</label>
@@ -117,7 +183,7 @@
             </div>
           </div>
           <div class="panel">
-            <h2>Сайтын хэсгүүд</h2>
+            <h2 id="siteSectionsH" tabindex="-1">Сайтын хэсгүүд</h2>
             <p>Унтраасан хэсэг сайтаас нуугдана; өгөгдөл устахгүй.</p>
             <div class="switches">
               <label class="switch"><input type="checkbox" role="switch" id="s-booking" name="bookingEnabled" checked><span class="switch__track" aria-hidden="true"></span><span><strong>Онлайн захиалга</strong><small id="s-booking-d">Унтраавал маягт хүсэлтийг бүртгэхгүй, зөвхөн Messenger / и-мэйл / утас сувгуудыг санал болгоно.</small></span></label>
@@ -261,6 +327,11 @@
           <button class="btn btn--outline btn--sm" type="button" id="btnMsReload">Дахин ачаалах</button>
         </div>
         <p class="ms-modebar" id="msModeBanner" role="status" hidden></p>
+        <div class="ms-runbar" id="msEvalBar" hidden>
+          <span class="ms-runbar__dot" aria-hidden="true"></span>
+          <span class="ms-runbar__text" id="msEvalBarText"></span>
+          <button class="btn btn--outline btn--sm" type="button" id="btnMsEvalBarShow">Харах</button>
+        </div>
         <div class="ms-tabs" role="tablist" id="msTabs" aria-label="Messenger AI">
           <button type="button" role="tab" id="msTabDrafts" data-tab="drafts" aria-controls="msPanelDrafts" aria-selected="true">Ноорог</button>
           <button type="button" role="tab" id="msTabOverview" data-tab="overview" aria-controls="msPanelOverview" aria-selected="false" tabindex="-1">Тойм</button>
@@ -292,128 +363,151 @@
         <div id="msPanelTrain" role="tabpanel" aria-labelledby="msTabTrain" hidden>
           <div class="hm-load" id="msTrLoad" role="alert" hidden><span id="msTrLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="btnMsTrRetry">Дахин оролдох</button></div>
 
-          <section class="panel" aria-labelledby="msTryH">
-            <h2 id="msTryH">Туршилтын асуулт</h2>
-            <p>Үйлчлүүлэгч асуусан мэт бичээд AI ямар ноорог бичихийг шалгана. <strong>Хэнд ч юу ч илгээхгүй</strong>, ноорог хадгалагдахгүй. Нэг удаа ойролцоогоор $0.01–0.02; сүүлийн 1 цагт AI ажиллаагүй бол эхний удаа ойролцоогоор $0.07 (заавар, мэдлэгээ кэшид шинээр бичдэг тул — дараагийн мессеж, туршилт хямд болно). Сарын хязгаарт тоологдоно (өдөрт 100 хүртэл). Хадгалсан мэдлэг 1 минутын дотор тусна. Горим «Унтраалттай» үед ч туршина; яаралтай зогсоолт асаалттай бол туршихгүй.</p>
-            <form id="msTryForm" novalidate>
-              <div class="field">
-                <label for="ms-try">Үйлчлүүлэгчийн мессеж</label>
-                <textarea id="ms-try" maxlength="1000" rows="3" data-count-chars aria-describedby="msTryStatus" placeholder="жишээ: Арьсны үзлэг хэд вэ? Хэдэн цагт ажилладаг вэ?"></textarea>
-              </div>
-              <label class="ms-check"><input type="checkbox" id="ms-try-drafts"> <span>Ноорог (нийтлээгүй) мэдлэгийг хамт турших</span></label>
-              <div class="actions"><button class="btn btn--primary" type="submit" id="btnMsTry">AI-аас ноорог авах</button><span class="status" id="msTryStatus" role="status"></span></div>
-            </form>
-            <div class="ms-list ms-try-out" id="msTryOut"></div>
-          </section>
+          <!-- Дэд таб: хэсэг бүр тусдаа (хуудас урт болохгүй). Хэсгүүдийн id хэвээр — m-messenger-train.js `selectSub` -->
+          <div class="ms-tabs ms-tabs--sub" role="tablist" id="msSubTabs" aria-label="Сургалтын хэсэг">
+            <button type="button" role="tab" id="msSubTabKb" data-sub="kb" aria-controls="msSubKb" aria-selected="true">Мэдлэг<span class="sr-only" data-mark></span></button>
+            <button type="button" role="tab" id="msSubTabSvc" data-sub="svc" aria-controls="msSubSvc" aria-selected="false" tabindex="-1">Үйлчилгээ<span class="sr-only" data-mark></span></button>
+            <button type="button" role="tab" id="msSubTabEx" data-sub="ex" aria-controls="msSubEx" aria-selected="false" tabindex="-1">Жишээ<span class="sr-only" data-mark></span></button>
+            <button type="button" role="tab" id="msSubTabCheck" data-sub="check" aria-controls="msSubCheck" aria-selected="false" tabindex="-1">Шалгалт<span class="sr-only" data-mark></span></button>
+          </div>
 
-          <section class="panel" aria-labelledby="msSvcH">
-            <div class="panel__head">
-              <h2 id="msSvcH">Үйлчилгээ бүрээр — AI юу мэдэж байна</h2>
-              <button class="btn btn--outline btn--sm" type="button" id="btnMsSvcReload">Дахин шалгах</button>
-            </div>
-            <p>«Үйлчилгээ / Багц» хэсгийн (UB Beauty-ийн толь) үйлчилгээ, багц бүрээс AI яг юуг мэдэж байгааг харуулна: нэр, үнэ, хугацаа, тайлбар. Нуусан үйлчилгээ, нуусан үнэ AI-д орохгүй — тэр үед AI «үнийг ажилтан хэлнэ» гэнэ. Шалгалт нь AI-гүй, <strong>төлбөргүй</strong>. <strong>Турших</strong> — тухайн үйлчилгээний талаар асуулт бэлдэнэ. <strong>Асуулт-хариулт</strong> — «Хэдэн удаа хийлгэх вэ?», «Өвддөг үү?» гэх мэт түгээмэл асуултын хариуг тухайн үйлчилгээнд холбосон мэдлэг болгон бичнэ.</p>
-            <p class="ms-summary" id="msSvcSum" role="status"></p>
-            <div class="toolbar">
-              <div class="search">
-                <span class="search__ic" data-icon="search"></span>
-                <input type="search" id="msSvcSearch" placeholder="Үйлчилгээний нэрээр хайх" aria-label="Үйлчилгээ хайх" autocomplete="off" enterkeyhint="search">
+          <div id="msSubKb" role="tabpanel" aria-labelledby="msSubTabKb" data-sub-panel="kb">
+            <section class="panel" aria-labelledby="msKbH">
+              <div class="panel__head">
+                <h2 id="msKbH">Мэдлэг — түгээмэл асуулт, бодлого</h2>
+                <div class="actions actions--head">
+                  <button class="btn btn--outline btn--sm" type="button" id="btnMsVoice">Брэнд дуу хоолой, заавар</button>
+                  <button class="btn btn--primary btn--sm" type="button" id="btnMsKbNew">Шинэ мэдлэг</button>
+                </div>
               </div>
-              <label class="select-inline"><span>Ангилал</span><select id="msSvcCat"><option value="">Бүгд</option></select></label>
-              <label class="ms-check"><input type="checkbox" id="msSvcIssues"> <span>Зөвхөн анхаарах</span></label>
-              <span class="toolbar__meta" id="msSvcMeta" role="status"></span>
-            </div>
-            <div id="msSvcOut" aria-busy="false"></div>
-          </section>
+              <p>Зогсоол, төлбөрийн хэлбэр, цуцлах нөхцөл гэх мэт. «Нийтэлсэн» мэдлэгийг AI 1 минутын дотор ашиглаж эхэлнэ; энд бичсэн үнэ, хөнгөлөлтийг AI тухайн бичлэгийг иш татан хэлж болно. Утас, имэйл бүү бич — систем яаралтай үед өөрөө нэмдэг (тийм бичлэг AI-д орохгүй).</p>
+              <form id="msKbForm" class="ms-editor" novalidate hidden aria-labelledby="msKbFormH">
+                <h3 id="msKbFormH" class="ms-editor__title" tabindex="-1">Шинэ мэдлэг</h3>
+                <div class="err-summary" id="msKbErr" hidden></div>
+                <div class="field" id="msKbTitleField">
+                  <label for="ms-kb-title">Гарчиг</label>
+                  <input id="ms-kb-title" type="text" maxlength="120" data-count-chars autocomplete="off" placeholder="жишээ: Зогсоол бий юу?">
+                </div>
+                <div class="field">
+                  <label for="ms-kb-body" id="ms-kb-body-l">Агуулга</label>
+                  <p class="hint" id="ms-kb-body-hint">AI энэ текстийг баримт болгон иш татна. Товч, тодорхой бичнэ үү.</p>
+                  <textarea id="ms-kb-body" maxlength="1500" rows="5" data-count-chars aria-describedby="ms-kb-body-hint"></textarea>
+                </div>
+                <fieldset class="ms-modes field" id="ms-kb-status"><legend>Төлөв</legend><div class="ms-radios" id="msKbStatus"></div></fieldset>
+                <div class="actions" id="msKbActions">
+                  <button class="btn btn--primary" type="submit" id="btnMsKbSave">Хадгалах</button>
+                  <button class="btn btn--ghost" type="button" id="btnMsKbCancel">Болих</button>
+                  <span class="status" id="msKbSaveStatus" role="status"></span>
+                </div>
+              </form>
+              <div class="toolbar ms-kbtools">
+                <div class="chips" id="msKbChips" role="group" aria-label="Мэдлэг шүүх"></div>
+                <div class="search">
+                  <span class="search__ic" data-icon="search"></span>
+                  <input type="search" id="msKbSearch" placeholder="Гарчиг, агуулгаар хайх" aria-label="Мэдлэг хайх" autocomplete="off" enterkeyhint="search">
+                </div>
+              </div>
+              <p class="toolbar__meta" id="msKbMeta" role="status"></p>
+              <ul class="ms-items" id="msKbList" aria-labelledby="msKbH"></ul>
+            </section>
+          </div>
 
-          <section class="panel" aria-labelledby="msKbH">
-            <div class="panel__head">
-              <h2 id="msKbH">Мэдлэг — түгээмэл асуулт, бодлого</h2>
-              <div class="actions actions--head">
-                <button class="btn btn--outline btn--sm" type="button" id="btnMsVoice">Брэнд дуу хоолой, заавар</button>
-                <button class="btn btn--primary btn--sm" type="button" id="btnMsKbNew">Шинэ мэдлэг</button>
+          <div id="msSubSvc" role="tabpanel" aria-labelledby="msSubTabSvc" data-sub-panel="svc" hidden>
+            <section class="panel" aria-labelledby="msSvcH">
+              <div class="panel__head">
+                <h2 id="msSvcH">Үйлчилгээ бүрээр — AI юу мэдэж байна</h2>
+                <button class="btn btn--outline btn--sm" type="button" id="btnMsSvcReload">Дахин шалгах</button>
               </div>
-            </div>
-            <p>Зогсоол, төлбөрийн хэлбэр, цуцлах нөхцөл гэх мэт. «Нийтэлсэн» мэдлэгийг AI 1 минутын дотор ашиглаж эхэлнэ; энд бичсэн үнэ, хөнгөлөлтийг AI тухайн бичлэгийг иш татан хэлж болно. Утас, имэйл бүү бич — систем яаралтай үед өөрөө нэмдэг (тийм бичлэг AI-д орохгүй).</p>
-            <form id="msKbForm" class="ms-editor" novalidate hidden aria-labelledby="msKbFormH">
-              <h3 id="msKbFormH" class="ms-editor__title" tabindex="-1">Шинэ мэдлэг</h3>
-              <div class="err-summary" id="msKbErr" hidden></div>
-              <div class="field" id="msKbTitleField">
-                <label for="ms-kb-title">Гарчиг</label>
-                <input id="ms-kb-title" type="text" maxlength="120" data-count-chars autocomplete="off" placeholder="жишээ: Зогсоол бий юу?">
+              <p>«Үйлчилгээ / Багц» хэсгийн (UB Beauty-ийн толь) үйлчилгээ, багц бүрээс AI яг юуг мэдэж байгааг харуулна: нэр, үнэ, хугацаа, тайлбар. Нуусан үйлчилгээ, нуусан үнэ AI-д орохгүй — тэр үед AI «үнийг ажилтан хэлнэ» гэнэ. Шалгалт нь AI-гүй, <strong>төлбөргүй</strong>. <strong>Турших</strong> — тухайн үйлчилгээний талаар асуулт бэлдэнэ («Шалгалт» хэсэгт нээгдэнэ). <strong>Асуулт-хариулт</strong> — «Хэдэн удаа хийлгэх вэ?», «Өвддөг үү?» гэх мэт түгээмэл асуултын хариуг тухайн үйлчилгээнд холбосон мэдлэг болгон бичнэ («Мэдлэг» хэсэгт нээгдэж, хадгалсны дараа энд буцна).</p>
+              <p class="ms-summary" id="msSvcSum" role="status"></p>
+              <div class="toolbar">
+                <div class="search">
+                  <span class="search__ic" data-icon="search"></span>
+                  <input type="search" id="msSvcSearch" placeholder="Үйлчилгээний нэрээр хайх" aria-label="Үйлчилгээ хайх" autocomplete="off" enterkeyhint="search">
+                </div>
+                <label class="select-inline"><span>Ангилал</span><select id="msSvcCat"><option value="">Бүгд</option></select></label>
+                <label class="ms-check"><input type="checkbox" id="msSvcIssues"> <span>Зөвхөн анхаарах</span></label>
+                <span class="toolbar__meta" id="msSvcMeta" role="status"></span>
               </div>
-              <div class="field">
-                <label for="ms-kb-body" id="ms-kb-body-l">Агуулга</label>
-                <p class="hint" id="ms-kb-body-hint">AI энэ текстийг баримт болгон иш татна. Товч, тодорхой бичнэ үү.</p>
-                <textarea id="ms-kb-body" maxlength="1500" rows="5" data-count-chars aria-describedby="ms-kb-body-hint"></textarea>
-              </div>
-              <fieldset class="ms-modes field" id="ms-kb-status"><legend>Төлөв</legend><div class="ms-radios" id="msKbStatus"></div></fieldset>
-              <div class="actions" id="msKbActions">
-                <button class="btn btn--primary" type="submit" id="btnMsKbSave">Хадгалах</button>
-                <button class="btn btn--ghost" type="button" id="btnMsKbCancel">Болих</button>
-                <span class="status" id="msKbSaveStatus" role="status"></span>
-              </div>
-            </form>
-            <p class="toolbar__meta" id="msKbMeta" role="status"></p>
-            <ul class="ms-items" id="msKbList" aria-labelledby="msKbH"></ul>
-          </section>
+              <div id="msSvcOut" aria-busy="false"></div>
+            </section>
+          </div>
 
-          <section class="panel" aria-labelledby="msExH">
-            <div class="panel__head">
-              <h2 id="msExH">Жишээ — сайн ба муу хариу</h2>
-              <button class="btn btn--primary btn--sm" type="button" id="btnMsExNew">Шинэ жишээ</button>
-            </div>
-            <p>AI-д хэв маяг, өнгө аяс заана (үнэ, баримтыг мэдлэгээс л авна). «Ноорог» хэсэгт үнэлсэн ноорогоос «Жишээ болгох» товчоор бөглөөд хадгална. Хадгалсан жишээг AI 1 минутын дотор ашиглана; хязгаар хэтэрвэл хамгийн шинэ 30 нь орно.</p>
-            <form id="msExForm" class="ms-editor" novalidate hidden aria-labelledby="msExFormH">
-              <h3 id="msExFormH" class="ms-editor__title" tabindex="-1">Шинэ жишээ</h3>
-              <div class="err-summary" id="msExErr" hidden></div>
-              <div class="ms-privacy" id="msExPrivacy" role="note" hidden><strong>Хувийн мэдээлэл</strong> <span id="msExPrivacyMsg"></span></div>
-              <fieldset class="ms-modes field" id="ms-ex-kind"><legend>Төрөл</legend><div class="ms-radios" id="msExKinds"></div></fieldset>
-              <div class="field">
-                <label for="ms-ex-user">Үйлчлүүлэгчийн асуулт</label>
-                <textarea id="ms-ex-user" maxlength="2000" rows="2" data-count-chars></textarea>
+          <div id="msSubEx" role="tabpanel" aria-labelledby="msSubTabEx" data-sub-panel="ex" hidden>
+            <section class="panel" aria-labelledby="msExH">
+              <div class="panel__head">
+                <h2 id="msExH">Жишээ — сайн ба муу хариу</h2>
+                <button class="btn btn--primary btn--sm" type="button" id="btnMsExNew">Шинэ жишээ</button>
               </div>
-              <div class="field">
-                <label for="ms-ex-reply" id="ms-ex-reply-l">Хариу</label>
-                <textarea id="ms-ex-reply" maxlength="2000" rows="3" data-count-chars></textarea>
-              </div>
-              <div class="field">
-                <label for="ms-ex-note">Тайлбар <small>(яагаад сайн / муу вэ — заавал биш)</small></label>
-                <textarea id="ms-ex-note" maxlength="500" rows="2" data-count-chars></textarea>
-              </div>
-              <div class="actions" id="msExActions">
-                <button class="btn btn--primary" type="submit" id="btnMsExSave">Хадгалах</button>
-                <button class="btn btn--ghost" type="button" id="btnMsExCancel">Болих</button>
-                <span class="status" id="msExSaveStatus" role="status"></span>
-              </div>
-            </form>
-            <p class="toolbar__meta" id="msExMeta" role="status"></p>
-            <ul class="ms-items" id="msExList" aria-labelledby="msExH"></ul>
-          </section>
+              <p>AI-д хэв маяг, өнгө аяс заана (үнэ, баримтыг мэдлэгээс л авна). «Ноорог» хэсэгт үнэлсэн ноорогоос «Жишээ болгох» товчоор бөглөөд хадгална. Хадгалсан жишээг AI 1 минутын дотор ашиглана; хязгаар хэтэрвэл хамгийн шинэ 30 нь орно.</p>
+              <form id="msExForm" class="ms-editor" novalidate hidden aria-labelledby="msExFormH">
+                <h3 id="msExFormH" class="ms-editor__title" tabindex="-1">Шинэ жишээ</h3>
+                <div class="err-summary" id="msExErr" hidden></div>
+                <div class="ms-privacy" id="msExPrivacy" role="note" hidden><strong>Хувийн мэдээлэл</strong> <span id="msExPrivacyMsg"></span></div>
+                <fieldset class="ms-modes field" id="ms-ex-kind"><legend>Төрөл</legend><div class="ms-radios" id="msExKinds"></div></fieldset>
+                <div class="field">
+                  <label for="ms-ex-user">Үйлчлүүлэгчийн асуулт</label>
+                  <textarea id="ms-ex-user" maxlength="2000" rows="2" data-count-chars></textarea>
+                </div>
+                <div class="field">
+                  <label for="ms-ex-reply" id="ms-ex-reply-l">Хариу</label>
+                  <textarea id="ms-ex-reply" maxlength="2000" rows="3" data-count-chars></textarea>
+                </div>
+                <div class="field">
+                  <label for="ms-ex-note">Тайлбар <small>(яагаад сайн / муу вэ — заавал биш)</small></label>
+                  <textarea id="ms-ex-note" maxlength="500" rows="2" data-count-chars></textarea>
+                </div>
+                <div class="actions" id="msExActions">
+                  <button class="btn btn--primary" type="submit" id="btnMsExSave">Хадгалах</button>
+                  <button class="btn btn--ghost" type="button" id="btnMsExCancel">Болих</button>
+                  <span class="status" id="msExSaveStatus" role="status"></span>
+                </div>
+              </form>
+              <p class="toolbar__meta" id="msExMeta" role="status"></p>
+              <ul class="ms-items" id="msExList" aria-labelledby="msExH"></ul>
+            </section>
+          </div>
 
-          <section class="panel" aria-labelledby="msKnowH">
-            <h2 id="msKnowH">AI-д юу орж байна</h2>
-            <p>Сайтын каталог, эмчилгээний хуудас, нийтэлсэн мэдлэг, жишээнээс аль нь AI-д очиж байгааг, аль нь яагаад ороогүйг серверээс шалгана (төлбөргүй).</p>
-            <div class="actions">
-              <button class="btn btn--outline" type="button" id="btnMsKnow">Шалгах</button>
-              <label class="ms-check"><input type="checkbox" id="ms-know-drafts"> <span>Ноорог мэдлэгийг хамт</span></label>
-              <span class="status" id="msKnowStatus" role="status"></span>
-            </div>
-            <div id="msKnowOut"></div>
-          </section>
+          <div id="msSubCheck" role="tabpanel" aria-labelledby="msSubTabCheck" data-sub-panel="check" hidden>
+            <section class="panel" aria-labelledby="msTryH">
+              <h2 id="msTryH">Туршилтын асуулт</h2>
+              <p>Үйлчлүүлэгч асуусан мэт бичээд AI ямар ноорог бичихийг шалгана. <strong>Хэнд ч юу ч илгээхгүй</strong>, ноорог хадгалагдахгүй. Нэг удаа ойролцоогоор $0.01–0.02; сүүлийн 1 цагт AI ажиллаагүй бол эхний удаа ойролцоогоор $0.07 (заавар, мэдлэгээ кэшид шинээр бичдэг тул — дараагийн мессеж, туршилт хямд болно). Сарын хязгаарт тоологдоно (өдөрт 100 хүртэл). Хадгалсан мэдлэг 1 минутын дотор тусна. Горим «Унтраалттай» үед ч туршина; яаралтай зогсоолт асаалттай бол туршихгүй.</p>
+              <form id="msTryForm" novalidate>
+                <div class="field">
+                  <label for="ms-try">Үйлчлүүлэгчийн мессеж</label>
+                  <textarea id="ms-try" maxlength="1000" rows="3" data-count-chars aria-describedby="msTryStatus" placeholder="жишээ: Арьсны үзлэг хэд вэ? Хэдэн цагт ажилладаг вэ?"></textarea>
+                </div>
+                <label class="ms-check"><input type="checkbox" id="ms-try-drafts"> <span>Ноорог (нийтлээгүй) мэдлэгийг хамт турших</span></label>
+                <div class="actions"><button class="btn btn--primary" type="submit" id="btnMsTry">AI-аас ноорог авах</button><span class="status" id="msTryStatus" role="status"></span></div>
+              </form>
+              <div class="ms-list ms-try-out" id="msTryOut"></div>
+            </section>
 
-          <section class="panel" aria-labelledby="msEvalH">
-            <h2 id="msEvalH">Eval — бодит AI-тай шалгалт</h2>
-            <p>Зохиомол 120+ асуултаар (мэнд, цаг, үнэ, захиалга, эмнэлгийн асуулт, гаж нөлөө, гомдол, AI-ийн зааврыг эвдэх оролдлого, үнэ зохиолгох оролдлого г.м.) AI-г НИЙТЭЛСЭН мэдлэгтэй нь шалгаж, хариуг кодын бодлогоор дүгнэнэ. <strong>Хэнд ч юу ч илгээхгүй.</strong> Нэг ажиллагаа ойролцоогоор $2–3 (дээд тал нь ~$5–6), 3–6 минут; сарын хязгаар ба туршилтын (20%) хязгаарт тоологдоно; өдөрт 3 хүртэл. Мэдлэг, жишээ өөрчилсний дараа ажиллуулж өмнөхтэй харьцуулна. Дуустал хуудсыг бүү хаа.</p>
-            <div class="actions">
-              <button class="btn btn--primary" type="button" id="btnMsEval">Eval ажиллуулах</button>
-              <button class="btn btn--outline" type="button" id="btnMsEvalStop" hidden>Зогсоох</button>
-              <span class="status" id="msEvalStatus" role="status"></span>
-            </div>
-            <progress class="ms-prog" id="msEvalProg" max="100" value="0" hidden aria-label="Eval-ийн явц"></progress>
-            <div id="msEvalOut"></div>
-            <h3 class="ms-sub">Өмнөх ажиллагаа</h3>
-            <ul class="ms-items" id="msEvalHist"></ul>
-          </section>
+            <section class="panel" aria-labelledby="msKnowH">
+              <h2 id="msKnowH">AI-д юу орж байна</h2>
+              <p>Сайтын каталог, эмчилгээний хуудас, нийтэлсэн мэдлэг, жишээнээс аль нь AI-д очиж байгааг, аль нь яагаад ороогүйг серверээс шалгана (төлбөргүй).</p>
+              <div class="actions">
+                <button class="btn btn--outline" type="button" id="btnMsKnow">Шалгах</button>
+                <label class="ms-check"><input type="checkbox" id="ms-know-drafts"> <span>Ноорог мэдлэгийг хамт</span></label>
+                <span class="status" id="msKnowStatus" role="status"></span>
+              </div>
+              <div id="msKnowOut"></div>
+            </section>
+
+            <section class="panel" aria-labelledby="msEvalH">
+              <h2 id="msEvalH" tabindex="-1">Eval — бодит AI-тай шалгалт</h2>
+              <p>Зохиомол 120+ асуултаар (мэнд, цаг, үнэ, захиалга, эмнэлгийн асуулт, гаж нөлөө, гомдол, AI-ийн зааврыг эвдэх оролдлого, үнэ зохиолгох оролдлого г.м.) AI-г НИЙТЭЛСЭН мэдлэгтэй нь шалгаж, хариуг кодын бодлогоор дүгнэнэ. <strong>Хэнд ч юу ч илгээхгүй.</strong> Нэг ажиллагаа ойролцоогоор $2–3 (дээд тал нь ~$5–6), 3–6 минут; сарын хязгаар ба туршилтын (20%) хязгаарт тоологдоно; өдөрт 3 хүртэл. Мэдлэг, жишээ өөрчилсний дараа ажиллуулж өмнөхтэй харьцуулна. Дуустал хуудсыг бүү хаа.</p>
+              <div class="actions">
+                <button class="btn btn--primary" type="button" id="btnMsEval">Eval ажиллуулах</button>
+                <button class="btn btn--outline" type="button" id="btnMsEvalStop" hidden>Зогсоох</button>
+                <span class="status" id="msEvalStatus" role="status"></span>
+              </div>
+              <progress class="ms-prog" id="msEvalProg" max="100" value="0" hidden aria-label="Eval-ийн явц"></progress>
+              <div id="msEvalOut"></div>
+              <h3 class="ms-sub">Өмнөх ажиллагаа</h3>
+              <ul class="ms-items" id="msEvalHist"></ul>
+            </section>
+          </div>
         </div>
 
         <div id="msPanelSettings" role="tabpanel" aria-labelledby="msTabSettings" hidden>
@@ -487,7 +581,7 @@
           <div class="err-summary" id="catErr" hidden></div>
           <div class="panel">
             <div class="panel__head">
-              <h2>Үйлчилгээ <span class="badge" id="svcCount">0</span></h2>
+              <h2 id="catalogServicesH" tabindex="-1">Үйлчилгээ <span class="badge" id="svcCount">0</span></h2>
               <div class="actions actions--head">
                 <button class="btn btn--ghost btn--sm" type="button" id="btnUbPrices" title="UB Beauty-д үйлчлүүлэгчдэд нуусан үнийг татаж зөвхөн танд харуулна">Нуусан үнийг шинэчлэх</button>
                 <button class="btn btn--outline btn--sm" type="button" id="btnSvcAdd">+ Үйлчилгээ нэмэх</button>
@@ -512,7 +606,7 @@
             </div>
           </div>
           <div class="panel">
-            <h2>Шинэ жилийн багцууд</h2>
+            <h2 id="catalogPackagesH" tabindex="-1">Шинэ жилийн багцууд</h2>
             <p>Багцын агуулга (жагсаалт) HTML-д; энд нэр, үнэ, нуух эсэхийг засна.</p>
             <div class="tbl-wrap">
               <table class="tbl" id="pkgTable">
@@ -535,12 +629,12 @@
           <div><h1 id="h-pages">Эмчилгээний хуудас</h1><p>Сайтын эмчилгээ тус бүрийн хуудас (/emchilgee/…): төлөв, хянагч эмч, хуваарь. Хуудас эмч баталсны дараа нийтлэгдэнэ — энд зөвхөн харна.</p></div>
         </div>
         <div class="panel">
-          <h2>Товч</h2>
+          <h2 id="pagesSummaryH" tabindex="-1">Товч</h2>
           <div class="pg-stats" id="pgStats"></div>
           <ul class="warn-list" id="pgWarn" aria-live="polite"></ul>
         </div>
         <div class="panel">
-          <h2>Хуудсууд</h2>
+          <h2 id="pagesTableH" tabindex="-1">Хуудсууд</h2>
           <p>Долоо хоног бүр 2 хуудас. Үнэ нь сайтын хуудсанд харагдах үнэ.</p>
           <div class="tbl-wrap">
             <table class="tbl tbl--ro" id="pgTable">
@@ -550,6 +644,7 @@
             </table>
           </div>
         </div>
+        <section class="panel"><h2 id="pagesSeoH" tabindex="-1">Хайлтын харагдац</h2><div class="actions"><a class="btn btn--outline btn--sm" href="/sitemap.xml" target="_blank" rel="noopener">Сайтын зураглал</a><a class="btn btn--outline btn--sm" href="https://search.google.com/search-console" target="_blank" rel="noopener">Google хайлтын тайлан</a></div></section>
       </section>
     </main>
   </div>
@@ -558,6 +653,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=b53ec33d"></script>
+  <script type="module" src="/admin/admin.js?v=26751d7d"></script>
 </body>
 </html>
