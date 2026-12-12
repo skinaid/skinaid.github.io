@@ -335,8 +335,9 @@ const SENTENCE_VERB_RE = /(?<!\p{L})\p{L}{2,}(?:чих(?:лаа|лоо|лөө|л
 // «-гч» (нэр, үйлдэгч нэр: «Банзрагч байна»), орос нэр «Серж», «…вич» («Петрович байна») биш
 const CONVERB_RE = /(?<!\p{L})\p{L}{2,}(?<!дор)(?<!г)(?<!ер)(?<!ви)[жч]\s+(?:байна|байгаа|байсан|байх|байн|бна|бн)(?!\p{L})/iu;
 // «…сан / …сэн байна» (болсон байдал: «Гэмтсэн байна», «Хуурайшсан байна») — язгуур ≥ 3 үсэг («Хасан байна» нэр биш); «Лувсан»,
-// «Баасан» (нэр) биш — дахин аудит 2026-12-12
-const PERFECT_RE = /(?<!\p{L})\p{L}{3,}(?<!лув|луб|баа)(?:сан|сэн|сон|сөн)\s+(?:байна|байгаа|бна|бн)(?!\p{L})/iu;
+// «Баасан» (нэр) биш — дахин аудит 2026-12-12; «-насан» гийгүүлэгчийн ард («Энхнасан», «Батнасан» — нэр; «Унасан байна» — өгүүлбэр
+// хэвээр) биш — эцсийн аудит 2026-12-12
+const PERFECT_RE = /(?<!\p{L})\p{L}{3,}(?<!лув|луб|баа|[бвгджзйклмнпрстфхцчшщ]на)(?:сан|сэн|сон|сөн)\s+(?:байна|байгаа|бна|бн)(?!\p{L})/iu;
 // «хамр-» зөвхөн «хамраа / хамрыг / хамрын» — «хамрагдах» (даатгалд хамрагдах) биш
 const SENTENCE_BODY_RE = new RegExp(
   String.raw`(?<!\p{L})(?:нүүр|нүд|арьс|батга|батгу|батгы|толбо|толбы|хамар|хамр(?:аа|ыг|ын)(?!\p{L})|уруул|хацар|хацр|шарх|сорв|хоолой|толгой|гэдэс|гэдс|` +
@@ -348,7 +349,9 @@ const SENTENCE_BODY_RE = new RegExp(
     // «Бие муу байна», «Дотор муу / эвгүй байна», «Хэцүү байна», «Халуун байна», «Хөндүүр байна», «Сул дорой байна», «Тарьсан
     // газар хатуурсан», «Товойсон», «Яр гарсан», «Хөх болсон» (нэр болж байв — дахин аудит 2026-12-12; «Хөхөө», «Хараа» нэр — тул
     // «хөх / хар» зөвхөн «бол-»-той; ганц «Дотор» — нэрийн жагсаалтын шалгалтад)
-    String.raw`(?:бие|биеэ|муу|эвгүй|хэцүү|халуун|хөндүүр|дорой|яр|хатуу)(?!\p{L})|хатуур|товой|чинэр|хатгуул|гүвдр|цайр(?:сан|чих|аад)|(?:хөх|хар)\s+бол(?:сон|чих|лоо|оод)|` +
+    String.raw`(?:бие|биеэ|муу|эвгүй|хэцүү|халуун|хөндүүр|дорой|яр|хатуу)(?!\p{L})|хатуур|товой|чинэр|хатгуул|гүвдр|цайр(?:сан|чих|аад|лаа|ч)|(?:хөх|хар)\s+бол(?:сон|чих|лоо|оод)|` +
+    // «Хүндэрсэн», «Муудсан», «Муудлаа», «Цайрлаа» (эцсийн аудит 2026-12-12: нэр болж / утасны алхамд захиалга үүсгэж байв)
+    String.raw`хүнд(?:эр|р)|мууд|` +
     String.raw`хэрэг(?:тэй|гүй)(?!\p{L}))`,
   'iu',
 );
@@ -357,7 +360,9 @@ const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina
   'nuur', 'nuuree', 'nuurend', 'nuurendee', 'nud', 'nude', 'nuduu', 'nuduud', 'ars', 'arisaa', 'batga', 'batgaa', 'tolbo', 'tolboo',
   'uruul', 'uruulaa', 'hamar', 'khamar', 'hamraa', 'hooloi', 'khooloi', 'tolgoi', 'tolgoigoo', 'sharh', 'sharx',
   // «Muu bn», «Haluun bn» (бие муу, халуурсан) — нэр биш (дахин аудит 2026-12-12)
-  'muu', 'bie', 'hetsuu', 'khetsuu', 'haluun', 'khaluun', 'hunduur', 'khunduur', 'hatuu', 'khatuu']);
+  'muu', 'bie', 'hetsuu', 'khetsuu', 'haluun', 'khaluun', 'hunduur', 'khunduur', 'hatuu', 'khatuu',
+  // «Ulaan Bolson», «Hoh Bolloo» (өнгө өөрчлөгдсөн), «Emch heregtei», «Tuslamj» — нэр биш (эцсийн аудит 2026-12-12)
+  'bolson', 'bolloo', 'bolchihson', 'bolchihloo', 'bolchson', 'bolchloo', 'emch', 'emchid', 'heregtei', 'kheregtei', 'xeregtei']);
 const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
 /**
@@ -365,17 +370,33 @@ const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэм�
  * «Bat-Erdene baina», «Б.Болд bn» (кирилл «Бат Болд байна» шиг нэр; бие даасан дахин аудит 2026-12-12). Нэрийн хэсэгт латин
  * өгүүлбэрийн үг байвал («Havdaad bn», «Nuur Havdaad bn», «Mahmood bn» — сүүлийнх нь ховор, аюулгүй тал) өгүүлбэр хэвээр
  */
-const LATIN_NAME_INTRO_RE = /^((?:\p{Lu}\.\s?)?\p{Lu}\p{Ll}+(?:[\s-]\p{Lu}\p{Ll}+){0,2})\s+(?:bn|bna|baina|bainaa)[.!]*$/u;
+// Том үсгээр бичсэн нэр («BOLD BN», «BAT-ERDENE BAINA»), хоёр эхний үсэг («B. B. Bold bn») — эцсийн аудит 2026-12-12 (өмнө нь
+// ажилтанд шилждэг байв). Жижиг үсгээр бичсэн нэр («bold bn») — ажилтанд хэвээр (нэр эсвэл өгүүлбэр гэдгийг ялгах шинж алга)
+const LATIN_NAME_WORD = String.raw`(?:\p{Lu}\p{Ll}+|\p{Lu}{2,})`;
+const LATIN_NAME_INTRO_RE = new RegExp(String.raw`^((?:\p{Lu}\.\s?){0,2}${LATIN_NAME_WORD}(?:[\s-]${LATIN_NAME_WORD}){0,2})\s+` +
+  String.raw`(?:bn|bna|baina|bainaa|Bn|Bna|Baina|Bainaa|BN|BNA|BAINA|BAINAA)[.!]*$`, 'u');
 /**
  * Латин галигаар бичсэн шинжийн үйл үг (том үсгээр эхэлсэн ч): «…san / …sen bn» (болсон байдал — «Havdsan bn», «Gemtsen bn»),
  * «…j / …ch bn» (одоо — «Havdaj baina», «Ulaij baina», «Ovdoj bn»), шинжийн язгуур + «-laa / -lee» («Tuurlaa bn»). Кирилл
  * PERFECT_RE / CONVERB_RE-тэй ижил үл хамаарах нэр: «Luvsan», «Baasan», «Hasan» (язгуур < 3), «Dorj», «Batdorj», «Banzragch»;
  * «Jargalaa», «Gerlee» (язгуур шинжийн биш) — нэр. Дахин аудит 2026-12-12: эдгээр нэр болж (эсвэл нэрийг дахин асуусаар) байв
  */
-const LATIN_INTRO_VERB_RE = /^(?:[a-z]{3,}(?<!luv|lub|baa)s[aeiou]n|[a-z]{2,}(?<!dor)(?<!g)(?<!er)(?<!vi)(?:j|ch)|(?:k?h[ao]vd|ula[iy]|[ou]vd|zagatn|k?hoors|tuur|gemt|k?hagar|guuj|shat|idee|yar)[a-z]*l(?:aa|ee|oo))$/;
+// «Khasan», «Hassan», «Enkhnasan», «Batnasan» (нэр) — «-san»-ий өмнөх «kha / has», гийгүүлэгч + «na» биш («Unasan» — өгүүлбэр хэвээр;
+// эцсийн аудит 2026-12-12)
+const LATIN_INTRO_VERB_RE = /^(?:[a-z]{3,}(?<!luv|lub|baa|kha|has|[bcdfghjklmnpqrstvwxz]na)s[aeiou]n|[a-z]{2,}(?<!dor)(?<!g)(?<!er)(?<!vi)(?:j|ch)|(?:k?h[ao]vd|ula[iy]|[ou]vd|zagatn|k?hoors|tuur|gemt|k?hagar|guuj|shat|idee|yar)[a-z]*l(?:aa|ee|oo))$/;
+/**
+ * Латин галигийн ШИНЖИЙН язгуур — том үсгээр эхэлсэн ч («Havdsan», «Havantai», «Harshlaa», «Tsairlaa», «Yaaraltai baina»), англи
+ * үг («Swelling», «Emergency», «Help»). Эцсийн аудит 2026-12-12: эдгээр нэрийн алхамд нэр болж (эсвэл «Havantai baina» → «Havantai»),
+ * утасны алхамд дугаартай хамт захиалга үүсгэж байв. Нэрэнд түгээмэл эхлэлтэй давхцахгүй язгуур л («Idee-», «Tsus-» — «Идээбаяр»,
+ * «Цусмаа» нэр тул зөвхөн дагавартай; «Tuul», «Khaliun», «Ulaanaa», «Khorloo» — нэр хэвээр; 4500+ нэрийн хэлбэрээр шалгасан)
+ */
+const LATIN_SYMPTOM_RE = new RegExp('^(?:(?:k?h|x)(?:avd|avan|avagn|arsh|oors|ors[oj]|agar|o(?:k?h|x)or|aluur|aluun|uurai|und(?:e?r)|atuur)|' +
+  'ulai|ulay|zagatn|tuur|[ou]vd|gemt|guuj|muud|tsair|dordl|ya{1,2}ral|tulegd|tovoi|shat(?:aad|san|sen|chih|laa|j$)|idee(?:tei|l|sh)|' +
+  'tsus(?:tai|ar|ra)|tusla|temperatur|swell|swollen|allerg|rash(?:es)?$|itch|pain|hurt|burn|bleed|blood|breath|emergenc|urgent|help$|sos$|infect|' +
+  'fever|dizz|faint|sick$|injur|wound|bruis|numb$)');
 const isLatinSentenceWord = (/** @type {string} */ w) => {
   const x = w.toLowerCase();
-  return LATIN_SENTENCE_WORDS.has(x) || LATIN_VERB_RE.test(x) || LATIN_INTRO_VERB_RE.test(x);
+  return LATIN_SENTENCE_WORDS.has(x) || LATIN_VERB_RE.test(x) || LATIN_INTRO_VERB_RE.test(x) || LATIN_SYMPTOM_RE.test(x);
 };
 /** «Bold bn» → «Bold» (нэрийн хэсэг); нэрийн хэсэгт латин өгүүлбэрийн / шинжийн үг байвал («Havdaad bn», «Havdsan bn») null */
 const latinIntro = (/** @type {string} */ s0) => {
@@ -395,8 +416,9 @@ export function isSentenceLike(text) {
   // Товчны үг («болих», «цуцлах», «1») ба цэвэр «тийм» — өгүүлбэр биш (step өөрөө уншина)
   if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
   if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
-  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш)
-  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
+  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч
+  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_SYMPTOM_RE.test(w.toLowerCase()) ||
+    (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
 }
 
 /**
