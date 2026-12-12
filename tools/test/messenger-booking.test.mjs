@@ -1857,6 +1857,23 @@ test('ажилтанд шилжсэн ярианд «төлчихлөө» БИЧ
   assert.match((await say(r2, 'Ажилтантай ярих')).text, HANDOFF_RE);
   assert.deepEqual([r2.thread().state, closed(r2), lastDraft(r2).signals.includes('side_effect')], ['human', true, true]);
   await quietly(r2, r2.claudeCalls.length, () => say(r2, 'Төлчихлөө'), 'ажилтны хариунаас хойшхи эрсдэлтэй мессеж хариулаагүй');
+  // …мөн ажилтны хариунаас ХОЙШ ирсэн ЗУРАГ (текстгүй шалтгаан — агент түүхээс уншихгүй тул дараагийн «Ажилтантай ярих» нь ГЭМГҮЙ
+  // шилжүүлэлт: хаалтын мөч шинэчлэгдэхгүй) — тэр ч хаалтыг арилгахгүй: шийдэгдсэн эсэхийг мөчийн ДАРААЛЛААР шүүнэ (ажилтан
+  // өмнө нь хэзээ нэгэн цагт хариулсан нь хангалтгүй — зургийг хэн ч үзээгүй)
+  const r3 = setup();
+  const r3p = await toHumanAtPay(r3);
+  r3.advance(60_000);
+  await r3.post(body([staffEcho(r3)]));
+  r3.advance(3 * 60_000);
+  await quietly(r3, r3p.calls, () => sendFile(r3), 'ажилтных ярианд зураг');
+  const imgAt = offAt(r3).getTime();
+  assert.ok(imgAt > r3.thread().lastStaffAt.getTime(), 'зураг ажилтны хариунаас хойш ирсэн');
+  toBot(r3);
+  r3.claude = HUMAN_ASK;
+  assert.match((await say(r3, 'Ажилтантай ярих')).text, HANDOFF_RE);
+  assert.deepEqual([r3.thread().state, offAt(r3)?.getTime() ?? null], ['human', imgAt], 'гэмгүй шилжүүлэлт (хаалтын мөч хэвээр) — арилаагүй: зургийг хэн ч үзээгүй');
+  await quietly(r3, r3.claudeCalls.length, () => say(r3, 'Төлчихлөө'), 'ажилтны хариунаас хойшхи зураг үзэгдээгүй');
+  assert.ok((await tapPay(r3, r3p.ref)).text.endsWith(PAY_PENDING));
 
   // (б) «Ажилтантай ярих»-аар шилжсэн (эрсдэл биш): бичвэрийн зам нээлттэй. Ажилтных ярианд эрсдэлтэй мессеж ирвэл хаагдана —
   // дараагийн webhook-оор ирсэн «Төлчихлөө»-д ч
@@ -1930,6 +1947,19 @@ test('ажилтанд шилжсэн ярианд «төлчихлөө» БИЧ
   assert.deepEqual([e.thread().state, closed(e)], ['human', true], 'хаалт илгээлтийн бүртгэлийн бичилтээр ирсэн');
   await quietly(e, e.claudeCalls.length, () => say(e, 'Төлчихлөө'), 'түгжээ тайлах бичилт алдагдсан ч бичвэрийн зам хаалттай');
   assert.ok((await tapPay(e, ep.ref)).text.endsWith(PAY_PENDING));
+  // (д2) Мөн адил, кодын дохиогүй мессежээр: багцад хаах шалтгаан БАЙХГҮЙ (төлөвтэй хамт бичигдэх зүйлгүй) — хаалт ЗӨВХӨН гэмгүй биш
+  // шилжүүлэлтээс гарна, түүнийг илгээлтийн бүртгэлийн бичилт л авчирна
+  const e2 = setup();
+  const e2p = await toPay(e2);
+  e2.claude = () => claudeOk({ intent: 'other', needs_human: true, reply: '' });
+  const realRelease2 = e2.store.releaseThread.bind(e2.store);
+  let dropped2 = 0;
+  e2.store.releaseThread = async (hash) => { dropped2++; return realRelease2(hash, {}); };
+  assert.match((await say(e2, 'Нүд харахгүй болчихлоо')).text, HANDOFF_RE);
+  e2.store.releaseThread = realRelease2;
+  assert.deepEqual([dropped2 >= 1, lastDraft(e2).signals, e2.thread().state, closed(e2)], [true, [], 'human', true], 'дохиогүй мессеж: хаалт илгээлтийн бүртгэлийн бичилтээр ирсэн');
+  await quietly(e2, e2.claudeCalls.length, () => say(e2, 'Төлчихлөө'), 'дохиогүй мессежийн гэмгүй биш шилжүүлэлт: түгжээ тайлах бичилт алдагдсан ч хаалттай');
+  assert.ok((await tapPay(e2, e2p.ref)).text.endsWith(PAY_PENDING));
 });
 
 test('«төлчихлөө» бичвэрийн зам — 3, 4-р шалгалт (2026-12-07): хаалт НААЛДАМХАЙ (ботод буцаад дахин шилжсэн ч, ботын хариу — AI, захиалгын алхам, төлбөрийн төлөв — явсан ч хэвээр); төлбөрийн төлөвийн мөр өмнөх эрсдэлтэй мессежийг «хариулсан» болгохгүй; зураг / файл ярианы ямар ч төлөвт хаана; шилжүүлсэн шалтгаан гэмгүй нь тодорхой биш бол хаалттай (AI «эрсдэл» гэсэн / эргэлзсэн / хариу өгөөгүй / AI-ийн өөрийн сэдэв эрсдэлтэй); яаралтай зогсоолтын үед ирсэн мессежийн дараа хаалттай; «Төлбөр шалгах» товч үргэлж хариулна', async () => {
@@ -2047,6 +2077,20 @@ test('«төлчихлөө» бичвэрийн зам — 3, 4-р шалгал�
     if (off) await quietly(c, c.claudeCalls.length, () => say(c, 'Төлчихлөө'), why);
     else assert.equal((await say(c, 'Төлчихлөө')).text, `${AI_INTRO}\n\n${PAY_PENDING}`, why);
     assert.ok((await tapPay(c, cp.ref)).text.endsWith(PAY_PENDING), why);
+  }
+
+  // (в3) Эсрэгээр: КОД эрсдэлийн дохио олсон («нүүр хавдаад байна»), AI харин өөрөө эрсдэлгүй сэдэв гэж ангилсан (буруу ангилал /
+  // «ажилтан хүссэн») — AI-ийн сэдэв гэмгүй гэдэг нь хангалтгүй: кодын дохио байгаа л бол бичвэрийн зам хаалттай (дохио бүхий
+  // багц, шалтгааны жагсаалт, дохионы шалгалт — гурван давхарга; аль нь ч дангаараа барина)
+  const RISKY = 'Ажилтантай ярья, нүүр хавдаад байна';
+  for (const [why, intent] of [['код: гаж нөлөө, AI: ажилтан хүссэн', 'human_request'], ['код: гаж нөлөө, AI: цагийн хуваарь', 'hours']]) {
+    const k = setup();
+    const kp = await toPay(k);
+    k.claude = () => claudeOk({ intent, needs_human: true, human_reason: 'other', reply: '' });
+    assert.match((await say(k, RISKY)).text, HANDOFF_RE, why);
+    assert.deepEqual([k.thread().state, k.thread().booking.step, closed(k), lastDraft(k).signals.includes('side_effect')], ['human', 'pay', true, true], why);
+    await quietly(k, k.claudeCalls.length, () => say(k, 'Төлчихлөө'), why);
+    assert.ok((await tapPay(k, kp.ref)).text.endsWith(PAY_PENDING), why);
   }
 
   // (г) Яаралтай зогсоолтын үед ирсэн үйлчлүүлэгчийн мессеж: агуулга хадгалагдахгүй (эрсдэлтэй эсэх мэдэгдэхгүй) → зогсоолтыг
@@ -2731,6 +2775,17 @@ test('нэрийн алхам: эрсдэлийн язгуураар эхэлс�
   assert.match((await say(no, 'Нялхмаа биш')).text, HANDOFF_RE);
   assert.deepEqual([no.thread().state, no.thread().booking, no.claudeCalls.length, no.ub.posts().length], ['human', null, noCalls, 0]);
   assert.ok(!no.dump().includes('Нялхмаа'), '«Нялхмаа биш»: асуусан үг хаана ч үлдээгүй');
+  // Давтсан хариу ӨӨР мессежтэй нэг багцад ирвэл таахгүй (нөгөө мессежийг алгасаж нэр авахгүй): хуучнаар — эрсдэлийн шалгалт → AI зам
+  const both = setup();
+  await toName(both);
+  await say(both, 'Нялхмаа');
+  const bothCalls = both.claudeCalls.length;
+  both.claude = () => claudeOk({ intent: 'other', needs_human: true, reply: '' });
+  both.advance(3000);
+  const bothNow = both.clock().getTime();
+  await both.post(body([item(both, 'Маргааш ажиллах уу', { ts: bothNow - 2000 }), item(both, 'Нялхмаа мөн', { ts: bothNow - 1000 })]));
+  assert.match(both.sends.at(-1).text, HANDOFF_RE);
+  assert.deepEqual([both.thread().state, both.thread().booking?.name ?? null, both.claudeCalls.length, both.ub.posts().length], ['human', null, bothCalls + 1, 0], 'хоёр мессежтэй багц: давтсан хариуг таагаагүй');
   // Эргэж асуусан («Мөн?»), ганц «Нэр» — тийм гэж таахгүй: нэрийг шинээр асууна
   for (const text of ['Мөн?', 'Нэр']) {
     const q = setup();
