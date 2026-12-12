@@ -3110,7 +3110,16 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     const dSends = d.sends.length;
     assert.equal(await say(d, text), undefined, text);
     assert.deepEqual([d.sends.length, d.ub.posts().length, closed(d), d.thread().state, d.thread().booking.step, await pendingCount(d)], [dSends, 0, shut, 'bot', 'phone', 0], `илгээх боломжгүйгээс хаягдсан мессеж: ${text}`);
+    // шалтгааны мөч бусад уншаагүй бичвэртэй ижил: мессеж + 8 с
+    if (shut) assert.equal(offAt(d).getTime() - (d.clock().getTime() - 1000), 8000, text);
   }
+  // …хаягдсан мессежийн өмнө аль хэдийн хаалттай байсан бол хаалтын мөч ухрахгүй (хожуу нь үлдэнэ)
+  const d2 = setup();
+  await toSummary(d2);
+  const later = new Date(d2.clock().getTime() + 3_600_000);
+  d2.fake.seed(`messenger_threads/${HASH}`, { ...d2.thread(), sendDayCount: 40, payTextOff: later }, encodeFields);
+  assert.equal(await say(d2, '99112233 gehdee nuur ulaigaad bn'), undefined);
+  assert.equal(offAt(d2).getTime(), later.getTime(), 'хаалтын мөч ухраагүй');
   // …дугаар + туслах үг / ӨГСӨН нэр л бол танигдсан оролт — хаахгүй, бичвэрийн зам нээлттэй
   for (const text of [`${NAME} ${PHONE}`, `Утас ${PHONE} шүү`, `Миний нэр ${NAME}, утас ${PHONE}`]) {
     const v = setup();
