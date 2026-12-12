@@ -3317,6 +3317,7 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
     assert.deepEqual([s.thread().state, s.thread().booking, s.thread().bkMaskUntil instanceof Date, lastDraft(s).route, lastDraft(s).flow, lastDraft(s).sendStatus, s.claudeCalls.length, s.ub.posts().length, closed(s)],
       ['human', null, true, 'handoff', { step: 'end' }, 'sent', 1, 0, true], text);
     assert.ok(!stored(s).includes(text) && userRows(s).includes('[нэр]'), `${text}: хадгалалтад «[нэр]»`);
+    assert.equal(offAt(s).getTime() - (s.clock().getTime() - 1000), 8000, `${text}: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с`);
   }
   // «“Нялхмаа” — таны нэр мөн үү?» асуултад өгүүлбэр — мөн ажилтанд; асуусан үг хаана ч үлдэхгүй
   const a = setup();
@@ -3340,6 +3341,7 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
   await b.post(body([item(b, NAME, { ts: now - 2000 }), item(b, 'Нүүр хорсоод байна', { ts: now - 1000 })]));
   assert.equal(b.sends.at(-1).text, GENERIC);
   assert.deepEqual([b.thread().state, b.thread().booking, b.claudeCalls.length, b.ub.posts().length], ['human', null, 1, 0]);
+  assert.equal(offAt(b).getTime() - (now - 1000), 8000, 'багцын сүүлийн мессеж + 8 с');
   assert.ok(!stored(b).includes(NAME) && !stored(b).includes('хорсоод'));
   // Жинхэнэ нэр (үйл үгийн төгсгөлтэй төстэй «-лаа», «-сан»; «Батг-» эхлэлтэй; латин) — хуучнаар нэр болно
   for (const name of ['Жаргалаа', 'Хасан Лувсан', 'Батгэрэл', 'Bat-Erdene Bold']) {
