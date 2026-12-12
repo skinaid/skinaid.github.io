@@ -382,7 +382,7 @@ const PHONE_FILLER_LATIN = new Set([
   'ehner', 'ehneriin', 'ekhner', 'huu', 'huugiin', 'khuu', 'ohin', 'ohinii', 'okhin', 'naiz', 'naizin',
   // хариу, талархал
   'za', 'zaa', 'ok', 'okay', 'oki', 'okey', 'okei', 'okie', 'okk', 'kk', 'tiim', 'tiimee', 'mun', 'zuv', 'yes', 'bayarlalaa', 'bayrlalaa', 'bayarllaa',
-  'bayrllaa', 'barlalaa', 'bayrlaa', 'bayarlaa', 'thanks', 'thank', 'you', 'thx', 'ty',
+  'bayrllaa', 'barlalaa', 'bayrlaa', 'bayarlaa', 'bayartai', 'bayrtai', 'hairtai', 'thanks', 'thank', 'you', 'thx', 'ty',
   // англи
   'my', 'is', 'number', 'num', 'no', 'phone', 'mobile', 'tel', 'call', 'me', 'please', 'pls', 'plz', 'the', 'this', 'it', 'its', 'here', 'am']);
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
@@ -467,9 +467,10 @@ const LATIN_CONTACT_RE = /(?<![a-z])(?:(?:zalga|holbog|kholbog|zahial|zakhial|bu
  * захиалга ҮҮСГЭХГҮЙ (дугаартай ч), ажилтанд. Кирилл — нэрийн алхмын дүрэм (isSentenceLike-ийн үйл үг, бие / шинжийн үг). Латин:
  *  - `booking: true` (хүчинтэй дугаартай — захиалга үүсэх гэж буй) — ЗӨВШӨӨРӨГДСӨН жагсаалт: латин үг бүр дараахын нэг байх ёстой,
  *    үгүй бол өгүүлбэр: туслах үг «bn / baina», дугаар өгөх сул үг (PHONE_FILLER_LATIN: «utas», «dugaar», «minii», «eej»,
- *    «bayarlalaa», «my number is»…), ганц үсэг («B. Bold»), том үсгээр эхэлсэн / бүхэлдээ том үсэгтэй НЭР — шинжийн үг биш
- *    («Bold», «Batdorj», «BOLD», «Khasan», «Enkhnasan»; «Havantai», «Harshlaa», «Swelling», «Mahmood» биш — isLatinSentenceWord),
- *    өгсөн нэрийн үг (`knownName` — «99112233 bold», нэр нь «Bold» бол). Эцсийн аудит (2026-12-12, MAJOR): өмнө нь латин шинжийн
+ *    «bayarlalaa», «my number is»…), ганц үсэг («B. Bold»), том үсгээр эхэлсэн НЭР — шинжийн үг биш («Bold», «Batdorj», «Khasan»,
+ *    «Enkhnasan»; «Havantai», «Harshlaa», «Swelling», «Mahmood» биш — isLatinSentenceWord), өгсөн нэрийн үг (`knownName` —
+ *    «99112233 bold», «99112233 BOLD», нэр нь «Bold» бол). Бүхэлдээ том үсэгтэй бусад үг («99112233 OVCHTEI BN») — өгүүлбэр
+ *    (дахин шалгалт 2026-12-12: жагсаалтад ороогүй том үсэгтэй шинж захиалга үүсгэж байв). Эцсийн аудит (2026-12-12, MAJOR): өмнө нь латин шинжийн
  *    ЖАГСААЛТААР шалгадаг байсан тул жагсаалтад ороогүй шинж («99112233 havdana», «… harshlaa», «… tuuralttai», «… yaaraltai»,
  *    «… my face is swollen», «Swelling 99112233») захиалга үүсгэж байв;
  *  - `booking: false` (хүчинтэй дугааргүй — захиалга үүсэхгүй; хуучнаар дахин асууна / AI зам) — латин өгүүлбэрийн / шинжийн үг
@@ -487,7 +488,7 @@ export const isPhoneStepSentence = (text, { knownName = null, booking = true } =
   const neutral = (/** @type {string} */ w) => {
     const l = w.toLowerCase();
     return w.length === 1 || LATIN_COPULA.has(l) || PHONE_FILLER_LATIN.has(l) || known.has(l) ||
-      ((/^[A-Z][a-z]+$/.test(w) || /^[A-Z]{2,}$/.test(w)) && !isLatinSentenceWord(w));
+      (/^[A-Z][a-z]+$/.test(w) && !isLatinSentenceWord(w));
   };
   if (booking) return !words.every(neutral);
   const copulaFree = words.every(neutral);
@@ -857,10 +858,20 @@ const ACK_PARTICLE = new Set(['daa', 'dee', 'shuu', 'shu', 'da', 'de', 'l']);
 export const isAckOnly = (text) => {
   if (parseAskAnswer(text) === 'y') return true;
   const words = String(text ?? '').normalize('NFKC').toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
-  const forms = (/** @type {string} */ w) => [w, w.replace(/(\p{L})\1+$/u, '$1'), w.replace(/(\p{L})\1+$/u, '$1$1')];
+  if (!words.length || words.length > 5) return false;
+  // Үгийн сүүлийн давтагдсан үсгийг 1 ба 2 болгосон хэлбэр («okkk» → «ok», «okk»; «zaaaa» → «za», «zaa»). Гогцоогоор — шугаман:
+  // өмнөх `/(\p{L})\1+$/u` нэг үсгийн урт давталтад квадрат удаан байв (300 000 тэмдэгт > 20 с; дахин шалгалт 2026-12-12)
+  const forms = (/** @type {string} */ w) => {
+    const c = [...w];
+    let i = c.length - 1;
+    if (i < 1 || c[i - 1] !== c[i] || !/\p{L}/u.test(c[i])) return [w];
+    while (i > 0 && c[i - 1] === c[i]) i -= 1;
+    const base = c.slice(0, i + 1).join('');
+    return [w, base, base + c[i]];
+  };
   const ack = (/** @type {string} */ w) => forms(w).some((x) => parseAskAnswer(x) === 'y' || ACK_EXTRA.has(x));
   const particle = (/** @type {string} */ w) => forms(w).some((x) => ACK_PARTICLE.has(x));
-  return words.length > 0 && words.length <= 5 && words.some(ack) && words.every((w) => ack(w) || particle(w));
+  return words.some(ack) && words.every((w) => ack(w) || particle(w));
 };
 
 export function isPayTalkOnly(text) {
