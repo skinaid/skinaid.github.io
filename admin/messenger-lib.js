@@ -113,6 +113,8 @@ export const FLOW_STEP_TEXT = {
 };
 /** Захиалгын урсгалын алхмын ноорог (AI-гүй, кодын текст) — үнэлэхгүй */
 export const isFlowDraft = (d) => Boolean(d && d.flow && typeof d.flow === 'object');
+/** Захиалгын алхмын дунд зураг / файл ирсэн ноорог (`flow.media`): бот сануулаад захиалгыг үргэлжлүүлсэн — зургийг ажилтан үзнэ */
+export const isMediaFlowDraft = (d) => isFlowDraft(d) && d.flow.media === true;
 /** Чатын захиалгын бүртгэлийн төлөв (messenger_bookings: status + payStatus) → { tone, text } */
 export function bookingStatusText(r) {
   const s = r && r.status;
@@ -209,7 +211,7 @@ export const SEND_REASON_TEXT = {
 };
 export const sendReasonText = (code) => SEND_REASON_TEXT[String(code ?? '')] || String(code ?? '');
 /** Илгээсэн мессежийн төрөл (өдрийн нэгтгэл sent.<төрөл> — api/_lib/outbound.js SEND_KINDS) */
-export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«хариуцсан ажилтанд шилжүүллээ» мэдэгдэл', media: 'зураг/файлын мэдэгдэл', booking: 'цаг захиалгын алхам' };
+export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«хариуцсан ажилтанд шилжүүллээ» мэдэгдэл', media: 'зураг/файлын мэдэгдэл', booking: 'цаг захиалгын алхам', pay: 'төлбөрийн төлөвийн хариу (ажилтны ярианд)' };
 
 /**
  * Ноорогийн илгээлтийн төлөв → { tone, text } (картын тэмдэг); илгээх оролдлого хийгээгүй (сүүдэр, хуучин ноорог) = null.
@@ -263,7 +265,8 @@ export function draftMatches(d, filter) {
   if (filter === 'flow') return isFlowDraft(d);
   if (filter === 'unrated') return !d.rating && !isFlowDraft(d);
   if (filter === 'auto') return d.route === 'auto_candidate' && !isFlowDraft(d);
-  if (filter === 'handoff') return d.route === 'handoff';
+  // Захиалгын алхмын дунд зураг / файл ирсэн ноорог ч энд: бот захиалгыг үргэлжлүүлсэн ч зургийг ХҮН үзэх ёстой
+  if (filter === 'handoff') return d.route === 'handoff' || isMediaFlowDraft(d);
   return true;
 }
 

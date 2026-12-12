@@ -3,7 +3,7 @@
    ноорогийн үнэлгээний дараах хямралын шалгалт хуваалцана.
    ========================================================================== */
 import { session, errText } from './core.js?v=2c361933';
-import { apiErrorText } from './messenger-lib.js?v=88912222';
+import { apiErrorText } from './messenger-lib.js?v=33e780c0';
 
 const codeErr = (code, body) => Object.assign(new Error(code), { apiCode: code, body });
 /** Хариу ирэхгүй (сүлжээ гацсан) бол ийм хугацааны дараа таслана — функцийн дээд хугацаа 60 с (аудит: «Зогсоох» гацдаг байв) */

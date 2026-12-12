@@ -13,6 +13,7 @@
  *   · /services: нуусан үнэтэй мөрд нууц түлхүүрт `internal_price`                     src/lib/price-visibility.ts
  * Тест `calls` (дуудлагын бүртгэл), `bookings`, `pay(id)`, `payLate(id)`, `failNext(...)`-оор удирдана.
  */
+import './_no-network.mjs';
 export const FAKE_UB_KEY = `sk_live_${'A'.repeat(43)}`;
 export const FAKE_UB_BASE = 'https://ub.test/api/v1/web';
 

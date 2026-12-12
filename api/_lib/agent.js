@@ -18,10 +18,10 @@ import { unansweredUserText } from './social/conversation-logic.js';
 import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
 import { handoffTopic } from './social/handoff-topic.js';
 import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
-import { detectRiskSignals } from './social/intents.js';
+import { detectRiskSignals, intentDef, isIntent } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
-import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, isPaymentTalk, withNotice, withSuffix } from './booking/flow.js';
+import { BOOK_QR, RESUME_QR, NOTICE, isExistingBookingTalk, isPaymentTalk, payKeptNote, payLateNote, unfinishedNote, withNotice, withSuffix } from './booking/flow.js';
 
 /** Захиалгын холбоос нэмэх сэдэв */
 const LINK_INTENTS = new Set(['booking', 'price', 'service_info', 'promotion']);
@@ -42,6 +42,26 @@ export const FLOW_PROMPT_VERSION = 'booking-flow-v1';
  * (flow.js isExistingBookingTalk — хоёр дахь шүүлтүүр).
  */
 const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply']);
+/**
+ * Ажилтанд шилжүүлсэн шалтгаан «гэмгүй» эсэх — pipeline үүгээр шийднэ: төлбөр хүлээж буй захиалгатай ярианд шилжсэний дараа
+ * «төлчихлөө» гэсэн БИЧВЭРТ бот төлбөрийн төлөвөөр хариулж болох уу (`payTextOk`; «Төлбөр шалгах» товч үүнээс үл хамаарна).
+ * Гэмгүй = AI мессежийг (түүхийн хариулаагүй хэсэгтэй нь) уншиж ИТГЭЛТЭЙ ангилсан, шалтгаан БҮР доорх жагсаалтад: үйлчлүүлэгч
+ * өөрөө ажилтан хүссэн, эсвэл AI эрсдэлгүй асуултад хариулж чадаагүй (мэдлэгт байхгүй, зохиосон үнэ…). Гэмгүй БИШ (жагсаалтад
+ * байхгүй бүхэн — шинэ шалтгаан нэмэгдвэл анхдагчаар хаалттай): кодын эрсдэлийн дохио, AI-ийн эрсдэлтэй сэдэв / `human_reason =
+ * 'risk'`, AI эргэлзсэн (`low_confidence`), латин бичвэр (`foreign_script` — кодын шалгалт уншдаггүй), AI хариу өгөөгүй (алдаа,
+ * татгалзсан, сарын / өдрийн хязгаар).
+ * AI-ийн ӨӨРИЙН сэдэв (`aiIntent` — proposal.intent) мөн эрсдэлгүй байх ёстой: «Ажилтантай ярья, нүд харахгүй болчихлоо» мессежид
+ * кодын «ажилтан хүссэн» дохио сэдвийг дарж (policy.js resolveIntent), AI-ийн «эмнэлгийн асуулт» гэсэн ангилал шалтгаануудад
+ * харагдахгүй үлддэг байв (4-р шалгалт). Танигдаагүй сэдэв = гэмгүй биш.
+ */
+/** Эрсдэлийн оролтын урт цонх (мөр): ажилтных ярианд өдрийн тагийн хэмжээний төлөвийн хариу + товч дарсан мөрүүдийг давна */
+const RISK_TURNS = 120;
+/** Эрсдэлийн урт оролтын дээд урт (тэмдэгт): RISK_TURNS мөр × Messenger-ийн мессежийн дээд урт (2000) — практикт таслахгүй (хамгаалалт л) */
+const RISK_CHARS = 300_000;
+const BENIGN_HANDOFF = new Set(['intent_human:human_request', 'signal:human_request', 'llm_needs_human', 'empty_reply', 'invented_price', 'invented_percent', 'invented_offer']);
+const benignIntent = (key) => isIntent(key) && (intentDef(key).risk !== 'human' || key === 'human_request');
+const benignHandoff = (f, aiIntent) => f.route === 'handoff' && Array.isArray(f.reasons) && f.reasons.length > 0 && f.reasons.every((r) => BENIGN_HANDOFF.has(r))
+  && (f.signals ?? []).every((s) => s === 'human_request') && f.humanReason !== 'risk' && benignIntent(aiIntent);
 /** Чатаар захиалах боломжтой ярианд үнэ/үйлчилгээний хариуны доор сайтын холбоосын ОРОНД (товч: BOOK_QR) */
 export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарна уу, эсвэл «цаг авъя» гэж бичнэ үү.';
 /** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
@@ -143,6 +163,20 @@ export function createAgent(deps) {
     return { threadId: psidHash, replyToEventId, userText, context: ctx, mode: live ? 'auto' : 'shadow' };
   }
 
+  /**
+   * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`)
+   * ӨМНӨ үлдсэн хариулаагүй мессежүүд (unansweredUserText pastStatus). Тийм мөр байхгүй бол `userText` хэвээр.
+   */
+  const riskInput = (userText, turns) => {
+    // Таслалтгүй шахам (RISK_CHARS): анхдагч «эхний 2000 тэмдэгт» таслалт урт цонхтой хамт хуучин урт мессежүүдийн ард бичсэн
+    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно
+    const narrow = unansweredUserText(turns, { max: RISK_CHARS });
+    const wide = unansweredUserText(turns, { pastStatus: true, max: RISK_CHARS });
+    // Төлөвийн мөрийн цаана хариулаагүй мессеж байвал: `userText` (энэ багц) + БҮТЭН өргөн текст байгаа дарааллаараа (сүүлийн хэсэг
+    // давхардана — дохио хайхад саадгүй; төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч зэрэгцээ үлдэнэ)
+    return wide.length > narrow.length ? [userText, wide].filter(Boolean).join('\n') : userText;
+  };
+
   const dateOf = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
   /**
    * AI тодруулга залгах эсэх. Амьд ярианд — бот энэ ярианд сүүлд ЖИНХЭНЭЭР илгээсэн мөчөөс (thread.lastBotSentAt; ажилтан
@@ -176,15 +210,17 @@ export function createAgent(deps) {
    * ажилтнаас буцсан) «Ажилтантай ярих» товч нэмэгдэнэ (withHumanQuick). Танилцуулга нэг мөр болсноос хойш (2026-12-01)
    * «Цаг захиалмаар байна» гэж эхэлсэн ярианы эхний мессежид ажилтанд хүрэх зам заасан үг ч, товч ч үлдээгүй байсан
    * (эзэмшигч 2026-12-01). Танилцуулгагүй алхмын мессеж хэвээр — зөвхөн өөрийн товчнууд.
+   * `plain` — яриа ажилтных үеийн төлбөрийн төлөвийн хариу: «Ажилтантай ярих» товч нэмэхгүй (ажилтан аль хэдийн энэ ярианд).
    */
-  const flowTexts = (flow, thread) => {
+  const flowTexts = (flow, thread, plain = false) => {
     let withDisclosure = disclose(thread, true);
     const compose = (body) => composeBotReply(body, { clinicName: CLINIC.name, withDisclosure });
     if (withDisclosure && flow.buttons && compose(flow.text).length > BUTTON_TEXT_MAX) withDisclosure = false;
-    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure ? withHumanQuick(flow) : flow).quickReplies ?? [] };
+    return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure && !plain ? withHumanQuick(flow) : flow).quickReplies ?? [] };
   };
-  const flowSend = (flow, t) => ({
-    kind: flow.handoff ? 'handoff' : 'booking', text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
+  /** `kind` — илгээх төрлийг дуудагч заасан (ажилтных ярианд: 'pay' — буцаан олголтын мэдэгдэл ч ярианы төлвийг хөндөхгүй) */
+  const flowSend = (flow, t, kind = null) => ({
+    kind: kind ?? (flow.handoff ? 'handoff' : 'booking'), text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
     quickReplies: t.quickReplies, ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
   });
   /** Ноорогт бичих товчны гарчгууд = ИЛГЭЭГДЭХ товчнууд (утасны товч гарчиггүй — Meta өөрөө тавина) */
@@ -192,8 +228,9 @@ export function createAgent(deps) {
 
   /**
    * Мэдлэг + яриа → Claude → бодлого → ноорогийн талбарууд (replyDraft ба testDraft хуваалцана).
+   * `benign` — ажилтанд шилжүүлсэн шалтгаан гэмгүй эсэх (benignHandoff; AI-ийн өөрийн сэдвийг ноорогт хадгалахгүй тул талбараас гадуур).
    * @returns {Promise<{ status: 'error', code: string, reason: string|null, retry: boolean, run: object }
-   *   | { status: 'ok'|'fallback', fields: Record<string, any>, run: object }>}
+   *   | { status: 'ok'|'fallback', fields: Record<string, any>, run: object, benign?: boolean }>}
    */
   async function generate({ k, turns, userText, thread, mode, runBase, t0 = Date.now(), live = false }) {
     const signals = detectRiskSignals(userText);
@@ -261,10 +298,7 @@ export function createAgent(deps) {
     } else if (decision.route === 'handoff') {
       wouldSend = templateText(templateReply, thread, live);
     }
-    return {
-      status: 'ok',
-      run,
-      fields: {
+    const fields = {
         route: decision.route,
         intent: decision.intent,
         signals: decision.signals,
@@ -284,8 +318,8 @@ export function createAgent(deps) {
         aiReason: proposal.reason,
         model: result.model,
         promptVersion: SOCIAL_PROMPT_VERSION,
-      },
     };
+    return { status: 'ok', run, fields, benign: benignHandoff(fields, proposal.intent) };
   }
 
   return {
@@ -293,14 +327,17 @@ export function createAgent(deps) {
      * Зураг/видео/дуу л ирсэн — LLM-гүй загвар ноорог. Амьд ярианд `send` (зургийн загвар хариу) буцаана; зөвхөн стикер
      * (👍) бол илгээхгүй, ажилтанд шилжүүлэхгүй (`quiet`). Текстэд эмнэлгийн утас (мэдлэгээс; уншиж чадаагүй бол сайтын тогтмол).
      * Зураг + текст нэг багцад ирвэл энд биш — AI-ийн замаар (текстийн дохио, сэдвээр).
+     * `note` — чатаар цаг захиалах урсгалын дундуур ирсэн (хоёр дахь) файл: загвар текстийн ДООР захиалгын тухай нэг мөр
+     * ('pay' = захиалга, «Төлбөр шалгах» товч хэвээр; 'unfinished' = захиалга дуусаагүй үлдлээ) — захиалга чимээгүй алга болохгүй.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
-     *   live?: boolean, stickerOnly?: boolean }} input
+     *   live?: boolean, stickerOnly?: boolean, note?: 'pay'|'pay_late'|'unfinished'|null }} input   pay_late — цаг хадгалах хугацаа дууссан
      */
-    async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false }) {
+    async mediaDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, stickerOnly = false, note = null }) {
       const [turns, clinicPhone] = await Promise.all([store.recentTurns(psidHash, CONTEXT_TURNS), clinicPhoneOrDefault()]);
       const quiet = Boolean(live && stickerOnly);
       const tpl = handoffTemplate('media', clinicPhone);
-      const wouldSend = templateText(tpl, thread, live);
+      const extra = !live || quiet ? '' : note === 'pay' ? payKeptNote : note === 'pay_late' ? payLateNote : note === 'unfinished' ? unfinishedNote(bookingUrl()) : '';
+      const wouldSend = [templateText(tpl, thread, live), extra].filter(Boolean).join('\n\n');
       const saved = await store.saveDraftEx({
         replyToEventId,
         eventStatus,
@@ -313,6 +350,7 @@ export function createAgent(deps) {
         }),
         run: null,
       });
+      // (`payTextOk` ҮГҮЙ: зураг / файлыг хэн ч үзээгүй — түүний ард «төлчихлөө» бичвэрт бот хариулахгүй; «Төлбөр шалгах» товч хэвээр)
       return { route: 'handoff', finalized: true, draftId: saved.draftId, quiet, send: saved.created && !quiet ? sendFor(live, 'handoff', wouldSend, 'media') : null };
     },
 
@@ -321,14 +359,20 @@ export function createAgent(deps) {
      * 'booking'; буцаан олголт г.м. ажилтанд шилжих бол 'handoff'); жинхэнэ илгээлт pipeline → sendGuarded.
      * Ноорогт ХАДГАЛАГДАХ хувилбар (нэрийг «[нэр]» болгосон) бичигдэнэ; AI-ийн ноорогийн тоо, үнэлгээнд тооцогдохгүй.
      * Танилцуулгын мөртэй явах мессежид «Ажилтантай ярих» товч нэмэгдэнэ (flowTexts) — ноорогийн `quickReplies` = илгээгдэх товчнууд.
+     * `media` — алхмын дунд зураг / файл ирсэн (сануулга + алхам): ноорогт тэмдэглэнэ (`flow.media`, шалтгаан «media») — admin-ий
+     * «Ажилтанд шилжүүлэх» шүүлтэд харагдана (зургийг хүн үзэх ёстой). `kind: 'pay'` — яриа ажилтных үеийн төлбөрийн төлөвийн
+     * хариу: илгээх төрөл 'pay' (outbound.js зөвхөн энэ төрлийг ажилтных ярианд зөвшөөрнө), «Ажилтантай ярих» товчгүй.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
-     *     onSent?: Record<string, any>, maskEventIds?: string[] } }} input
+     *     onSent?: Record<string, any>, maskEventIds?: string[] }, media?: boolean, kind?: 'pay'|null }} input
      */
-    async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow }) {
+    async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow, media = false, kind = null }) {
       const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, true);
-      const t = flowTexts(flow, thread);
+      // Зураг / файлын сануулга «Ажилтантай ярих» гэж бичихийг заадаг — нэг товшилтоор хүрэх товчийг ч нэмнэ (багтвал;
+      // товчтой загвар, ажилтанд шилжүүлэх мессежид үгүй — withHumanQuick)
+      const shown = media ? withHumanQuick(flow) : flow;
+      const t = flowTexts(shown, thread, kind === 'pay');
       const route = flow.handoff ? 'handoff' : 'auto_candidate';
       const saved = await store.saveDraftEx({
         replyToEventId,
@@ -337,14 +381,14 @@ export function createAgent(deps) {
           ...base,
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
-          route, intent: 'booking', signals: [], reasons: ['booking_flow'], lint: [], sourceIds: [],
+          route, intent: 'booking', signals: [], reasons: media ? ['booking_flow', 'media'] : ['booking_flow'], lint: [], sourceIds: [],
           reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: flowQuickTitles(t),
-          confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step) },
+          confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step), ...(media ? { media: true } : {}) },
         }),
         run: null,
       });
-      return { route, finalized: true, draftId: saved.draftId, send: saved.created ? flowSend(flow, t) : null };
+      return { route, finalized: true, draftId: saved.draftId, send: saved.created ? flowSend(shown, t, kind) : null };
     },
 
     /**
@@ -375,11 +419,17 @@ export function createAgent(deps) {
         store.readUsage(month),
       ]);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
-      const signals = detectRiskSignals(base.userText);
+      // Эрсдэлийн шалгалтын оролт: ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`) ӨМНӨХ хариулаагүй мессежүүд ч
+      // орно — тэр мөр тэдэнд хариулаагүй (ноорогийн `userText`, төлбөрийн ярианы шалгалт хуучнаар — зөвхөн сүүлийн хэсэг)
+      // Товч олон дарагдсан бол төлөвийн мөрүүд 10 мөрийн цонхыг дүүргэж, өмнөх хариулаагүй мессежийг цонхноос гаргана (5-р шалгалт) —
+      // тийм мөр харагдсан үед л эрсдэлийн оролтод урт цонх уншина (ердийн хариуд нэмэлт уншилтгүй)
+      const riskTurns = turns.some((x) => x.statusOnly === true) ? await store.recentTurns(psidHash, RISK_TURNS) : turns;
+      const riskText = riskInput(base.userText, riskTurns);
+      const signals = detectRiskSignals(riskText);
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
       if (capReached(usage, settings)) {
-        const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, base.userText);
+        const tpl = templateFor(resolveIntent('other', signals), signals, k.phone, riskText);
         const wouldSend = templateText(tpl.text, thread, live);
         const saved = await store.saveDraftEx({
           draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: ['cap_reached'], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
@@ -391,7 +441,7 @@ export function createAgent(deps) {
         return { route: 'handoff', reason: 'cap_reached', finalized: true, draftId: saved.draftId, send: saved.created ? sendFor(live, 'handoff', wouldSend) : null };
       }
 
-      const g = await generate({ k, turns, userText: base.userText, thread, mode: settings.mode, runBase, t0, live });
+      const g = await generate({ k, turns, userText: riskText, thread, mode: settings.mode, runBase, t0, live });
       if (g.status === 'error') {
         // Ноорог бичихгүй — бүртгэл + статус. Түр зуурын алдаа бол event pending үлдэж дахин оролдоно (MAX_ATTEMPTS).
         // retryable — хямралын «дараалсан алдаа»-нд тоологдохгүй (crisis.js)
@@ -454,7 +504,7 @@ export function createAgent(deps) {
       const extraQuick = bookingReply ? (flow.active ? [RESUME_QR] : LINK_INTENTS.has(g.fields.intent) ? [BOOK_QR] : []) : [];
       const send = saved.created ? sendFor(live, fields.route, fields.wouldSend, undefined, base.userText, extraQuick) : null;
       if (g.status === 'fallback') return { route: 'handoff', reason: g.fields.reasons[0], finalized: true, draftId: saved.draftId, send };
-      return { route: g.fields.route, simulatedBot: g.fields.route === 'auto_candidate', finalized: true, draftId: saved.draftId, send };
+      return { route: g.fields.route, simulatedBot: g.fields.route === 'auto_candidate', finalized: true, draftId: saved.draftId, send, ...(g.benign === true ? { payTextOk: true } : {}) };
     },
 
     /**

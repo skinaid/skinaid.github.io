@@ -564,6 +564,43 @@ test('pipeline: нэг ярианд өдөрт ≤ 40 Claude дуудлага; �
   assert.deepEqual(s.sleeps, [2000, 2000, 2000]);
 });
 
+test('нууцлал: захиалга нэр / утасны алхамд тасарснаас хойших цонхонд (thread.bkMaskUntil) бичсэн нэр, дугаар — сүүдэр ярианд ч, ажилтных ярианд ч хадгалалтад «[нэр]» / «[утас]», AI-д очихгүй; ердийн асуулт, эрсдэлтэй бичвэр хэвээр; цонхгүй / цонх дууссан бол нууцлахгүй', async () => {
+  const { psidHash: ph } = await import('../../api/_lib/social/meta-events.js');
+  const h = ph(PAGE, PSID, ENV.PSID_SALT);
+  const thPath = `messenger_threads/${h}`;
+  const NAME = 'Дорж Сүрэн';
+  const rows = (s) => s.fake.list(`${thPath}/messages/`).map((p) => s.fake.read(p)).filter((m) => m.role === 'user').map((m) => m.text).sort();
+  const send = async (s, mid, text) => { s.advance(60_000); await s.post(body([msg(mid, text, s.clock().getTime() - 2000)])); };
+  const everywhere = (s) => allDocsJson(s.fake) + JSON.stringify(s.claudeCalls) + JSON.stringify(s.logs);
+  // Цонх нээлттэй: ярианы төлөв (бот / ажилтных) ба горимоос (сүүдэр — илгээх зам, захиалгын engine байхгүй) үл хамаарна
+  for (const state of ['bot', 'human']) {
+    const s = setup();
+    s.fake.seed(thPath, { state, ...(state === 'human' ? { humanSince: new Date(T0 - 60_000) } : {}), lockUntil: null, bkMaskUntil: new Date(T0 + 20 * 60_000) }, encodeFields);
+    await send(s, 'm_w1', NAME);
+    await send(s, 'm_w2', 'Утас-99112233');
+    await send(s, 'm_w3', 'Маргааш очиж болох уу');
+    // Эрсдэлтэй бичвэрийг БҮХЛЭЭР нь нууцлахгүй (ажилтан уншина) — дугаарыг нь webhook аль хэдийн «[утас]» болгосон
+    await send(s, 'm_w4', '99112233 нүүр хавдаад байна');
+    assert.deepEqual(rows(s), ['Маргааш очиж болох уу', '[нэр]', '[утас]', '[утас] нүүр хавдаад байна'].sort(), state);
+    assert.ok(!everywhere(s).includes('Дорж') && !everywhere(s).includes('Сүрэн') && !everywhere(s).includes('99112233'), `${state}: нэр / дугаар хаа нэгтээ үлдсэн`);
+    assert.equal(s.claudeCalls.length, state === 'bot' ? 4 : 0, state);
+    assert.equal(s.fake.list('messenger_drafts/').length, state === 'bot' ? 4 : 0, state);
+    const th = s.fake.read(thPath);
+    assert.deepEqual([th.state, th.bkMaskUntil?.getTime(), th.booking ?? null], [state, T0 + 20 * 60_000, null], state);
+  }
+  // Цонхгүй ярианд ердийн богино бичвэр «[нэр]» болохгүй (админы хуулбар, AI-ийн оролт гэмтэхгүй)
+  const plain = setup();
+  await send(plain, 'm_p1', NAME);
+  assert.deepEqual(rows(plain), [NAME]);
+  assert.ok(!('bkMaskUntil' in plain.fake.read(thPath)));
+  // Цонх дууссан: нууцлахгүй, талбар арилна
+  const late = setup();
+  late.fake.seed(thPath, { state: 'bot', lockUntil: null, bkMaskUntil: new Date(T0 + 30_000) }, encodeFields);
+  await send(late, 'm_l1', NAME);
+  assert.deepEqual(rows(late), [NAME]);
+  assert.equal(late.fake.read(thPath).bkMaskUntil, null);
+});
+
 test('webhook: Content-Length-гүй (chunked) 1 MB-аас том body → 413, бүхэлд нь уншихгүй', async () => {
   const { readBody, MAX_BODY_BYTES } = await import('../../api/_lib/webhook.js');
   let pulled = 0;

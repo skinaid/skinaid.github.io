@@ -12,7 +12,11 @@
  *   2. Серверт пэйжийн token ба аппын id тохируулсан (app id-гүй бол өөрийн echo-г «ажилтан» гэж андуурна).
  *   3. Тохиргоог ИЛГЭЭХИЙН ӨМНӨ ДАХИН уншина: горим «Автомат», яаралтай зогсоолт унтраалттай, үзэгчид таарсан
  *      (`isLive`: бүгд, эсвэл туршилтын акаунт) — Claude бодож байх хооронд эзэмшигч зогсоосон бол явахгүй.
- *   4. Яриаг манай апп эзэмшиж байгаа (standby биш), ярианы төлөв `bot` (ажилтан хариулж байвал чимээгүй).
+ *   4. Яриаг манай апп эзэмшиж байгаа (standby биш), ярианы төлөв `bot` (ажилтан хариулж байвал чимээгүй). Ганц үл хамаарах
+ *      зүйл: төрөл `pay` (чатаар авсан захиалгын ТӨЛБӨРИЙН ТӨЛӨВ — «Төлбөр шалгах» товчны хариу) ажилтных (`human`) ярианд ч
+ *      явна: захиалга UB Beauty-д аль хэдийн үүссэн, үйлчлүүлэгч төлсөн байж болзошгүй — 12 цаг хариугүй орхихгүй. Тэр
+ *      илгээлт ярианы төлвийг (`human`, шилжсэн мөч) ӨӨРЧЛӨХГҮЙ; яаралтай зогсоолт (`paused`), 5б (ажилтан яг одоо хариулж
+ *      байна), бусад бүх нөхцөл хэвээр үйлчилнэ.
  *   5. Хэрэглэгчийн сүүлийн мессежээс ≤ 23.5 цаг (Meta-ийн 24 цагийн цонх; `messaging_type: RESPONSE`).
  *   5а. Хариулж буй мессеж ШИНЭ: ≤ MAX_REPLY_AGE_MS (Meta хуучин webhook-ийг хэдэн цагийн дараа дахин хүргэж болно), мөн
  *      ботын өмнө нь хариулсан мессежээс ХОЙШ бичигдсэн (дараалал алдагдаж ирсэн хуучин мессежид хариулахгүй) — үгүй бол 'stale'.
@@ -20,8 +24,8 @@
  *      хариулсан (echo түгжээ хүлээгээд pending үлдсэн), эсвэл яриаг өөр апп авсан бол → 'human_active' (ажилтны дээгүүр
  *      хариулахгүй). Meta-ийн автомат хариу (≤ 8 с), манай ботын өөрийн echo саад биш.
  *   6. Таг: ярианд УБ өдөрт ≤ THREAD_DAILY_SEND_MAX; нийт өдөрт ≤ DAILY_SEND_MAX (гогцоо, халдлагын таслуур).
- *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media | booking (чатаар цаг захиалах алхам —
- *      нэмж `bookingLive`: захиалга асаалттай, үзэгчид таарсан; үгүй бол 'booking_off'). Мессежийн ХЭЛБЭР (quick reply ≤ 13,
+ *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media | booking | pay (чатаар цаг захиалах алхам,
+ *      төлбөрийн төлөв — нэмж `bookingLive`: захиалга асаалттай, үзэгчид таарсан; үгүй бол 'booking_off'). Мессежийн ХЭЛБЭР (quick reply ≤ 13,
  *      гарчиг ≤ 20, товчтой загварын текст ≤ 640, ≤ 3 товч — meta-send.js buildMessage) эзэмшихээс ӨМНӨ шалгагдана: буруу
  *      хэлбэр event-ийн ганц хариуг «идэхгүй».
  *   8. Энэ event-д өмнө илгээгээгүй: `messenger_outbound/o_<event>`-ийг exists=false-оор эзэмшинэ (давтан webhook, retry,
@@ -55,7 +59,9 @@ export const SEND_WINDOW_MS = 23.5 * 3600_000;
 export const THREAD_DAILY_SEND_MAX = 40;
 /** Нийт өдөрт илгээх оролдлогын дээд тоо (таслуур) */
 export const DAILY_SEND_MAX = 500;
-export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media', 'booking']);
+export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media', 'booking', 'pay']);
+/** Чатаар цаг захиалахын төрлүүд — «Чатаар цаг захиалах» асаалттай, энэ ярианд зөвшөөрөгдсөн үед л */
+const BOOKING_KINDS = new Set(['booking', 'pay']);
 export const SEND_TEXT_MAX = 2000;
 /** Хариулж буй хэрэглэгчийн мессеж үүнээс хуучин бол илгээхгүй (хожимдсон хариу төөрөгдүүлнэ — ажилтан хариулна) */
 export const MAX_REPLY_AGE_MS = 15 * 60_000;
@@ -120,11 +126,12 @@ export function createOutbound(deps) {
     if (settings.killSwitch !== false) return no('kill_switch');
     if (!isThreadId(input.psidHash) || !isLive(settings, input.psidHash)) return no('audience');
     // Захиалгын алхам: «Чатаар цаг захиалах» асаалттай, энэ ярианд зөвшөөрөгдсөн үед л (Claude/UB бодож байх хооронд унтраасан бол явахгүй)
-    if (input.kind === 'booking' && !bookingLive(settings, input.psidHash)) return no('booking_off');
+    if (BOOKING_KINDS.has(input.kind) && !bookingLive(settings, input.psidHash)) return no('booking_off');
 
     if (input.standby === true) return no('standby');
     const thread = input.thread && typeof input.thread === 'object' ? input.thread : {};
-    if (thread.state !== 'bot') return no('human_active');
+    // Ажилтных ярианд ЗӨВХӨН төлбөрийн төлөв (`pay`) — бусад бүх төрөл чимээгүй. `paused` төлөвт юу ч явахгүй
+    if (thread.state !== 'bot' && !(input.kind === 'pay' && thread.state === 'human')) return no('human_active');
     const lastUserAt = asDate(thread.lastUserAt);
     const age = lastUserAt ? t.getTime() - lastUserAt.getTime() : Infinity;
     if (!(age >= -5 * 60_000 && age < SEND_WINDOW_MS)) return no('window');
@@ -221,14 +228,22 @@ export function createOutbound(deps) {
       // Meta-ийн mid-г хадгалахгүй — зөвхөн ботын мөрийн id (hash; echo-гийн event id-тай ижил). Meta mid буцаагаагүй бол
       // (ховор) бүртгэлийн id-аас: ярианы түүхэнд ботын хариу заавал үлдэнэ (эс бөгөөс дараагийн хариу хуучин асуултыг давтана)
       const botMessage = ok
-        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1) }
+        ? { id: mid ? eventDocId(cfg.pageId, mid) : `b_${claim.id}`, text: redactForLlm(stored).slice(0, SEND_TEXT_MAX), textHash: echoFingerprint(redactForLlm(stored)), at: new Date(answeredAt.getTime() + 1),
+          // Ажилтных ярианд явсан төлбөрийн төлөв: өмнөх мессежүүдэд «хариулт» БИШ мөр (conversation-logic.js unansweredUserText)
+          ...(kind === 'pay' ? { statusOnly: true } : {}) }
         : null;
       /** Ярианы төлөв: амжилттай → тоолуур, хариулсан мөч, дуудагчийн `threadFieldsOnSent` (захиалгын дараагийн алхам)
        *  (+ ажилтанд шилжүүлсэн мэдэгдэл бол хүнд — үргэлж давна); thread_owned → хүнд */
       const onSent = input.threadFieldsOnSent && typeof input.threadFieldsOnSent === 'object' ? input.threadFieldsOnSent : {};
+      // Ажилтных ярианд явсан төлбөрийн төлөв (`pay`): ярианы төлөв, шилжсэн мөчийг хөндөхгүй (12 цагийн тооллыг шинээр эхлүүлэхгүй)
+      const staffThread = input.thread?.state === 'human';
+      const offWas = asDate(input.thread?.payTextOff);
       const threadFields = ok
         ? { lastBotSentAt: t, sendDay: today, sendDayCount: threadCount + 1, lastAnsweredAt: answeredAt, ...onSent, ...(HUMAN_KINDS.has(kind) ? { state: 'human', humanSince: t, lastBotSentAt: null } : {}) }
-        : error.kind === 'thread_owned' ? { state: 'human', humanSince: t } : {};
+        // (lastBotSentAt: null — ажилтных болсон ярианд дараа нь явах ботын мессеж (төлбөрийн төлөв) танилцуулгын мөртэй байна)
+        // thread_owned: яриа ажилтных болно — ботын «гэмгүй» шилжүүлэлт биш тул «төлчихлөө» бичвэрийн зам хаалттай (payTextOff = мөч)
+        // — өмнөх хаалтын мөч хожуу бол тэр нь: хаалтын мөч ухрахгүй)
+        : error.kind === 'thread_owned' && !staffThread ? { state: 'human', humanSince: t, lastBotSentAt: null, payTextOff: offWas && offWas.getTime() > t.getTime() ? offWas : t } : {};
       const started = Date.now();
       for (let i = 1; i <= FINISH_ATTEMPTS; i++) {
         try {

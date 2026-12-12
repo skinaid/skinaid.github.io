@@ -7,7 +7,14 @@
  *   { v: 1, flowId (16 үсэг), step: 'cat'|'svc'|'confirmSvc'|'day'|'staff'|'time'|'name'|'phone'|'pay',
  *     token (8 үсэг — сүүлд ИЛГЭЭСЭН цэсний), options[] (одоогийн цэсний утгууд; дугаар = индекс + 1), page,
  *     cat, svc { id, name, dur }, staff { mode: 'any'|'one', id, name }, win, date, slot { start, label, doctorId, doctorName },
- *     name (захиалга дуустал л), ref (12 үсэг), bookingId, holdUntil, info { serviceName, date, label }, startedAt, updatedAt }
+ *     name (захиалга дуустал л), ask (нэр мөн эсэхийг асуусан үг — name-тэй ижил хугацаанд), media + mediaAt (энэ урсгалд
+ *     зураг / файл ирсэн эсэх, анхных нь мөч), ref (12 үсэг), bookingId, holdUntil, info { serviceName, date, label }, startedAt, updatedAt }
+ *   `messenger_threads/{h}.bkMaskUntil` — урсгал нэр / утасны алхамд ажилтанд шилжиж тасарсан бол (cancelFields) энэ мөч хүртэл
+ *   ирсэн нэр / дугаар шиг бичвэрийг нууцална (privateMasks). Зөвхөн огноо — хувийн мэдээлэл биш.
+ *   `messenger_threads/{h}.bkMediaAt` — зургийн хариу урсгалыг дуусгасан («төлөгдөж баталгаажлаа» г.м.) бол тэр зургийн мөч:
+ *   араас нь дараалан (MEDIA_BURST_MS дотор) ирсэн зураг мөн л «нэг удаа» (engine.media). Зөвхөн огноо; хуучирмагц арилна.
+ *   `messenger_threads/{h}.payTextOff` (мөч | байхгүй) — ажилтных ярианд «төлчихлөө» гэсэн бичвэрт төлбөрийн төлөвөөр
+ *   хариулах зам хаалттай: хамгийн сүүлийн хаах шалтгааны мөч (pipeline.js тооцно — шалтгаануудыг тэндээс үзнэ үү).
  *
  * Payload (meta-events.js safeCode тоон дараалалтай кодыг PII гэж ХАЯДАГ тул UUID, огноо, цаг ХЭЗЭЭ Ч орохгүй — богино индекс):
  *   BK:start · BK:resume · BK:pay:<ref> · BK:<token>:<n> (n = 1..99) · BK:<token>:<үйлдэл>
@@ -19,7 +26,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { detectRiskSignals } from '../social/intents.js';
-import { HUMAN_QUICK_REPLY } from '../social/disclosure.js';
+import { HUMAN_QUICK_REPLY, handoffTemplate } from '../social/disclosure.js';
 
 export const FLOW_VERSION = 1;
 /** Ийм хугацаанд идэвхгүй бол урсгал дуусна */
@@ -86,6 +93,29 @@ export function expiryOf(state, now) {
 /** Hold хүчинтэй (төлбөр хүлээж байгаа) эсэх */
 export const holdLive = (state, now) => Boolean(state && state.step === 'pay' && asDate(state.holdUntil) && state.holdUntil.getTime() > now.getTime());
 
+const CLEARED = Object.freeze({ booking: null, bkExpireAt: null });
+/** Нэр / утас асуудаг алхам — эдгээрт тасарсан урсгалын дараа ч үйлчлүүлэгч нэр, дугаараа бичиж болзошгүй */
+const PRIVATE_STEPS = new Set(['name', 'phone']);
+const within = (at, now, ms) => { const d = asDate(at); return Boolean(d) && now.getTime() - d.getTime() < ms; };
+/** Нэг дор дараалан илгээсэн зургууд (мессеж тус бүр тусдаа ирдэг) — анхных нь мөчөөс ийм хугацаанд ирсэн нь «нэг удаа» */
+export const MEDIA_BURST_MS = 60_000;
+
+/**
+ * Яриа ажилтанд шилжих үед (бот шилжүүлсэн, эсвэл ажилтан хариулсан) урсгалын төлөвт юу бичих вэ — thread-д бичих талбар:
+ *   · төлбөр хүлээж буй (`pay`, идэвхтэй) → {} : төлөв ХЭВЭЭР. UB Beauty-д захиалга, hold аль хэдийн үүссэн — «Төлбөр шалгах»
+ *     товч ажилтанд шилжсэн ярианд ч хариулсаар байна (engine.payStatus);
+ *   · нэр / утас асууж байсан → төлөв арилна (нэр, сонголт), `bkMaskUntil` = одоо + 30 минут: урсгал дууссан ч энэ хугацаанд
+ *     ирсэн дугаар / тодорхой нэр бүхий бичвэрийг нууцална (privateMasks). Зөвхөн САЯХАН хөдөлсөн урсгалд (идэвхтэй, эсвэл
+ *     хугацаа нь дуусаад 30 минут өнгөрөөгүй) — хэдэн цагийн өмнө орхигдсон төлөв (cron арилгах хүртэл үлддэг) цонх нээхгүй;
+ *   · бусад алхам, хугацаа нь дууссан төлбөрийн төлөв → арилна.
+ */
+export function cancelFields(state, now) {
+  if (!state || typeof state !== 'object') return {};
+  if (state.step === 'pay' && isActive(state, now)) return {};
+  if (state.v === FLOW_VERSION && PRIVATE_STEPS.has(state.step) && within(state.updatedAt, now, 2 * FLOW_IDLE_MS)) return { ...CLEARED, bkMaskUntil: new Date(now.getTime() + FLOW_IDLE_MS) };
+  return { ...CLEARED };
+}
+
 export function newFlow(now, flowId = newToken(16)) {
   return { v: FLOW_VERSION, flowId, step: 'cat', token: '', options: [], page: 0, cat: null, svc: null, staff: { mode: 'any', id: null, name: null }, win: null, date: null, slot: null, name: null, ref: null, bookingId: null, holdUntil: null, info: null, startedAt: now, updatedAt: now };
 }
@@ -115,6 +145,68 @@ export function parseTyped(text) {
   return null;
 }
 
+/**
+ * «“…” — захиалгад бичих таны нэр мөн үү?» асуултад ГАРААР бичсэн хариу (товч дарахын оронд): 'y' — мөн («Мөн», «Зөв», «Тийм ээ»,
+ * «За», «Ок»); 'n' — биш («Үгүй», «Биш», «Буруу», «Тийм биш», «Үгүй ээ, асуулт байна»); бусад → null.
+ * Харьцуулахдаа гар утсан дээрх түгээмэл бичлэгийг нэг хэлбэрт оруулна: «ү → у», «ө → о», «й → и» («Угуй», «Мон», «Зов», «Тиим»),
+ * төгсгөлийн сул үг («ээ», «шүү», «байна»), латин галиг («ugui», «bish», «buruu», «tiim», «mun», «zuv», «ok»). «Мөн» — БҮТЭН
+ * мессеж тийм хариу байх ёстой (нарийн); «биш» — ЭХНИЙ үг нь л хангалттай (өргөн: буруу таарвал ажилтанд шилжинэ — аюулгүй тал).
+ * Эдгээр хариу хэзээ ч НЭР болохгүй (parseName мөн шалгана; аудит 2026-12-07: «Угуй» нэрээр захиалга үүсэж байв).
+ * Тийм гэж ТООЦОХГҮЙ (4-р шалгалт): асуултын тэмдэгтэй бичвэр («Мөн?», «Тийм үү?» — хариулт биш, эргүүлж асуусан), тийм гэсэн үггүй
+ * дан «Нэр», «Миний нэр» (өгүүлбэр дуусаагүй). Эдгээрт нэрийг шинээр асууна.
+ */
+const foldAnswer = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/ү/g, 'у').replace(/ө/g, 'о').replace(/й/g, 'и')
+  .replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+const ANSWER_TAIL = '(?:шуу|шу|баина|бна|ээ|оо|аа|э|shuu|baina|bn|ee|oo|aa)*';
+const NO_WORD = '(?:угуи|биш|буруу|ugui|ugu|ugvi|bish|buruu|no|nope)';
+const YES_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:мон|зов|тиим|заа?|ок|океи|ok|okay|okey|yes|tiim|zaa?|mun|mon|zuv|zov)(?:мон|зов|тиим)?${ANSWER_TAIL}$`, 'u');
+const NO_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:тиим|мон|зов)?${NO_WORD}${ANSWER_TAIL}$`, 'u');
+const NO_FIRST_RE = new RegExp(`^${NO_WORD}(?:ээ|оо|аа|э|ee|oo)?$`, 'u');
+/** Бүхэлдээ үгүйсгэл (≤ 4 үг; үг бүр «үгүй / биш / буруу», эсвэл «тийм / мөн / зөв» + үгүйсгэл, төгсгөлийн сул үг, «миний нэр») */
+const NO_SIDE_RE = /^(?:тиим|мон|зов|минии|нэр|шуу|шу|баина|бна|ээ|оо|аа|э|shuu|baina|bn|ee|oo|aa)$/u;
+const pureNo = (text) => {
+  const words = foldAnswer(text).split(' ').filter(Boolean);
+  return words.length > 0 && words.length <= 4 && words.some((w) => NO_FIRST_RE.test(w)) && words.every((w) => NO_FIRST_RE.test(w) || NO_SIDE_RE.test(w));
+};
+/** Асуултын тэмдэгтэй бичвэр — хариулт биш, эргүүлж асуусан */
+const asksBack = (text) => /[?¿؟]/u.test(String(text ?? '').normalize('NFKC'));
+export function parseAskAnswer(text) {
+  const s = foldAnswer(text);
+  if (!s) return null;
+  const words = s.split(' ');
+  const joined = words.join('');
+  if (NO_FIRST_RE.test(words[0]) || (words.length <= 4 && NO_RE.test(joined))) return 'n';
+  return words.length <= 4 && !asksBack(text) && YES_RE.test(joined) ? 'y' : null;
+}
+/**
+ * «“Нялхмаа” — таны нэр мөн үү?» асуултад асуусан үгээ ДАВТАЖ хариулсан бичвэр («Тийм, Нялхмаа», «Нялхмаа мөн», «Нялхмаа биш ээ»)
+ * → 'y' | 'n'; бусад → null. Давтсан үг эрсдэлийн язгууртай тул эрсдэлийн шалгалт уг хариуг ажилтанд шилжүүлж, нэрийг нууцлалгүй
+ * AI руу илгээдэг байв (4-р шалгалт). Нөхцөл: асуусан үг (үгс) бичвэрт яг тэр хэлбэрээрээ, дараалан орсон; түүнийг хассан
+ * ҮЛДЭГДЭЛ нь тийм / үгүй гэсэн хариу (parseAskAnswer) бөгөөд ямар ч эрсдэлийн дохиогүй. Үлдэгдэлгүй (нэрээ л давтсан), өөр үгтэй
+ * («Нялхмаа гэдэг», «Нялхмаа хавдсан») бол null — хуучнаар.
+ * @param {string|null|undefined} ask  асуусан үг (төлөвийн `ask`)  @param {string} text
+ */
+export function parseAskEcho(ask, text) {
+  const tokens = (v) => String(v ?? '').normalize('NFKC').toLowerCase().match(/\p{L}+/gu) ?? [];
+  const asked = tokens(ask);
+  const words = tokens(text);
+  if (!asked.length || words.length <= asked.length) return null;
+  let at = -1;
+  for (let i = 0; i + asked.length <= words.length && at < 0; i++) if (asked.every((w, j) => words[i + j] === w)) at = i;
+  if (at < 0) return null;
+  const rest = [...words.slice(0, at), ...words.slice(at + asked.length)].join(' ');
+  if (detectRiskSignals(rest).length) return null;
+  const ans = parseAskAnswer(rest);
+  if (ans === 'y') return asksBack(text) ? null : 'y';
+  // «Үгүй» — ЭНД нарийн (parseAskAnswer-ийн «эхний үг л хангалттай» биш): үлдэгдэл БҮХЭЛДЭЭ үгүйсгэл байх ёстой. Ард нь өөр агуулгатай
+  // бичвэрийг («Нялхмаа биш нүд харахгүй болчихлоо») энд таавал бүхэлдээ «[нэр]» болж нуугдана — хуучнаар: эрсдэлийн зам,
+  // нууцлалгүй, AI уншина (5-р шалгалт)
+  return ans === 'n' && pureNo(rest) ? 'n' : null;
+}
+
+/** «Нэр засах» гэж гараар бичсэн (хураангуйн товчны нэр; «нэрээ засъя», «нэр солих») */
+export const isNameFixTyped = (text) => /^нэр(?:ээ|ийг)? (?:засах|засъя|засья|засна|солих|сольё|солино)$/u.test(fold(text));
+
 /** Өдөр («12/02», «12/02 Мя») эсвэл цаг («14:30», «14.30») бичсэн бол тохирох сонголтын дугаар (1-ээс); үгүй бол 0 */
 export function matchLabel(text, labels) {
   const s = fold(text).replace(/(\d)\.(\d)/g, '$1:$2');
@@ -130,25 +222,341 @@ export function matchLabel(text, labels) {
 const NOT_NAME = new Set(['сайн', 'байна', 'уу', 'үү', 'вэ', 'бэ', 'юу', 'юм', 'хэд', 'хэдэн', 'хэзээ', 'яаж', 'яах', 'хаана', 'хэн', 'ямар', 'яагаад',
   'болох', 'болно', 'болохгүй', 'тийм', 'үгүй', 'за', 'баярлалаа', 'мэдэхгүй', 'цаг', 'захиалах', 'захиална', 'захиалъя', 'авах', 'авъя', 'өөр', 'бас',
   'буцах', 'болих', 'цуцлах', 'цааш', 'төлбөр', 'шалгах', 'үнэ', 'хаяг', 'утас', 'дугаар', 'нэр', 'ажилтан', 'эмч', 'маргааш', 'өнөөдөр',
+  // «“…” — таны нэр мөн үү?» асуултад бичдэг хариу («Мөн», «Зөв», «Биш», «Буруу») — нэр биш (аудит 2026-12-07: «Мөн» нэрээр захиалга үүсэж байв)
+  'мөн', 'мөнөө', 'зөв', 'биш', 'буруу',
   'hi', 'hello', 'yes', 'no', 'ok', 'sain', 'baina', 'uu', 'tiim', 'ugui', 'za', 'bayarlalaa', 'tsag', 'zahialah', 'avah', 'une', 'utas']);
 
 /**
  * Бичсэн текст → захиалгад бичих нэр (2–60 тэмдэгт, ≤ 4 үг, үсэг/зай/цэг/зураас; кирилл эсвэл латин) эсвэл null:
  * цифр, асуултын тэмдэг, «[утас]», мэндчилгээ/асуух үг, эрсдэлийн дохиотой текст — нэр БИШ (ердийн AI замд очно).
  */
+// «Миний нэр Бат Болд», «Намайг Бат гэдэг», «Бат Болд байна» → «Бат Болд»
+const nameCore = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim()
+  .replace(/^(?:миний\s+нэр(?:ийг)?|нэр(?:ийг)?\s*[:-]?|намайг|би)\s+/iu, '')
+  .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
+  .trim();
+
 export function parseName(text) {
-  // «Миний нэр Бат Болд», «Намайг Бат гэдэг», «Бат Болд байна» → «Бат Болд»
-  const s = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:миний\s+нэр(?:ийг)?|нэр(?:ийг)?\s*[:-]?|намайг|би)\s+/iu, '')
-    .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
-    .trim();
+  const s = nameCore(text);
   if (s.length < 2 || s.length > 60) return null;
   if (!/^\p{L}[\p{L} .-]*$/u.test(s)) return null;
   const words = s.split(' ');
   if (words.length > 4 || !words.some((w) => w.replace(/[.-]/g, '').length >= 2)) return null;
   if (words.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[.-]/g, '')))) return null;
+  // «Мөн», «Угуй», «Бишээ», «Ок», «Bish» — тийм / үгүй гэсэн хариу нэр БИШ (ямар ч алхамд)
+  if (parseAskAnswer(s)) return null;
   if (detectRiskSignals(s).length) return null;
   return s;
+}
+
+/**
+ * Эрсдэлийн дохионы язгуураар («нялх», «нярай», «өсвөр» — насны бүлгийн дохио) эхэлдэг НЭР байж болзошгүй бичвэр: «Нялхмаа»,
+ * «Нярайхүү», «Өсвөрбаяр», «Б. Нялхмаа». parseName эдгээрийг эрсдэлтэй гэж буцаадаг тул нэрийн алхамд захиалга
+ * тасарч ажилтанд шилждэг байв — оронд нь «нэр мөн үү?» гэж асууна (renderNameAsk). Нөхцөл (бүгд):
+ *   · нэрийн хэлбэр — үсэг, ≤ 3 үг, асуух / мэндлэх / хариулах үггүй;
+ *   · язгууртай үг бүр = язгуур + НЭРИЙН ТҮГЭЭМЭЛ ТӨГСГӨЛ (`NAME_TAILS` — зөвшөөрөгдсөн жагсаалт). Монгол хэлний залгавар,
+ *     үүсмэл үг хязгааргүй («нярайгийн», «нярайлсан», «нялхсууд», «өсвөрөөс», «нялхарсан», «нярайгүй», «нялхдаа»…) тул
+ *     хориглох жагсаалт БИШ: жагсаалтад байхгүй төгсгөл бүхэн ердийн үг гэж тооцогдож хуучнаар эрсдэлийн замаар (ажилтанд)
+ *     явна — жагсаалтад ороогүй ховор нэр ч мөн (аюулгүй тал; аудит 2026-12-07: «Нярайгийн арьс»-ыг нэр гэж асууж байв);
+ *   · олон үгтэй бол бусад үг нь нэр шиг: том үсгээр ЭХЭЛЖ жижгээр үргэлжилсэн («Дорж Нялхмаа», «Доржийн Нялхмаа») эсвэл нэг
+ *     үсгийн товчлол («Б. Нялхмаа»). Жижиг үсгээр эхэлсэн ердийн үг («Нярайхүү арьс», «нялхаа авчирна»), БҮХЭЛДЭЭ том үсгээр
+ *     бичсэн үг («НЯЛХАА ҮЗҮҮЛЬЕ») хажууд нь байвал нэр БИШ;
+ *   · язгууртай үг ӨӨРӨӨ нөхцөлгүй: овгийн (харьяалахын) нөхцөлтэй хэлбэр («Нялхаагийн Арьс», «Нялхмаагийн Сарнай») нь
+ *     «нялх хүүхдийн …» гэсэн утгатай байж болох тул нэр БИШ (4-р шалгалт) — ажилтанд; зураастай хэлбэр («Нярай-хүү») мөн;
+ *   · «Нялхаа» (нялх + «аа» — товчилсон нэр, мөн «нялх хүүхдээ» гэсэн ердийн үг) — ЗӨВХӨН ганцаараа бичсэн үед;
+ *   · язгуурыг саармагжуулахад ӨӨР эрсдэлийн дохио үлдэхгүй («Нялхмаа хавдсан» = нэр биш).
+ * Хуулийн язгуур («шүүх», «цагдаа») ЭНД ОРОХГҮЙ — гомдолд «нэр мөн үү» гэж асуухгүй. Буруу таарсан ч зөвхөн асуулт асууна
+ * (хариулт биш), хажууд нь «Ажилтантай ярих» товчтой.
+ */
+/** Нэр эхэлж болох язгуурууд (насны бүлгийн дохио) — доорх хоёр шалгалтын НЭГ эх сурвалж. Хуулийн язгуур энд орохгүй */
+const NAME_STEMS = 'нялх|нярай|өсвөр';
+const STEM_WORD_RE = new RegExp(`^(${NAME_STEMS})(\\p{L}*)$`, 'iu');
+const STEM_NEUTRAL_RE = new RegExp(`(?<!\\p{L})(?:${NAME_STEMS})(?=[\\p{L}-])`, 'giu');
+/** Язгуурын ард залгагдаж нэр үүсгэдэг хэсгүүд (жижиг үсгээр). Ердийн үг үүсгэж болох богино хэсэг («нар», «сар», «од», «хан») ОРООГҮЙ */
+const NAME_TAILS = new Set(['маа', 'хүү', 'жав', 'сүрэн', 'баяр', 'бямба', 'пүрэв', 'даваа', 'лхагва', 'мягмар', 'баасан', 'дорж', 'цэрэн', 'гарав',
+  'очир', 'бат', 'баатар', 'болд', 'жаргал', 'цэцэг', 'гэрэл', 'эрдэнэ', 'мөнх', 'чимэг', 'дулам', 'хорол', 'зул', 'түмэн', 'сүх', 'тогтох', 'буян',
+  'өлзий', 'хишиг', 'билэг', 'оюун', 'наран', 'саран', 'зориг', 'зоригт', 'хуяг', 'цог', 'цогт', 'төмөр', 'чулуун', 'амгалан', 'дэлгэр', 'төгс',
+  'тулга', 'гомбо', 'дамба', 'дагва', 'цэвэг', 'лувсан', 'намжил', 'ринчин', 'заяа', 'насан', 'сувд', 'туяа', 'самбуу', 'цэнд', 'жамц', 'дэмбэрэл']);
+/** Язгууртай үг нэр мөн үү: язгуур + зөвшөөрөгдсөн төгсгөл (нөхцөлгүй). «Нялх|аа» — зөвхөн энэ язгуурт, зөвхөн ганцаараа бичсэн үед */
+const stemNameWord = (stem, tail, alone) => NAME_TAILS.has(tail) || (alone && stem === 'нялх' && tail === 'аа');
+/** Нэрийн хажуугийн үг: том үсгээр эхэлж жижгээр үргэлжилсэн («Дорж», «Доржийн») эсвэл нэг үсгийн товчлол («Б.», «Б») */
+const NAME_SIDE_RE = /^(?:\p{Lu}\p{Ll}+\.?|\p{L}\.?)$/u;
+export function nameCandidate(text) {
+  // «Б.Нялхмаа» (товчлолын ард зайгүй) → «Б. Нялхмаа»
+  const s = nameCore(text).replace(/(^|\s)(\p{L})\.(?=\p{L})/gu, '$1$2. ');
+  if (s.length < 2 || s.length > 60 || !/^\p{L}[\p{L} .-]*$/u.test(s)) return null;
+  const words = s.split(' ');
+  if (words.length > 3 || words.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[.-]/g, '')))) return null;
+  let stems = 0;
+  for (const w of words) {
+    // Зураасыг язгууртай үгнээс ХАСАХГҮЙ: «Нярай-хүү» = «нярай хүү» (нэр биш) — язгуурын шалгалтад таарахгүй (төгсгөлийн цэг л хасна)
+    const m = STEM_WORD_RE.exec(w.replace(/\.+$/u, ''));
+    if (m) {
+      if (!stemNameWord(m[1].toLowerCase(), m[2].toLowerCase(), words.length === 1)) return null;
+      stems++;
+    } else if (!NAME_SIDE_RE.test(w)) return null;   // жижиг үсгээр эхэлсэн / бүхэлдээ том үсгээр / зураастай үг — нэр биш
+  }
+  if (!stems) return null;
+  // Язгуурыг үсгээр орлуулна (үгийн хэлбэр хэвээр) — үлдсэн хэсэгт өөр дохио байвал нэр биш
+  if (detectRiskSignals(s.replace(STEM_NEUTRAL_RE, 'ннн')).length) return null;
+  return s;
+}
+
+/* ---------- Нууцлах бичвэрийн ангилал (утасны алхам, урсгал тасарсны дараах цонх) ---------- */
+
+/** NFKC (бүтэн өргөнтэй / дугуйлсан цифр → энгийн), үл үзэгдэх тэмдэгт (тэг өргөнтэй зай, чиглэлийн тэмдэг)-ийг хасаж, зайг нэгтгэнэ */
+const tidy = (text) => String(text ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+/** Нууцлалын тэмдэг — redactForLlm «За 99112233»-ыг РД, 9 оронтой тоог урт дугаар гэж тэмдэглэдэг; утасны алхамд бүгд = дугаар */
+const PII_TOKEN = String.raw`\[(?:утас|РД|дугаар)\]`;
+/**
+ * Дугаар байж болзошгүй цифрийн бөөгнөрөл: ≥ 7 цифр; цифрүүдийн хооронд үсэг, цифр, «:» БИШ ≤ 3 тэмдэгт — зай, цэг, зураас
+ * (урт зураас ч), таслал, налуу зураас, хаалт, тэмдэгт («9911 - 2233», «9911–2233», «9911/2233», «9911,2233», «99.11.22.33»).
+ * Үсэг / «:» бөөгнөрлийг таслана: «12 сарын 9», «10:00», «50000 төгрөг» (5 цифр) таарахгүй.
+ */
+const DIGIT_RUN = String.raw`\+?\p{Nd}(?:[^\p{L}\p{N}:]{0,3}\p{Nd}){6,}`;
+const PHONE_PARTS_RE = new RegExp(`${PII_TOKEN}|${DIGIT_RUN}`, 'gu');
+/** Мянгатын таслалтай дүн («1,500,000») — дугаар биш (цифрүүд нь гар утасны дугаар болж байвал — «99,112,233» — дугаар хэвээр) */
+const MONEY_RE = /^\p{Nd}{1,3}(?:,\p{Nd}{3})+$/u;
+/** Мянгатаар бүлэглэсэн тоо («1 500 000», «59,000,000») — араас нь «₮ / төг» дагавал мөнгөн дүн */
+const GROUPED_RE = /^\p{Nd}{1,3}(?:[ ,]\p{Nd}{3})+$/u;
+const MONEY_AFTER_RE = /^\s?(?:₮|төг)/iu;
+/** Монгол гар утасны хэлбэр (8 орон, 5–9-өөр эхэлнэ; 976 угтвартай байж болно) — «99112233 төг» дугаар хэвээр */
+const MOBILE_DIGITS_RE = /^(?:976)?[5-9]\p{Nd}{7}$/u;
+const YMD = String.raw`(?:19|20)\p{Nd}{2}[./-](?:0?[1-9]|1[0-2])[./-](?:0?[1-9]|[12]\p{Nd}|3[01])`;
+const MONTH_DAY = String.raw`(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\p{Nd}|3[01])`;
+const HOUR = String.raw`(?:[01]?\p{Nd}|2[0-3])`;
+const CLOCK = `${HOUR}:[0-5]\\p{Nd}`;
+/** Цифрийн цуваа нь он-сар-өдөр («2026.12.09», «2026-12-09 10» — араас нь «:00» цаг дагасан) — дугаар биш */
+const YMD_RUN_RE = new RegExp(`^${YMD}(?:\\P{Nd}{1,3}\\p{Nd}{1,2})?$`, 'u');
+/** БҮТЭН бичвэр нь огноо / цаг («2026.12.09 10:00», «12/09», «12/09 14:30», «14:30») эсвэл мөнгөн дүн («59,000,000», «50000₮») —
+ *  утасны алхамд ч хуваан бичсэн дугаарын хэсэг БИШ. Нарийн (4-р шалгалт): цаг — зөвхөн «:»-тай, сар/өдөр — зөвхөн «/»-тай
+ *  («22.33», «12.30», «99.11» цэгтэй хос нь дугаарын хэсэг байж болно); цифрүүд нь гар утасны дугаар болж байвал («99,112,233»)
+ *  мөнгөн дүн гэж ҮЗЭХГҮЙ */
+const DATE_TIME_RE = new RegExp(`^(?:(?:${YMD}|${MONTH_DAY})(?:\\s(?:${CLOCK}|${HOUR}))?|${CLOCK})$`, 'u');
+const AMOUNT_ONLY_RE = /^(?:\p{Nd}{1,3}(?:,\p{Nd}{3})+\s?₮?|[\p{Nd} ,.]+\s?₮)$/u;
+const notNumberPiece = (s) => DATE_TIME_RE.test(s) || (AMOUNT_ONLY_RE.test(s) && (s.includes('₮') || !MOBILE_DIGITS_RE.test(s.replace(/\P{Nd}/gu, ''))));
+/** @param {string} s  tidy() хийсэн текст  @returns {{ start: number, end: number, raw: boolean }[]}  raw — түүхий цифр (тэмдэг биш) */
+function phoneParts(s) {
+  const out = [];
+  for (const m of s.matchAll(PHONE_PARTS_RE)) {
+    const raw = !m[0].startsWith('[');
+    const end = m.index + m[0].length;
+    if (raw) {
+      const mobile = MOBILE_DIGITS_RE.test(m[0].replace(/\P{Nd}/gu, ''));
+      if ((MONEY_RE.test(m[0]) && !mobile) || YMD_RUN_RE.test(m[0])) continue;
+      if (MONEY_AFTER_RE.test(s.slice(end)) && (GROUPED_RE.test(m[0]) || !mobile)) continue;
+    }
+    out.push({ start: m.index, end, raw });
+  }
+  return out;
+}
+/** Дугаарын хэсэг бүрийг «[утас]» болгоно (бусад үг, тэмдэгт хэвээр) */
+function maskParts(s, parts) {
+  let out = s;
+  for (let i = parts.length - 1; i >= 0; i--) out = `${out.slice(0, parts[i].start)}${PHONE_MASK}${out.slice(parts[i].end)}`;
+  return out;
+}
+/**
+ * Бичвэр дэх ТҮҮХИЙ цифрийн бөөгнөрлийг л «[утас]» болгосон хувилбар — үг, утга хэвээр (эрсдэлийн дохиотой бичвэрт: агуулгыг
+ * нуухгүй, зөвхөн ерөнхий шүүлтүүрийн алдсан дугаарыг). Түүхий бөөгнөрөл байхгүй бол null.
+ */
+export function redactPhoneParts(text) {
+  const s = tidy(text);
+  const parts = phoneParts(s);
+  return parts.some((p) => p.raw) ? maskParts(s, parts) : null;
+}
+/**
+ * Утасны дугаар агуулж болзошгүй бичвэр: нууцлалын тэмдэг («[утас]», «[РД]», «[дугаар]»), эсвэл ≥ 7 цифрийн бөөгнөрөл
+ * (ерөнхий шүүлтүүр redactForLlm нууцалдаггүй хэлбэрүүд ч: «Утас-99112233», «99112233 төг», «9911 - 2233», «9911/2233»).
+ */
+export const isPhoneLike = (text) => phoneParts(tidy(text)).length > 0;
+
+/** Дугаарын хажууд ирдэг, өөр утга нэмдэггүй үгс («Утас: 99112233», «За 99112233 шүү», «Миний дугаар 99112233 байна») */
+const PHONE_FILLER = new Set(['за', 'заа', 'утас', 'утасны', 'утсаа', 'утсны', 'дугаар', 'дугаараа', 'дугаарыг', 'миний', 'маань', 'минь', 'нь', 'энэ', 'бол',
+  'шүү', 'шдээ', 'шд', 'байна', 'гэсэн', 'гар', 'холбоо', 'барих', 'холбогдох', 'utas', 'dugaar', 'za', 'tel', 'phone', 'mobile', 'number']);
+/** Гар утасны хэлбэртэй дугаарын ард ирсэн мөнгөний үг («99112233 төг») — дугаартай үед л туслах үг */
+const MONEY_WORDS = new Set(['төг', 'төгрөг']);
+/** Нэрээ хэлж буйг заасан үгс (дугаарын хажууд: «Нэр Дорж, утас 99112233») */
+const NAME_WORDS = new Set(['нэр', 'нэрийг', 'нэрээ', 'овог', 'намайг', 'гэдэг']);
+/** «Миний нэр …», «Нэр: …», «… гэдэг» — нэрээ хэлж буй нь тодорхой */
+const NAME_MARKER_RE = /^(?:миний\s+нэр(?:ийг)?\s|нэр(?:ийг)?\s*[:-]\s*\p{L})|\sгэдэг$/iu;
+
+/** Нэг үсгийн зөрөө (солих / нэмэх / хасах) */
+function oneEdit(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.slice(i) === long.slice(i + 1);
+}
+/** Бичсэн үг захиалгад өгсөн нэрийн үгтэй таарах эсэх: ижил, нэг нь нөгөөгийнхөө эхлэл («Доржоо» ~ «Дорж»), нэг үсгийн зөрөө */
+function nearKnown(w, k) {
+  if (w === k) return true;
+  const [short, long] = w.length <= k.length ? [w, k] : [k, w];
+  if (short.length >= 3 && long.startsWith(short)) return true;
+  return short.length >= 4 && oneEdit(w, k);
+}
+/** Бичсэн үгс захиалгад аль хэдийн өгсөн нэртэй таарах эсэх (үг бүр таарсан, эсвэл нэг үсгийн товчлол) */
+function matchesKnown(words, knownName) {
+  const plain = words.map((w) => w.toLowerCase().replace(/[.-]/g, '')).filter(Boolean);
+  const known = String(knownName ?? '').toLowerCase().split(/[\s.-]+/u).filter((k) => k.length >= 2);
+  return known.length > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.some((k) => nearKnown(w, k)));
+}
+/**
+ * Бичсэн үгс өгсөн нэрийн үгстэй ЯГ таарах эсэх (том / жижиг үсэг хамаагүй; зураас / цэгээр хуваана; нэг үсгийн товчлол болно).
+ * `matchesKnown` шиг ойролцоо БИШ: «Батгатай», «батга болдоггүй» нь «Бат Болд»-той ойролцоо боловч өгсөн нэр биш — тийм бичвэрийг
+ * «танигдсан оролт» гэж үзвэл уншаагүй агуулга тэмдэглэгдэхгүй үлдэнэ (7-р шалгалт). Зөвхөн `isNameGuess`-д; маскийн дүрэм хэвээр.
+ */
+function exactKnown(words, knownName) {
+  const plain = words.flatMap((w) => w.toLowerCase().split(/[.-]+/u)).filter(Boolean);
+  const known = new Set(String(knownName ?? '').toLowerCase().split(/[\s.-]+/u).filter((k) => k.length >= 2));
+  return known.size > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.has(w));
+}
+/**
+ * Үгс нь ТОДОРХОЙ нэр мөн үү (нэрийн хэлбэрийг parseName шалгасны дараа). Богино өгүүлбэр («Нүд харахгүй болчихлоо», «Толгой
+ * эргээд», «Цуцлаарай») нэрийн хэлбэртэй ч нэр БИШ — тэдгээрийг нууцалж, AI-гүй хариулбал эмнэлгийн агуулга алдагдана. Иймээс
+ * зөвхөн: нэрээ хэлж буйг заасан (`marked`); захиалгад өгсөн нэртэйгээ таарсан (`knownName`); товчлолтой («Б. Дорж», «Б.Дорж»,
+ * «Дорж Б.»); эсвэл нэг мөрөнд ≥ 2 үг БҮГД том үсгээр эхэлсэн («Дорж Сүрэн», «Дорж Б» — `titledOk`: мөр шилжсэн, өгүүлбэрийн
+ * цэгтэй бичвэрт гар утасны гар өөрөө том үсэг тавьдаг тул тэнд ҮГҮЙ). Бусад нь нэр гэж ТООЦОГДОХГҮЙ (хуучнаар AI замд).
+ * @param {string[]} words @param {string|null|undefined} knownName @param {boolean} marked @param {boolean} titledOk
+ */
+function nameShape(words, knownName, marked, titledOk) {
+  if (!words.length) return false;
+  if (marked) return true;
+  if (matchesKnown(words, knownName)) return true;
+  // Товчлол: «Б.Дорж» (нэг үг), «Б. Дорж», «Дорж Б.»
+  if (words.length === 1) return /^\p{L}\.\p{L}{2,}$/u.test(words[0]);
+  if (words.some((w) => /^\p{L}\.$/u.test(w)) && words.every((w) => /^\p{L}\.$/u.test(w) || w.replace(/[.-]/g, '').length >= 2)) return true;
+  return titledOk && words.every((w) => /^\p{Lu}(?:[\p{L}-]*|\.)$/u.test(w));
+}
+/** Нэг мөр (мөр шилжээгүй) бичвэр эсэх — «том үсгээр эхэлсэн үгс = нэр» дүрмийн нөхцөл */
+const oneLine = (text) => !/[\n\r\u2028\u2029]/u.test(String(text ?? '').trim());
+/**
+ * Бичвэр БҮХЭЛДЭЭ тодорхой нэр мөн үү — утасны алхамд / тасарсны дараах цонхонд «[нэр]» болгох цорын ганц нөхцөл (нэрийн
+ * алхам өөр: тэнд бичсэн бүх бичвэр нэрийн оролдлого). @param {string|null} [knownName] захиалгад аль хэдийн өгсөн нэр
+ */
+export function isClearlyName(text, knownName = null) {
+  const s = tidy(text);
+  const core = parseName(s);
+  return Boolean(core) && nameShape(core.split(' '), knownName, NAME_MARKER_RE.test(s), oneLine(text));
+}
+
+/**
+ * Нэг бичвэрийг нууцлалын үүднээс ангилна (engine-ийн утасны алхам ба privateMasks ИЖИЛ дүрмээр — хадгалалт, хариу зөрөхгүй):
+ *   · 'phone' — дугаар л (дан, эсвэл «утас / миний дугаар / за / шүү» мэт үгтэй, эсвэл хажууд нь тодорхой нэртэй):
+ *     БҮТЭН мессеж «[утас]»; engine дугаарыг дахин асууна. `fragments` (идэвхтэй утасны алхам): үсэггүй ≥ 3 цифр («9911»,
+ *     «991122») ч мөн — хуваан бичсэн дугаарын хэсэг (огноо / цаг «14:30», «12/09», мөнгөн дүн «50,000», «50000₮» биш);
+ *   · 'mixed' — дугаар + ӨӨР агуулга («99112233 гэхдээ маргааш очиж болох уу»): зөвхөн цифрийн бөөгнөрөл «[утас]» болно,
+ *     үлдсэн нь хэвээр — AI хариулна (эмнэлгийн агуулга нуугдахгүй);
+ *   · 'name' — дугааргүй, тодорхой нэр (isClearlyName): «[нэр]»; engine «Нэр засах» товч руу заана;
+ *   · null — бусад бүх бичвэр: нууцлахгүй, хуучнаар AI замд.
+ * Эрсдэлийн дохиог ЭНД шалгахгүй — дуудагч (privateMasks, engine.handle) өмнө нь шалгана.
+ * @param {{ knownName?: string|null, fragments?: boolean }} [opt]
+ * @returns {null | { kind: 'phone'|'mixed'|'name', mask: string, raw?: boolean }}  raw ('mixed') — түүхий цифр сольсон эсэх
+ */
+export function classifyPrivate(text, opt = {}) {
+  const c = classify(text, opt);
+  if (!c) return null;
+  const { guess: _guess, ...rest } = c;
+  return rest;
+}
+/**
+ * Утасны алхамд `classifyPrivate` «нэр» гэж авсан хэсэг (дан нэр, эсвэл дугаарын хажуугийн нэр) нь захиалгад аль хэдийн өгсөн
+ * нэртэй ЯГ ТААРААГҮЙ юу — хэлбэрээр нь (том үсгээр эхэлсэн үгс, «… гэдэг», «миний нэр …», «Б. Дорж») эсвэл өгсөн нэртэй
+ * ойролцоогоор нь («Батгатай» ~ «Бат») л нэр гэж ТААСАН. Тийм бичвэр
+ * хаягддаг (нэр болохгүй, «[нэр]» / «[утас]» болж нуугдана) — «Ухаан Алдлаа», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч энд ордог тул
+ * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
+ */
+export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
+/** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй яг таараагүй — таасан) талбартай */
+function classify(text, opt = {}) {
+  const s = tidy(text);
+  if (!s) return null;
+  const parts = phoneParts(s);
+  let rest = s;
+  for (let i = parts.length - 1; i >= 0; i--) rest = `${rest.slice(0, parts[i].start)} ${rest.slice(parts[i].end)}`;
+  const words = rest.match(/\p{L}[\p{L}.-]*/gu) ?? [];
+  const plain = (w) => w.toLowerCase().replace(/[.-]+$/u, '');
+  const extra = words.filter((w) => !PHONE_FILLER.has(plain(w)) && !(parts.length && MONEY_WORDS.has(plain(w))));
+  // Нэрийн хэлбэр: null (нэр биш) | { guess } — guess: өгсөн нэртэй ЯГ таараагүй (хэлбэрээр / ойролцоогоор нь л нэр гэж авсан)
+  const shaped = (core, marked) => {
+    const w = core ? core.split(' ') : [];
+    if (!w.length || !nameShape(w, opt.knownName, marked, oneLine(text))) return null;
+    return { guess: !exactKnown(w, opt.knownName) };
+  };
+  if (parts.length) {
+    const named = extra.filter((w) => !NAME_WORDS.has(plain(w)));
+    const sh = named.length ? shaped(parseName(named.join(' ')), named.length < extra.length) : null;
+    if (!named.length || sh) return { kind: 'phone', mask: PHONE_MASK, guess: sh?.guess === true };
+    return { kind: 'mixed', mask: maskParts(s, parts), raw: parts.some((p) => p.raw), guess: false };
+  }
+  // (огноо / цаг / мөнгөн дүнгийн шалгалт — туслах үгсийг хассан хэсэг дээр: «За 14:30», «14:30 байна» дугаарын хэсэг биш)
+  if (opt.fragments && !extra.length && (rest.match(/\p{Nd}/gu) ?? []).length >= 3
+    && !notNumberPiece(s.replace(/\p{L}[\p{L}.-]*/gu, ' ').replace(/\s+/g, ' ').trim())) return { kind: 'phone', mask: PHONE_MASK, guess: false };
+  // (isClearlyName-тай ижил нөхцөл)
+  const sh = shaped(parseName(s), NAME_MARKER_RE.test(s));
+  return sh ? { kind: 'name', mask: NAME_MASK, guess: sh.guess } : null;
+}
+
+/**
+ * Нэрийн алхамд ГАНЦ бичвэр ирсэн бөгөөд тэр нь эрсдэлийн язгууртай нэр байж болзошгүй → асуух үг (үгүй бол null).
+ * Багцад өөр мессеж (зураг, хоёр дахь бичвэр) хамт ирсэн бол хуучнаар — эрсдэлийн шалгалт шийднэ.
+ * @param {{ id?: string, text?: string, code?: string|null }[]} events  энэ багцын хариулаагүй хэрэглэгчийн мессежүүд
+ */
+export function askName(state, events, now) {
+  if (!isActive(state, now) || state.step !== 'name') return null;
+  const list = Array.isArray(events) ? events : [];
+  if (list.length !== 1 || list[0]?.code) return null;
+  return nameCandidate(list[0]?.text);
+}
+
+/**
+ * Хадгалалтад нууцлах хэрэглэгчийн мессежүүд — урсгалын төлөвөөр (багцын ЭХНИЙ төлөв), ярианы төлөв / салаанаас ҮЛ ХАМААРНА
+ * (ажилтанд шилжсэн, зураг ирсэн, сүүдэр, cron — pipeline салаа бүрийн өмнө, мөрийг АНХ бичихээс өмнө хэрэглэнэ). Амлалт: «Нэр,
+ * утсыг зөвхөн цаг бүртгэхэд ашиглана» — ярианы бүртгэлд «[нэр]», «[утас]» л үлдэнэ, AI руу явахгүй.
+ *   · нэрийн алхам ИДЭВХТЭЙ — бичсэн БҮХ бичвэр → «[нэр]» («Бат», «Болд» гэж хоёр хуваасан, «миний овог …», нэр + дугаар хамт);
+ *     engine нэрийг авна эсвэл дахин асууна — AI руу явахгүй;
+ *   · утасны алхам идэвхтэй, эсвэл урсгал ажилтанд шилжиж тасарсны дараах цонх (`maskUntil` = thread.bkMaskUntil) —
+ *     classifyPrivate: дугаар л бол БҮТЭН мессеж «[утас]»; дугаар + өөр агуулга бол зөвхөн цифрийн бөөгнөрөл «[утас]»;
+ *     ТОДОРХОЙ нэр (isClearlyName) → «[нэр]». Нэрийн хэлбэртэй богино өгүүлбэрийг («Нүд харахгүй болчихлоо») НУУЦЛАХГҮЙ;
+ *   · хугацаа нь дууссан төлөв (cron арилгах хүртэл үлддэг): хугацаа дууссанаас хойш 30 минутад дугаартай бичвэр; нэрийн
+ *     алхамд үлдсэн бол нэрийн хэлбэртэй бичвэр (engine «хугацаа дууссан» гэж эхнээс нь эхлүүлдэг — хуучин дүрэм).
+ * Шийдвэр — мессеж ИРСЭН мөчөөр (`events[].at`): хожимдсон боловсруулалтад (алдаа, cron) ч тухайн үеийн алхмын дүрэм үйлчилнэ.
+ * Нэрийн алхмын өргөн дүрэм (бүх бичвэр) зөвхөн одоо ч идэвхтэй үед — хугацаа дууссан бол engine хариулахгүй, AI-д «[нэр]» очно.
+ * ЭРСДЭЛИЙН ДОХИОТОЙ бичвэрийн АГУУЛГЫГ ХЭЗЭЭ Ч нуухгүй («99112233 нүүр хавдаад байна», «ажилтантай ярих») — ажилтан уншина,
+ * engine-ийн эрсдэлийн шалгалт түүнийг харж захиалга үүсгэхгүй; зөвхөн ерөнхий шүүлтүүрийн алдсан дугаарын цифр «[утас]» болно
+ * («Утас-99112233 нүүр хавдаад байна» → «Утас-[утас] нүүр хавдаад байна»). Товч (кодтой), хоосон, аль хэдийн маск болсон
+ * бичвэр орохгүй.
+ * @param {{ id?: string, text?: string, code?: string|null, at?: Date|null }[]} events  @param {Date|null} [maskUntil]
+ * @returns {{ id: string, mask: string }[]}  mask — хадгалах БҮТЭН текст
+ */
+export function privateMasks(state, events, now, maskUntil = null) {
+  const st = state && typeof state === 'object' && state.v === FLOW_VERSION && PRIVATE_STEPS.has(state.step) ? state : null;
+  const until = asDate(maskUntil);
+  if (!st && !until) return [];
+  const activeNow = Boolean(st) && isActive(st, now);
+  const out = [];
+  for (const e of Array.isArray(events) ? events : []) {
+    const text = String(e?.text ?? '').trim();
+    if (!e?.id || e.code || !text) continue;
+    const sent = asDate(e.at);
+    const at = sent && sent.getTime() < now.getTime() ? sent : now;
+    const active = Boolean(st) && isActive(st, at);
+    const open = Boolean(until) && at.getTime() < until.getTime();
+    const late = Boolean(st) && !active && within(st.updatedAt, at, 2 * FLOW_IDLE_MS);
+    let mask = null;
+    if (detectRiskSignals(text).length) {
+      if (active || open || late) mask = redactPhoneParts(text);
+    } else if (active && activeNow && st.step === 'name') mask = NAME_MASK;
+    else {
+      const c = active || open || late ? classifyPrivate(text, { knownName: active ? st.name : null, fragments: active && st.step === 'phone' }) : null;
+      if (c && (c.kind !== 'name' || active || open)) mask = c.kind === 'mixed' && !c.raw ? null : c.mask;
+      else if (st?.step === 'name' && parseName(text)) mask = NAME_MASK;
+    }
+    if (mask && text !== mask) out.push({ id: e.id, mask });
+  }
+  return out;
 }
 
 /** Латин үсэгтэй эсвэл үсэггүй бичвэр — AI зам руу явуулбал foreign_script-ээр ажилтанд шилжиж урсгал тасарна: дахин асууна */
@@ -196,6 +604,71 @@ const PAY_TALK_RE = new RegExp(`(?<!\\p{L})(?:${[
 ].join('|')})`, 'iu');
 const PAY_VETO_RE = /(?<!\p{L})(?:цуцл|цуцал|болиул|бол(?:их|иё|ьё|ъё|имоор|ичих|илоо)|больё|больсон|хойшл|хойшил|урагшл|урагшил|өөрчл|өөрчил|сольё|солих|солиул|сольж|солиж|солим|өөр\s+(?:өдөр|цаг)|(?:цаг|өдр|өдөр|захиалг)\p{L}*\s+(?:(?!төлбөр|мөнг|урьдчилгаа)\p{L}+\s+|\d{1,2}[:.]\d{2}\s+){0,3}(?:болго|шилжүүл))|\p{L}хгүй|\p{L}с[аэоө]нгүй|\p{L}[аэоө]{2}гүй|амжилтгүй|боломжгүй|аргагүй/iu;
 export const isPaymentTalk = (text) => { const t = String(text ?? ''); return PAY_TALK_RE.test(t) && !PAY_VETO_RE.test(t); };
+/**
+ * ЗӨВХӨН төлбөрийн тухай богино мессеж («төлчихлөө», «төлбөрөө шалгаад өгөөч», «мөнгө шилжүүллээ») — ажилтанд шилжсэн ярианд
+ * AI-ГҮЙ төлбөрийг шалгах нөхцөл (engine.payStatus). Тэнд AI-ийн «эрсдэлтэй» гэсэн хориг байхгүй тул НАРИЙН — зөвшөөрөгдсөн үгийн
+ * жагсаалтаар: ≤ 6 үг, ≤ 60 тэмдэгт, цифргүй, эрсдэлийн дохиогүй, үг БҮР төлбөрийн үгсийн санд (төлөх / шилжүүлэх / орох /
+ * шалгах / баталгаажих үйл үгийн ДУУССАН хэлбэр, «төлбөр / мөнгө / урьдчилгаа / гүйлгээ», «за / би / сая / шүү / уу» мэт
+ * туслах үг, «QPay»). Өөр ямар ч үг орсон бол ТААРАХГҮЙ — «Буруу төлчихлөө», «Хоёр удаа төлчихлөө», «Төлсөн мөнгөө авъя»,
+ * «Төлчихлөө, гэхдээ маргааш эмч байх уу», «Зургийг шалгаад өгөөч», «Мөнгөө шилжүүлээд өгөөч» зэрэг нь төлөвийн хариу биш,
+ * ажилтны анхаарал шаардана (бот дуугүй). Мөн таарахгүй:
+ *   · ТӨЛБӨРИЙН ҮГГҮЙ бичвэр («Шалгаад өгөөч», «Шалгаарай», «Орсон уу», «Баталгаажсан уу») — юуг шалгуулах гээд байгаа нь
+ *     тодорхойгүй (өмнөх асуулт, зураг байж болно): төлөх / шилжүүлэх үйл үг эсвэл «төлбөр / мөнгө / урьдчилгаа / шилжүүлэг /
+ *     гүйлгээ / QPay» гэсэн үг ЗААВАЛ байна («Төлбөрөө шалгаад өгөөч», «Мөнгө орсон уу», «Төлчихлөө, шалгаарай») (4-р шалгалт);
+ *   · ажилтнаас асуусан асуулт («Мөнгөө шилжүүлсэн үү», «Мөнгөө шилжүүлсэн?», «Шалгах уу»), өөрийнхөө хийх зүйл («Би шалгая»,
+ *     «Би шалгана»), тушаал («Төлсөн мөнгөө шилжүүлчих» — буцаалтын хүсэлт), дуусаагүй өгүүлбэр («Төлсөн мөнгөө», «Төлсөн
+ *     мөнгөө шалгаад»). Асуух «уу / үү» зөвхөн төлбөр ОРСОН / ТӨЛӨГДСӨН / БАТАЛГААЖСАН эсэх, эсвэл шалгахыг хүссэн хэлбэрийн ард
+ *     («Мөнгө орсон уу», «Төлбөр баталгаажсан уу», «Төлбөрөө шалгана уу», «… шалгаж өгнө үү»); асуултын тэмдэг зөвхөн тэр
+ *     «уу / үү»-гийн ард; «шалгаад / шалгаж»-ийн ард заавал «өгөөч / өгнө үү…»; «шалгана» зөвхөн «уу»-гийн өмнө; «шалгах»
+ *     зөвхөн төлбөрийн нэр үгийн ард («Төлбөр шалгах» — товчны нэр).
+ */
+const PAY_DONE = [
+  'төл(?:сөн|лөө|члөө|чи?х(?:сөн|лөө|чихсөн))', 'төлөгд(?:сөн|лөө|чи?х(?:сөн|лөө))', 'шилжүүл(?:сэн|лээ|чи?х(?:сэн|лээ))',
+];
+const PAY_WORD_RE = new RegExp(`^(?:${[
+  ...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))',
+  'шалга(?:арай|ач)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))',
+  'төлбөр(?:өө|ийг|ийн)?', 'мөнг(?:ө|өө|ийг)', 'урьдчилгаа(?:гаа|г|ны)?', 'шилжүүлэг(?:ээ|ийг)?', 'гүйлгээ(?:гээ|г|ний)?',
+  'за', 'заа', 'би', 'сая', 'саяхан', 'одоо', 'дөнгөж', 'шүү', 'шдээ', 'шд', 'даа', 'дээ',
+  'байна', 'сайн', 'qpay', 'кюпэй',
+].join('|')})$`, 'iu');
+/** Төлбөрийг НЭРЛЭСЭН үг — дор хаяж нэг нь заавал байна: төлөх / шилжүүлэх үйл үгийн дууссан хэлбэр, төлбөрийн нэр үг, «QPay» */
+const PAY_ANCHOR_RE = new RegExp(`^(?:${[...PAY_DONE, '(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\\p{L}*', 'qpay', 'кюпэй'].join('|')})$`, 'iu');
+/** «…өгөөч / үзээч» — ЗӨВХӨН «шалгаад / шалгаж»-ийн ард («шалгаад өгөөч»). «Мөнгөө шилжүүлээд өгөөч», «төлөөд өгөөч» (миний өмнөөс
+ *  шилжүүл / төл = буцаалт, өөр хүсэлт) таарахгүй */
+const PAY_ASK_RE = /^(?:өг|өгөөч|өгөөрэй|өгнө|үзээч|үзээрэй)$/iu;
+const PAY_CHECK_CONVERB_RE = /^шалга(?:ж|ад)$/iu;
+/** Асуух сул үг ба түүний ӨМНӨ байж болох үг (хооронд нь «байна» байж болно: «Төлбөр орсон байна уу») */
+const PAY_Q_RE = /^(?:уу|үү)$/iu;
+const PAY_Q_BEFORE_RE = /^(?:ор(?:сон|лоо|чи?х(?:сон|лоо))|төлөгд(?:сөн|лөө|чи?х(?:сөн|лөө))|баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))|шалгана|өгнө)$/iu;
+/** Төлбөрийн нэр үг — сүүлийнх нь АРДАА өгүүлэхүүнтэй (PAY_PREDICATE_RE) байх ёстой: «Төлсөн мөнгөө», «Төлсөн мөнгөө одоо», «Шилжүүлсэн
+ *  мөнгөө сая» = дуусаагүй өгүүлбэр («…буцааж авъя» гэх мэт хүсэлт дагаж болзошгүй; 5-р шалгалт). «Төлбөрөө шалгаад өгөөч», «Мөнгө
+ *  орсон уу», «Мөнгөө төлчихлөө шүү» — нэр үгийн ард өгүүлэхүүнтэй */
+const PAY_NOUN_RE = /^(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\p{L}*$/iu;
+const PAY_PREDICATE_RE = new RegExp(`^(?:${[...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))', 'шалга(?:арай|ач|ж|ад|на|х)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))'].join('|')})$`, 'iu');
+export function isPayTalkOnly(text) {
+  const t = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 60 || !isPaymentTalk(t) || detectRiskSignals(t).length) return false;
+  // Асуултын тэмдэг — зөвхөн зөвшөөрөгдсөн асуух «уу / үү»-гийн ард («Мөнгө орсон уу?»); «Мөнгөө шилжүүлсэн?», «Төлчихлөө?» = асуулт → ажилтанд
+  if (/[?¿؟]/u.test(t.replace(/(?<!\p{L})(?:уу|үү)\s*\?+/giu, ' '))) return false;
+  // Үг: үсгийн дараалал; «QPay-ээр», «төлбөр-ийг» мэт зураастай нөхцөлийг үндсээс нь салгана
+  const words = t.match(/\p{L}+/gu) ?? [];
+  if (!words.length || words.length > 6 || /\p{Nd}/u.test(t)) return false;
+  const last = words.length - 1;
+  if (!words.some((w) => PAY_ANCHOR_RE.test(w))) return false;
+  const noun = words.map((w) => PAY_NOUN_RE.test(w)).lastIndexOf(true);
+  if (noun >= 0 && !words.slice(noun + 1).some((w) => PAY_PREDICATE_RE.test(w))) return false;
+  return words.every((w, i) => {
+    if (PAY_ASK_RE.test(w)) return i > 0 && PAY_CHECK_CONVERB_RE.test(words[i - 1]);
+    if (PAY_Q_RE.test(w)) return i > 0 && PAY_Q_BEFORE_RE.test(/^байна$/iu.test(words[i - 1]) && i > 1 ? words[i - 2] : words[i - 1]);
+    // «шалгаад / шалгаж» — ард нь заавал «өгөөч / өгнө…» (дангаараа дуусаагүй өгүүлбэр); «шалгана» — зөвхөн «уу»-гийн өмнө
+    // («Би шалгана» биш); «шалгах» — зөвхөн төлбөрийн нэр үгийн ард («Төлбөр шалгах»)
+    if (PAY_CHECK_CONVERB_RE.test(w)) return i < last && PAY_ASK_RE.test(words[i + 1]);
+    if (/^шалгана$/iu.test(w)) return i < last && PAY_Q_RE.test(words[i + 1]);
+    if (/^шалгах$/iu.test(w)) return i > 0 && PAY_NOUN_RE.test(words[i - 1]);
+    return PAY_WORD_RE.test(w) || (i > 0 && /^qpay$/iu.test(words[i - 1]) && /^(?:ээр|р|аар)$/iu.test(w));
+  });
+}
 
 /* ---------- Огноо (Asia/Ulaanbaatar = UTC+8, зуны цаггүй) ---------- */
 
@@ -352,6 +825,15 @@ export function renderName(state) {
   return msg(`Захиалгад бичих овог нэрээ бичнэ үү.\n\nНэр, утсыг зөвхөн цаг бүртгэхэд ашиглана: ${PRIVACY_URL}`, [verb(state, 'b', 'Буцах'), verb(state, 'x', 'Болих')]);
 }
 
+/**
+ * Нэрийн алхамд эрсдэлийн язгууртай нэр шиг үг ирсэн (nameCandidate) — ажилтанд шилжүүлэхийн оронд нэр мөн эсэхийг асууна.
+ * «Тийм» → тэр үг нэр болно; нэр биш бол «Ажилтантай ярих» (ажилтанд шилжинэ). `storeText` — үгийг «[нэр]» болгосон.
+ */
+export function renderNameAsk(state, cand) {
+  const line = (name) => `“${name}” — захиалгад бичих таны нэр мөн үү? Нэр биш бол «Ажилтантай ярих»-ыг дарна уу.`;
+  return msg(line(clean(cand, 60)), [verb(state, 'y', 'Тийм'), HUMAN_QR, verb(state, 'b', 'Буцах'), verb(state, 'x', 'Болих')], { storeText: cap(line(NAME_MASK)) });
+}
+
 /** Хураангуй + утас асуух. `storeText` — нэрийг «[нэр]» болгосон (хадгалагдах хувилбар). mode: prepay | request | auto_confirm */
 export function renderSummary(state, { mode = 'prepay' } = {}) {
   const lines = (name) => [
@@ -365,7 +847,7 @@ export function renderSummary(state, { mode = 'prepay' } = {}) {
       ? 'Илгээмэгц цаг 15 минут хадгалагдаж, төлбөрийн холбоос ирнэ.'
       : mode === 'request' ? 'Илгээмэгц хүсэлт бүртгэгдэж, эмнэлэг баталгаажуулна.' : 'Илгээмэгц цаг захиалагдана.'}`,
   ].join('\n');
-  return msg(lines(clean(state.name, 60)), [{ type: 'phone' }, verb(state, 't', 'Цаг солих'), verb(state, 'x', 'Болих')], { storeText: cap(lines(NAME_MASK)) });
+  return msg(lines(clean(state.name, 60)), [{ type: 'phone' }, verb(state, 'b', 'Нэр засах'), verb(state, 't', 'Цаг солих'), verb(state, 'x', 'Болих')], { storeText: cap(lines(NAME_MASK)) });
 }
 
 const when = (info) => `${clean(info?.serviceName)}, ${dateLong(info?.date)} ${String(info?.label ?? '')}`.trim();
@@ -373,6 +855,8 @@ const payButtons = (ref, url) => [
   ...(url ? [{ type: 'web_url', title: 'QPay-ээр төлөх', url }] : []),
   { type: 'postback', title: 'Төлбөр шалгах', payload: `BK:pay:${ref}` },
 ];
+/** Зөвхөн «Төлбөр шалгах» товч — шалгалт түр унасан үед дахин дарах боломж */
+export const checkButtons = (ref) => payButtons(ref, null);
 
 /**
  * Захиалга үүссэн, төлбөр хүлээж байна — товчтой мессеж (QPay холбоос ЗӨВХӨН товчинд: текст, Firestore-д орохгүй).
@@ -403,9 +887,11 @@ export function renderResult(info, status, { maskedPhone = '', clinicPhone = '' 
 
 /**
  * «Төлбөр шалгах»-ын хариу. @param {{ status: string, payment: null | { status: string, amount: number|null, holdUntil: Date|null, url: string|null } }} view
+ * `human` — яриа ажилтанд шилжсэн үеийн хувилбар: ботын товч («Цаг захиалах», «Ажилтантай ярих») ажиллахгүй тул quick
+ * reply-гүй, «Цаг захиалах»-ыг дарна уу гэж хэлэхгүй (төлбөрийн «Төлбөр шалгах» товч хэвээр — тэр ажилтны ярианд ч хариулна).
  * @returns {{ text: string, quickReplies: object[], buttons?: object[], done: boolean, handoff?: true, outcome: 'paid'|'pending'|'expired'|'refund' }}
  */
-export function renderPayStatus(info, view, { ref, clinicPhone = '' }) {
+export function renderPayStatus(info, view, { ref, clinicPhone = '', human = false }) {
   const ps = view?.payment?.status ?? (view?.status === 'confirmed' ? 'paid' : view?.status === 'cancelled' ? 'cancelled' : 'pending');
   // Захиалга цуцлагдсан боловч төлбөр төлөгдсөн / буцаан олгох төлөвт (эмнэлэг цуцалсан, эсвэл hold дууссаны дараа төлсөн)
   // — «баталгаажлаа» гэж ХЭЛЭХГҮЙ: ажилтан шийднэ
@@ -413,9 +899,10 @@ export function renderPayStatus(info, view, { ref, clinicPhone = '' }) {
     return { ...msg('Төлбөр хугацаа дууссаны дараа орсон байна. Эмнэлгийн ажилтан тантай холбогдоно.'), done: true, handoff: true, outcome: 'refund' };
   }
   if (ps === 'paid' || view?.status === 'confirmed') {
-    return { ...msg(`Төлбөр төлөгдөж, таны цаг баталгаажлаа: ${when(info)}. Өөрчлөх, цуцлах бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}.`, [HUMAN_QR]), done: true, outcome: 'paid' };
+    return { ...msg(`Төлбөр төлөгдөж, таны цаг баталгаажлаа: ${when(info)}. Өөрчлөх, цуцлах бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}.`, human ? [] : [HUMAN_QR]), done: true, outcome: 'paid' };
   }
   if (ps === 'expired' || ps === 'cancelled' || view?.status === 'cancelled') {
+    if (human) return { ...msg(`Төлбөрийн хугацаа дууссан тул цаг чөлөөлөгдлөө. Хэрэв та төлсөн бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}. Хариуцсан ажилтан ажлын цагаар тусална.`), done: true, outcome: 'expired' };
     return { ...msg(`Төлбөрийн хугацаа дууссан тул цаг чөлөөлөгдлөө. Хэрэв та төлсөн бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}. Дахин захиалах бол «Цаг захиалах»-ыг дарна уу.`, [BOOK_QR, HUMAN_QR]), done: true, outcome: 'expired' };
   }
   const until = hhmmUb(view?.payment?.holdUntil);
@@ -437,7 +924,31 @@ export const NOTICE = Object.freeze({
   existingHelp: 'Авсан цагаа өөрчлөх, цуцлах бол «Ажилтантай ярих» гэж бичнэ үү.',
   // Идэвхтэй урсгалын алхмыг дахин харуулахад (AI хүн хэрэгтэй гэсэн асуултыг чимээгүй залгихгүй)
   askStaff: 'Өөр асуулт байвал «Ажилтантай ярих» гэж бичнэ үү.',
+  // Утасны алхамд дугаар биш, нэр шиг богино бичвэр ирсэн (нэрээ дахин бичсэн, эсвэл «утасгүй» мэт богино хариу) — AI руу
+  // явуулахгүй (нэр байж болзошгүй). Нэр гэж ТААМАГЛАХГҮЙ: дугаараа яаж илгээх, нэрээ яаж засах, ажилтанд яаж хүрэхийг хэлнэ
+  nameFix: 'Утасны дугаараа тоогоор илгээнэ үү. Нэрээ засах бол доорх «Нэр засах» товчийг дарна уу. Асуух зүйл байвал «Ажилтантай ярих» гэж бичнэ үү.',
 });
+
+/**
+ * Захиалгын алхмын дунд зураг / бичлэг / дуут мессеж / файл ирэхэд — алхмын мессежийн ӨМНӨ залгана (withNotice); захиалга
+ * тасрахгүй. Зураг харахгүй, онош тавихгүй — social/disclosure.js-ийн зургийн загвартай ИЖИЛ зарчим: «хараахан хэн ч үзээгүй»
+ * гэдгийг ҮГЭЭР хэлнэ, хүндэрвэл хариу хүлээлгүй залгахыг сануулна; ажилтанд хүрэх замыг нэрлэнэ.
+ */
+export const mediaNotice = (clinicPhone = '', { go = true } = {}) => 'Таны илгээсэн файлыг хүлээн авлаа. Зураг, бичлэгийг тань хараахан хэн ч үзээгүй байна — чатаар ирсэн зураг, бичлэгээр дүгнэлт гаргах боломжгүй. '
+  + 'Ажилтанд үзүүлэх бол «Ажилтантай ярих» гэж бичнэ үү. Бие тань хүндэрч байвал хариу хүлээлгүй эмнэлэг рүү залгах, ажлын бус цагт яаралтай тусламжид хандана уу.'
+  // go: алхмыг дахин харуулж чадсан үед л «үргэлжлүүлье» (цагийн систем унасан мэдэгдлийн өмнө хэлэхгүй)
+  + `${clinicPhone ? `\nЭмнэлгийн утас: ${clinicPhone}` : ''}${go ? '\n\nЗахиалгаа үргэлжлүүлье.' : ''}`;
+/** Төлбөр хүлээж буй алхамд файл (ихэвчлэн гүйлгээний баримт) ирэхэд — төлбөрийн төлөвийн (эсвэл «шалгаж чадсангүй»-ийн) ӨМНӨ.
+ *  Шалгалтын үр дүнг ЭНД амлахгүй (дараагийн мөр хэлнэ). Богино: товчтой загвар ≤ 640 */
+export const mediaPayNotice = () => 'Таны илгээсэн файлыг хүлээн авлаа. Зураг, бичлэгийг тань хараахан хэн ч үзээгүй байна — ажилтанд үзүүлэх бол «Ажилтантай ярих» гэж бичнэ үү.';
+/** Зураг ХОЁР дахь удаа ирж яриа ажилтанд шилжих үед зургийн загвар хариуны доор: захиалга дуусаагүй үлдсэнийг чимээгүй өнгөрөөхгүй */
+export const unfinishedNote = (link = '') => `Цаг захиалга тань дуусаагүй үлдлээ — хариуцсан ажилтан ажлын цагаар тусална.${link ? ` Сайтаар өөрөө захиалах бол: ${link}` : ''}`;
+/** Мөн адил, төлбөр хүлээж буй алхамд: захиалга, hold хэвээр — товч ажилтны ярианд ч хариулна */
+export const payKeptNote = 'Захиалга тань хэвээр байгаа. Төлбөрөө төлсөн бол дээрх «Төлбөр шалгах» товчийг дарж шалгана уу.';
+/** Мөн адил, цаг хадгалах хугацаа (hold) ДУУССАН бол: «хэвээр байгаа» гэж амлахгүй — төлөвийг товчоор шалгуулна */
+export const payLateNote = 'Захиалгынхаа төлөвийг дээрх «Төлбөр шалгах» товчийг дарж шалгана уу.';
+/** «…таны нэр мөн үү?» → «Биш / Үгүй» гэж бичсэн: асуусан бичвэр нэр биш байсан — хариуцсан ажилтанд (урсгал дуусна) */
+export const renderAskNo = () => msg(handoffTemplate('generic'), []);
 
 /** Урсгалыг хаадаг мэдэгдэл (төлөв арилна) */
 export function renderEnd(kind, { link = '', clinicPhone = '' } = {}) {
@@ -459,7 +970,20 @@ export function renderEnd(kind, { link = '', clinicPhone = '' } = {}) {
  * next: 'time' | 'day' | 'staff' | 'cat' | 'phone' | 'name' | 'stay' (төлөв хэвээр, дараа дахин) | 'end' (урсгал дуусна)
  * @returns {{ text: string, next: string, alert?: true }}
  */
-export function messageForError(code, { where = 'read', field = null, link = '', clinicPhone = '' } = {}) {
+export function messageForError(code, opts = {}) {
+  const m = errorMessage(code, opts);
+  // Төлбөр шалгах үед захиалга АЛЬ ХЭДИЙН үүссэн (hold, магадгүй төлбөр ч орсон): «сайтаар захиална уу» гэж ХЭЛЭХГҮЙ — төлсөн
+  // хүн дахин захиалж, дахин төлөх ёсгүй. «Дөнгөж шалгалаа» (RATE_LIMITED), «олдсонгүй» (NOT_FOUND) өөрийн текстээр.
+  if (opts.where === 'check' && code !== 'RATE_LIMITED' && code !== 'NOT_FOUND') {
+    return {
+      text: `Төлбөрийг одоогоор шалгаж чадсангүй. Хэдэн минутын дараа «Төлбөр шалгах»-ыг дахин дарна уу. Төлсөн бол дахин төлөх шаардлагагүй. Яаралтай бол эмнэлэгтэй холбогдоно уу: ${opts.clinicPhone ?? ''}.`,
+      // `next` — кодын ангилал хэвээр (шалгах үед хэрэглэгдэхгүй: төлөв хөдлөхгүй, engine.payCheck зөвхөн текст, alert-ийг авна)
+      next: m.next, ...(m.alert ? { alert: /** @type {const} */ (true) } : {}),
+    };
+  }
+  return m;
+}
+function errorMessage(code, { where = 'read', field = null, link = '', clinicPhone = '' } = {}) {
   const site = `Сайтаар захиална уу: ${link}`;
   switch (code) {
     case 'SLOT_TAKEN':

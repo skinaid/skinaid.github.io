@@ -1,6 +1,7 @@
 // Тестийн туслах (тест биш): Firestore REST v1-ийн санах ойн хуурамч сервер — `fetch`-ийн оронд тарина.
 // api/_lib/firestore.js-ийн ашигладаг endpoint-ууд л: GET doc, :batchGet, :commit (precondition, mask, transform),
 // :runQuery (EQUAL / range / IN, orderBy, limit, шууд хүүхэд collection). Утгуудыг Firestore Value хэлбэрээр хадгална.
+import './_no-network.mjs';
 import { decodeValue } from '../../api/_lib/firestore.js';
 
 const RANGE = { LESS_THAN: (c) => c < 0, LESS_THAN_OR_EQUAL: (c) => c <= 0, GREATER_THAN: (c) => c > 0, GREATER_THAN_OR_EQUAL: (c) => c >= 0 };

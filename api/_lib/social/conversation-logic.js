@@ -27,6 +27,8 @@
  * Үйлдэл: горим off → бүгд «skipped»; эс бөгөөс хэрэглэгчийн сүүлийн мессеж хүний/ботын хариунаас хойш байвал —
  * зөвхөн хавсралт = LLM-гүй загвар (зөвхөн стикер бол action.stickerOnly), текст = НЭГ агентын ажиллагаа (дараалсан
  * мессежүүдэд нэг ноорог).
+ * Яриа ажилтных (`human_active`) үед үйлдэл хэвээр «юу ч үгүй»; нэмж `waiting` — ажилтны сүүлийн хариунаас хойшхи ХАРИУЛААГҮЙ
+ * хэрэглэгчийн мессежүүд (pipeline зөвхөн чатаар авсан захиалгын төлбөрийн төлөвийг хэлэхэд хэрэглэнэ — booking/engine.js payStatus).
  */
 import { createHash } from 'node:crypto';
 
@@ -253,18 +255,26 @@ export function planBatch(conv, events, opts) {
   let action;
   /** Энэ багцын ХАРИУЛААГҮЙ хэрэглэгчийн мессежийн текстүүд (ажилтны сүүлийн хариунаас хойшхи) — эрсдэлийн дохионы оролт */
   let unanswered = [];
+  /** Яриа ажилтных үед (human_active) хариулаагүй үлдсэн хэрэглэгчийн мессежүүд — бусад үед null */
+  let waiting = null;
+  /** Ажилтны сүүлийн хариунаас хойшхи хэрэглэгчийн мессежүүд (текст, хавсралт, товч) */
+  const pendingUsers = () => {
+    const since = lastAnswerAt(sorted, opts.ownAppId, conv.lastUserAt, opts.automationHashes, opts.echoPolicy, opts.knownEchoes);
+    return sorted.filter((e) => (e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback') && (!since || e.eventTime >= since));
+  };
   if (opts.stateOnly) action = { type: 'none', reason: 'paused' };
   else if (!lastUser) action = { type: 'none', reason: 'no_user_message' };
   else if (answeredAfterUser) action = { type: 'none', reason: 'already_answered' };
-  else if (state !== 'bot') action = { type: 'none', reason: 'human_active' };
+  else if (state !== 'bot') {
+    action = { type: 'none', reason: 'human_active' };
+    // Үйлдэл хэвээр (бот дуугүй). standby = яриаг өөр апп (Page Inbox) эзэмшиж байна — тэнд юу ч илгээхгүй
+    waiting = { replyToEventId: lastUser.id, standby: lastUser.payload.standby === true, eventIds: pendingUsers().map((e) => e.id) };
+  }
   // standby (Page Inbox яриаг эзэмшиж байна): ноорог бичсээр — action.standby-аар outbound.js илгээхгүй
   // (thread эзэмшээгүй — code 10 / 2018300).
   else {
     // Сүүлийн хариулаагүй хэсэгт текст байвал агент (бүх мессежийг нэг ноорогт), эс бөгөөс зөвхөн хавсралт
-    const since = lastAnswerAt(sorted, opts.ownAppId, conv.lastUserAt, opts.automationHashes, opts.echoPolicy, opts.knownEchoes);
-    const pending = sorted.filter(
-      (e) => (e.kind === 'message' || e.kind === 'attachment' || e.kind === 'postback') && (!since || e.eventTime >= since),
-    );
+    const pending = pendingUsers();
     const hasText = pending.some((e) => Boolean(e.payload.text));
     unanswered = pending.map((e) => e.payload.text).filter((x) => typeof x === 'string' && x);
     const standby = lastUser.payload.standby === true ? { standby: /** @type {const} */ (true) } : {};
@@ -282,6 +292,7 @@ export function planBatch(conv, events, opts) {
     action,
     eventStatus: status,
     unanswered,
+    ...(waiting ? { waiting } : {}),
   };
 }
 
@@ -300,15 +311,24 @@ function lastAnswerAt(sorted, ownAppId, lastUserBefore, automationHashes, policy
   return at;
 }
 
-/** Агентад өгөх хэрэглэгчийн «хариулаагүй» текст (нууцалсан) — эрсдэлийн дохионы оролт */
-export function unansweredUserText(turns) {
+/**
+ * Агентад өгөх хэрэглэгчийн «хариулаагүй» текст (нууцалсан) — эрсдэлийн дохионы оролт.
+ * `opt.pastStatus` — ажилтных ярианд явсан төлбөрийн төлөвийн мөрийг (`statusOnly`: илгээх төрөл 'pay' — outbound.js) мөн алгасна:
+ * тэр мөр зөвхөн төлбөрийн төлөвийг хэлсэн, өмнөх мессежүүдэд ХАРИУЛААГҮЙ (ажилтных ярианд ирээд хэн ч уншаагүй үлдсэн эрсдэлтэй
+ * мессеж түүний ард «хариулсан» болж алга болохгүй — яриа ботод буцахад эрсдэлийн шалгалт түүнийг дахин харна; 4-р шалгалт).
+ * Урт: анхдагчаар ЭХНИЙ 2000 тэмдэгт (хуучнаар — ноорогийн `userText`). `opt.max` — өөр дээд урт: урт цонхоор уншсан эрсдэлийн оролтыг
+ * 2000 тэмдэгтээр таславал хуучин урт мессежүүд шинэ (эрсдэлтэй) мессежийг гээдэг байв (6-р шалгалт) — тэнд бараг таслахгүй.
+ * @param {{ role: string, text?: string, statusOnly?: boolean }[]} turns  @param {{ pastStatus?: boolean, max?: number }} [opt]
+ */
+export function unansweredUserText(turns, opt = {}) {
   const out = [];
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     // Meta-ийн автомат хариу хэрэглэгчийн асуултад хариулаагүй — алгасна
     if (t.role === 'automation') continue;
+    if (opt.pastStatus === true && t.role === 'bot' && t.statusOnly === true) continue;
     if (t.role !== 'user') break;
     if (t.text) out.unshift(t.text);
   }
-  return out.join('\n').slice(0, 2000);
+  return out.join('\n').slice(0, Number.isInteger(opt.max) && opt.max > 0 ? opt.max : 2000);
 }

@@ -13,9 +13,9 @@ import * as contentEditor from './m-content.js?v=926fc831';
 import * as bookings from './m-bookings.js?v=106027d0';
 import * as settings from './m-settings.js?v=dfe98e2e';
 import * as home from './m-home.js?v=08f2675a';
-import * as catalog from './m-catalog.js?v=5ce5e515';
+import * as catalog from './m-catalog.js?v=55922083';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=c7fc221c';
+import * as messenger from './m-messenger.js?v=c9f67eeb';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
 import * as desk from './m-desk.js?v=26aee1ef';

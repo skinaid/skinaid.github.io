@@ -387,7 +387,7 @@ export function createStore(fs, opt = {}) {
      * @param {{ messages: any[], conversation: any }} plan
      * @param {Record<string, any>} thread  lockThread-ийн уншсан утга
      */
-    async saveBatch(psidHash, plan, thread) {
+    async saveBatch(psidHash, plan, thread, fields = {}) {
       const t = now();
       const exp = new Date(t.getTime() + RETENTION_DAYS.messages * DAY);
       const writes = [];
@@ -418,6 +418,9 @@ export function createStore(fs, opt = {}) {
       };
       if (c.referral) th.referral = { source: c.referral.source ?? null, ref: c.referral.ref ?? null, ad_id: c.referral.ad_id ?? null, at: c.referral.at };
       if (plan.messages.length && !asDate(thread?.oldestExpireAt)) th.oldestExpireAt = exp;
+      // Дуудагчийн нэмэлт талбар (pipeline: танилцуулгын мөрийг сэргээх `lastBotSentAt: null`, `payTextOff`) — ярианы төлөвтэй
+      // НЭГ бичилтээр: багц дунд тасарч дахин оролдоход төлөв шинэчлэгдсэн мөртөө эдгээр нь алдагдсан байх ёсгүй
+      Object.assign(th, fields);
       writes.push(setWrite(threadPath(psidHash), th, { mask: Object.keys(th) }));
       // Echo-гийн ангилал, шалтгаан — өдрийн нэгтгэлд («Тойм»; бодит echo-гоор тохируулах). Мессеж АНХ бичигдэх үед л
       // тоолно: багцыг дахин боловсруулахад (retry, deadline) давхар тоологдохгүй (аудит) — pipeline хадгалсан echo-г
@@ -484,6 +487,8 @@ export function createStore(fs, opt = {}) {
         text: typeof d.data.text === 'string' ? d.data.text : '',
         attachments: Array.isArray(d.data.attachments) ? d.data.attachments : [],
         sentAt: asDate(d.data.sentAt),
+        // Ажилтных ярианд явсан төлбөрийн төлөвийн мөр (finishOutbound) — өмнөх мессежүүдэд «хариулт» биш (unansweredUserText)
+        ...(d.data.statusOnly === true ? { statusOnly: true } : {}),
       }));
     },
 
@@ -798,6 +803,8 @@ export function createStore(fs, opt = {}) {
         const exp = new Date(t.getTime() + RETENTION_DAYS.messages * DAY);
         writes.push(setWrite(`${threadPath(psidHash)}/${COL.messages}/${botMessage.id}`, {
           role: 'bot', kind: 'text', text: botMessage.text, attachments: [], textHash: botMessage.textHash, sentAt: botMessage.at, expireAt: exp, own: true,
+          // Ажилтных ярианд явсан төлбөрийн төлөв (илгээх төрөл 'pay'): өмнөх мессежүүдэд хариулаагүй мөр — тэмдэг л (агуулга биш)
+          ...(botMessage.statusOnly === true ? { statusOnly: true } : {}),
         }));
       }
       if (!ok) writes.push(setWrite(`${COL.status}/main`, { lastSendError: { ...err, at: t } }, { mask: ['lastSendError'] }));
