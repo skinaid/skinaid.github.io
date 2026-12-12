@@ -134,7 +134,9 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
     assert.ok(!/recipient|\bpsid\b|sendGuarded|createOutbound|createMetaSender|meta-send|outbound\.js/.test(src[f]), `${f}: илгээх зам / хүлээн авагч`);
     assert.ok(!/internal_price|qr_image|qr_text|deeplinks|\.customer\b|allow_duplicate/.test(src[f]), `${f}: авах / илгээх ёсгүй талбар`);
   }
-  assert.deepEqual(localImports(FLOW).sort(), ['api/_lib/social/disclosure.js', 'api/_lib/social/intents.js'], 'flow.js цэвэр (I/O-гүй)');
+  // 2026-12-12: handoff-topic.js (шилжүүлгийн текстийн сэдэв) — өөрөө импортгүй цэвэр модуль (нэрийн алхмын өгүүлбэрийн шилжүүлэгт)
+  assert.deepEqual(localImports(FLOW).sort(), ['api/_lib/social/disclosure.js', 'api/_lib/social/handoff-topic.js', 'api/_lib/social/intents.js'], 'flow.js цэвэр (I/O-гүй)');
+  assert.deepEqual(localImports('api/_lib/social/handoff-topic.js'), [], 'handoff-topic.js импортгүй');
   assert.deepEqual(localImports(PHONE), ['api/_lib/guardrails.js']);
   // Утас: webhook-ийн санах ой → pipeline → engine → ub-client. Өөр хаана ч (хадгалалт, агент, admin, cron) үгүй
   const PHONE_PATH = new Set(['api/_lib/webhook.js', PIPELINE, ENGINE]);

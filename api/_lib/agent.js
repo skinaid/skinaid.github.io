@@ -50,7 +50,7 @@ const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply'
  * байхгүй бүхэн — шинэ шалтгаан нэмэгдвэл анхдагчаар хаалттай): кодын эрсдэлийн дохио, AI-ийн эрсдэлтэй сэдэв / `human_reason =
  * 'risk'`, AI эргэлзсэн (`low_confidence`), латин бичвэр (`foreign_script` — кодын шалгалт уншдаггүй), AI хариу өгөөгүй (алдаа,
  * татгалзсан, сарын / өдрийн хязгаар).
- * AI-ийн ӨӨРИЙН сэдэв (`aiIntent` — proposal.intent) мөн эрсдэлгүй байх ёстой: «Ажилтантай ярья, нүд харахгүй болчихлоо» мессежид
+ * AI-ийн ӨӨРИЙН сэдэв (`aiIntent` — proposal.intent) мөн эрсдэлгүй байх ёстой: «Ажилтантай ярья, нүүр хорсоод байна» мессежид
  * кодын «ажилтан хүссэн» дохио сэдвийг дарж (policy.js resolveIntent), AI-ийн «эмнэлгийн асуулт» гэсэн ангилал шалтгаануудад
  * харагдахгүй үлддэг байв (4-р шалгалт). Танигдаагүй сэдэв = гэмгүй биш.
  */
@@ -164,17 +164,26 @@ export function createAgent(deps) {
   }
 
   /**
-   * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`)
-   * ӨМНӨ үлдсэн хариулаагүй мессежүүд (unansweredUserText pastStatus). Тийм мөр байхгүй бол `userText` хэвээр.
+   * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + хариулаагүй мессежүүдийн БҮТЭН текст (таслалтгүй шахам — RISK_CHARS):
+   * ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`) ӨМНӨ үлдсэн мессежүүд ч (unansweredUserText pastStatus), энэ
+   * багцын мессежүүд ч (`batchText`). Бүтэн текст `userText`-тэй ижил (ердийн богино яриа) бол `userText` хэвээр.
+   * ЗӨВХӨН кодын шалгалтад (дохио, бодлого, шилжүүлгийн текстийн сэдэв) — Claude-ийн оролт (ярианы мөрүүд), ноорогийн `userText`,
+   * зардал өөрчлөгдөхгүй.
    */
-  const riskInput = (userText, turns) => {
+  const riskInput = (userText, turns, batchText = []) => {
     // Таслалтгүй шахам (RISK_CHARS): анхдагч «эхний 2000 тэмдэгт» таслалт урт цонхтой хамт хуучин урт мессежүүдийн ард бичсэн
-    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно
+    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно.
+    // 2026-12-12 (эзэмшигчийн шийдвэр): ердийн ярианд ч — нэг удаад 2000 тэмдэгтээс урт бичсэн бол (урт мессеж, олон мессеж)
+    // `userText`-ийн тасалсан хэсэгт (ихэвчлэн сүүлийн хэсэгт) бичсэн «нүүр хавдаад байна» шалгалтгүй үлддэг байв
     const narrow = unansweredUserText(turns, { max: RISK_CHARS });
     const wide = unansweredUserText(turns, { pastStatus: true, max: RISK_CHARS });
-    // Төлөвийн мөрийн цаана хариулаагүй мессеж байвал: `userText` (энэ багц) + БҮТЭН өргөн текст байгаа дарааллаараа (сүүлийн хэсэг
-    // давхардана — дохио хайхад саадгүй; төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч зэрэгцээ үлдэнэ)
-    return wide.length > narrow.length ? [userText, wide].filter(Boolean).join('\n') : userText;
+    const tail = wide.length > narrow.length ? wide : narrow;
+    // Түүхийн сүүлд ороогүй багцын мессеж (дараалал алдагдаж хоцорч ирсэн — baseDraft-тай ижил дүрэм)
+    const extra = (Array.isArray(batchText) ? batchText : []).filter((x) => typeof x === 'string' && x && !tail.includes(x));
+    const full = [...extra, tail].filter(Boolean).join('\n');
+    // `userText` (энэ багц) + БҮТЭН текст байгаа дарааллаараа — зөвхөн НЭМЭГДЭНЭ (давхардал дохио хайхад саадгүй; таслалтаар хуваагдсан
+    // үг ч, төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч бүтнээрээ үлдэнэ): өмнө шилжүүлдэг байсан мессеж одоо ч шилжинэ
+    return full === userText ? userText : [userText, full].filter(Boolean).join('\n');
   };
 
   const dateOf = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v : null);
@@ -424,7 +433,7 @@ export function createAgent(deps) {
       // Товч олон дарагдсан бол төлөвийн мөрүүд 10 мөрийн цонхыг дүүргэж, өмнөх хариулаагүй мессежийг цонхноос гаргана (5-р шалгалт) —
       // тийм мөр харагдсан үед л эрсдэлийн оролтод урт цонх уншина (ердийн хариуд нэмэлт уншилтгүй)
       const riskTurns = turns.some((x) => x.statusOnly === true) ? await store.recentTurns(psidHash, RISK_TURNS) : turns;
-      const riskText = riskInput(base.userText, riskTurns);
+      const riskText = riskInput(base.userText, riskTurns, batchText);
       const signals = detectRiskSignals(riskText);
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
@@ -518,8 +527,10 @@ export function createAgent(deps) {
     async fallbackDraft({ psidHash, replyToEventId, eventStatus, thread = null, live = false, reason, batchText = [] }) {
       const turns = await store.recentTurns(psidHash, CONTEXT_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
-      const signals = detectRiskSignals(base.userText);
-      const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), base.userText);
+      // Сэдвийн текст сонголт ч бүтэн хариулаагүй текстээр (riskInput) — 2000 тэмдэгтийн цаана бичсэн яаралтай шинж 103-тай текст авна
+      const riskText = riskInput(base.userText, turns, batchText);
+      const signals = detectRiskSignals(riskText);
+      const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), riskText);
       const wouldSend = templateText(tpl.text, thread, live);
       const saved = await store.saveDraftEx({
         draft: withLabels({ ...base, route: 'handoff', intent: 'other', signals, reasons: [reason], lint: [], sourceIds: [], reply: '', templateReply: tpl.text, templateKey: tpl.key, wouldSend, link: null, contact: null, quickReplies: [], confidence: null, aiReason: '', model: null, promptVersion: SOCIAL_PROMPT_VERSION }),
