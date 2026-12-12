@@ -773,7 +773,9 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .field input:focus, .is-admin .field select:focus, .is-admin .field textarea:focus,
 .is-admin .select-inline select:focus, .is-admin .search input:focus { border-color: var(--purple); box-shadow: 0 0 0 3px rgba(101, 65, 134, .14); }
 .is-admin .field textarea { min-height: 84px; line-height: 1.5; }
-.is-admin .ms-rate textarea { min-height: 7rem; field-sizing: content; overflow-wrap: anywhere; }
+/* Тэмдэглэл / «Зөв хариу»: буулгасан бүтэн хариу гүйлгэхгүйгээр харагдана (агуулгаараа сунана); хэт урт бол дэлгэцийн
+   80%-д зогсож дотроо гүйлгэнэ. field-sizing-гүй хөтөчид том суурь өндөр + гараар сунгах бариул. */
+.is-admin .ms-rate textarea { min-height: 140px; max-height: 80vh; field-sizing: content; overflow-wrap: anywhere; resize: vertical; }
 .is-admin .hint { font-size: 12px; }
 
 /* Чип (шүүлтүүр) */
@@ -976,3 +978,120 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
   .workspace-path { padding-left: 8px; font-size: 12px; }
   .is-admin .main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 20px); }
 }
+
+/* ---------- «Захиалга» — дээд талын тойм (bk-dash.js) ----------
+   Нарийн тэмдэг, нарийн шулуун тэнхлэг; өгөгдөл л тод. Хэмжээ = тоймын өөрийн өргөн (container query). */
+.bk-dash { container-type: inline-size; margin-bottom: 18px; }
+.bk-dash__head { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.bk-dash__head h2 { font-size: var(--bo-section-size); font-weight: 700; color: var(--bo-text); }
+.bk-dash__head h2 small { font-weight: 500; font-size: 12px; color: var(--bo-muted); }
+.bk-dash__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bk-range { display: flex; gap: 6px; }
+.bk-range .chip[aria-pressed="true"] { background: var(--purple); border-color: var(--purple); color: #fff; }
+.bk-dash__toggle { color: var(--bo-text-2); }
+.bk-dash__chev { display: inline-grid; transition: transform .15s; }
+.bk-dash__toggle[aria-expanded="false"] .bk-dash__chev { transform: rotate(-90deg); }
+.bk-dash.is-loading .bk-dash__body { opacity: .55; transition: opacity .2s; }
+.bk-dash__note:empty { display: none; }
+.bk-dash__note { margin-top: 10px; font-size: 12px; color: var(--warn); }
+
+.bk-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.bk-kpi { display: grid; align-content: start; gap: 2px; padding: 12px 14px; background: var(--bo-surface); border: 1px solid var(--bo-line); border-radius: var(--bo-radius-lg); box-shadow: var(--bo-shadow); min-width: 0; }
+.bk-kpi__label { font-size: 12px; font-weight: 600; color: var(--bo-text-2); }
+.bk-kpi__label em { font-style: normal; font-weight: 500; color: var(--bo-muted); }
+.bk-kpi__value { font-size: 26px; font-weight: 700; line-height: 1.2; color: var(--bo-text); letter-spacing: -0.02em; }
+.bk-kpi__value small { font-size: 15px; font-weight: 600; color: var(--bo-muted); }
+.bk-kpi__sub { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--bo-muted); overflow-wrap: anywhere; }
+.bk-kpi__delta svg { width: 13px; height: 13px; flex: none; }
+.bk-kpi__delta[data-dir="up"] { color: var(--ok); font-weight: 650; }
+.bk-kpi__delta[data-dir="down"] { color: var(--err); font-weight: 650; }
+
+.bk-dash__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 10px; }
+.bk-card { min-width: 0; padding: 14px 16px 12px; background: var(--bo-surface); border: 1px solid var(--bo-line); border-radius: var(--bo-radius-lg); box-shadow: var(--bo-shadow); }
+.bk-card--wide { grid-column: span 2; }
+.bk-card--full { grid-column: 1 / -1; }
+.bk-card__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 10px; }
+.bk-card__head h3 { font-size: 13px; font-weight: 700; color: var(--bo-text); }
+.bk-card__sub { font-size: 11.5px; color: var(--bo-muted); flex: 1 1 auto; }
+.bk-card__sub:empty { display: none; }
+.bk-card__foot { margin-top: 10px; font-size: 11.5px; color: var(--bo-muted); }
+.bk-card .btn { margin-top: 8px; }
+.bk-empty { padding: 28px 0; text-align: center; font-size: 12.5px; color: var(--bo-muted); }
+
+.bk-dash :is(.bk-legend, .bk-states, .bk-bars) { list-style: none; margin: 0; padding: 0; }
+.bk-legend { display: flex; gap: 12px; margin-left: auto; font-size: 11.5px; color: var(--bo-text-2); }
+.bk-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.bk-key { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+
+.bk-chart { position: relative; min-width: 0; }
+.bk-svg { display: block; max-width: 100%; overflow: visible; }
+.bk-grid { stroke: #efebf4; stroke-width: 1; shape-rendering: crispEdges; }
+.bk-grid.is-base { stroke: var(--bo-line-strong); }
+.bk-tick { font-size: 10.5px; fill: var(--bo-muted); font-variant-numeric: tabular-nums; }
+.bk-val { font-size: 11px; font-weight: 700; fill: var(--bo-text); }
+.bk-hit { fill: transparent; }
+.bk-col { transition: opacity .12s; }
+.bk-chart.is-hover :is(.bk-col, .bk-seg__b):not(.is-on) { opacity: .45; }
+
+/* Төлөв: нэг бүхлийг хэсэгт хуваасан өндөр зурвас (≤ 4 хэсэг) + тайлбар */
+.bk-seg { display: flex; gap: 2px; height: 28px; }
+.bk-seg__b { display: flex; align-items: center; min-width: 3px; padding-left: 7px; border-radius: 4px; font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; transition: opacity .12s; }
+.bk-dash .bk-states { display: grid; gap: 6px; margin-top: 12px; font-size: 12.5px; }
+.bk-states li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; color: var(--bo-text-2); }
+.bk-states strong { color: var(--bo-text); font-variant-numeric: tabular-nums; }
+
+/* Төлбөр: орсон мөнгө (зүүн), дүнгийн нимгэн зурвас + бүлгийн хүснэгт (баруун) */
+.bk-pay { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 14px 32px; align-items: start; }
+.bk-pay__sum { display: grid; gap: 3px; }
+.bk-pay__label { font-size: 12px; font-weight: 600; color: var(--bo-text-2); }
+.bk-pay__value { font-size: 30px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; color: var(--bo-text); }
+.bk-pay__sub { font-size: 12px; color: var(--bo-muted); }
+.bk-seg--thin { height: 10px; }
+.bk-seg--thin .bk-seg__b { padding: 0; border-radius: 3px; min-width: 2px; }
+.bk-pay__tbl { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 12.5px; }
+.bk-pay__tbl thead th { padding: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--bo-muted); text-align: right; border-bottom: 1px solid var(--bo-line); }
+.bk-pay__tbl thead th:first-child { text-align: left; }
+.bk-pay__tbl tbody th { padding: 7px 0; font-weight: 600; color: var(--bo-text-2); text-align: left; }
+.bk-pay__k { display: flex; align-items: flex-start; gap: 8px; }
+.bk-pay__k .bk-key { margin-top: 4px; }
+.bk-pay__tbl tbody th small { display: block; font-weight: 500; font-size: 11.5px; color: var(--bo-muted); }
+.bk-pay__tbl tbody th small a { color: var(--purple-700); text-decoration: underline; text-underline-offset: 2px; }
+.bk-pay__tbl td { padding: 7px 0 7px 16px; text-align: right; vertical-align: top; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--bo-text); }
+.bk-pay__tbl td:last-child { font-weight: 700; }
+.bk-pay__tbl tbody tr + tr > * { border-top: 1px solid var(--bo-line); }
+
+/* Эрэмбэлсэн хэвтээ зурвас: нэр + утга, доор нь зурвас (урт нэр тасрахгүй) */
+.bk-bars { display: grid; gap: 9px; }
+.bk-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; font-size: 12.5px; }
+.bk-bars__name { color: var(--bo-text-2); overflow-wrap: anywhere; }
+.bk-bars__val { font-weight: 700; color: var(--bo-text); font-variant-numeric: tabular-nums; }
+.bk-bars__track { grid-column: 1 / -1; height: 8px; }
+.bk-bars__bar { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.bk-bars .is-other .bk-bars__name { color: var(--bo-muted); }
+
+/* Заагчийн tooltip (утга тод, нэр дараа) */
+.bk-tip { position: fixed; z-index: 90; pointer-events: none; min-width: 120px; max-width: 240px; padding: 8px 10px; background: #fff; border: 1px solid var(--bo-line-strong); border-radius: 10px; box-shadow: 0 6px 20px rgba(30, 23, 38, .14); font-size: 12px; color: var(--bo-text-2); }
+.bk-tip__t { margin-bottom: 4px; font-size: 11.5px; color: var(--bo-muted); }
+.bk-tip__r { display: flex; align-items: center; gap: 7px; }
+.bk-tip__r strong { color: var(--bo-text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.bk-tip__k { width: 12px; height: 3px; border-radius: 2px; flex: none; }
+.bk-tip__sum { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--bo-line); font-weight: 650; color: var(--bo-text); }
+
+@container (max-width: 980px) {
+  .bk-dash__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 980px) {
+  .bk-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 760px) {
+  .bk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bk-pay { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 560px) {
+  .bk-dash__grid { grid-template-columns: minmax(0, 1fr); }
+  .bk-card--wide { grid-column: auto; }
+  .bk-kpi__value { font-size: 22px; }
+  .bk-legend { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .bk-col, .bk-seg__b, .bk-dash__chev, .bk-dash.is-loading .bk-dash__body { transition: none; } }
+@media (forced-colors: active) { .bk-seg__b, .bk-bars__bar, .bk-key { forced-color-adjust: none; } }

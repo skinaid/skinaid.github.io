@@ -12,6 +12,7 @@ import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDo
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=0c4177b0';
 import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=380592c0';
+import { initDash, paintDash, resetDash } from './bk-dash.js?v=a865b03a';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
 const PAGE = 300;
@@ -33,7 +34,11 @@ let q = '';
 let stop = null;
 let loaded = false;
 let deskError = '';
-const deskChanged = () => window.dispatchEvent(new Event('desk-bookings'));
+// Ажлын тойм (m-desk.js) ба энэ хэсгийн дээд талын тойм (bk-dash.js) — snapshot, амьд төлөв ирэх бүрд
+const deskChanged = () => {
+  window.dispatchEvent(new Event('desk-bookings'));
+  paintDash({ bookings, getLive: (id) => live.get(id), loaded, capped: loaded && bookings.length >= pageLimit, error: deskError });
+};
 export function deskSnapshot() {
   return { ready: loaded, error: deskError, capped: loaded && bookings.length >= pageLimit, rows: bookings.map(b => {
     const l = live.get(b.ubId);
@@ -52,6 +57,8 @@ const deletingHere = new Set();  // энэ табаас устгасан (өөр
 const live = new Map();
 let liveGen = 0;                 // teardown-ы дараа ирсэн хуучин хариуг хаяна
 const viewOf = (b) => (isOnline(b) ? withLive(b, live.get(b.ubId)) : b);
+// Тоймын «Төлвийг уншуулах»: өнгөрсөн цагийн онлайн мөрийн төлвийг хэрэглэгч хүссэн үед л UB Beauty-ээс уншина
+initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }) });
 const passFilter = (b) => filter === 'all' || (filter === 'online' ? isOnline(b) : !isOnline(b) && b.status === filter);
 
 /* ---------- Шүүлтийн chip, хайлт ---------- */
@@ -445,6 +452,7 @@ export function teardown() {
   bookings = []; byId = new Map(); knownIds = null; loaded = false;
   expanded.clear(); noteDraft.clear(); busy.clear(); deletingHere.clear();
   live.clear(); liveGen++;   // гарсны дараа нэр, утас санах ойд үлдэхгүй
+  resetDash();
   list.replaceChildren();
   newCount.classList.remove('is-on');
 }
