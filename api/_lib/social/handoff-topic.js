@@ -126,18 +126,19 @@ export const LATIN_URGENT_RE = new RegExp(`(?<![a-z])(?:${[
   // 2026-12-12 (бие даасан аудит — нэрийн алхмын өгүүлбэрийн шилжүүлэг латинаар ч сэдвээр): intents.js EMERGENCY_STEMS-ийн латин
   // хос — амьсгал давчдах / боогдох, ухаан алдах, нүд харахгүй / бүрэлзэх, хараа бүдгэрэх, толгой эргэх, зүрх дэлсэх, бөөлжих,
   // огиулах, цус тогтохгүй / их гарах, нүүр мурийх, хэл ээдрэх, татвалзах. Төлөвийн хэлбэр л («amisgaliin dasgal», «nudnii»,
-  // «tolgoin», «tsusnii shinjilgee», «uhaantai», «bolj» (болж), «us» (ус) — биш). Экспорт дээр хэмжээгүй (нийлэг жишээ) — зөвхөн
+  // «tolgoin», «tsusnii shinjilgee», «uhaantai», «bolj» (болж), «us» (ус), «tolgoi ergeldeg uu» (асуулт), «utas tataad une» (үнэ)
+  // — биш). «booljood» нь «боолох»-той андуурагдаж болно (латин хоёрдмол утга). Экспорт дээр хэмжээгүй (нийлэг жишээ) — зөвхөн
   // текст сонголт (ажилтанд шилжих эсэхэд нөлөөлөхгүй).
   'amisga[a-z]*\\s+(?:[a-z]+\\s+)?(?:davch|boogd|bachuu)[a-z]*', 'amisgal[a-z]*\\s+(?:avch\\s+)?chadahgui',
   '[uy](?:h|kh|x)aan\\s+(?:[a-z]+\\s+)?(?:ald(?:laa|san|sn|chihlaa|chihsan|chlaa|aad|aj)|balar[a-z]*)', 'muujr[a-z]*',
   'n[uy]d(?:ee|en)?\\s+(?:[a-z]+\\s+){0,2}(?:(?:h|kh|x)ara(?:h|kh|x)gui|harj\\s+chadahgui|(?:haranhuil|burelz|b[uy]{1,2}dger)[a-z]*)',
   '(?:h|kh|x)araa\\s+(?:[a-z]+\\s+)?(?:ald(?:laa|san|chihlaa|aad)|b[uy]{1,2}dger[a-z]*)',
-  'tolgoi\\s+(?:[a-z]+\\s+)?erg(?:eed|ej|echihlee|echlee|esen|eld[a-z]*)',
+  'tolgoi\\s+(?:[a-z]+\\s+)?erg(?:eed|ej|echihlee|echlee|esen|eld(?:eed|ej|chihlee|sen))',
   'z[uy]r(?:h|kh|x)[a-z]*\\s+(?:[a-z]+\\s+)?(?:dels|t[uy]gsh)[a-z]*',
   'boolj[a-z]*', 'ogiul(?:aad|j|chihlaa|chlaa)',
   'tsus(?:aa|an)?\\s+(?:[a-z]+\\s+)?(?:togtohgui|zogsohgui|ih\\s+gar(?:ch|aad|chihlaa))',
   '(?:n[uy]{1,2}r|am)[a-z]*\\s+(?:[a-z]+\\s+){0,2}mur(?:ii|ui|i)(?:san|chihlaa|chlaa|gaad|j)',
-  'hel\\s+(?:[a-z]+\\s+)?eedr[a-z]*', 'tatvalz[a-z]*', 'tataad\\s+un[a-z]*',
+  'hel\\s+(?:[a-z]+\\s+)?eedr[a-z]*', 'tatvalz[a-z]*', 'tataad\\s+un(?:as|aad|chih|ah|j)[a-z]*',
 ].join('|')})(?![a-z])`, 'i');
 
 /**

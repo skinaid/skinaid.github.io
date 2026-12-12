@@ -220,7 +220,9 @@ test('латин яаралтай үг: ЗӨВХӨН текст сонголт �
     assert.deepEqual(detectRiskSignals(t).filter((s) => s !== 'injection'), [], t);
   }
   for (const t of ['amisgaliin dasgal', 'nudnii dood heseg', 'tolgoin aris', 'uhaantai', 'tsusnii shinjilgee', 'harahgui bn uu', 'tolgoi ergedeg uu', 'zurh setgel',
-    'bolj bn uu', 'bolj baina', 'nudnees us ih garch bn', 'Bolor', 'tugsh', 'ergeh uu']) {
+    'bolj bn uu', 'bolj baina', 'nudnees us ih garch bn', 'Bolor', 'tugsh', 'ergeh uu',
+    // дахин аудит 2026-12-12: «tataad une» (утас татах эмчилгээний үнэ), «tolgoi ergeldeg uu» (асуулт)
+    'utas tataad une ni hed ve', 'nuur tataad une hed ve', 'tolgoi ergeldeg uu']) {
     assert.ok(!LATIN_URGENT_RE.test(t), t);
     assert.equal(pick(t), 'generic', t);
   }
