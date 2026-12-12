@@ -54,6 +54,8 @@ const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply'
  * кодын «ажилтан хүссэн» дохио сэдвийг дарж (policy.js resolveIntent), AI-ийн «эмнэлгийн асуулт» гэсэн ангилал шалтгаануудад
  * харагдахгүй үлддэг байв (4-р шалгалт). Танигдаагүй сэдэв = гэмгүй биш.
  */
+/** Эрсдэлийн оролтын урт цонх (мөр): ажилтных ярианд өдрийн тагийн хэмжээний төлөвийн хариу + товч дарсан мөрүүдийг давна */
+const RISK_TURNS = 120;
 const BENIGN_HANDOFF = new Set(['intent_human:human_request', 'signal:human_request', 'llm_needs_human', 'empty_reply', 'invented_price', 'invented_percent', 'invented_offer']);
 const benignIntent = (key) => isIntent(key) && (intentDef(key).risk !== 'human' || key === 'human_request');
 const benignHandoff = (f, aiIntent) => f.route === 'handoff' && Array.isArray(f.reasons) && f.reasons.length > 0 && f.reasons.every((r) => BENIGN_HANDOFF.has(r))
@@ -415,7 +417,10 @@ export function createAgent(deps) {
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
       // Эрсдэлийн шалгалтын оролт: ажилтных ярианд явсан төлбөрийн төлөвийн мөрийн (`statusOnly`) ӨМНӨХ хариулаагүй мессежүүд ч
       // орно — тэр мөр тэдэнд хариулаагүй (ноорогийн `userText`, төлбөрийн ярианы шалгалт хуучнаар — зөвхөн сүүлийн хэсэг)
-      const riskText = riskInput(base.userText, turns);
+      // Товч олон дарагдсан бол төлөвийн мөрүүд 10 мөрийн цонхыг дүүргэж, өмнөх хариулаагүй мессежийг цонхноос гаргана (5-р шалгалт) —
+      // тийм мөр харагдсан үед л эрсдэлийн оролтод урт цонх уншина (ердийн хариуд нэмэлт уншилтгүй)
+      const riskTurns = turns.some((x) => x.statusOnly === true) ? await store.recentTurns(psidHash, RISK_TURNS) : turns;
+      const riskText = riskInput(base.userText, riskTurns);
       const signals = detectRiskSignals(riskText);
 
       // Сарын хязгаар: LLM-гүй, ажилтанд

@@ -344,7 +344,13 @@ export function createBookingEngine(deps) {
 
   /* ---------- Нэг мессеж → үр дүн ---------- */
 
-  async function step({ psidHash, thread, event, livePhone, deadline, preflight }) {
+  /**
+   * `note.unread` — урсгал энэ чөлөөт бичвэрийг УНШИЛГҮЙ залгисан (латин / үсэггүй бичвэрт алхмыг дахин харуулсан; нэрийн алхамд
+   * нэр ч биш, тийм / үгүй ч биш бичвэрт нэрийг дахин асуусан; утасны алхамд дугаар + латин бичвэр): AI руу ч яваагүй, ажилтан ч
+   * үзээгүй — эмнэлгийн агуулгатай байж болзошгүй. `handle` үр дүнд `unread: true` болгож дамжуулна (pipeline: «төлчихлөө»
+   * бичвэрийн зам хаагдана). Танигдсан оролт (товч, дугаар, сонголтын тоо / нэр, нэр гэж авсан бичвэр, тийм / үгүй) тэмдэглэгдэхгүй.
+   */
+  async function step({ psidHash, thread, event, livePhone, deadline, preflight }, note = {}) {
     const t = now();
     const state = F.isActive(thread?.booking, t) ? thread.booking : null;
     const code = event?.payload?.quick_reply || event?.payload?.postback || '';
@@ -357,6 +363,8 @@ export function createBookingEngine(deps) {
     // оролт → одоогийн захиалгын төлөв (өөрийн hold-той мөргөлдөх шинэ захиалга эхлүүлэхгүй)
     if (state?.step === 'pay') {
       if (!input && text && !F.parseTyped(text) && !F.isUnreadable(text)) return { type: /** @type {const} */ ('pass'), always: {} };
+      // Уншигдахгүй (латин) чөлөөт бичвэр: төлөвийг дахин харуулна — гэхдээ бичвэрийг хэн ч уншаагүй
+      if (!input && text && !F.parseTyped(text)) note.unread = true;
       if (F.holdLive(state, t) || input?.kind !== 'start') return payCheck(psidHash, state, state.ref, false);
       return startFresh(null);
     }
@@ -383,12 +391,14 @@ export function createBookingEngine(deps) {
           const ans = F.parseAskAnswer(text);
           if (ans === 'y') return showSummary({ ...state, name: state.ask, ask: null });
           if (ans === 'n') return end(F.renderAskNo(), { handoff: true });
+          note.unread = true;
           return showName(state, F.NOTICE.nameRetry);
         }
         const name = F.parseName(text);
         if (name) return showSummary({ ...state, name, ask: null });
         // Нэрийн алхамд бичсэн бусад бичвэр нэр агуулж болзошгүй («миний овог …») — AI руу ЯВУУЛАХГҮЙ, хадгалалтад «[нэр]»
         // (handle нууцална): дахин асууна. Асуулттай бол «Ажилтантай ярих».
+        note.unread = true;
         return showName(state, F.NOTICE.nameRetry);
       }
       if (state.step === 'phone') {
@@ -401,7 +411,10 @@ export function createBookingEngine(deps) {
         // Дугаар л ирсэн ч санах ойд алга (гадаад / хоёр дугаар / «За 99112233» / 9 орон / «9911 - 2233» / хуваасан хэсэг /
         // хожимдсон боловсруулалт) — AI руу явуулахгүй, дахин асууна (хадгалалтад «[утас]»). Дугаар + латин бичвэр ч мөн
         // (AI зам foreign_script-ээр урсгалыг таслана)
-        if (c?.kind === 'phone' || (c?.kind === 'mixed' && F.isUnreadable(text))) return showSummary(state, F.NOTICE.phoneRetry);
+        if (c?.kind === 'phone' || (c?.kind === 'mixed' && F.isUnreadable(text))) {
+          if (c.kind === 'mixed') note.unread = true;
+          return showSummary(state, F.NOTICE.phoneRetry);
+        }
         // ТОДОРХОЙ нэр (өгсөн нэртэйгээ таарсан, «Б. Дорж», «миний нэр …», том үсгээр эхэлсэн хоёр үг) — AI руу явуулахгүй
         // (хадгалалтад «[нэр]»): нэрийг ЭНД солихгүй — «Нэр засах» товч руу заана. Нэрийн хэлбэртэй бусад богино бичвэр
         // («Нүд харахгүй болчихлоо») нэр БИШ байж болзошгүй тул доор хуучнаар AI замд (эмнэлгийн агуулгыг AI ажилтанд шилжүүлнэ);
@@ -419,7 +432,10 @@ export function createBookingEngine(deps) {
     if (!input) {
       // Латин / үсэггүй бичвэр AI замд foreign_script-ээр ажилтанд шилжиж урсгалыг таслана — оронд нь дахин асууна.
       // Кирилл чөлөөт текст (асуулт) → AI хариулна, урсгал хадгалагдана
-      if (!text || F.isUnreadable(text)) return rerender(state, state.step === 'name' ? F.NOTICE.nameRetry : F.NOTICE.stale);
+      if (!text || F.isUnreadable(text)) {
+        note.unread = true;
+        return rerender(state, state.step === 'name' ? F.NOTICE.nameRetry : F.NOTICE.stale);
+      }
       return { type: /** @type {const} */ ('pass'), always: {} };
     }
 
@@ -542,11 +558,16 @@ export function createBookingEngine(deps) {
       if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return pass();
       // Текстгүй, товчгүй мессеж (зураг г.м. багцын сүүлд ирсэн) — урсгалын оролт биш
       if (!code && !text) return pass();
+      const note = { unread: false };
+      let r;
       try {
-        return await step(input);
+        r = await step(input, note);
       } catch (e) {
-        return await onError(e, state);
+        r = await onError(e, state);
       }
+      // Урсгал энэ бичвэрийг уншилгүй залгисан (step-ийн `note`) — үсэгтэй бичвэр л (дан тоо, тэмдэгт агуулга биш); AI замд
+      // шилжсэн ('pass') бол AI уншина
+      return note.unread && r?.type === 'reply' && /\p{L}/u.test(text) ? { ...r, unread: true } : r;
     },
 
     /**

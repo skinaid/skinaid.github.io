@@ -13,8 +13,8 @@
  *   ирсэн нэр / дугаар шиг бичвэрийг нууцална (privateMasks). Зөвхөн огноо — хувийн мэдээлэл биш.
  *   `messenger_threads/{h}.bkMediaAt` — зургийн хариу урсгалыг дуусгасан («төлөгдөж баталгаажлаа» г.м.) бол тэр зургийн мөч:
  *   араас нь дараалан (MEDIA_BURST_MS дотор) ирсэн зураг мөн л «нэг удаа» (engine.media). Зөвхөн огноо; хуучирмагц арилна.
- *   `messenger_threads/{h}.payTextOff` (true | байхгүй) — ажилтных ярианд «төлчихлөө» гэсэн бичвэрт төлбөрийн төлөвөөр
- *   хариулах зам хаалттай (pipeline.js тооцно: эрсдэлийн дохиотой мессеж ирсэн / шилжсэнээс хойш пэйжээс мессеж гарсан).
+ *   `messenger_threads/{h}.payTextOff` (мөч | байхгүй) — ажилтных ярианд «төлчихлөө» гэсэн бичвэрт төлбөрийн төлөвөөр
+ *   хариулах зам хаалттай: хамгийн сүүлийн хаах шалтгааны мөч (pipeline.js тооцно — шалтгаануудыг тэндээс үзнэ үү).
  *
  * Payload (meta-events.js safeCode тоон дараалалтай кодыг PII гэж ХАЯДАГ тул UUID, огноо, цаг ХЭЗЭЭ Ч орохгүй — богино индекс):
  *   BK:start · BK:resume · BK:pay:<ref> · BK:<token>:<n> (n = 1..99) · BK:<token>:<үйлдэл>
@@ -162,6 +162,12 @@ const NO_WORD = '(?:угуи|биш|буруу|ugui|ugu|ugvi|bish|buruu|no|nope)
 const YES_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:мон|зов|тиим|заа?|ок|океи|ok|okay|okey|yes|tiim|zaa?|mun|mon|zuv|zov)(?:мон|зов|тиим)?${ANSWER_TAIL}$`, 'u');
 const NO_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:тиим|мон|зов)?${NO_WORD}${ANSWER_TAIL}$`, 'u');
 const NO_FIRST_RE = new RegExp(`^${NO_WORD}(?:ээ|оо|аа|э|ee|oo)?$`, 'u');
+/** Бүхэлдээ үгүйсгэл (≤ 4 үг; үг бүр «үгүй / биш / буруу», эсвэл «тийм / мөн / зөв» + үгүйсгэл, төгсгөлийн сул үг, «миний нэр») */
+const NO_SIDE_RE = /^(?:тиим|мон|зов|минии|нэр|шуу|шу|баина|бна|ээ|оо|аа|э|shuu|baina|bn|ee|oo|aa)$/u;
+const pureNo = (text) => {
+  const words = foldAnswer(text).split(' ').filter(Boolean);
+  return words.length > 0 && words.length <= 4 && words.some((w) => NO_FIRST_RE.test(w)) && words.every((w) => NO_FIRST_RE.test(w) || NO_SIDE_RE.test(w));
+};
 /** Асуултын тэмдэгтэй бичвэр — хариулт биш, эргүүлж асуусан */
 const asksBack = (text) => /[?¿؟]/u.test(String(text ?? '').normalize('NFKC'));
 export function parseAskAnswer(text) {
@@ -191,7 +197,11 @@ export function parseAskEcho(ask, text) {
   const rest = [...words.slice(0, at), ...words.slice(at + asked.length)].join(' ');
   if (detectRiskSignals(rest).length) return null;
   const ans = parseAskAnswer(rest);
-  return ans === 'y' && asksBack(text) ? null : ans;
+  if (ans === 'y') return asksBack(text) ? null : 'y';
+  // «Үгүй» — ЭНД нарийн (parseAskAnswer-ийн «эхний үг л хангалттай» биш): үлдэгдэл БҮХЭЛДЭЭ үгүйсгэл байх ёстой. Ард нь өөр агуулгатай
+  // бичвэрийг («Нялхмаа биш нүд харахгүй болчихлоо») энд таавал бүхэлдээ «[нэр]» болж нуугдана — хуучнаар: эрсдэлийн зам,
+  // нууцлалгүй, AI уншина (5-р шалгалт)
+  return ans === 'n' && pureNo(rest) ? 'n' : null;
 }
 
 /** «Нэр засах» гэж гараар бичсэн (хураангуйн товчны нэр; «нэрээ засъя», «нэр солих») */
@@ -594,8 +604,11 @@ const PAY_CHECK_CONVERB_RE = /^шалга(?:ж|ад)$/iu;
 /** Асуух сул үг ба түүний ӨМНӨ байж болох үг (хооронд нь «байна» байж болно: «Төлбөр орсон байна уу») */
 const PAY_Q_RE = /^(?:уу|үү)$/iu;
 const PAY_Q_BEFORE_RE = /^(?:ор(?:сон|лоо|чи?х(?:сон|лоо))|төлөгд(?:сөн|лөө|чи?х(?:сөн|лөө))|баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))|шалгана|өгнө)$/iu;
-/** Төлбөрийн нэр үг — бичвэр үүгээр ТӨГСВӨЛ өгүүлбэр дуусаагүй («Төлсөн мөнгөө» + «буцааж авъя» гэх мэт хүсэлт дагаж болзошгүй) */
+/** Төлбөрийн нэр үг — сүүлийнх нь АРДАА өгүүлэхүүнтэй (PAY_PREDICATE_RE) байх ёстой: «Төлсөн мөнгөө», «Төлсөн мөнгөө одоо», «Шилжүүлсэн
+ *  мөнгөө сая» = дуусаагүй өгүүлбэр («…буцааж авъя» гэх мэт хүсэлт дагаж болзошгүй; 5-р шалгалт). «Төлбөрөө шалгаад өгөөч», «Мөнгө
+ *  орсон уу», «Мөнгөө төлчихлөө шүү» — нэр үгийн ард өгүүлэхүүнтэй */
 const PAY_NOUN_RE = /^(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\p{L}*$/iu;
+const PAY_PREDICATE_RE = new RegExp(`^(?:${[...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))', 'шалга(?:арай|ач|ж|ад|на|х)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))'].join('|')})$`, 'iu');
 export function isPayTalkOnly(text) {
   const t = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 60 || !isPaymentTalk(t) || detectRiskSignals(t).length) return false;
@@ -605,7 +618,9 @@ export function isPayTalkOnly(text) {
   const words = t.match(/\p{L}+/gu) ?? [];
   if (!words.length || words.length > 6 || /\p{Nd}/u.test(t)) return false;
   const last = words.length - 1;
-  if (PAY_NOUN_RE.test(words[last]) || !words.some((w) => PAY_ANCHOR_RE.test(w))) return false;
+  if (!words.some((w) => PAY_ANCHOR_RE.test(w))) return false;
+  const noun = words.map((w) => PAY_NOUN_RE.test(w)).lastIndexOf(true);
+  if (noun >= 0 && !words.slice(noun + 1).some((w) => PAY_PREDICATE_RE.test(w))) return false;
   return words.every((w, i) => {
     if (PAY_ASK_RE.test(w)) return i > 0 && PAY_CHECK_CONVERB_RE.test(words[i - 1]);
     if (PAY_Q_RE.test(w)) return i > 0 && PAY_Q_BEFORE_RE.test(/^байна$/iu.test(words[i - 1]) && i > 1 ? words[i - 2] : words[i - 1]);

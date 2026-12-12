@@ -237,11 +237,13 @@ export function createOutbound(deps) {
       const onSent = input.threadFieldsOnSent && typeof input.threadFieldsOnSent === 'object' ? input.threadFieldsOnSent : {};
       // Ажилтных ярианд явсан төлбөрийн төлөв (`pay`): ярианы төлөв, шилжсэн мөчийг хөндөхгүй (12 цагийн тооллыг шинээр эхлүүлэхгүй)
       const staffThread = input.thread?.state === 'human';
+      const offWas = asDate(input.thread?.payTextOff);
       const threadFields = ok
         ? { lastBotSentAt: t, sendDay: today, sendDayCount: threadCount + 1, lastAnsweredAt: answeredAt, ...onSent, ...(HUMAN_KINDS.has(kind) ? { state: 'human', humanSince: t, lastBotSentAt: null } : {}) }
         // (lastBotSentAt: null — ажилтных болсон ярианд дараа нь явах ботын мессеж (төлбөрийн төлөв) танилцуулгын мөртэй байна)
         // thread_owned: яриа ажилтных болно — ботын «гэмгүй» шилжүүлэлт биш тул «төлчихлөө» бичвэрийн зам хаалттай (payTextOff = мөч)
-        : error.kind === 'thread_owned' && !staffThread ? { state: 'human', humanSince: t, lastBotSentAt: null, payTextOff: t } : {};
+        // — өмнөх хаалтын мөч хожуу бол тэр нь: хаалтын мөч ухрахгүй)
+        : error.kind === 'thread_owned' && !staffThread ? { state: 'human', humanSince: t, lastBotSentAt: null, payTextOff: offWas && offWas.getTime() > t.getTime() ? offWas : t } : {};
       const started = Date.now();
       for (let i = 1; i <= FINISH_ATTEMPTS; i++) {
         try {

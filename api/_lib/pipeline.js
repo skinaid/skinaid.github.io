@@ -44,7 +44,7 @@
 import { FirestoreError } from './firestore.js';
 import { describeError } from './errors.js';
 import { MAX_ATTEMPTS, ubDay } from './store.js';
-import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, echoFingerprint, planBatch } from './social/conversation-logic.js';
+import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, STRICT_AUTOMATION_ECHO_MS, echoFingerprint, planBatch } from './social/conversation-logic.js';
 import { detectRiskSignals } from './social/intents.js';
 import { isLive } from './social/settings-logic.js';
 import { MEDIA_BURST_MS, cancelFields, holdLive as bookingHoldLive, isActive as bookingActive, isPayTalkOnly, privateMasks } from './booking/flow.js';
@@ -112,16 +112,19 @@ export function createPipeline(deps) {
    * `replyToEventId` / `standby` — анхдагч нь төлөвлөгөөний үйлдлийнх; яриа ажилтных үед (үйлдэл «юу ч үгүй») дуудагч өгнө.
    * `keepState` — ярианы төлөвийг хөндөхгүй (ажилтных ярианд явсан төлбөрийн төлөв). `result.sent` — мессеж хүрсэн эсэх.
    */
-  async function deliver({ psidHash, recipient, r, plan, nextThread, events, actions, replyToEventId = plan.action.replyToEventId, standby = plan.action.standby === true, keepState = false, result = null }) {
+  async function deliver({ psidHash, recipient, r, plan, nextThread, events, actions, replyToEventId = plan.action.replyToEventId, standby = plan.action.standby === true, keepState = false, result = null, unreadAt = null }) {
     const fields = {};
     const t = now();
+    // Энэ дуудлагаар тавих «төлчихлөө» бичвэрийн хаалтын мөч (байхгүй = хөндөхгүй). `unreadAt` — захиалгын урсгал энэ багцын
+    // бичвэрийг УНШИЛГҮЙ залгисан (engine `unread`: латин / танигдаагүй бичвэрт алхмыг дахин харуулсан — AI ч, ажилтан ч үзээгүй)
+    let off = asDate(unreadAt) ? latestOf([nextThread.payTextOff, unreadAt]) : null;
     // Яриаг ажилтанд шилжүүлж буй хариу эсэх; шалтгаан «гэмгүй» гэдгийг агент батлаагүй бол (`payTextOk`) «төлчихлөө» бичвэрийн
     // зам хаагдана — хаалтыг мэдэгдэл хүрсэн бол илгээлтийн бүртгэлтэй НЭГ бичилтээр (түгжээ тайлах бичилт унасан ч алдагдахгүй)
     const handing = r.route === 'handoff' && !r.quiet && !keepState;
     const closing = handing && r.payTextOk !== true;
     if (r.send) {
       const replyTo = events.find((e) => e.id === replyToEventId);
-      const onSent = { ...(r.send.onSent ?? {}), ...(closing ? { payTextOff: t } : {}) };
+      const onSent = { ...(r.send.onSent ?? {}), ...(closing ? { payTextOff: latestOf([nextThread.payTextOff, off, t]) } : off ? { payTextOff: off } : {}) };
       let res;
       try {
         res = await outbound.sendGuarded({
@@ -138,6 +141,8 @@ export function createPipeline(deps) {
       }
       actions.push(res.sent ? `sent_${r.send.kind}` : `nosend_${res.reason}`);
       Object.assign(fields, res.threadFields);
+      // Илгээлт өөрөө хаалт тавьсан (thread_owned — яриаг Page Inbox авсан): доорх «гэмгүй шилжүүлэлт» түүнийг арилгахгүй
+      off = latestOf([off, res.threadFields?.payTextOff]);
       if (result) result.sent = res.sent === true;
     }
     // Ажилтанд шилжүүлсэн (эрсдэлтэй сэдэв, зураг, таг, AI татгалзсан/алдаа): мэдэгдэл хүрсэн эсэхээс үл хамааран бот энэ
@@ -152,9 +157,12 @@ export function createPipeline(deps) {
       // Гэмгүй шилжүүлэлт өмнөх хаалтыг ЗӨВХӨН шалтгаан нь шийдэгдсэн (түүнээс хойш ажилтан хариулсан) бол арилгана — эс бөгөөс
       // хаалт хэвээр (уншаагүй зураг, хариулаагүй эрсдэлтэй мессеж ярианд үлдсэн). Ботын ямар ч хариу хаалтыг арилгахгүй:
       // хариу бүр түүхийг уншдаггүй (захиалгын алхам, төлбөрийн төлөв) — 4-р шалгалт
-      if (closing) fields.payTextOff = t;
+      if (closing) off = latestOf([off, nextThread.payTextOff, t]);
       else if (offResolved(nextThread)) fields.payTextOff = null;
     }
+    // Энэ дуудлагын хаалт (урсгал залгисан бичвэр, илгээлтийн thread_owned, гэмгүй биш шилжүүлэлт) дээрх арилгалтыг ДАВНА. `off`-ийн
+    // эх бүр өмнөх хаалтын мөчөөс эрт биш — хаалтын мөч ухрахгүй (дээрх latestOf, outbound-ийн thread_owned)
+    if (off) fields.payTextOff = off;
     return fields;
   }
   /** Яриаг ажилтанд шилжүүлэх талбарууд (+ захиалгын урсгалын төлөвт юу болох — flow.js cancelFields) */
@@ -229,17 +237,21 @@ export function createPipeline(deps) {
     const humanNow = plan.conversation.state !== 'bot';
     const humanSince = asDate(plan.conversation.humanSince);
     const sentAtOf = (e) => asDate(e.eventTime) ?? now();
+    // Үйлчлүүлэгчийн мессежээс үүдсэн шалтгааны мөч = мессежийн мөч + 8 с (STRICT_AUTOMATION_ECHO_MS): түүнээс ≤ 8 с-ийн дараах
+    // пэйжийн мессеж хүний хариу байж чадахгүй (ангилагч ч автомат гэдэг) — дараалал алдагдаж, тийм автомат хариу мессежээсээ ӨМНӨ
+    // боловсруулагдан «ажилтан» гэж ангилагдсан ч шалтгааныг «шийдсэн» болгохгүй (offResolved; 5-р шалгалт)
+    const causeAt = (e) => new Date(sentAtOf(e).getTime() + STRICT_AUTOMATION_ECHO_MS);
     const causes = [];
-    if (detectRiskSignals(users.map((e) => String(e.payload.text ?? '')).join('\n')).some((k) => k !== 'human_request')) causes.push(latestOf(users.map(sentAtOf)));
+    if (detectRiskSignals(users.map((e) => String(e.payload.text ?? '')).join('\n')).some((k) => k !== 'human_request')) causes.push(latestOf(users.map(causeAt)));
     for (const e of users) {
       const file = (e.payload.attachments ?? []).some((a) => a !== 'sticker');
       const text = String(e.payload.text ?? '').trim();
-      if (file || (humanNow && !codeOf(e) && Boolean(text) && !isPayTalkOnly(text))) causes.push(sentAtOf(e));
+      if (file || (humanNow && !codeOf(e) && Boolean(text) && !isPayTalkOnly(text))) causes.push(causeAt(e));
     }
     for (const m of plan.messages) {
       if (humanNow && (m.role === 'staff' || m.role === 'automation') && (!humanSince || !asDate(m.sentAt) || m.sentAt.getTime() >= humanSince.getTime())) causes.push(asDate(m.sentAt) ?? now());
     }
-    if (paused && users.length > 0) causes.push(latestOf(users.map(sentAtOf)));
+    if (paused && users.length > 0) causes.push(latestOf(users.map(causeAt)));
     if (conv.state === 'bot' && humanNow) causes.push(humanSince ?? now());
     const offWas = asDate(thread.payTextOff);
     const offAt = latestOf([offWas, ...causes]);
@@ -312,7 +324,8 @@ export function createPipeline(deps) {
           if (fr.type === 'reply') {
             const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr });
             actions.push(`flow_${fr.step}`);
-            return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r })) } };
+            // `fr.unread` — урсгал бичвэрийг уншилгүй залгисан: хаах шалтгаан (мөч = тэр мессежийнх; дээрх `causeAt`-тай ижил)
+            return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r, unreadAt: fr.unread === true ? causeAt(replyTo) : null })) } };
           }
           // 'pass' — ердийн AI зам хариулна (урсгалын төлөв хэвээр, эсвэл engine арилгасан)
           Object.assign(base, fr.always);
