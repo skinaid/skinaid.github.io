@@ -199,7 +199,9 @@ test('phone: Монгол гар утас л; мессежээс ГАНЦ дуг
     assert.equal(pickLivePhone(t, undefined), null, t);
   }
   // BOM (U+FEFF) олон дараалсан — удаашрахгүй (аудит 3: 28 BOM ≈ 10 с байсан)
-  for (const t of ['9911–2233' + '\uFEFF'.repeat(40) + 'x', 'Утас-99112233' + '\uFEFF'.repeat(40) + '₮', 'За 9911 - 2233' + '\uFEFF'.repeat(400) + 'x']) {
+  // ×26 эхэнд — алдаа буцаж ирвэл хэдэн цаг гацахгүй, хэдхэн секундэд унана
+  for (const t of ['9911–2233' + '\uFEFF'.repeat(26) + 'x', '9911–2233' + '\uFEFF'.repeat(40) + 'x', 'Утас-99112233' + '\uFEFF'.repeat(40) + '₮',
+    'За 9911 - 2233' + '\uFEFF'.repeat(400) + 'x']) {
     const t0 = performance.now();
     pickLivePhone(t, undefined);
     assert.ok(performance.now() - t0 < 200, `BOM×${t.length}`);
