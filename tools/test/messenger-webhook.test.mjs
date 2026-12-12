@@ -10,9 +10,12 @@ import { PAGE_INBOX_APP_ID, parseMessagingItem, parseWebhook, psidHash } from '.
 import {
   AUTOMATION_ECHO_MS,
   classifyEcho,
+  ECHO_WAIT_MS,
   echoFingerprint,
   HUMAN_IDLE_HOURS,
   planBatch,
+  STRICT_AUTOMATION_ECHO_MS,
+  unansweredTail,
   unansweredUserText,
 } from '../../api/_lib/social/conversation-logic.js';
 import { redactForLlm } from '../../api/_lib/guardrails.js';
@@ -393,6 +396,94 @@ test("unansweredUserText: сүүлийн ажилтан/ботын хариун�
     ]),
     "Үнэ хэд вэ\nМаргааш болох уу",
   );
+});
+
+test("planBatch echoWaitMs: ботыг дуугүй болгох гэж буй ШИНЭ «ажилтан» echo-гийн цаана үйлчлүүлэгчийн мессеж алга бол `wait` (echo + хүлээх хугацаа); бусад бүх талбар опцгүйтэй ИЖИЛ", () => {
+  const W = ECHO_WAIT_MS;
+  assert.ok(W > STRICT_AUTOMATION_ECHO_MS);
+  const strict = (conv, events, over = {}) => planBatch(conv, events, { mode: "shadow", ownAppId: APP, now: new Date(T + 1000), echoPolicy: "strict", ...over });
+  const e = (id, t, extra = {}) => ev(id, "echo", t, { text: "Ажилтан байна", app_id: PAGE_INBOX_APP_ID, ...extra });
+  const bot = { ...conv0, lastUserAt: new Date(T - 60_000) };
+  // default: өмнөх мессежээс > 8 с → «ажилтан» → хүлээнэ
+  const p = strict(bot, [e("s", T)], { echoWaitMs: W });
+  assert.equal(p.wait.getTime(), T + W);
+  const { wait: _w, ...rest } = p;
+  assert.deepEqual(rest, strict(bot, [e("s", T)]), "хүлээх мөчөөс бусад нь опцгүйтэй ижил");
+  assert.equal("wait" in strict(bot, [e("s", T)]), false, "опцгүй бол талбар байхгүй");
+  // no_user: үйлчлүүлэгч энэ ярианд хараахан бичээгүй (пэйжээс эхэлсэн — эсвэл мессеж нь хоцорч байна)
+  assert.equal(strict(conv0, [e("s", T)], { echoWaitMs: W }).wait.getTime(), T + W);
+  // Дараалал мэдэгдэж байна: echo-оос ХОЙШХИ үйлчлүүлэгчийн event багцад бий → хүлээхгүй (ажилтан)
+  const after = strict(bot, [e("s", T), ev("u", "message", T + 500, { text: "Баярлалаа" })], { echoWaitMs: W });
+  assert.deepEqual([after.wait, after.conversation.state], [undefined, "human"]);
+  // Хоцорсон мессеж ирсний дараа (ижил багцад, echo-оос 2 с өмнө): ирэх ёстой дарааллаар — Meta-ийн автомат, бот хариулна
+  const ooo = strict(bot, [e("a", T), ev("u", "message", T - 2000, { text: "Сайн уу" })], { echoWaitMs: W });
+  assert.deepEqual([ooo.wait, ooo.messages.find((m) => m.eventId === "a").role, ooo.messages.find((m) => m.eventId === "a").echoWhy, ooo.conversation.state, ooo.action.type],
+    [undefined, "automation", "fast_gap", "bot", "agent"]);
+  // Хадгалсан echo (дахин боловсруулалт): ангилал, хүлээлт дахин тооцогдохгүй
+  assert.equal(strict(bot, [e("s", T)], { echoWaitMs: W, knownEchoes: new Map([["s", { role: "staff", echoWhy: "default" }]]) }).wait, undefined);
+  // Хуучин echo (хүлээх хугацаа өнгөрсөн)
+  assert.equal(strict(bot, [e("s", T + 1000 - W)], { echoWaitMs: W }).wait, undefined);
+  assert.equal(strict(bot, [e("s", T + 1001 - W)], { echoWaitMs: W }).wait.getTime(), T + 1001);
+  // Яриа ажилтных (идэвхтэй) — дуугүй болгох зүйлгүй; ажилтан 12 цаг идэвхгүй бол echo яриаг дахин ажилтных болгох гэж байна → хүлээнэ
+  const human = { ...bot, state: "human", humanSince: new Date(T - 3600_000), lastStaffAt: new Date(T - 3600_000) };
+  assert.equal(strict(human, [e("s", T)], { echoWaitMs: W }).wait, undefined);
+  const idleAt = new Date(T - HUMAN_IDLE_HOURS * 3600_000);
+  assert.equal(strict({ ...human, humanSince: idleAt, lastStaffAt: idleAt }, [e("s", T)], { echoWaitMs: W }).wait.getTime(), T + W);
+  // Meta-ийн автомат (≤ 8 с), манай апп, яаралтай зогсоолт (stateOnly), горим off — хүлээхгүй
+  assert.equal(strict({ ...conv0, lastUserAt: new Date(T - 3000) }, [e("s", T)], { echoWaitMs: W }).wait, undefined);
+  assert.equal(strict(bot, [e("s", T, { app_id: APP })], { echoWaitMs: W }).wait, undefined);
+  assert.equal(strict(bot, [e("s", T)], { echoWaitMs: W, stateOnly: true }).wait, undefined);
+  assert.equal(strict(bot, [e("s", T)], { echoWaitMs: W, mode: "off" }).wait, undefined);
+  assert.equal(strict(bot, [e("s", T)], { echoWaitMs: 0 }).wait, undefined);
+  // Хоёр echo: эхнийх нь яриаг ажилтных болгосон тул хоёр дахь нь (ажилтан идэвхтэй) нэр дэвшихгүй — эхнийхийн мөч хүртэл
+  assert.equal(strict(bot, [e("s1", T - 3000), e("s2", T)], { echoWaitMs: W }).wait.getTime(), T - 3000 + W);
+  // Сүүдрийн бодлого хэвээр (no_user = автомат); pipeline опцыг зөвхөн амьд ярианд өгдөг (messenger-send.test.mjs)
+  assert.equal(planBatch(conv0, [e("s", T)], { mode: "shadow", ownAppId: APP, now: new Date(T + 1000) }).messages[0].role, "automation");
+});
+
+test("planBatch answerIds: агент / зургийн салаанд энэ багцын хариулах (хариулаагүй) мессежүүдийн id; бусад үед хоосон", () => {
+  assert.deepEqual(plan(conv0, [ev("a", "message", T, { text: "Сайн уу" }), ev("b", "postback", T + 1, { text: "1", postback: "BK:abcdefgh:1" })]).answerIds, ["a", "b"]);
+  assert.deepEqual(plan(conv0, [ev("i", "attachment", T, { attachments: ["image"] })]).answerIds, ["i"]);
+  // Багцын дундах ажилтны хариу: түүнээс ӨМНӨХ мессеж хариулагдсан (үйлдэл «юу ч үгүй»)
+  const human = { ...conv0, state: "human", humanSince: new Date(T - 3600_000), lastStaffAt: new Date(T - 3600_000) };
+  assert.deepEqual(plan(human, [ev("a", "message", T, { text: "Төлчихлөө" })]).answerIds, []);
+  assert.deepEqual(plan(conv0, [ev("a", "message", T, { text: "Сайн уу" }), ev("e", "echo", T + 60_000, { text: "Сайн байна уу", app_id: PAGE_INBOX_APP_ID })]).answerIds, []);
+  // Meta-ийн автомат хариу (сүүдэр ≤ 15 с) хариулсанд тооцогдохгүй — мессеж хариулах хэсэгт хэвээр
+  assert.deepEqual(plan(conv0, [ev("a", "message", T, { text: "Сайн уу" }), ev("e", "echo", T + 2000, { text: "Удахгүй хариулна", app_id: PAGE_INBOX_APP_ID })]).answerIds, ["a"]);
+});
+
+test("unansweredTail: өргөн горимд зөвхөн өөрийн багцад хариулсан ботын мөр (`readIds` — захиалгын товчны / зургийн хариу) өмнөх хариулаагүй мессежийг нуухгүй; нарийн горим хуучнаар; `open`", () => {
+  const turns = [
+    { id: "u0", role: "user", text: "Үнэ хэд вэ" },
+    { id: "b0", role: "bot", text: "50,000₮" },
+    { id: "u1", role: "user", text: "Тариулсан газар хавдсан" },
+    { id: "u2", role: "user", text: "Төлбөр шалгах" },
+    { id: "b1", role: "bot", text: "Төлбөр хараахан бүртгэгдээгүй", readIds: ["u2"] },
+    { id: "u3", role: "user", text: "12/01 Мя" },
+    { id: "a1", role: "automation", text: "Бид удахгүй хариулна" },
+    { id: "b2", role: "bot", text: "Цагаа сонгоно уу", readIds: ["u3"] },
+    { id: "u4", role: "user", text: "Сайн уу" },
+  ];
+  assert.deepEqual(unansweredTail(turns), { texts: ["Сайн уу"], open: false }, "нарийн горим — товчны хариугаар таслана");
+  assert.deepEqual(unansweredTail(turns, { wide: true }), { texts: ["Тариулсан газар хавдсан", "Сайн уу"], open: false }, "өргөн горим — товчны хариуны цаана уншина, бүтэн хариугаар таслана");
+  assert.equal(unansweredUserText(turns, { pastStatus: true }), "Тариулсан газар хавдсан\nСайн уу");
+  assert.equal(unansweredUserText(turns), "Сайн уу");
+  // `handled` — одоо хариулж буй багц (агент: ботын мөр хараахан бичигдээгүй)
+  assert.deepEqual(unansweredTail(turns.slice(0, 4), { wide: true, handled: ["u2"] }), { texts: ["Тариулсан газар хавдсан"], open: false });
+  assert.deepEqual(unansweredTail(turns.slice(0, 4), { handled: ["u2"] }), { texts: ["Тариулсан газар хавдсан", "Төлбөр шалгах"], open: false }, "нарийн горимд handled үйлчлэхгүй");
+  assert.deepEqual(unansweredTail(turns.slice(2, 4), { wide: true, handled: ["u2"] }), { texts: ["Тариулсан газар хавдсан"], open: true }, "бүтэн хариуд хүрээгүй — нээлттэй");
+  // Төлбөрийн төлөвийн мөр (statusOnly) хуучнаар; ажилтан / readIds-гүй ботын мөр таслана; id-гүй хэрэглэгчийн мөр алгасагдахгүй
+  assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "bot", text: "т", statusOnly: true }, { role: "user", text: "Б" }], { wide: true }), { texts: ["А", "Б"], open: true });
+  assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "staff", text: "х", readIds: ["u"] }, { role: "user", text: "Б" }], { wide: true }), { texts: ["Б"], open: false });
+  assert.deepEqual(unansweredTail([{ role: "user", text: "А" }, { role: "bot", text: "х", readIds: ["u9"] }, { role: "user", text: "Б" }], { wide: true }), { texts: ["А", "Б"], open: true });
+  // Хоосон readIds — урсгал бичвэрийг уншилгүй залгисан: мөр тунгалаг, юуг ч алгасахгүй
+  assert.deepEqual(unansweredTail([{ id: "x", role: "user", text: "tolbor tolson" }, { role: "bot", text: "Төлбөр хүлээгдэж байна", readIds: [] }, { id: "y", role: "user", text: "Сайн уу" }], { wide: true }), { texts: ["tolbor tolson", "Сайн уу"], open: true });
+  assert.deepEqual(unansweredTail([{ id: "x", role: "user", text: "tolbor tolson" }, { role: "bot", text: "Төлбөр хүлээгдэж байна", readIds: [] }, { id: "y", role: "user", text: "Сайн уу" }]), { texts: ["Сайн уу"], open: false });
+  // Олон товчны хариу дараалсан: хариулсан мөрүүд бүгд алгасагдана, хамгийн өмнөх уншаагүй мессеж үлдэнэ
+  const many = [{ id: "x", role: "user", text: "Нүд харахгүй болчихлоо" }];
+  for (let i = 0; i < 5; i++) many.push({ id: `t${i}`, role: "user", text: "1" }, { role: "bot", text: "алхам", readIds: [`t${i}`] });
+  assert.deepEqual(unansweredTail(many, { wide: true }), { texts: ["Нүд харахгүй болчихлоо"], open: true });
+  assert.deepEqual(unansweredTail([]), { texts: [], open: true });
 });
 
 // ── Graph клиент (mock fetch) ─────────────────────────────────────────────

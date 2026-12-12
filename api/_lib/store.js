@@ -479,17 +479,23 @@ export function createStore(fs, opt = {}) {
       if (writes.length) await fs.commit(writes);
     },
 
-    /** Ярианы сүүлийн мөрүүд (цагийн дарааллаар) */
+    /** Ярианы сүүлийн мөрүүд (цагийн дарааллаар). `id` — мөрийн id (хэрэглэгчийн мөрт = event id) */
     async recentTurns(psidHash, limit = 10) {
       const docs = await fs.query({ parent: threadPath(psidHash), collection: COL.messages, orderBy: [['sentAt', 'desc']], limit });
-      return docs.reverse().map((d) => ({
-        role: d.data.role,
-        text: typeof d.data.text === 'string' ? d.data.text : '',
-        attachments: Array.isArray(d.data.attachments) ? d.data.attachments : [],
-        sentAt: asDate(d.data.sentAt),
-        // Ажилтных ярианд явсан төлбөрийн төлөвийн мөр (finishOutbound) — өмнөх мессежүүдэд «хариулт» биш (unansweredUserText)
-        ...(d.data.statusOnly === true ? { statusOnly: true } : {}),
-      }));
+      return docs.reverse().map((d) => {
+        const readIds = Array.isArray(d.data.readIds) ? d.data.readIds.filter((x) => typeof x === 'string') : [];
+        return {
+          id: d.id,
+          role: d.data.role,
+          text: typeof d.data.text === 'string' ? d.data.text : '',
+          attachments: Array.isArray(d.data.attachments) ? d.data.attachments : [],
+          sentAt: asDate(d.data.sentAt),
+          // Ажилтных ярианд явсан төлбөрийн төлөвийн мөр (finishOutbound) — өмнөх мессежүүдэд «хариулт» биш (unansweredUserText)
+          ...(d.data.statusOnly === true ? { statusOnly: true } : {}),
+          // Зөвхөн эдгээр хэрэглэгчийн мөрт хариулсан ботын мөр (захиалгын товчны / зургийн хариу — conversation-logic.js unansweredTail)
+          ...(d.data.role === 'bot' && Array.isArray(d.data.readIds) ? { readIds } : {}),
+        };
+      });
     },
 
     async readUsage(month) {
@@ -805,6 +811,9 @@ export function createStore(fs, opt = {}) {
           role: 'bot', kind: 'text', text: botMessage.text, attachments: [], textHash: botMessage.textHash, sentAt: botMessage.at, expireAt: exp, own: true,
           // Ажилтных ярианд явсан төлбөрийн төлөв (илгээх төрөл 'pay'): өмнөх мессежүүдэд хариулаагүй мөр — тэмдэг л (агуулга биш)
           ...(botMessage.statusOnly === true ? { statusOnly: true } : {}),
+          // Зөвхөн эдгээр хэрэглэгчийн мөрт хариулсан (захиалгын товчны / зургийн хариу) — мөрийн id (event id-ийн hash) л, агуулга биш;
+          // хоосон жагсаалт = юунд ч хариулаагүй тунгалаг мөр
+          ...(Array.isArray(botMessage.readIds) ? { readIds: botMessage.readIds } : {}),
         }));
       }
       if (!ok) writes.push(setWrite(`${COL.status}/main`, { lastSendError: { ...err, at: t } }, { mask: ['lastSendError'] }));

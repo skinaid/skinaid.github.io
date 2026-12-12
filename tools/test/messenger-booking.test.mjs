@@ -3385,3 +3385,140 @@ test('утасны алхам (2026-12-12, аудит): регистр шиг н
   assert.deepEqual([b.ub.posts().length, b.thread().booking?.step === 'pay'], [0, false]);
   noRaw(b, ['9911', '2233'], 'BOM');
 });
+
+/* ------------------------------------------------------------------ Товчны / зургийн хариу өмнөх уншаагүй мессежийг нуухгүй; урт цонх (2026-12-12) ------------------------------------------------------------------ */
+
+/** Ярианы мөрүүд (id-тай, цагийн дарааллаар) */
+const rowsOf = (s) => s.fake.list(`messenger_threads/${HASH}/messages/`).map((p) => ({ id: p.split('/').pop(), ...s.fake.read(p) })).sort((a, b) => a.sentAt - b.sentAt);
+/** store.recentTurns-ийн уншсан мөрийн тоо (limit) бүрийг бүртгэнэ — урт цонх (120) уншсан эсэх */
+function spyReads(s) {
+  const reads = [];
+  const real = s.store.recentTurns;
+  s.store.recentTurns = (h, limit) => { reads.push(limit); return real.call(s.store, h, limit); };
+  return reads;
+}
+const RISKY = 'Тариулсан газар хавдаад улайгаад байна';
+const GREET = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+
+test('товчны / зургийн хариу ЗӨВХӨН өөрийн багцад хариулсан (readIds): яриа ажилтнаас буцсаны дараа өмнөх уншаагүй эрсдэлтэй мессежийг нуухгүй — дараагийн AI-ийн хариу түүнийг уншиж ажилтанд шилжүүлнэ; ердийн урсгал, AI эхлүүлсэн алхам хуучнаар', async () => {
+  assert.ok(detectRiskSignals(RISKY).includes('side_effect'));
+  // (а) Ажилтных ярианд эрсдэлтэй мессеж (хэн ч хариулаагүй) → яриа ботод буцсан → «Төлбөр шалгах» (урсгалын хариу, kind booking)
+  const s = setup();
+  const sp = await toHumanAtPay(s);
+  await quietly(s, sp.calls, () => say(s, RISKY), 'ажилтных ярианд эрсдэлтэй мессеж');
+  toBot(s);
+  assert.ok((await tapPay(s, sp.ref)).text.endsWith(PAY_PENDING));
+  const r = rowsOf(s);
+  const tapRow = r.filter((m) => m.role === 'user').at(-1);
+  assert.equal(tapRow.text, 'Төлбөр шалгах');
+  assert.deepEqual([r.at(-1).role, r.at(-1).readIds, r.at(-1).statusOnly], ['bot', [tapRow.id], undefined], 'товчны хариу зөвхөн товчинд хариулсан');
+  s.claude = GREET;
+  assert.match((await say(s, 'Сайн байна уу')).text, HANDOFF_RE, 'товчны хариуны цаана үлдсэн эрсдэлтэй мессеж уншигдсан');
+  assert.deepEqual([s.thread().state, lastDraft(s).signals.includes('side_effect'), lastDraft(s).userText], ['human', true, 'Сайн байна уу'], 'ноорогийн userText хуучнаар');
+  // Мөрийн id, readIds Claude-ийн хүсэлтэд ОРОХГҮЙ (зөвхөн хэн / текст)
+  assert.ok(!/readIds|e_[0-9a-f]{40}/.test(JSON.stringify(s.claudeCalls.at(-1))), 'Claude-ийн хүсэлтэд id алга');
+
+  // (б) Урсгалын дундах зураг (сануулга + алхам — engine.media) ч зөвхөн зурагт хариулсан
+  const m = setup();
+  const mp = await toHumanAtPay(m);
+  await quietly(m, mp.calls, () => say(m, RISKY), 'ажилтных ярианд эрсдэлтэй мессеж');
+  toBot(m);
+  assert.ok(await sendFile(m), 'зургийн сануулга явсан');
+  const mr = rowsOf(m);
+  assert.deepEqual(mr.at(-1).readIds, [mr.filter((x) => x.role === 'user').at(-1).id]);
+  assert.equal(m.thread().state, 'bot');
+  m.claude = GREET;
+  assert.match((await say(m, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.equal(lastDraft(m).signals.includes('side_effect'), true);
+
+  // (в) Урсгалгүй ярианы зургийн загвар хариу (ажилтанд шилжүүлнэ) — 12 цагийн дараа ботод буцахад ч өмнөх мессеж уншигдана
+  const p = setup();
+  p.claude = HUMAN_ASK;
+  assert.match((await say(p, 'Ажилтантай ярих')).text, HANDOFF_RE);
+  await quietly(p, p.claudeCalls.length, () => say(p, RISKY), 'ажилтных ярианд эрсдэлтэй мессеж');
+  toBot(p);
+  assert.ok(await sendFile(p), 'зургийн загвар хариу явсан');
+  const pr = rowsOf(p);
+  assert.deepEqual([pr.at(-1).readIds, p.thread().state], [[pr.filter((x) => x.role === 'user').at(-1).id], 'human']);
+  toBot(p);
+  p.claude = GREET;
+  assert.match((await say(p, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.equal(lastDraft(p).signals.includes('side_effect'), true);
+
+  // (г) Ердийн урсгал (өмнө нь бүх зүйл хариулагдсан): тэмдэггүй — хуучнаар бүтэн хариу; урт цонх уншихгүй
+  const n = setup();
+  const reads = spyReads(n);
+  await toPay(n);
+  n.claude = WHERE;
+  assert.ok(await say(n, 'Хаана байрладаг вэ'));
+  assert.ok(rowsOf(n).every((x) => !('readIds' in x)), 'ердийн урсгалд readIds байхгүй');
+  assert.ok(reads.length > 0 && reads.every((l) => l === 10), `урт уншилтгүй: ${reads}`);
+
+  // (д) AI эхлүүлсэн алхам (AI түүхийг эрсдэлийн шалгалтаар уншсан) — бүтэн хариу хэвээр
+  const a = setup();
+  a.claude = HUMAN_ASK;
+  await say(a, 'Ажилтантай ярих');
+  await quietly(a, a.claudeCalls.length, () => say(a, 'Маргааш ажиллах уу'), 'уншаагүй (эрсдэлгүй) мессеж');
+  toBot(a);
+  a.claude = () => claudeOk();
+  assert.ok(await say(a, 'Цаг захиалмаар байна'));
+  assert.deepEqual([lastDraft(a).flowStart, 'readIds' in rowsOf(a).at(-1)], [true, false]);
+
+  // (е) Урсгал бичвэрийг УНШИЛГҮЙ залгисан (төлбөрийн алхамд латин бичвэр — төлөвийг дахин харуулсан, engine `unread`): тэр мөр
+  //     «хариулсан»-д орохгүй (хоосон readIds — тунгалаг мөр) → дараагийн AI-ийн хариуны бодлогын шалгалт уншина (латин → ажилтанд)
+  const u = setup();
+  await toPay(u);
+  assert.ok(await say(u, 'tolbor tolson, nuur hawdaad bn'), 'төлөвийг дахин харуулсан');
+  assert.deepEqual([rowsOf(u).at(-1).role, rowsOf(u).at(-1).readIds], ['bot', []]);
+  u.claude = GREET;
+  assert.match((await say(u, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.deepEqual([lastDraft(u).reasons.includes('foreign_script'), lastDraft(u).userText], [true, 'Сайн байна уу']);
+  assertNoLeak(s);
+});
+
+test('урт цонх: хариулаагүй мессеж / товчны хариунууд 10 мөрийн цонхыг дүүргэсэн бол AI-ийн эрсдэлийн шалгалт 120 мөр хүртэл уншина; AI алдаатай үеийн «ажилтанд дамжууллаа» хариу ч ижил оролтоор яаралтай текст сонгоно', async () => {
+  const MSG = (i) => `Маргааш хэдэн цагаас ажиллах вэ (${i})`;
+  assert.deepEqual(detectRiskSignals(MSG(1)), []);
+  // (а) Ажилтных ярианд эрсдэлтэй мессеж + 11 мессеж (хариугүй) → ботод буцсан → «Сайн байна уу»: эрсдэлтэй нь 10 мөрийн цонхны гадна
+  const w = setup();
+  w.claude = HUMAN_ASK;
+  assert.match((await say(w, 'Ажилтантай ярих')).text, HANDOFF_RE);
+  const wc = w.claudeCalls.length;
+  await quietly(w, wc, () => say(w, RISKY), 'эрсдэлтэй мессеж (эхэнд)');
+  for (let i = 0; i < 11; i++) await quietly(w, wc, () => say(w, MSG(i)), `мессеж ${i}`);
+  toBot(w);
+  const reads = spyReads(w);
+  w.claude = GREET;
+  assert.match((await say(w, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.deepEqual([w.thread().state, lastDraft(w).signals.includes('side_effect'), reads.includes(120)], ['human', true, true]);
+
+  // (б) Товчны хариунууд цонхыг дүүргэсэн (товч бүр зөвхөн өөртөө хариулсан)
+  const b = setup();
+  const bp = await toHumanAtPay(b);
+  await quietly(b, bp.calls, () => say(b, RISKY), 'ажилтных ярианд эрсдэлтэй мессеж');
+  toBot(b);
+  for (let i = 0; i < 6; i++) assert.ok((await tapPay(b, bp.ref)).text.endsWith(PAY_PENDING), `товч ${i}`);
+  assert.ok(rowsOf(b).filter((x) => x.role === 'bot').slice(-6).every((x) => Array.isArray(x.readIds) && x.readIds.length === 1));
+  const breads = spyReads(b);
+  b.claude = GREET;
+  assert.match((await say(b, 'Сайн байна уу')).text, HANDOFF_RE);
+  assert.deepEqual([lastDraft(b).signals.includes('side_effect'), breads.includes(120)], [true, true]);
+
+  // (в) Ердийн богино ярианд урт цонх уншихгүй (цонх дүүрээгүй, эсвэл сүүл хаагдсан)
+  const q = setup();
+  const qreads = spyReads(q);
+  q.claude = WHERE;
+  for (let i = 0; i < 8; i++) assert.ok(await say(q, `Хаана байрладаг вэ (${i})`));
+  assert.ok(qreads.every((l) => l === 10), `урт уншилтгүй: ${qreads}`);
+
+  // (г) AI алдаа → «ажилтанд дамжууллаа»: товчны хариуны цаана үлдсэн эрсдэлтэй мессежээр яаралтай текст
+  const f = setup();
+  const fp = await toHumanAtPay(f);
+  await quietly(f, fp.calls, () => say(f, RISKY), 'ажилтных ярианд эрсдэлтэй мессеж');
+  toBot(f);
+  assert.ok((await tapPay(f, fp.ref)).text.endsWith(PAY_PENDING));
+  f.claude = () => ({ status: 'error', code: 'api_400', model: MESSENGER_MODEL, usage: null });
+  assert.match((await say(f, 'Сайн байна уу')).text, HANDOFF_RE);
+  const fd = lastDraft(f);
+  assert.deepEqual([fd.reasons, fd.templateKey, fd.signals.includes('side_effect'), fd.userText, f.thread().state], [['ai_error'], 'urgent', true, 'Сайн байна уу', 'human']);
+});
