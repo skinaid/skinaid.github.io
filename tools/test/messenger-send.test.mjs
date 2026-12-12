@@ -19,7 +19,7 @@ import { buildMessage, createMetaSender, SEND_LIMITS } from '../../api/_lib/soci
 import { GRAPH_BASE, MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { PAGE_INBOX_APP_ID, psidHash } from '../../api/_lib/social/meta-events.js';
 import { aiIntro, HANDOFF_REPLY, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, mediaReply, urgentReply } from '../../api/_lib/social/disclosure.js';
-import { planBatch, HUMAN_IDLE_HOURS } from '../../api/_lib/social/conversation-logic.js';
+import { ECHO_WAIT_MS, planBatch, HUMAN_IDLE_HOURS } from '../../api/_lib/social/conversation-logic.js';
 import { detectRiskSignals } from '../../api/_lib/social/intents.js';
 import { SEND_REASON_TEXT, SEND_STATUSES } from '../../api/_lib/social/labels.js';
 
@@ -59,8 +59,8 @@ const proposal = (over = {}) => JSON.stringify({
 });
 const claudeOk = (over) => ({ status: 'ok', text: proposal(over), model: MESSENGER_MODEL, usage: { input_tokens: 120, output_tokens: 60 } });
 
-/** Бүх давхаргыг хуурамч Firestore + Claude + Meta-оор холбоно */
-function setup({ settings = AUTO, claude, env = ENV, metaSend, withOutbound = true } = {}) {
+/** Бүх давхаргыг хуурамч Firestore + Claude + Meta-оор холбоно. `sleep` — pipeline-ий хүлээлт (анхдагч: шууд; echo хүлээх тест тарьна) */
+function setup({ settings = AUTO, claude, env = ENV, metaSend, withOutbound = true, sleep = async () => {} } = {}) {
   const fake = createFakeFirestore();
   let now = T0;
   const clock = () => new Date(now);
@@ -83,7 +83,7 @@ function setup({ settings = AUTO, claude, env = ENV, metaSend, withOutbound = tr
   const knowledge = createKnowledge(store, { now: () => now });
   const agent = createAgent({ store, knowledge, callClaude, env, now: clock, log });
   const outbound = withOutbound ? createOutbound({ store, env, send, now: clock, log }) : null;
-  const pipeline = createPipeline({ store, agent, outbound, ownAppId: APP, now: clock, log, sleep: async () => {} });
+  const pipeline = createPipeline({ store, agent, outbound, ownAppId: APP, now: clock, log, sleep });
   const rt = { store, pipeline };
   const pending = [];
   const webhook = createWebhookHandlers({ env, getRuntime: () => rt, now: clock, log });
@@ -91,6 +91,7 @@ function setup({ settings = AUTO, claude, env = ENV, metaSend, withOutbound = tr
     const raw = JSON.stringify(bodyObj);
     const signature = `sha256=${createHmac('sha256', SECRET).update(raw).digest('hex')}`;
     const res = await webhook.POST(new Request('https://www.skinaid.mn/api/messenger', { method: 'POST', body: raw, headers: { 'x-hub-signature-256': signature, 'content-type': 'application/json' } }), (p) => pending.push(p));
+    // splice — хүлээлтийн дундуур (sleep) өөр webhook ирэхэд энэ хүсэлтийн ажил давхар хүлээгдэхгүй
     await Promise.all(pending.splice(0));
     return res;
   };
@@ -347,6 +348,27 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   assert.equal(r2.threadFields.sendDayCount, THREAD_DAILY_SEND_MAX);
   assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay']);
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
+});
+
+test('sendGuarded readIds: ботын мөрт зөвхөн ярианы event id (e_ + 40 hex), давхардалгүй, ≤ 20; хоосон жагсаалт хадгалагдана (тунгалаг мөр — буцааж уншихад ч); жагсаалтгүй, төлбөрийн төлөвт (pay) тэмдэггүй', async () => {
+  const id = (i) => `e_${String(i).padStart(40, '0')}`;
+  const botRow = (x) => x.fake.read(`messenger_threads/${HASH}/messages/${eventDocId(PAGE, 'm_bot_1')}`);
+  const botTurn = async (x) => (await x.store.recentTurns(HASH, 10)).find((t) => t.role === 'bot');
+  const many = Array.from({ length: 25 }, (_, i) => id(i + 2));
+  const s = setup();
+  assert.equal((await s.outbound.sendGuarded(guarded(s, { readIds: [id(1), id(1), 'bad', `e_${'G'.repeat(40)}`, 42, null, ...many] }))).sent, true);
+  assert.deepEqual(botRow(s).readIds, [id(1), ...many.slice(0, 19)]);
+  const e = setup();
+  await e.outbound.sendGuarded(guarded(e, { readIds: [] }));
+  assert.deepEqual([botRow(e).readIds, (await botTurn(e)).readIds], [[], []]);
+  const n = setup();
+  await n.outbound.sendGuarded(guarded(n));
+  assert.deepEqual(['readIds' in botRow(n), 'readIds' in (await botTurn(n))], [false, false], 'жагсаалтгүй — бүтэн хариу (хуучнаар)');
+  const since = new Date(T0 - 2 * H);
+  const p = setup({ settings: BOOK });
+  p.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: since, lastUserAt: new Date(T0 - 5000), lockUntil: new Date(T0 + 120_000) }, encodeFields);
+  await p.outbound.sendGuarded(guarded(p, { kind: 'pay', quickReplies: [], text: 'Төлбөр хараахан бүртгэгдээгүй байна.', thread: humanThread({ humanSince: since }), readIds: [id(1)] }));
+  assert.deepEqual([botRow(p).statusOnly, 'readIds' in botRow(p)], [true, false]);
 });
 
 test('sendGuarded: төлбөрийн төлөв (`pay`) ажилтных ярианд ч явна — ярианы төлөв, шилжсэн мөчийг ХӨНДӨХГҮЙ; ажилтан яг одоо хариулж байвал үгүй', async () => {
@@ -932,6 +954,154 @@ test('урсгал: ажилтны яриаг таслахгүй — амьд я
   await back.post(body([echo('m_st', 'Ажилтан хариулж байна', T0 + 50_000)]));
   assert.equal(back.thread().state, 'human');
   assert.equal(back.thread().lastBotSentAt, null);
+});
+
+/** Хүлээлт бүрийг бүртгэж, хуурамч цагийг урагшлуулна; `during` — хүлээх хооронд болох зүйл (хоцорсон мессеж) — нэг удаа */
+function waitingSetup(opt = {}, during = null) {
+  const sleeps = [];
+  let next = during;
+  const s = setup({
+    ...opt,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      s.advance(2000);
+      const fn = next;
+      next = null;
+      if (fn) await fn(s);
+      s.advance(Math.max(0, ms - 2000));
+    },
+  });
+  return Object.assign(s, { sleeps });
+}
+const echoRow = (s, mid) => s.fake.read(`messenger_threads/${HASH}/messages/${eventDocId(PAGE, mid)}`);
+const echoEvent = (mid, text, t) => ({ pageId: PAGE, psid: PSID, kind: 'echo', mid, eventKey: mid, eventTime: new Date(t), payload: { text, app_id: PAGE_INBOX_APP_ID } });
+
+test('echo хүлээх: Meta-ийн автомат хариу үйлчлүүлэгчийн мессежээсээ ТҮРҮҮЛЖ ирвэл хүлээгээд хоцорсон мессежтэй нь хамт «автомат» гэж танина — бот хариулна, ажилтны мөч / «төлчихлөө» хаалт хөдлөхгүй, echo нэг л удаа тоологдоно', async () => {
+  const off = new Date(T0 - H);
+  // Хоцорсон мессеж өөрийн webhook-оороо ирж боловсруулагдана (түгжээ хүлээлтийн үед чөлөөтэй)
+  const s = waitingSetup({}, (x) => x.post(body([msg('m_late', 'Сайн байна уу', T0 - 3000)])));
+  s.fake.seed(`messenger_threads/${HASH}`, { state: 'bot', humanSince: null, lastStaffAt: null, lastUserAt: new Date(T0 - 2 * H), payTextOff: off, lockUntil: null }, encodeFields);
+  // Үйлчлүүлэгч T0 − 3 с бичсэн; Meta-ийн автомат хариу 2 с-ийн дараа — echo-гийн webhook мессежийнхээ ӨМНӨ ирсэн
+  await s.post(body([echo('m_auto', 'Бид тун удахгүй хариулна.', T0 - 1000)]));
+  assert.equal(s.sleeps.length, 1, 'нэг удаа хүлээсэн');
+  assert.ok(s.sleeps[0] > 0 && s.sleeps[0] <= ECHO_WAIT_MS, String(s.sleeps[0]));
+  assert.equal(s.sends.length, 1, 'хоцорсон мессежид бот хариулсан');
+  assert.equal(s.claudeCalls.length, 1);
+  const t = s.thread();
+  assert.deepEqual([t.state, t.lastStaffAt, t.humanSince, t.payTextOff.getTime()], ['bot', null, null, off.getTime()], 'ажилтан гэж тооцогдоогүй — хаалт «ажилтан хариулсан» замаар арилахгүй');
+  assert.deepEqual([echoRow(s, 'm_auto').role, echoRow(s, 'm_auto').echoWhy], ['automation', 'fast_gap']);
+  assert.deepEqual(s.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).echo, { automation_fast_gap: 1 }, 'хүлээсэн echo өдрийн тоонд нэг л удаа');
+  assert.equal((await s.store.pendingEvents(HASH)).length, 0);
+
+  // Хоцорсон мессеж хадгалагдсан ч өөрийн webhook-оороо боловсруулагдаагүй: хүлээсэн дуудлага хоёуланг нь хамт уншиж хариулна
+  const s2 = waitingSetup({}, (x) => x.store.createEvent({ pageId: PAGE, psid: PSID, kind: 'message', mid: 'm_late2', eventKey: 'm_late2', eventTime: new Date(T0 - 3000), payload: { text: 'Сайн байна уу' } }, HASH));
+  await s2.post(body([echo('m_auto2', 'Бид тун удахгүй хариулна.', T0 - 1000)]));
+  assert.deepEqual([s2.sleeps.length, s2.thread().state, s2.sends.length, echoRow(s2, 'm_auto2').role], [1, 'bot', 1, 'automation']);
+  assertNoLeak(s);
+  assertNoLeak(s2);
+});
+
+test('echo хүлээх: ажилтны жинхэнэ хариу — хүлээгээд ажилтан хэвээр (бот дуугүй, ганц хүлээлт); хүлээх хооронд үйлчлүүлэгч ажилтны ДАРАА бичвэл бот дуугүй; ажилтан 12 цаг идэвхгүй ярианд ч хүлээнэ', async () => {
+  const s = waitingSetup();
+  await s.post(body([msg('m_1', 'Ботокс хэд вэ', T0 - 60_000)]));
+  assert.equal(s.sends.length, 1);
+  s.advance(60_000);
+  await s.post(body([echo('m_st', 'Сайн байна уу, ажилтан байна', T0 + 59_000)]));
+  assert.equal(s.sleeps.length, 1);
+  assert.deepEqual([s.thread().state, s.sends.length, s.thread().lastStaffAt.getTime(), s.claudeCalls.length], ['human', 1, T0 + 59_000, 1]);
+  assert.deepEqual([echoRow(s, 'm_st').role, echoRow(s, 'm_st').echoWhy], ['staff', 'default']);
+
+  // Хүлээх хооронд үйлчлүүлэгч ажилтны хариуны ДАРАА бичсэн («Баярлалаа»): дараалал мэдэгдэж байна — ажилтан, бот дуугүй
+  const d = waitingSetup({}, (x) => x.post(body([msg('m_after', 'Баярлалаа', T0 + 1000)])));
+  await d.post(body([msg('m_1', 'Ботокс хэд вэ', T0 - 60_000)]));
+  await d.post(body([echo('m_st', 'Ажилтан байна, 150,000 төгрөг', T0 - 1000)]));
+  assert.deepEqual([d.sleeps.length, d.thread().state, d.sends.length, d.claudeCalls.length], [1, 'human', 1, 1], 'ажилтны дараах мессежид бот хариулаагүй');
+
+  // Ажилтан 12 цаг идэвхгүй (дараагийн мессежид бот буцах байсан): echo яриаг дахин ажилтных болгох гэж байна — хүлээнэ
+  const idle = waitingSetup();
+  const old = new Date(T0 - (HUMAN_IDLE_HOURS + 1) * H);
+  idle.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: old, lastStaffAt: old, lastUserAt: old, lockUntil: null }, encodeFields);
+  await idle.post(body([echo('m_st', 'Сайн байна уу', T0 - 1000)]));
+  assert.deepEqual([idle.sleeps.length, idle.thread().state, idle.thread().lastStaffAt.getTime()], [1, 'human', T0 - 1000]);
+});
+
+test('echo хүлээх ХИЙГДЭХГҮЙ: ажилтан идэвхтэй, сүүдэр, яаралтай зогсоолт, олон ярианы webhook, хүлээн авагчгүй (cron), хугацаа хүрэлцэхгүй, хуучин echo — ангилал хуучнаар', async () => {
+  const H1 = new Date(T0 - H);
+  // Ажилтан идэвхтэй ярианд — echo төлөвийг өөрчлөхгүй
+  const human = waitingSetup();
+  human.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: H1, lastStaffAt: H1, lastUserAt: H1, lockUntil: null }, encodeFields);
+  await human.post(body([echo('m_st', 'Сайн байна уу', T0 - 1000)]));
+  assert.deepEqual([human.sleeps.length, human.thread().state, human.thread().lastStaffAt.getTime()], [0, 'human', T0 - 1000]);
+  // Сүүдэр (туршилтын биш яриа): сүүдрийн бодлого (≤ 15 с, хэрэглэгчгүй = автомат) хэвээр
+  const shadow = waitingSetup();
+  await shadow.post(body([echo('m_sh', 'Сайн байна уу', T0 - 1000, PAGE_INBOX_APP_ID, PSID2)]));
+  assert.deepEqual([shadow.sleeps.length, shadow.thread(HASH2).state], [0, 'bot']);
+  // Яаралтай зогсоолт: төлвийг л шинэчилнэ (ажилтан)
+  const killed = waitingSetup({ settings: { ...AUTO, killSwitch: true } });
+  await killed.post(body([echo('m_k', 'Сайн байна уу', T0 - 1000)]));
+  assert.deepEqual([killed.sleeps.length, killed.thread().state], [0, 'human']);
+  // Хоёр ярианы webhook: яриануудыг дараалан боловсруулдаг — нэгнийх нь хүлээлт нөгөөгийнхөө хариуг саатуулахгүй
+  const multi = waitingSetup();
+  await multi.post(body([echo('m_m1', 'Сайн байна уу', T0 - 1000), msg('m_m2', 'Сайн байна уу', T0 - 2000, PSID2)]));
+  assert.deepEqual([multi.sleeps.length, multi.thread().state], [0, 'human']);
+  // Хүлээн авагчгүй (cron / гацсан event-ийн нөхөлт), echoWait заагаагүй (sweep), хугацаа хүрэлцэхгүй — хуучнаар ажилтан
+  for (const [label, opt] of [['хүлээн авагчгүй', { echoWait: true }], ['echoWait-гүй', { recipient: PSID }], ['хугацаа бага', { recipient: PSID, echoWait: true, deadline: Date.now() + 20_000 }]]) {
+    const c = waitingSetup();
+    await c.store.createEvent(echoEvent('m_c', 'Сайн байна уу', T0 - 1000), HASH);
+    const r = await c.pipeline.processThread(HASH, opt);
+    assert.deepEqual([c.sleeps.length, c.thread().state, r.actions.includes('echo_wait')], [0, 'human', false], label);
+  }
+  // …хугацаа хүрэлцвэл хүлээнэ (ижил дуудлага)
+  const ok = waitingSetup();
+  await ok.store.createEvent(echoEvent('m_c', 'Сайн байна уу', T0 - 1000), HASH);
+  const r = await ok.pipeline.processThread(HASH, { recipient: PSID, echoWait: true, deadline: Date.now() + 50_000 });
+  assert.deepEqual([ok.sleeps.length, ok.thread().state, r.actions.filter((a) => a === 'echo_wait').length], [1, 'human', 1]);
+  // Хуучин echo (хүлээх хугацаа өнгөрсөн — жишээ нь дахин хүргэсэн webhook)
+  const stale = waitingSetup();
+  await stale.post(body([echo('m_old', 'Сайн байна уу', T0 - ECHO_WAIT_MS)]));
+  assert.deepEqual([stale.sleeps.length, stale.thread().state], [0, 'human']);
+});
+
+test('echo хүлээх — төсөв: хүлээсний дараах тойрогт AI-д хугацаа хүрэлцэхгүй бол (production: 50 с − ≈ 15 с < 35 с) хоцорсон мессежийг автомат echo-той нь хадгалаад хариулахгүй үлдээнэ — мессежийн өөрийн webhook (түгжээ хүлээж байсан) хариулна; ангилал, тоо давхардахгүй', async () => {
+  const s = waitingSetup({}, (x) => x.store.createEvent({ pageId: PAGE, psid: PSID, kind: 'message', mid: 'm_late', eventKey: 'm_late', eventTime: new Date(T0 - 3000), payload: { text: 'Сайн байна уу' } }, HASH));
+  s.fake.seed(`messenger_threads/${HASH}`, { state: 'bot', humanSince: null, lastStaffAt: null, lastUserAt: new Date(T0 - 2 * H), lockUntil: null }, encodeFields);
+  await s.store.createEvent(echoEvent('m_auto', 'Бид тун удахгүй хариулна.', T0 - 1000), HASH);
+  // deadline бодит цагаар: хүлээлтэд багтана (≥ 10 с нөөц), хүлээсний дараа AI-д (AGENT_MIN_LIVE_MS) хүрэлцэхгүй
+  const r = await s.pipeline.processThread(HASH, { recipient: PSID, echoWait: true, deadline: Date.now() + 30_000 });
+  assert.deepEqual([s.sleeps.length, r.actions.includes('echo_wait'), r.actions.includes('deadline'), s.sends.length, s.claudeCalls.length], [1, true, true, 0, 0]);
+  assert.deepEqual([echoRow(s, 'm_auto').role, echoRow(s, 'm_auto').echoWhy, s.thread().state, s.thread().lastStaffAt], ['automation', 'fast_gap', 'bot', null]);
+  assert.equal((await s.store.pendingEvents(HASH)).length, 2, 'хоёулаа хүлээгдэж буй (хадгалсан ангилалтай)');
+  // Хоцорсон мессежийн webhook — бүтэн төсөвтэй: хадгалсан ангиллаар (автомат) хариулна, дахин хүлээхгүй
+  await s.pipeline.processThread(HASH, { recipient: PSID, echoWait: true });
+  assert.deepEqual([s.sends.length, s.claudeCalls.length, s.thread().state, s.thread().lastStaffAt, s.sleeps.length], [1, 1, 'bot', null, 1]);
+  assert.deepEqual(s.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).echo, { automation_fast_gap: 1 });
+  assert.equal((await s.store.pendingEvents(HASH)).length, 0);
+});
+
+test('echo хүлээх: ажилтан 12 цаг идэвхгүй ярианд Meta-ийн автомат хариу түрүүлж ирвэл — хүлээх хооронд ирсэн мессежээр яриа ботод буцаж, бот хариулна; ажилтны хоёр хариу тус тусын webhook-оор — хоёулаа хүлээгээд нэг л удаа хадгалагдаж, тоологдоно', async () => {
+  const old = new Date(T0 - (HUMAN_IDLE_HOURS + 1) * H);
+  const i = waitingSetup({}, (x) => x.post(body([msg('m_late', 'Сайн байна уу', T0 - 3000)])));
+  i.fake.seed(`messenger_threads/${HASH}`, { state: 'human', humanSince: old, lastStaffAt: old, lastUserAt: old, lockUntil: null }, encodeFields);
+  await i.post(body([echo('m_auto', 'Бид тун удахгүй хариулна.', T0 - 1000)]));
+  assert.deepEqual([i.sleeps.length, i.thread().state, i.sends.length, i.thread().lastStaffAt.getTime(), echoRow(i, 'm_auto').role], [1, 'bot', 1, old.getTime(), 'automation']);
+
+  const two = waitingSetup({}, (x) => x.post(body([echo('m_s2', 'Тийм ээ, маргааш 10 цагт', T0 + 1000)])));
+  await two.post(body([msg('m_1', 'Ботокс хэд вэ', T0 - 120_000)]));
+  assert.equal(two.sends.length, 1);
+  await two.post(body([echo('m_s1', 'Сайн байна уу, ажилтан байна', T0 - 1000)]));
+  assert.deepEqual([two.sleeps.length, two.thread().state, two.sends.length, echoRow(two, 'm_s1').role, echoRow(two, 'm_s2').role], [2, 'human', 1, 'staff', 'staff']);
+  assert.deepEqual(two.fake.read(`messenger_usage/${ubDay(new Date(T0))}`).echo, { staff_default: 2 });
+  assert.equal((await two.store.pendingEvents(HASH)).length, 0);
+});
+
+test('урт цонх (120 мөр) ЗӨВХӨН амьд ярианд: сүүдэр ярианд ботын мөр бичигддэггүй (10+ хариулаагүй мессеж ердийн) — нэмэлт уншилтгүй', async () => {
+  const s = setup();
+  const reads = [];
+  const real = s.store.recentTurns;
+  s.store.recentTurns = (h, limit) => { reads.push(limit); return real.call(s.store, h, limit); };
+  for (let k = 0; k < 12; k++) await s.post(body([msg(`m_sh${k}`, `Үнэ хэд вэ (${k})`, T0 - (12 - k) * 60_000, PSID2)]));
+  assert.equal(s.sends.length, 0, 'сүүдэр — илгээхгүй');
+  assert.ok(reads.length >= 12 && reads.every((l) => l === 10), `урт уншилтгүй: ${reads}`);
 });
 
 test('төлөв: бот өөрөө ажилтанд шилжүүлэхэд хуучин lastStaffAt байсан ч 12 цагийн тооцоо ШИНЭ мөчөөс (шууд буцаж бот болохгүй)', () => {
