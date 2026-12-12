@@ -441,7 +441,7 @@ test('урсгал: «цаг захиалмаар байна» → ангила�
 
   // Хараахан төлөөгүй → «бүртгэгдээгүй» + товчнууд дахин; төлсний дараа → баталгаажлаа, төлөв арилна
   const m8 = await say(s, 'Төлбөр шалгах', { postback: `BK:pay:${ref}` });
-  assert.match(m8.text, /^Төлбөр хараахан бүртгэгдээгүй байна: .* 10:15 хүртэл төлөөд «Төлбөр шалгах»-ыг дахин дарна уу\.$/);
+  assert.match(m8.text, /^Төлбөр хараахан бүртгэгдээгүй байна: .* 10:15 хүртэл төлөөд «Төлбөр шалгах»-ыг дахин дарна уу\. Төлсөн бол дахин төлөх шаардлагагүй — гүйлгээ бүртгэгдэхэд хэдэн минут болж магадгүй, хэсэг хүлээгээд дахин шалгана уу\.$/);
   assert.equal(m8.buttons.length, 2);
   assert.equal(s.thread().booking.step, 'pay');
   s.ub.pay(ubId);
@@ -1388,7 +1388,8 @@ const AI_INTRO = aiIntro('SkinAid');
 const MEDIA_TPL = allHandoffTemplates('7600-0505').find((t) => t.key === 'media').text;
 const SITE_LINK = 'https://www.skinaid.mn/?utm_source=messenger#contact';
 const WHEN = 'Арьсны үзлэг, оношлогоо, 12-р сарын 1 (Мягмар) 14:00';
-const PAY_PENDING = `Төлбөр хараахан бүртгэгдээгүй байна: ${WHEN}. 10:15 хүртэл төлөөд «Төлбөр шалгах»-ыг дахин дарна уу.`;
+// 2026-12-12 (эзэмшигч, PR 80-ийн шалгалтын F2): «Төлсөн бол дахин төлөх шаардлагагүй…» — төлчихөөд дахин төлөхөөс сэргийлнэ
+const PAY_PENDING = `Төлбөр хараахан бүртгэгдээгүй байна: ${WHEN}. 10:15 хүртэл төлөөд «Төлбөр шалгах»-ыг дахин дарна уу. ${F.PAY_TWICE_NOTE}`;
 const PAY_PAID = `Төлбөр төлөгдөж, таны цаг баталгаажлаа: ${WHEN}. Өөрчлөх, цуцлах бол эмнэлэгтэй холбогдоно уу: 7600-0505.`;
 const PAY_FAILED = 'Төлбөрийг одоогоор шалгаж чадсангүй. Хэдэн минутын дараа «Төлбөр шалгах»-ыг дахин дарна уу. Төлсөн бол дахин төлөх шаардлагагүй. Яаралтай бол эмнэлэгтэй холбогдоно уу: 7600-0505.';
 /** Зөвхөн хавсралттай мессеж (зураг, бичлэг, дуут мессеж, файл; sticker = 👍) */
@@ -1956,7 +1957,7 @@ test('ажилтанд шилжсэн ярианд «төлчихлөө» БИЧ
   const realRelease2 = e2.store.releaseThread.bind(e2.store);
   let dropped2 = 0;
   e2.store.releaseThread = async (hash) => { dropped2++; return realRelease2(hash, {}); };
-  assert.match((await say(e2, 'Нүд харахгүй болчихлоо')).text, HANDOFF_RE);
+  assert.match((await say(e2, 'Нүүр хорсоод байна')).text, HANDOFF_RE);
   e2.store.releaseThread = realRelease2;
   assert.deepEqual([dropped2 >= 1, lastDraft(e2).signals, e2.thread().state, closed(e2)], [true, [], 'human', true], 'дохиогүй мессеж: хаалт илгээлтийн бүртгэлийн бичилтээр ирсэн');
   await quietly(e2, e2.claudeCalls.length, () => say(e2, 'Төлчихлөө'), 'дохиогүй мессежийн гэмгүй биш шилжүүлэлт: түгжээ тайлах бичилт алдагдсан ч хаалттай');
@@ -2046,8 +2047,8 @@ test('«төлчихлөө» бичвэрийн зам — 3, 4-р шалгал�
   // хариу өгөөгүй бол бичвэрийн зам хаалттай. AI итгэлтэй уншаад эрсдэлгүй гэсэн (хариулж л чадаагүй) бол нээлттэй
   const refusal = () => ({ status: 'refusal', category: 'test', text: '', model: MESSENGER_MODEL, usage: { input_tokens: 10, output_tokens: 1 } });
   for (const [why, text, claude, off] of [
-    ['AI «эрсдэл» гэсэн', 'Нүд харахгүй болчихлоо', () => claudeOk({ intent: 'service_info', needs_human: true, human_reason: 'risk', reply: '' }), true],
-    ['AI эрсдэлтэй сэдэв гэж ангилсан', 'Нүд харахгүй болчихлоо', () => claudeOk({ intent: 'medical', needs_human: true, human_reason: 'other', reply: '' }), true],
+    ['AI «эрсдэл» гэсэн', 'Нүүр хорсоод байна', () => claudeOk({ intent: 'service_info', needs_human: true, human_reason: 'risk', reply: '' }), true],
+    ['AI эрсдэлтэй сэдэв гэж ангилсан', 'Нүүр хорсоод байна', () => claudeOk({ intent: 'medical', needs_human: true, human_reason: 'other', reply: '' }), true],
     ['AI ангилж чадаагүй', 'Нэг юм асууя', () => claudeOk({ intent: 'other', needs_human: true, human_reason: 'other', reply: '' }), true],
     ['AI эргэлзсэн', 'Нэг юм асууя', () => claudeOk({ intent: 'hours', confidence: 0.3, source_ids: ['hours'], reply: 'Өдөр бүр ажиллана.' }), true],
     ['AI хариу өгөөгүй', 'Нэг юм асууя', refusal, true],
@@ -2066,7 +2067,7 @@ test('«төлчихлөө» бичвэрийн зам — 3, 4-р шалгал�
   }
   // (в2) Кодын «ажилтан хүссэн» дохио AI-ийн ӨӨРИЙН эрсдэлтэй сэдвийг дардаг (ноорогийн сэдэв = «ажилтан хүссэн», шалтгаанд AI-ийн
   // сэдэв харагдахгүй) — гэмгүй гэж ТООЦОХГҮЙ (4-р шалгалт); AI-ийн сэдэв танигдаагүй бол мөн. AI өөрөө «ажилтан хүссэн» гэвэл нээлттэй
-  const MIXED = 'Ажилтантай ярья, нүд харахгүй болчихлоо';
+  const MIXED = 'Ажилтантай ярья, нүүр хорсоод байна';
   for (const [why, intent, off] of [['AI: эмнэлгийн асуулт', 'medical', true], ['AI: гаж нөлөө', 'side_effect', true], ['AI: гомдол', 'complaint', true], ['AI: танигдаагүй сэдэв', 'zzz', true], ['AI: ангилж чадаагүй', 'other', true],
     ['AI: ажилтан хүссэн', 'human_request', false], ['AI: цагийн хуваарь (эрсдэлгүй сэдэв)', 'hours', false]]) {
     const c = setup();
@@ -2116,7 +2117,7 @@ test('ажилтных ярианд «төлчихлөө» — нөхцөл бү
   // хаагдана — дараагийн «Төлчихлөө»-д ч дуугүй (тэр мессежийг ажилтан уншаагүй байна); «Төлбөр шалгах» товч хариулна
   const twoIn = (first, second) => async (u) => { u.advance(3000); const t = u.clock().getTime(); await u.post(body([first(u, t - 2000), second(u, t - 1000)])); };
   for (const [why, act] of [
-    ['кодын дохиогүй эмнэлгийн бичвэр', (u) => say(u, 'Нүд харахгүй болчихлоо')],
+    ['кодын дохиогүй эмнэлгийн бичвэр', (u) => say(u, 'Нүүр хорсоод байна')],
     ['латин бичвэр', (u) => say(u, 'nuur havdaad bn')],
     ['өөр асуулт', (u) => say(u, 'Маргааш очиж болох уу')],
     ['зураг', (u) => sendFile(u)],
@@ -2403,8 +2404,9 @@ test('flow.js нууцлалын ангилал (цэвэр): дугаарын �
   }
   assert.deepEqual([F.isClearlyName('Дорж Сүрэн'), F.isClearlyName('Бат', NAME), F.isClearlyName('Бат'), F.isClearlyName('бат болд')], [true, true, false, false], 'өгсөн нэргүй бол (цонх) ганц үг / жижиг үсэг нэр биш');
   // Нэрийн ХЭЛБЭРТЭЙ ч нэр биш байж болох богино бичвэр — нууцлахгүй (AI уншина): шинж тэмдэг, хүсэлт, ганц үг, мөр шилжсэн / цэгтэй өгүүлбэр
-  for (const text of ['Нүд харахгүй болчихлоо', 'Уруул хөөчихлөө', 'Ухаан алдлаа', 'Толгой эргээд', 'Цуцлаарай', 'Хүлээгээрэй', 'Ойлголоо', 'Дорж', 'Дорж байна', 'Дорж сүрэн', 'Лазер эмчилгээ', 'Гурав хоног боллоо',
-    'Толгой\nЭргээд', 'Толгой. Эргээд.', 'Нэр засах', 'Намайг хүлээгээрэй', 'Би ядарч байна', 'Маргааш очиж болох уу']) {
+  // (2026-12-12: «Нүд харахгүй болчихлоо», «Ухаан алдлаа», «Толгой эргээд», «Уруул хөөчихлөө» — одоо кодын яаралтай дохио, нэрийн хэлбэргүй)
+  for (const text of ['Нүүр хорсоод байна', 'Арьс хуурайшаад байна', 'Ам цангаад байна', 'Хацар хорсоод', 'Цуцлаарай', 'Хүлээгээрэй', 'Ойлголоо', 'Дорж', 'Дорж байна', 'Дорж сүрэн', 'Лазер эмчилгээ', 'Гурав хоног боллоо',
+    'Нүүр\nХорсоод', 'Нүүр. Хорсоод.', 'Нэр засах', 'Намайг хүлээгээрэй', 'Би ядарч байна', 'Маргааш очиж болох уу']) {
     assert.equal(kind(text, PH), null, text);
     assert.ok(text.includes('\n') || text.includes('.') || F.parseName(text) !== null || /засах|болох/.test(text), `${text}: жишээ нь нэрийн хэлбэртэй байх ёстой`);
   }
@@ -2583,7 +2585,7 @@ test('нууцлал (3-р шалгалт): утасны алхамд дугаа
 
   // Нэрийн ХЭЛБЭРТЭЙ ч нэр биш байж болох богино бичвэр (шинж тэмдэг, хүсэлт, танихгүй ганц үг): нууцлахгүй, «Нэр засах» гэж
   // хариулахгүй — AI уншина (энд: ажилтанд шилжүүлнэ), мөр бүтнээрээ үлдэнэ (аудит 2026-12-07: эмнэлгийн агуулга алдагдаж байв)
-  for (const text of ['Нүд харахгүй болчихлоо', 'Уруул хөөчихлөө', 'Ухаан алдлаа', 'Толгой эргээд', 'Цуцлаарай', 'Хүлээгээрэй', 'Дорж', 'Лазер эмчилгээ']) {
+  for (const text of ['Нүүр хорсоод байна', 'Арьс хуурайшаад байна', 'Ам цангаад байна', 'Хацар хорсоод', 'Цуцлаарай', 'Хүлээгээрэй', 'Дорж', 'Лазер эмчилгээ']) {
     const q = setup();
     await toSummary(q);
     q.claude = () => claudeOk({ intent: 'side_effect', needs_human: true, reply: '' });
@@ -2614,7 +2616,7 @@ test('нууцлал (3-р шалгалт): утасны алхамд дугаа
   // ердийн асуулт, нэрийн хэлбэртэй богино өгүүлбэр, эрсдэлтэй бичвэр хэвээр (ажилтан уншина)
   const calls = k.claudeCalls.length;
   for (const [text, want] of [['Утас-99112233', '[утас]'], ['Миний дугаар 99112233', '[утас]'], ['9911 - 2233', '[утас]'], ['Дорж Сүрэн', '[нэр]'], ['Миний нэр Дорж', '[нэр]'], ['Утас-99112233 руу залгаарай', 'Утас-[утас] руу залгаарай'],
-    ['Маргааш очиж болох уу', 'Маргааш очиж болох уу'], ['Гурав хоног боллоо', 'Гурав хоног боллоо'], ['Нүд харахгүй болчихлоо', 'Нүд харахгүй болчихлоо'], ['Улайгаад загатнаад байна', 'Улайгаад загатнаад байна']]) {
+    ['Маргааш очиж болох уу', 'Маргааш очиж болох уу'], ['Гурав хоног боллоо', 'Гурав хоног боллоо'], ['Нүүр хорсоод байна', 'Нүүр хорсоод байна'], ['Улайгаад загатнаад байна', 'Улайгаад загатнаад байна']]) {
     await quietly(k, calls, () => say(k, text), text);
     assert.ok(k.messages().some((x) => x.role === 'user' && x.text === want), `${text} → ${want}`);
   }
@@ -2866,27 +2868,31 @@ test('төлбөр шалгалт унахад (бот яриа): «шалгаж
 
 test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (2026-12-12): захиалгын урсгал УНШИЛГҮЙ залгисан бичвэр (латин / танигдаагүй) хаах шалтгаан, танигдсан оролт биш; төлөвийн мөр олон байсан ч өмнөх эрсдэлтэй мессеж уншигдана; thread_owned-ийн хаалтыг гэмгүй шилжүүлэлт арилгахгүй; дараалал алдагдсан автомат хариу шалтгааныг шийдэхгүй; «үгүй» + өөр агуулга нуугдахгүй', async () => {
   const LATIN = 'nuur havdaad zagatnaad bn';
-  // (а) Төлбөрийн алхамд (ботын яриа) латин бичвэр: бот төлөвийг дахин харуулна (AI дуудахгүй) — бичвэрийг AI ч, ажилтан ч уншаагүй
-  // → хаалттай. Дараа нь «Ажилтантай ярих» (гэмгүй шилжүүлэлт) → «Төлчихлөө»: бот дуугүй; товч хариулна
+  const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
+  // (а) Төлбөрийн алхамд (ботын яриа) латин бичвэр (2026-12-12, эзэмшигчийн шийдвэр — PR 80-ийн шалгалтын MAJOR 1): хариуцсан
+  // ажилтанд — сэдвийн текст (хүнд шинж → 103-тай) + «Захиалга тань хэвээр…» (AI дуудахгүй); захиалга, «Төлбөр шалгах» товч хэвээр;
+  // бичвэрийг ажилтан хараахан уншаагүй → хаалттай: «Төлчихлөө» — бот дуугүй; товч хариулна. (Өмнө нь төлөвийг л дахин харуулж,
+  // бичвэрийг хэн ч уншдаггүй байв.)
   const a = setup();
   const ap = await toPay(a);
   const aCalls = a.claudeCalls.length;
   assert.equal(offAt(a), null, 'ердийн урсгал (товч, бичсэн нэр, утас) хаахгүй');
-  assert.ok((await say(a, LATIN)).text.endsWith(PAY_PENDING), 'латин бичвэрт төлбөрийн төлөв');
-  assert.deepEqual([a.thread().state, a.thread().booking.step, closed(a), a.claudeCalls.length], ['bot', 'pay', true, aCalls], 'урсгал залгисан латин бичвэр: хаалттай');
-  a.claude = HUMAN_ASK;
-  assert.match((await say(a, 'Ажилтантай ярих')).text, HANDOFF_RE);
-  assert.deepEqual([a.thread().state, closed(a), lastDraft(a).signals], ['human', true, ['human_request']], 'гэмгүй шилжүүлэлт — латин бичвэрийг хэн ч уншаагүй хэвээр');
-  await quietly(a, a.claudeCalls.length, () => say(a, 'Төлчихлөө'), 'төлбөрийн алхамд залгисан латин бичвэрийн дараа');
+  assert.equal((await say(a, LATIN)).text, `${URGENT}\n\n${F.payKeptNote}`, 'латин бичвэр: ажилтанд, захиалга хэвээр');
+  assert.deepEqual([a.thread().state, a.thread().booking.step, closed(a), a.claudeCalls.length, lastDraft(a).reasons], ['human', 'pay', true, aCalls, ['booking_flow']],
+    'латин бичвэр: ажилтанд, хаалттай, төлбөрийн төлөв хэвээр');
+  await quietly(a, a.claudeCalls.length, () => say(a, 'Төлчихлөө'), 'төлбөрийн алхамд ажилтанд шилжүүлсэн латин бичвэрийн дараа');
   assert.ok((await tapPay(a, ap.ref)).text.endsWith(PAY_PENDING));
-  // …түгжээ тайлах бичилт талбаргүй унасан ч хаалт алдагдахгүй — хариуны илгээлтийн бүртгэлтэй НЭГ бичилтээр
+  // …түгжээ тайлах бичилт талбаргүй унасан ч хаалт алдагдахгүй — хариуны илгээлтийн бүртгэлтэй НЭГ бичилтээр (өдрийн алхамд
+  // залгисан латин бичвэр — төлбөрийн алхамд латин бичвэр одоо ажилтанд шилждэг)
   const a2 = setup();
-  await toPay(a2);
+  await say(a2, 'Цаг захиалмаар байна');
+  await tap(a2, '1');
+  await tap(a2, '1');
   const a2Release = a2.store.releaseThread.bind(a2.store);
   a2.store.releaseThread = async (hash) => a2Release(hash, {});
-  assert.ok((await say(a2, LATIN)).text.endsWith(PAY_PENDING));
+  assert.ok((await say(a2, LATIN)).text.startsWith(F.NOTICE.stale));
   a2.store.releaseThread = a2Release;
-  assert.deepEqual([a2.thread().state, closed(a2)], ['bot', true], 'хаалт илгээлтийн бүртгэлтэй хамт бичигдсэн');
+  assert.deepEqual([a2.thread().state, a2.thread().booking.step, closed(a2)], ['bot', 'day', true], 'хаалт илгээлтийн бүртгэлтэй хамт бичигдсэн');
   // …үсэггүй бичвэр («???», дан тоо) агуулга биш — хаахгүй; бичиж сонгосон тоо («1»), нэр, дугаар мөн хаахгүй
   const c = setup();
   await say(c, 'Цаг захиалмаар байна');
@@ -2920,13 +2926,19 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
   await quietly(d, d.claudeCalls.length, () => say(d, 'Төлчихлөө'), 'өдрийн алхамд залгисан латин бичвэрийн дараа');
   assert.ok((await tapPay(d, d.records()[0].id.slice(3))).text.endsWith(PAY_PENDING));
 
-  // (в) Нэрийн алхам: нэр гэж АВААГҮЙ бичвэр (өгүүлбэр) → нэрийг дахин асууна — хаалттай. «Нэр мөн үү» асуултад танигдаагүй хариу мөн
+  // (в) Нэрийн алхам: нэр гэж АВААГҮЙ бичвэр (асуулт) → нэрийг дахин асууна — хаалттай. ӨГҮҮЛБЭР (үйл үг / бие, арьсны үгтэй —
+  // 2026-12-12) → дахин асуухгүй, хариуцсан ажилтанд — мөн хаалттай. «Нэр мөн үү» асуултад танигдаагүй хариу мөн
   // (асуусан үг «Нялхмаа» өөрөө эрсдэлийн язгууртай тул багцын дохиогоор аль хэдийн хаасан — хаалтын мөч шинэчлэгдсэнээр шалгана)
   const n = setup();
   await toName(n);
   const nCalls = n.claudeCalls.length;
-  assert.ok((await say(n, 'Миний нүүрэн дээр юм гараад байна яах вэ')).text.startsWith(F.NOTICE.nameRetry));
+  assert.ok((await say(n, 'Миний овог Дорж, цаг хэд болох вэ')).text.startsWith(F.NOTICE.nameRetry));
   assert.deepEqual([n.thread().booking.step, closed(n), n.claudeCalls.length], ['name', true, nCalls], 'нэр биш бичвэр: хэн ч уншаагүй');
+  const ns = setup();
+  await toName(ns);
+  const nsCalls = ns.claudeCalls.length;
+  assert.match((await say(ns, 'Миний нүүрэн дээр юм гараад байна яах вэ')).text, HANDOFF_RE);
+  assert.deepEqual([ns.thread().state, ns.thread().booking, closed(ns), ns.claudeCalls.length], ['human', null, true, nsCalls], 'нэрийн алхамд өгүүлбэр: ажилтанд, хаалттай');
   const q = setup();
   await toName(q);
   await say(q, 'Нялхмаа');
@@ -2934,12 +2946,18 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
   assert.ok((await say(q, 'Миний хүү')).text.startsWith(F.NOTICE.nameRetry));
   assert.ok(offAt(q).getTime() > askedAt, '«нэр мөн үү» асуултад тийм ч биш, үгүй ч биш хариу: хаалтын мөч шинэчлэгдсэн');
 
-  // (г) Утасны алхам: дугаар + латин бичвэр → дугаарыг дахин асууна (AI руу явахгүй) — латин хэсгийг хэн ч уншаагүй → хаалттай
+  // (г) Утасны алхам: дугаар + латин бичвэр → дугаарыг дахин асууна (AI руу явахгүй) — латин хэсгийг хэн ч уншаагүй → хаалттай.
+  // Латин ӨГҮҮЛБЭР (2026-12-12, MAJOR 2) → хариуцсан ажилтанд, захиалгагүй — мөн хаалттай
   const p = setup();
   await toSummary(p);
   const pCalls = p.claudeCalls.length;
-  assert.ok((await say(p, '991122334 gehdee nuur ulaigaad bn')).text.startsWith(F.NOTICE.phoneRetry));
+  assert.ok((await say(p, '991122334 gehdee Bold')).text.startsWith(F.NOTICE.phoneRetry));
   assert.deepEqual([p.thread().booking.step, closed(p), p.claudeCalls.length], ['phone', true, pCalls]);
+  const p2 = setup();
+  await toSummary(p2);
+  const p2Calls = p2.claudeCalls.length;
+  assert.match((await say(p2, '991122334 gehdee nuur ulaigaad bn')).text, HANDOFF_RE);
+  assert.deepEqual([p2.thread().state, p2.thread().booking, closed(p2), p2.claudeCalls.length, p2.ub.posts().length], ['human', null, true, p2Calls, 0]);
 
   // (д) Шийдэгдсэн хаалт (эрсдэлтэй мессеж → ажилтан хариулсан) + ажилтны хариуны ДАРАА урсгал залгисан латин бичвэр: дараагийн гэмгүй
   // шилжүүлэлт арилгахгүй (өмнө нь арилгаж, «төлчихлөө»-д хариулдаг байв)
@@ -2961,11 +2979,12 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
   await r.post(body([staffEcho(r)]));
   r.advance(3 * 60_000);
   toBot(r);
-  assert.ok((await say(r, LATIN)).text.endsWith(PAY_PENDING));
-  r.claude = HUMAN_ASK;
-  assert.match((await say(r, 'Ажилтантай ярих')).text, HANDOFF_RE);
+  // (2026-12-12, MAJOR 1: төлбөрийн алхамд латин бичвэр одоо ажилтанд шилжинэ — хаалт нь ажилтны хариунаас ХОЙШ, мессеж + 8 с)
+  const rl = await say(r, LATIN);
+  assert.ok(rl.text.endsWith(F.payKeptNote), rl.text);
   assert.deepEqual([r.thread().state, closed(r), r.thread().payTextOff.getTime() > r.thread().lastStaffAt.getTime()], ['human', true, true], 'латин бичвэр ажилтны хариунаас хойш');
-  await quietly(r, r.claudeCalls.length, () => say(r, 'Төлчихлөө'), 'ажилтны хариуны дараа урсгал залгисан латин бичвэр');
+  assert.equal(offAt(r).getTime() - (r.clock().getTime() - 1000), 8000, 'латин бичвэрийн шалтгааны мөч = мессеж + 8 с');
+  await quietly(r, r.claudeCalls.length, () => say(r, 'Төлчихлөө'), 'ажилтны хариуны дараа ажилтанд шилжүүлсэн латин бичвэр');
   assert.ok((await tapPay(r, rp.ref)).text.endsWith(PAY_PENDING));
 
   // (е) Ажилтных ярианд эрсдэлтэй мессеж → «Төлбөр шалгах» ЗУРГААН удаа (хариу бүр төлөвийн мөр; 10 мөрийн цонх дүүрнэ) → яриа ботод
@@ -3026,7 +3045,8 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
   b3.metaSend = () => { throw new MetaApiError('rate_limited', 429, 613, 0, 'x'); };
   await say(b3, LATIN);
   b3.metaSend = null;
-  assert.deepEqual([b3.thread().state, lastDraft(b3).sendStatus, closed(b3)], ['bot', 'failed', true], 'хариу хүрээгүй ч залгисан латин бичвэр хаах шалтгаан хэвээр');
+  // (2026-12-12, MAJOR 1: латин бичвэр ажилтанд шилждэг — мэдэгдэл хүрээгүй ч яриа ажилтанд, хаалттай)
+  assert.deepEqual([b3.thread().state, lastDraft(b3).sendStatus, closed(b3)], ['human', 'failed', true], 'хариу хүрээгүй ч латин бичвэр хаах шалтгаан хэвээр');
 
   // (з) Дараалал алдагдсан: Meta-ийн автомат хариу (үйлчлүүлэгчийн мессежээс 2 с-ийн дараах) мессежээсээ ӨМНӨ боловсруулагдаж
   // «ажилтан» гэж ангилагдсан — тэр хариу хоцорч ирсэн эрсдэлтэй мессежийг «шийдэхгүй» (мессежээс ≤ 8 с-ийн дараах пэйжийн мессеж
@@ -3087,10 +3107,21 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
 });
 
 test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (2026-12-12): уншилгүй залгисан бичвэрийн үлдсэн оролтын цэгүүд (зөв дугаар + өөр агуулга, утасны алхамд хаягдсан «нэр», хугацаа нь дууссан нэрийн алхам); латин үсэгтэй цэвэр төлбөрийн яриа хаахгүй; урт хуучин мессежүүд шинэ эрсдэлтэй мессежийг таслахгүй', async () => {
-  // (а) Утасны алхам: ЗӨВ дугаар + өөр агуулга нэг мессежид → захиалга хуучнаар үүснэ (AI дуудахгүй), гэхдээ үлдсэн бичвэрийг хэн ч
-  // уншаагүй → хаалттай; дараа нь «Ажилтантай ярих» (гэмгүй) → «Төлчихлөө»: бот дуугүй, товч хариулна
-  // («99112233 батга болдоггүй» — өгсөн нэр «Бат Болд»-той ОЙРОЛЦОО үгс: маскийн дүрэм нэр гэж авдаг ч өгсөн нэр биш; 7-р шалгалт)
-  for (const text of ['99112233 gehdee nuur ulaigaad bn', '99112233 нүд харахгүй болчихлоо', 'Ухаан Алдлаа 99112233', 'Нэр Дорж Сүрэн 99112233', '99112233 батга болдоггүй']) {
+  // (а) Утасны алхам: ЗӨВ дугаар + ӨГҮҮЛБЭР (нэрийн алхмын дүрмээр) нэг мессежид (2026-12-12, эзэмшигчийн шийдвэр — PR 80-ийн
+  // шалгалтын MAJOR 2): захиалга ҮҮСГЭХГҮЙ, хариуцсан ажилтанд (AI-гүй, UB Beauty-гүй) — бичвэрийг ажилтан хараахан уншаагүй →
+  // хаалттай. («99112233 батга болдоггүй» — өгсөн нэр «Бат Болд»-той ОЙРОЛЦОО үгс, гэхдээ «батга» — өгүүлбэр; 7-р шалгалт)
+  for (const text of ['99112233 gehdee nuur ulaigaad bn', '99112233 нүүр хорсоод байна', 'Нүүр Хорсоод 99112233', '99112233 батга болдоггүй', '99112233 havdaj bn']) {
+    const v = setup();
+    await toSummary(v);
+    const vCalls = v.claudeCalls.length;
+    assert.match((await say(v, text)).text, HANDOFF_RE, text);
+    assert.deepEqual([v.thread().state, v.thread().booking, closed(v), v.claudeCalls.length, v.ub.posts().length, lastDraft(v).reasons], ['human', null, true, vCalls, 0, ['booking_flow']],
+      `зөв дугаар + өгүүлбэр: ажилтанд, захиалгагүй: ${text}`);
+    await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн өгүүлбэрийн дараа: ${text}`);
+  }
+  // …ӨГҮҮЛБЭР биш өөр агуулга (өөр нэр) → захиалга хуучнаар үүснэ (AI дуудахгүй), гэхдээ үлдсэн бичвэрийг хэн ч уншаагүй → хаалттай;
+  // дараа нь «Ажилтантай ярих» (гэмгүй) → «Төлчихлөө»: бот дуугүй, товч хариулна
+  for (const text of ['Нэр Дорж Сүрэн 99112233']) {
     const v = setup();
     await toSummary(v);
     const vCalls = v.claudeCalls.length;
@@ -3101,15 +3132,17 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн уншаагүй агуулгын дараа: ${text}`);
     assert.ok((await tapPay(v, v.records()[0].id.slice(3))).text.endsWith(PAY_PENDING));
   }
-  // (а2) Илгээх боломжгүй үед (ярианы өдрийн илгээлтийн таг дүүрсэн) утасны алхамд ирсэн зөв дугаар + өөр агуулга: хариу ч, захиалга ч
-  // үгүй ('drop') — гэхдээ тэр бичвэрийг хэн ч уншаагүй хэвээр → хаалттай. Дан дугаар хаягдсан бол уншаагүй агуулга алга — хаахгүй
-  for (const [text, shut] of [['99112233 gehdee nuur ulaigaad bn', true], ['99112233 нүд харахгүй болчихлоо', true], [PHONE, false]]) {
+  // (а2) Илгээх боломжгүй үед (ярианы өдрийн илгээлтийн таг дүүрсэн) утасны алхамд ирсэн зөв дугаар + ӨГҮҮЛБЭР: хариу ч, захиалга ч
+  // үгүй — бичвэрийг хэн ч уншаагүй → хаалттай, яриа ажилтанд (2026-12-12, MAJOR 2: өмнө нь бот дээр 'drop'). Дан дугаар хаягдсан бол
+  // ('drop') уншаагүй агуулга алга — хаахгүй, бот дээр
+  for (const [text, shut] of [['99112233 gehdee nuur ulaigaad bn', true], ['99112233 нүүр хорсоод байна', true], [PHONE, false]]) {
     const d = setup();
     await toSummary(d);
     d.fake.seed(`messenger_threads/${HASH}`, { ...d.thread(), sendDayCount: 40 }, encodeFields);
     const dSends = d.sends.length;
     assert.equal(await say(d, text), undefined, text);
-    assert.deepEqual([d.sends.length, d.ub.posts().length, closed(d), d.thread().state, d.thread().booking.step, await pendingCount(d)], [dSends, 0, shut, 'bot', 'phone', 0], `илгээх боломжгүйгээс хаягдсан мессеж: ${text}`);
+    assert.deepEqual([d.sends.length, d.ub.posts().length, closed(d), d.thread().state, d.thread().booking?.step ?? null, await pendingCount(d)],
+      [dSends, 0, shut, shut ? 'human' : 'bot', shut ? null : 'phone', 0], `илгээх боломжгүйгээс хаягдсан мессеж: ${text}`);
     // шалтгааны мөч бусад уншаагүй бичвэртэй ижил: мессеж + 8 с
     if (shut) assert.equal(offAt(d).getTime() - (d.clock().getTime() - 1000), 8000, text);
   }
@@ -3131,12 +3164,11 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     assert.equal((await say(v, 'Төлчихлөө')).text, `${AI_INTRO}\n\n${PAY_PENDING}`, text);
   }
 
-  // (б) Утасны алхамд «тодорхой нэр» гэж ангилагдсан боловч ӨГСӨН нэртэй таараагүй бичвэр (том үсгээр бичсэн өгүүлбэр, «… гэдэг»,
-  // өөр нэр): «Нэр засах» руу заагаад ХАЯГДАНА — нэр болохгүй, хураангуйд харагдахгүй, AI уншихгүй → хаалттай. Өгсөн нэрээ давтсан
-  // бол танигдсан оролт; гараар бичсэн «Нэр засах» бол тушаал — хаахгүй
-  // («Батгатай», «Болдоо» — өгсөн нэртэй ойролцоо боловч ЯГ биш: танигдсан оролт биш; 7-р шалгалт)
-  for (const [text, guess] of [['Ухаан Алдлаа', true], ['НҮД ХАРАХГҮЙ БОЛЧИХЛОО', true], ['нүүр хорсоод гэдэг', true], ['Миний нэр Дорж Сүрэн', true], ['Б. Дорж', true],
-    ['Батгатай', true], ['Болдоо', true], [NAME, false], ['Бат', false], ['бат болд', false], [`Миний нэр ${NAME}`, false], ['Б. Болд', false]]) {
+  // (б) Утасны алхамд «тодорхой нэр» гэж ангилагдсан боловч ӨГСӨН нэртэй таараагүй бичвэр (өөр нэр): «Нэр засах» руу заагаад
+  // ХАЯГДАНА — нэр болохгүй, хураангуйд харагдахгүй, AI уншихгүй → хаалттай. Өгсөн нэрээ давтсан бол танигдсан оролт; гараар бичсэн
+  // «Нэр засах» бол тушаал — хаахгүй («Болдоо» — өгсөн нэртэй ойролцоо боловч ЯГ биш: танигдсан оролт биш; 7-р шалгалт)
+  for (const [text, guess] of [['Миний нэр Дорж Сүрэн', true], ['Б. Дорж', true], ['Болдоо', true], [NAME, false], ['Бат', false], ['бат болд', false],
+    [`Миний нэр ${NAME}`, false], ['Б. Болд', false]]) {
     assert.equal(F.isNameGuess(text, NAME), guess, text);
     const k = setup();
     await toSummary(k);
@@ -3144,16 +3176,33 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     assert.ok((await say(k, text)).text.startsWith(F.NOTICE.nameFix), text);
     assert.deepEqual([k.thread().booking.step, k.thread().booking.name, closed(k), k.claudeCalls.length], ['phone', NAME, guess, kCalls], text);
   }
-  // …дугаар нь буруу (9 орон) + тааварласан нэр: дугаарыг дахин асууна, нэр шиг хэсэг хаягдсан → хаалттай; өгсөн нэртэй бол үгүй
-  for (const [text, guess] of [['Ухаан Алдлаа 991122334', true], ['991122334 батгатай', true], [`${NAME} 991122334`, false]]) {
+  // …нэр гэж ангилагдсан ӨГҮҮЛБЭР (том үсгээр бичсэн, «… гэдэг», «батга-») — 2026-12-12, MAJOR 2: «Нэр засах» биш, хариуцсан ажилтанд
+  // (захиалгагүй, AI-гүй) → хаалттай (мессеж + 8 с). Өмнө нь хаягдаж хэн ч уншдаггүй байв
+  for (const text of ['Нүүр Хорсоод', 'НҮҮР ХОРСООД БАЙНА', 'нүүр хорсоод гэдэг', 'Батгатай']) {
+    assert.equal(F.isNameGuess(text, NAME), true, text);
     const k = setup();
     await toSummary(k);
-    assert.ok((await say(k, text)).text.startsWith(F.NOTICE.phoneRetry), text);
-    assert.deepEqual([k.thread().booking.step, closed(k), k.ub.posts().length], ['phone', guess, 0], text);
+    const kCalls = k.claudeCalls.length;
+    assert.match((await say(k, text)).text, HANDOFF_RE, text);
+    assert.deepEqual([k.thread().state, k.thread().booking, closed(k), k.claudeCalls.length, k.ub.posts().length], ['human', null, true, kCalls, 0], text);
+    assert.equal(offAt(k).getTime() - (k.clock().getTime() - 1000), 8000, `шалтгааны мөч = мессеж + 8 с: ${text}`);
+  }
+  // …дугаар нь буруу (9 орон) + өгсөн нэр: дугаарыг дахин асууна — хаахгүй; + ӨГҮҮЛБЭР (MAJOR 2) → хариуцсан ажилтанд, захиалгагүй
+  {
+    const k = setup();
+    await toSummary(k);
+    assert.ok((await say(k, `${NAME} 991122334`)).text.startsWith(F.NOTICE.phoneRetry));
+    assert.deepEqual([k.thread().booking.step, closed(k), k.ub.posts().length], ['phone', false, 0]);
+  }
+  for (const text of ['Нүүр Хорсоод 991122334', '991122334 батгатай']) {
+    const k = setup();
+    await toSummary(k);
+    assert.match((await say(k, text)).text, HANDOFF_RE, text);
+    assert.deepEqual([k.thread().state, k.thread().booking, closed(k), k.ub.posts().length], ['human', null, true, 0], text);
   }
   // (isNameGuess нь classifyPrivate-ийн хариуг өөрчлөхгүй — маск хуучнаар)
-  assert.deepEqual([F.classifyPrivate('Ухаан Алдлаа', { knownName: NAME, fragments: true }), F.classifyPrivate('Ухаан Алдлаа 99112233', { knownName: NAME, fragments: true }),
-    F.isNameGuess('99112233 нүд харахгүй болчихлоо', NAME), F.isNameGuess('нүд харахгүй болчихлоо', NAME), F.isNameGuess(PHONE, NAME), F.isNameGuess('', NAME),
+  assert.deepEqual([F.classifyPrivate('Нүүр Хорсоод', { knownName: NAME, fragments: true }), F.classifyPrivate('Нүүр Хорсоод 99112233', { knownName: NAME, fragments: true }),
+    F.isNameGuess('99112233 нүүр хорсоод байна', NAME), F.isNameGuess('нүүр хорсоод байна', NAME), F.isNameGuess(PHONE, NAME), F.isNameGuess('', NAME),
     // зураастай нэр: «Бат-Эрдэнэ» ба «Бат Эрдэнэ» ижил; «Батга» ойролцоо л
     F.isNameGuess('Бат-Эрдэнэ', 'Бат-Эрдэнэ'), F.isNameGuess('Бат Эрдэнэ', 'Бат-Эрдэнэ'), F.isNameGuess('Батга', 'Бат-Эрдэнэ'), F.classifyPrivate('Батгатай', { knownName: NAME, fragments: true })],
   [{ kind: 'name', mask: '[нэр]' }, { kind: 'phone', mask: '[утас]' }, false, false, false, false, false, false, true, { kind: 'name', mask: '[нэр]' }]);
@@ -3163,13 +3212,21 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   assert.deepEqual([k2.thread().booking.step, offAt(k2)], ['name', null], 'гараар бичсэн «Нэр засах» — танигдсан тушаал');
 
   // (в) Хугацаа нь дууссан нэрийн алхамд (31 минутын дараа) ирсэн нэр шиг бичвэр: «хугацаа дууссан, эхнээс нь» — бичвэр «[нэр]»
-  // болж хаягдана, хэн ч уншаагүй → хаалттай
+  // болж хаягдана, хэн ч уншаагүй → хаалттай. ӨГҮҮЛБЭР (2026-12-12) → хариуцсан ажилтанд (хадгалалтад «[нэр]» хэвээр — ажилтан
+  // Page Inbox-оос уншина), AI-гүй — мөн хаалттай
   const x = setup();
   await toName(x);
   x.advance(31 * 60_000);
   const xCalls = x.claudeCalls.length;
-  assert.ok((await say(x, 'Нүд харахгүй болчихлоо')).text.startsWith(F.NOTICE.expired));
-  assert.deepEqual([closed(x), x.claudeCalls.length, x.messages().some((m) => m.role === 'user' && m.text.includes('харахгүй'))], [true, xCalls, false], 'хугацаа нь дууссан нэрийн алхам');
+  assert.ok((await say(x, 'Дорж Сүрэн')).text.startsWith(F.NOTICE.expired));
+  assert.deepEqual([closed(x), x.claudeCalls.length, x.messages().some((m) => m.role === 'user' && m.text.includes('Сүрэн'))], [true, xCalls, false], 'хугацаа нь дууссан нэрийн алхам');
+  const xs = setup();
+  await toName(xs);
+  xs.advance(31 * 60_000);
+  const xsCalls = xs.claudeCalls.length;
+  assert.match((await say(xs, 'Нүүр хорсоод байна')).text, HANDOFF_RE);
+  assert.deepEqual([closed(xs), xs.claudeCalls.length, xs.thread().state, xs.thread().booking, xs.ub.posts().length], [true, xsCalls, 'human', null, 0], 'хугацаа нь дууссан нэрийн алхамд өгүүлбэр');
+  assert.ok(!xs.dump().includes('хорсоод') && userRows(xs).includes('[нэр]'), 'хадгалалтад «[нэр]» хэвээр');
   // …харин тэр үед бичсэн тушаал («цаг авъя») танигдсан оролт
   const x2 = setup();
   await toName(x2);
@@ -3196,8 +3253,9 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   await toPay(q1);
   assert.ok((await say(q1, 'Legacy', { qr: 'BK:legacy' })).text.endsWith(PAY_PENDING));
   assert.equal(offAt(q1), null, 'төлбөрийн алхамд танигдаагүй кодтой товч');
-  assert.ok((await say(q1, 'Legacy')).text.endsWith(PAY_PENDING));
-  assert.equal(closed(q1), true, '…харин ижил үгийг ГАРААР бичсэн бол уншаагүй латин бичвэр');
+  // …харин ижил үгийг ГАРААР бичсэн бол латин бичвэр (2026-12-12, MAJOR 1): хариуцсан ажилтанд, захиалга хэвээр — хаалттай
+  assert.ok((await say(q1, 'Legacy')).text.endsWith(F.payKeptNote));
+  assert.deepEqual([q1.thread().state, q1.thread().booking.step, closed(q1)], ['human', 'pay', true], '…харин ижил үгийг ГАРААР бичсэн бол латин бичвэр');
   const q2 = setup();
   assert.equal((await say(q2, 'Хуучин товч', { qr: 'BK:legacy' })).text.split('\n\n')[1], F.NOTICE.expired, 'танилцуулгын мөрийн дараа «хугацаа дууссан»');
   assert.equal(offAt(q2), null, 'урсгалгүй үед танигдаагүй кодтой товч');
@@ -3331,15 +3389,22 @@ test('товчны / зургийн хариу ЗӨВХӨН өөрийн баг�
   assert.ok(await say(a, 'Цаг захиалмаар байна'));
   assert.deepEqual([lastDraft(a).flowStart, 'readIds' in rowsOf(a).at(-1)], [true, false]);
 
-  // (е) Урсгал бичвэрийг УНШИЛГҮЙ залгисан (төлбөрийн алхамд латин бичвэр — төлөвийг дахин харуулсан, engine `unread`): тэр мөр
+  // (е) Урсгал бичвэрийг УНШИЛГҮЙ залгисан (өдрийн алхамд латин бичвэр — алхмыг дахин харуулсан, engine `unread`): тэр мөр
   //     «хариулсан»-д орохгүй (хоосон readIds — тунгалаг мөр) → дараагийн AI-ийн хариуны бодлогын шалгалт уншина (латин → ажилтанд)
   const u = setup();
-  await toPay(u);
-  assert.ok(await say(u, 'tolbor tolson, nuur hawdaad bn'), 'төлөвийг дахин харуулсан');
-  assert.deepEqual([rowsOf(u).at(-1).role, rowsOf(u).at(-1).readIds], ['bot', []]);
+  await say(u, 'Цаг захиалмаар байна');
+  await tap(u, '1');
+  await tap(u, '1');
+  assert.ok((await say(u, 'tolbor tolson, nuur hawdaad bn')).text.startsWith(F.NOTICE.stale), 'алхмыг дахин харуулсан');
+  assert.deepEqual([rowsOf(u).at(-1).role, rowsOf(u).at(-1).readIds, u.thread().booking.step], ['bot', [], 'day']);
   u.claude = GREET;
   assert.match((await say(u, 'Сайн байна уу')).text, HANDOFF_RE);
   assert.deepEqual([lastDraft(u).reasons.includes('foreign_script'), lastDraft(u).userText], [true, 'Сайн байна уу']);
+  // …төлбөрийн алхамд латин бичвэр (2026-12-12, MAJOR 1) — шууд ажилтанд, мөр мөн тунгалаг (шилжүүлгийн текст түүнд хариулаагүй)
+  const v = setup();
+  await toPay(v);
+  assert.ok((await say(v, 'tolbor tolson, nuur hawdaad bn')).text.endsWith(F.payKeptNote), 'төлбөрийн алхамд — ажилтанд');
+  assert.deepEqual([rowsOf(v).at(-1).role, rowsOf(v).at(-1).readIds, v.thread().state, v.thread().booking.step], ['bot', [], 'human', 'pay']);
   assertNoLeak(s);
 });
 
@@ -3388,4 +3453,348 @@ test('урт цонх: хариулаагүй мессеж / товчны хар
   assert.match((await say(f, 'Сайн байна уу')).text, HANDOFF_RE);
   const fd = lastDraft(f);
   assert.deepEqual([fd.reasons, fd.templateKey, fd.signals.includes('side_effect'), fd.userText, f.thread().state], [['ai_error'], 'urgent', true, 'Сайн байна уу', 'human']);
+});
+
+// ── 2026-12-12: нэрийн алхмын ӨГҮҮЛБЭР → ажилтанд; яаралтай шинжийн шинэ кодын дохио; эрсдэлийн шалгалт бүтэн текстээр ──
+
+test('нэрийн алхмын ӨГҮҮЛБЭР (flow.js isSentenceLike — цэвэр): үйл үгийн хэлбэр, бие / арьсны үг, латин галиг → өгүүлбэр; нэр, «… гэж бичээрэй» — үгүй; parseName өөрчлөгдөөгүй', () => {
+  for (const t of ['Нүүр хорсоод байна', 'Арьс хуурайшаад байна', 'Ам цангаад байна', 'Батга их гарчихлаа', 'Цуцлаарай', 'Хүлээгээрэй', 'Тэгээд', 'Ойлгохгүй байна',
+    'Утсаар ярьмаар байна', 'Миний нүүрэн дээр юм гараад байна яах вэ', 'Нүүрэн дээр батга', 'Хацар минь', 'НҮҮР ХОРСООД БАЙНА', 'Нүүр\nХорсоод',
+    'Нүүр хорсоод байна гэж бичээрэй', 'Тусламж хэрэгтэй', 'Хорсож байна', 'Хагарч байна', 'Хуурайшиж байна', 'Гуужиж байна', 'Хүлээж байна', 'nuur havdaad bn', 'nuur ulaigaad bn', 'uruul havdsan', 'Batga ih garchihlaa', 'ochij boloh uu bna', 'Ochij chadahgui',
+    // бие даасан аудит (2026-12-12): «-лөө» төгсгөлтэй шинж, нэр үгийн шинж, латин «uhaan»
+    'Их өвдлөө', 'Өвдчихлөө', 'Хаван суугаад', 'Хавагнаад', 'Улайлттай', 'Загатнаад', 'Цус гараад', 'Идээ гарсан', 'Ухаан муудаад', 'uhaan aldlaa', 'amisgal davchdaj bn',
+    'Бат Болд, нүүр минь хорсоод',
+    // дахин аудит (2026-12-12): «…сан / …сэн байна», гэмтэх, хуурайших, түлэгдэх, шатах, «хүнд»; том үсэгтэй латин үйл үг + «bn»
+    'Гэмтсэн байна', 'Хуурайшсан байна', 'Ширүүссэн байна', 'Шатсан', 'Хуурайшлаа', 'Түлэгдчихлээ', 'Хүнд байна', 'Nuur Havdaad bn', 'Havdaad bn', 'Uhaan bn',
+    // гурав дахь аудит (2026-12-12): латин шинжийн үйл үг ТОМ үсгээр + «bn / baina» («…san», «…j», «-laa» — нэр болж, эсвэл нэрийг
+    // дахин асуусаар байв); «Бие муу байна», «Хэцүү байна», «Тарьсан газар хатуурсан», «Хөх болсон» (нэр болж байв)
+    'Havdsan bn', 'Havdaj baina', 'Havdchihsan bn', 'Ulaisan bn', 'Ulaij baina', 'Ovdoj bn', 'Uvduj baina', 'Zagatnaj bn', 'Hoorsoj bn', 'Gemtsen bn',
+    'Tuurlaa bn', 'Havdlaa bn', 'Tatsan bn', 'Muu bn', 'Haluun bn',
+    'Бие муу байна', 'Дотор муу байна', 'Дотор эвгүй байна', 'Муу байна', 'Хэцүү байна', 'Халуун байна', 'Хөндүүр байна', 'Сул дорой байна', 'Хатуурсан',
+    'Тарьсан газар хатуурсан', 'Тарьсан газар хатуу', 'Товойсон', 'Яр гарсан', 'Хөх болсон', 'Хар болсон', 'Цайрсан',
+    // эцсийн аудит (2026-12-12): латин шинжийн ЯЗГУУР том үсгээр ч, «-tai / -tei» тэмдэг нэр + «baina» («Havantai baina» → нэр
+    // «Havantai» болж байв), англи үг, том үсгээр бичсэн өгүүлбэр, «Ulaan Bolson»; кирилл «Хүндэрсэн», «Цайрлаа», «Муудсан»
+    'Havantai baina', 'Yaaraltai baina', 'Tuuralttai baina', 'Harshlaa', 'Havdsan', 'Muudsan', 'Tsairlaa', 'Havantai', 'Havdana', 'Ovdolttei',
+    'Swelling', 'Help', 'Emergency', 'SOS', 'Ulaan Bolson', 'Hoh Bolloo', 'Tuslaach', 'Tuslaarai', 'HAVDAAD BN', 'Unasan bn', 'Унасан байна', 'Хүндэрсэн', 'Цайрлаа',
+    'Муудсан', 'Муудлаа',
+    // дахин шалгалт (2026-12-12): БҮХЭЛДЭЭ том үсэгтэй нэр + туслах үг — ажилтанд хэвээр (жагсаалтад ороогүй том үсэгтэй шинж нэр
+    // болж байв); «-тай / -тэй / -той», «-гүй» тэмдэг нэр, «өвч», «дордсон», англи sore / acne / nausea
+    'BOLD BN', 'BAT-ERDENE BAINA', 'OVCHTEI BN', 'UHAANGUI BN', 'BATGATAI BAINA', 'Uvchtei Bn', 'Ovchtei', 'Tolbotoi', 'Sharhtai', 'Uhaangui',
+    'Dordson', 'Chinersen', 'Shiruussen', 'Sore', 'Acne', 'Nausea', 'Hund bn', 'Red baina', 'Hot baina', 'Dry', 'Headache', 'Peeling bn', 'Emergensy']) {
+    assert.equal(F.isSentenceLike(t), true, t);
+  }
+  // Нэр (жагсаалт — «-лаа / -лээ», «-сан» төгсгөлтэй, «Батг-», «Арсл-» эхлэлтэй, латин), нэрээ хэлсэн хэллэг, асуулт
+  for (const t of ['Бат Болд', 'Б.Бат-Эрдэнэ', 'Bat-Erdene Bold', 'Сайнбаяр', 'Цагаанаа', 'Жаргалаа', 'Гэрлээ', 'Хасан', 'Лувсан', 'Батгэрэл', 'Арслан', 'Нялхмаа',
+    'Миний нэр Бат Болд', 'Намайг Бат гэдэг', 'Бат Болд байна', 'Би Болд', 'Болд гэж бичээрэй', 'Нэрийг Дорж Сүрэн гэж бичнэ үү', 'Даатгалд хамрагдах уу',
+    'Миний овог Дорж, цаг хэд болох вэ', 'Тийм', 'Мөн', 'Ok', 'Javkhlan', 'Ganzorig', 'Enkhjargal Bat', '', null,
+    // «… гээд бичээрэй» (нэрээ хэлж буй); цэвэр «тийм» хариу латин «bn / baina»-тай — «нэр мөн үү» асуултын хариу (step уншина)
+    'Болд гээд бичээрэй', 'Tiim bn', 'Mun baina', 'Zuv bn', 'Дорж байна', 'Батдорж байна', 'Б.Дорж байна',
+    // бие даасан аудит (2026-12-12): «… гэж бичээд өгөөрэй / оруулаарай», том үсгээр эхэлсэн латин нэр («-ood», «-eed» төгсгөлтэй),
+    // «ухаан», «цус», «идээ»-ээр эхэлсэн нэр
+    'Бат гэж бичээд өгөөрэй', 'Болд гэж оруулаарай', 'Дорж гэж тэмдэглээрэй', 'Сарнай гэж бичнэ үү', 'Mahmood', 'Saeed', 'Ahmed Mahmood', 'Ухаант', 'Цусмаа', 'Идээбаяр',
+    'Улаан', 'Улаанаа',
+    // дахин аудит (2026-12-12): латин нэр + «bn / baina» (кирилл «Бат Болд байна» шиг), «Aris», «Arsaa», «-гч», орос нэр; товчны үг
+    'Bold bn', 'Bold baina', 'Bat-Erdene bn', 'Б.Болд bn', 'Bold Bat baina', 'Aris', 'Arsaa', 'Банзрагч байна', 'Серж байна', 'Иван Петрович байна',
+    'Батсүх байна', 'Хасан байна', 'болих', 'Цуцлах', 'цуцлая', '1', '12',
+    // гурав дахь аудит (2026-12-12): «-сан» нэр (кирилл, латин), «-ж» / «-гч» нэр, «-лаа / -лээ» нэр + латин туслах үг; ганц «Дотор»
+    'Лувсан байна', 'Б.Лувсан байна', 'Баасан байна', 'Luvsan bn', 'Baasan baina', 'Hasan baina', 'Dorj bn', 'Batdorj bn', 'Banzragch bn', 'Jargalaa bn',
+    'Gerlee bn', 'Hulan baina', 'Дотор', 'Хөхөө', 'Хараа',
+    // эцсийн аудит (2026-12-12): туслах үгийн том үсэг, хоёр эхний үсэг, «-san / -nasan» нэр (өмнө нь ажилтанд шилждэг байв);
+    // шинжийн язгууртай төстэй эхлэлтэй нэр («Hurtsbaatar» — англи «hurt» биш, «Nergui», «Altai» — «-гүй / -тай» төгсгөлтэй нэр)
+    'Bold BN', 'B. B. Bold bn', 'Khasan bn', 'Hassan bn', 'Enkhnasan bn', 'Энхнасан байна', 'Батнасан байна',
+    'Khaliun', 'Tuul', 'Altai', 'Ulaanaa', 'Khorloo', 'Ideebayar', 'Tsusmaa', 'Ider bn', 'Bolor bn', 'Hurtsbaatar', 'Hurtsbaatar bn', 'Nergui',
+    'Nergui bn', 'BOLD']) {
+    assert.equal(F.isSentenceLike(t), false, String(t));
+  }
+  // «Bold bn» → «Bold» (engine нэрийн алхам туслах үггүйгээр нэр авна); өгүүлбэр, жижиг үсэг, кирилл туслах үг — null (хуучнаар)
+  for (const [t, want] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Б.Болд bn', 'Б.Болд'], ['Luvsan bn', 'Luvsan'],
+    ['Havdsan bn', null], ['Havdaad bn', null], ['bold bn', null], ['Бат Болд байна', null], ['Bold', null], ['', null], [null, null],
+    // эцсийн аудит (2026-12-12): том үсгээр, хоёр эхний үсэг, «-san» нэр — нэр; шинжийн тэмдэг нэр + «baina» — null (өмнө нь нэр болж байв)
+    ['Bold BN', 'Bold'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'],
+    ['Enkhnasan bn', 'Enkhnasan'], ['Havantai baina', null], ['Yaaraltai baina', null], ['Tuuralttai baina', null], ['Unasan bn', null], ['HAVDAAD BN', null],
+    // дахин шалгалт (2026-12-12): бүхэлдээ том үсэгтэй нэр — null (ажилтанд), «-тэй» тэмдэг нэр
+    ['BOLD BN', null], ['BAT-ERDENE BAINA', null], ['OVCHTEI BN', null], ['Uvchtei Bn', null], ['Hurtsbaatar bn', 'Hurtsbaatar']]) {
+    assert.equal(F.latinIntroName(t), want, String(t));
+  }
+  // parseName (нууцлалын маскийн үндэс) өөрчлөгдөөгүй: нэрийн хэлбэртэй өгүүлбэрийг нэр гэж буцаасаар — шалгалт нь тусдаа (engine)
+  for (const t of ['Нүүр хорсоод байна', 'Цуцлаарай', 'nuur havdaad bn']) assert.notEqual(F.parseName(t), null, t);
+});
+
+test('нэрийн / утасны алхмын бичвэр — «Тиймээ» + урт «э» цуваа ШУГАМАН хугацаанд (parseAskAnswer; бие даасан аудит 2026-12-12); таних хэлбэр хуучнаар', () => {
+  // ӨМНӨ: төгсгөлийн «ээ|э» хоёрдмол хуваалт — «Тиймээ» + 36 «э» + « шүү дээ» → 5.7 с, 44 «э» → 36 с (Vercel-ийн 60 с хязгаарт ойр,
+  // нэрийн алхмын бичвэр бүр parseAskAnswer / isSentenceLike / parseName-ээр орно). Одоо < 1 мс
+  for (const n of [40, 44, 60, 2000]) {
+    const t = `Тиймээ${'э'.repeat(n)} шүү дээ`;
+    const t0 = process.hrtime.bigint();
+    F.parseAskAnswer(t); F.isSentenceLike(t); F.parseName(t);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.ok(ms < 1000, `${n} «э»: ${ms.toFixed(0)} мс`);
+  }
+  for (const [t, want] of [['Тиймээ', 'y'], ['Тиймэ', 'y'], ['Тийм ээ', 'y'], ['Тиймээээээ', 'y'], ['Тиймээ шүү', 'y'], ['Мөнөө', 'y'], ['Tiim bn', 'y'],
+    ['Үгүй ээ', 'n'], ['Үгүйээээ', 'n'], ['Тийм биш', 'n'], ['Тийм шүү дээ', null], ['Тиймээ?', null]]) {
+    assert.equal(F.parseAskAnswer(t), want, t);
+  }
+});
+
+test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болгож авахгүй, дахин асуухгүй — хариуцсан ажилтанд (AI-гүй, захиалгагүй), хадгалалтад «[нэр]»; «нэр мөн үү» асуултад ч, хоёр мессежтэй багцад ч; жинхэнэ нэр хуучнаар; яаралтай шинж хуучнаар AI замаар (103-тай текст)', async () => {
+  const GENERIC = allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text;
+  const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
+  assert.ok(URGENT.includes('103'));
+  // Текст — сэдвээр (бие даасан аудит 2026-12-12): ердийн өгүүлбэр → ерөнхий; хүнд шинж латинаар («uruul havdaad bn», «amisgal
+  // davchdaj bn» — кодын дохио латинд байхгүй тул AI замд орохгүй) → 103-тай яаралтай текст
+  for (const [text, want] of [['Нүүр хорсоод байна', GENERIC], ['Арьс хуурайшаад байна', GENERIC], ['Батга их гарчихлаа', GENERIC], ['Цуцлаарай', GENERIC],
+    ['Миний нүүрэн дээр юм гараад байна яах вэ', GENERIC], ['Их өвдлөө', GENERIC], ['nuur havdaad bn', URGENT], ['uruul havdaad bn', URGENT],
+    ['amisgal davchdaj bn', URGENT], ['uhaan aldlaa', URGENT], ['nud harahgui bolchihloo', URGENT],
+    // гурав дахь аудит (2026-12-12): том үсэгтэй латин шинж + «bn», «Бие муу байна» — нэр болохгүй
+    ['Havdsan bn', URGENT], ['Ulaij baina', GENERIC], ['Бие муу байна', GENERIC], ['Тарьсан газар хатуурсан', GENERIC],
+    // эцсийн аудит (2026-12-12): «Havantai baina» (нэр «Havantai» болж байв), том үсэгтэй латин шинж ганцаараа, «Хүндэрсэн»;
+    // дахин шалгалт: жагсаалтад ороогүй том үсэгтэй шинж + туслах үг («OVCHTEI BN» — нэр «OVCHTEI» болж байв)
+    ['Havantai baina', GENERIC], ['Harshlaa', GENERIC], ['Havdsan', URGENT], ['Хүндэрсэн', GENERIC], ['OVCHTEI BN', GENERIC], ['BATGATAI BAINA', GENERIC]]) {
+    const s = setup();
+    await toName(s);
+    const m = await say(s, text);
+    assert.equal(m.text, want, text);
+    assert.deepEqual(m.quickReplies ?? [], [], text);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.thread().bkMaskUntil instanceof Date, lastDraft(s).route, lastDraft(s).flow, lastDraft(s).sendStatus, s.claudeCalls.length, s.ub.posts().length, closed(s)],
+      ['human', null, true, 'handoff', { step: 'end' }, 'sent', 1, 0, true], text);
+    assert.ok(!stored(s).includes(text) && userRows(s).includes('[нэр]'), `${text}: хадгалалтад «[нэр]»`);
+    assert.equal(offAt(s).getTime() - (s.clock().getTime() - 1000), 8000, `${text}: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с`);
+    // Ботын шилжүүлэлтийн мөр бичвэрт «хариулсан» гэж тооцогдохгүй (хоосон readIds — тунгалаг): ажилтан уншаагүй
+    assert.deepEqual([rowsOf(s).at(-1).role, rowsOf(s).at(-1).readIds], ['bot', []], `${text}: readIds`);
+  }
+  // «“Нялхмаа” — таны нэр мөн үү?» асуултад өгүүлбэр — мөн ажилтанд; асуусан үг хаана ч үлдэхгүй
+  const a = setup();
+  await toName(a);
+  await say(a, 'Нялхмаа');
+  assert.equal((await say(a, 'Нүүр хорсоод байна')).text, GENERIC);
+  assert.deepEqual([a.thread().state, a.thread().booking, a.claudeCalls.length, a.ub.posts().length], ['human', null, 1, 0]);
+  assert.ok(!a.dump().includes('Нялхмаа') && !stored(a).includes('хорсоод'));
+  // Тэр асуултад латинаар «Tiim bn» (цэвэр тийм хариу, «bn»-тэй) — хуучнаар асуусан үг нэр болно (өгүүлбэр гэж шилжүүлэхгүй)
+  const y = setup();
+  await toName(y);
+  await say(y, 'Нялхмаа');
+  const yCalls = y.claudeCalls.length;
+  assert.ok((await say(y, 'Tiim bn')).text.includes('• Нэр: Нялхмаа\n'));
+  assert.deepEqual([y.thread().state, y.thread().booking.step, y.thread().booking.name, y.claudeCalls.length], ['bot', 'phone', 'Нялхмаа', yCalls]);
+  // Нэр + өгүүлбэр НЭГ багцад (өмнө нь AI замд «[нэр]» болж нууцлагдсан хэлбэрээр очдог байв) — ажилтанд, AI-гүй
+  const b = setup();
+  await toName(b);
+  b.advance(3000);
+  const now = b.clock().getTime();
+  await b.post(body([item(b, NAME, { ts: now - 2000 }), item(b, 'Нүүр хорсоод байна', { ts: now - 1000 })]));
+  assert.equal(b.sends.at(-1).text, GENERIC);
+  assert.deepEqual([b.thread().state, b.thread().booking, b.claudeCalls.length, b.ub.posts().length], ['human', null, 1, 0]);
+  assert.equal(offAt(b).getTime() - (now - 1000), 8000, 'багцын сүүлийн мессеж + 8 с');
+  assert.ok(!stored(b).includes(NAME) && !stored(b).includes('хорсоод'));
+  // Жинхэнэ нэр (үйл үгийн төгсгөлтэй төстэй «-лаа», «-сан»; «Батг-» эхлэлтэй; латин) — хуучнаар нэр болно
+  for (const name of ['Жаргалаа', 'Хасан Лувсан', 'Батгэрэл', 'Bat-Erdene Bold']) {
+    const o = setup();
+    await toName(o);
+    assert.ok((await say(o, name)).text.includes(`• Нэр: ${name}\n`), name);
+    assert.deepEqual([o.thread().state, o.thread().booking.step, o.thread().booking.name], ['bot', 'phone', name], name);
+  }
+  // Латин туслах үгтэй нэр — туслах үггүйгээр нэр болно (өмнө нь «Bold bn» гэж хадгалж, «Bold baina»-д нэрийг дахин асуусаар байв —
+  // гурав дахь аудит 2026-12-12); «Лувсан байна» — нэр (өгүүлбэр гэж ажилтанд шилжүүлэхгүй)
+  for (const [text, name] of [['Bold bn', 'Bold'], ['Bold baina', 'Bold'], ['Bat-Erdene baina', 'Bat-Erdene'], ['Лувсан байна', 'Лувсан'],
+    // эцсийн аудит (2026-12-12): туслах үгийн том үсэг, хоёр эхний үсэг, «-san / -nasan» нэр — нэр болно (өмнө нь ажилтанд шилждэг байв)
+    ['Bold BN', 'Bold'], ['B. B. Bold bn', 'B. B. Bold'], ['Khasan bn', 'Khasan'], ['Энхнасан байна', 'Энхнасан'], ['Hurtsbaatar bn', 'Hurtsbaatar']]) {
+    const o = setup();
+    await toName(o);
+    assert.ok((await say(o, text)).text.includes(`• Нэр: ${name}\n`), text);
+    assert.deepEqual([o.thread().state, o.thread().booking.step, o.thread().booking.name], ['bot', 'phone', name], text);
+  }
+  // Яаралтай шинж (шинэ кодын дохио) нэрийн алхамд — хуучнаар AI зам: AI «мэнд» гэсэн ч 103-тай яаралтай текст; бичвэр нууцлагдахгүй
+  const r = setup();
+  await toName(r);
+  r.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+  assert.ok((await say(r, 'Ухаан алдлаа')).text.endsWith(URGENT));
+  assert.deepEqual([r.thread().state, r.thread().booking, lastDraft(r).signals.includes('side_effect'), r.claudeCalls.length, r.ub.posts().length], ['human', null, true, 2, 0]);
+  assert.ok(userRows(r).includes('Ухаан алдлаа'), 'ажилтан уншина');
+  // Утасны алхамд ЗӨВ дугаар + яаралтай шинж: захиалга ҮҮСГЭХГҮЙ (өмнө нь «99112233 нүд харахгүй болчихлоо»-д захиалга үүсч, бичвэрийг
+  // хэн ч уншдаггүй байв) — AI зам, 103-тай текст
+  const p = setup();
+  await toSummary(p);
+  p.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+  assert.ok((await say(p, '99112233 нүд харахгүй болчихлоо')).text.endsWith(URGENT));
+  assert.deepEqual([p.thread().state, p.thread().booking, p.ub.posts().length, p.records().length], ['human', null, 0, 0]);
+  assert.ok(userRows(p).includes('[утас] нүд харахгүй болчихлоо'));
+  assertNoLeak(p, [NAME]);
+});
+
+test('эрсдэлийн шалгалт БҮТЭН хариулаагүй текстээр (2026-12-12): нэг багцад 2000 тэмдэгтээс урт бичсэн бол таслагдсан хэсгийн эрсдэлтэй мессеж ч уншигдана; ноорогийн userText (2000) хуучнаар', async () => {
+  const LONG = 'Маргааш ажиллах уу, хэдэн цагаас хэдэн цаг хүртэл ажилладаг вэ, амралтын өдөр ажилладаг уу, хаана байрладаг вэ, машины зогсоол байгаа юу, картаар тооцоо хийж болох уу гэж асуух гэсэн юм';
+  const BIG = Array.from({ length: 8 }, (_, i) => `${LONG} (${i})`).join(' ');
+  assert.ok(BIG.length > 1400 && BIG.length < 2000 && detectRiskSignals(BIG).length === 0);
+  const run = async (middle) => {
+    const s = setup();
+    s.claude = WHERE;
+    s.advance(3000);
+    const now = s.clock().getTime();
+    await s.post(body([item(s, BIG, { ts: now - 3000 }), item(s, middle, { ts: now - 2000 }), item(s, `${BIG} !`, { ts: now - 1000 })]));
+    return s;
+  };
+  // Хяналт: эрсдэлгүй бол AI хариулна
+  const ok = await run('Хаана байрладаг вэ');
+  assert.ok(ok.sends.at(-1).text.includes('Бид Чингэлтэй дүүрэгт байрладаг.'), ok.sends.at(-1).text);
+  assert.equal(ok.thread().state, 'bot');
+  // Дундах эрсдэлтэй мессеж ноорогийн 2000 тэмдэгтийн userText-д ордоггүй (өмнө нь AI шууд хариулдаг байв) — одоо кодын дохио → ажилтанд
+  for (const middle of ['Нүүр хавдаад байна', 'Ухаан алдлаа']) {
+    const s = await run(middle);
+    assert.match(s.sends.at(-1).text, HANDOFF_RE, middle);
+    assert.deepEqual([s.thread().state, lastDraft(s).signals.includes('side_effect')], ['human', true], middle);
+    assert.ok(!lastDraft(s).userText.includes(middle) && lastDraft(s).userText.length <= 2000, `${middle}: ноорогийн userText хуучнаар (таслалттай)`);
+  }
+});
+
+/* ------------------------------------------------------------------ PR 80-ийн шалгалтын MAJOR 1, MAJOR 2, F2 (2026-12-12, эзэмшигчийн шийдвэр) ------------------------------------------------------------------ */
+
+test('төлбөрийн алхамд ЛАТИН бичвэр (2026-12-12, MAJOR 1): хариуцсан ажилтанд — сэдвийн текст (хүнд шинж → 103) + «Захиалга тань хэвээр…»; захиалга, «Төлбөр шалгах» товч хэвээр, «Төлчихлөө»-д бот дуугүй; «ok / za», үсэггүй, кирилл, төлбөрийн яриа, товч хуучнаар', async () => {
+  const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
+  const GENERIC = allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text;
+  // Хүнд шинж (латин) → 103-тай текст; бусад (талархал, «tulchihluu», «ok?») → ерөнхий текст — бүгд ажилтанд, AI-гүй, UB Beauty-гүй
+  for (const [text, tpl] of [['uruul havdaad bn', URGENT], ['amisgal davchdaj bn', URGENT], ['nuur havdaad zagatnaad bn', URGENT], ['tulchihluu', GENERIC],
+    ['bayrlalaa', GENERIC], ['thanks', GENERIC], ['ok?', GENERIC], ['Ok bayrlalaa', GENERIC], ['Qpay-r tulsun shuu, hezee irehe ve', GENERIC]]) {
+    const s = setup();
+    const sp = await toPay(s);
+    const calls = s.claudeCalls.length;
+    const ubCalls = s.ub.calls.length;
+    assert.equal((await say(s, text)).text, `${tpl}\n\n${F.payKeptNote}`, text);
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().booking.ref, closed(s), s.claudeCalls.length, s.ub.calls.length, lastDraft(s).reasons, lastDraft(s).route],
+      ['human', 'pay', sp.ref, true, calls, ubCalls, ['booking_flow'], 'handoff'], text);
+    assert.deepEqual(rowsOf(s).at(-1).readIds, [], `${text}: шилжүүлгийн мөр бичвэрт хариулаагүй (тунгалаг)`);
+    await quietly(s, s.claudeCalls.length, () => say(s, 'Төлчихлөө'), `${text}: бичвэрийг ажилтан хараахан уншаагүй`);
+    assert.ok((await tapPay(s, sp.ref)).text.endsWith(PAY_PENDING), `${text}: «Төлбөр шалгах» товч ажилласаар`);
+  }
+  // Цаг хадгалах хугацаа дууссаны дараа: «захиалга тань хэвээр» гэж амлахгүй — төлөвийг товчоор
+  const l = setup();
+  const lp = await toPay(l);
+  l.advance(16 * 60_000);
+  const late = await say(l, 'tulchihluu');
+  assert.equal(late.text, `${GENERIC}\n\n${F.payLateNote}`);
+  assert.deepEqual([l.thread().state, l.thread().booking.step, closed(l)], ['human', 'pay', true]);
+  assert.match((await tapPay(l, lp.ref)).text, /цаг чөлөөлөгдлөө/);
+  // Хуучнаар: «ok / za» (тийм) → төлөв; үсэггүй («👍», «50000») → төлөв; латин үсэгтэй цэвэр төлбөрийн яриа → төлөв — ботынх, хаахгүй.
+  // «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «zaa», «za za», «Tiim shuu») ч төлөв (PR B-ийн бие даасан шалгалт 2026-12-12)
+  const o = setup();
+  await toPay(o);
+  for (const text of ['ok', 'za', 'Za', 'OK', '👍', '50000', 'QPay-ээр төлсөн', 'zaa', 'okay', 'okey', 'oki', 'k', 'za za', 'ok ok', 'Tiim shuu', 'Yes!',
+    // эцсийн аудит (2026-12-12): үгийн сүүлийн давтагдсан үсэг, ≤ 5 давталт, «tegii», «daa» сул үг
+    'okeyy', 'za za za za', 'ok ok ok ok', 'Ok tegii', 'zaa daa']) {
+    assert.ok((await say(o, text)).text.endsWith(PAY_PENDING), text);
+  }
+  assert.deepEqual([o.thread().state, o.thread().booking.step, offAt(o)], ['bot', 'pay', null]);
+  // …кирилл чөлөөт бичвэр → AI хариулна (захиалга хэвээр)
+  const c = setup();
+  await toPay(c);
+  c.claude = WHERE;
+  const cCalls = c.claudeCalls.length;
+  assert.ok((await say(c, 'Та нар хаана байрладаг вэ')).text.includes('Бид Чингэлтэй дүүрэгт байрладаг.'));
+  assert.deepEqual([c.thread().state, c.thread().booking.step, c.claudeCalls.length], ['bot', 'pay', cCalls + 1]);
+});
+
+test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэрийн алхмын дүрмээр өгүүлбэр бол дугаартай ч захиалга ҮҮСГЭХГҮЙ — хариуцсан ажилтанд (хүнд шинж → 103); дугаар өгөх ердийн хэлбэр («… bn», «… руу залгаарай», нэр + дугаар) хуучнаар захиална', async () => {
+  // Захиална (дугаар өгсөн ердийн хэлбэр). («… руу залгаарай» — хуучнаас «ажилтантай ярих» хүсэлт (human_request) тул AI замаар).
+  // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): захиалах / бүртгэх хэллэг, латин нэр + «bn» (дугаарын ард) ч захиална
+  for (const text of [PHONE, `${PHONE} bn`, `${PHONE} baina`, `${PHONE} байна`, `${NAME} ${PHONE}`, `${PHONE} дээр холбогдоорой`, `Утас ${PHONE} шүү`, `Миний дугаар ${PHONE}`,
+    `${PHONE} дугаараар захиалаарай`, `${PHONE} оруулаарай`, `${PHONE} цаг авмаар байна`, `${PHONE} zahialmaar bn`, `${PHONE} tsag avmaar bn`, `${PHONE} Batdorj bn`,
+    `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `Minii utas ${PHONE} bn`,
+    // эцсийн аудит (2026-12-12): хэний дугаар, «-nasan / Khasan» нэр, ТОМ үсэгтэй нэр, «мэдээлэл явуулаарай», англи сул үг, талархал
+    `${PHONE} eej mini`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
+    `Bayarlalaa ${PHONE}`, `${PHONE} ruu yariarai`, `Bayartai ${PHONE}`]) {
+    const s = setup();
+    await toSummary(s);
+    assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.ub.posts().length], ['bot', 'pay', 1], text);
+  }
+  // …латин нэр + дугаар («Batdorj bn 99112233») — өгүүлбэр БИШ: хуучнаар дугаарыг дахин асууна (ажилтанд шилжихгүй)
+  {
+    const s = setup();
+    await toSummary(s);
+    assert.ok((await say(s, `Batdorj bn ${PHONE}`)).text.startsWith(F.NOTICE.phoneRetry));
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.ub.posts().length], ['bot', 'phone', 0]);
+  }
+  // Ажилтанд, захиалгагүй: дугаар + өгүүлбэр (кирилл / латин / том үсгээр), дугааргүй том үсэгтэй өгүүлбэр, буруу дугаар + өгүүлбэр
+  const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
+  for (const [text, urgent] of [[`${PHONE} nuur havdaad bn`, true], [`${PHONE} uruul havdaad bn`, true], [`${PHONE} havdaj bn`, true], [`${PHONE} нүүр хорсоод байна`, false],
+    [`Нүүр Хорсоод ${PHONE}`, false], ['Нүүр Хорсоод', false], ['991122334 nuur havdaad bn', true],
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэгтэй / болсон байдлын латин өгүүлбэр захиалга үүсгэж байв
+    [`${PHONE} havdsan bn`, true], [`${PHONE} Havdaad bn`, true], [`${PHONE} HAVDAAD BN`, true], [`${PHONE} Uvduud bn`, true], [`${PHONE} jiremsen bn`, false],
+    // эцсийн аудит (2026-12-12, MAJOR): латин шинжийн жагсаалтад ороогүй үг захиалга үүсгэж байв — одоо зөвшөөрөгдсөн жагсаалт
+    // (сул үг / нэрээс бусад латин үг → ажилтанд); кирилл «Хүндэрсэн». Сэдвийн текст — ерөнхий (латин «havdana», «yaaraltai»-д
+    // 103-тай текст өгөх нь тусдаа ажил — README)
+    [`${PHONE} havdana`, false], [`${PHONE} Havantai`, false], [`${PHONE} harshlaa`, false], [`${PHONE} Tsairlaa`, false], [`${PHONE} yaaraltai`, false],
+    [`${PHONE} my face is swollen`, false], [`Swelling ${PHONE}`, false], [`${PHONE} Хүндэрсэн`, false], [`${PHONE} margaash irne`, false],
+    // дахин шалгалт (2026-12-12): жагсаалтад ороогүй том үсэгтэй шинж + туслах үг («OVCHTEI BN») захиалга үүсгэж байв
+    [`${PHONE} OVCHTEI BN`, false], [`${PHONE} BATGATAI BN`, false]]) {
+    const s = setup();
+    await toSummary(s);
+    const calls = s.claudeCalls.length;
+    const m = await say(s, text);
+    assert.match(m.text, HANDOFF_RE, text);
+    assert.equal(m.text === URGENT, urgent, `${text}: сэдвийн текст`);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, s.records().length, s.claudeCalls.length, closed(s)], ['human', null, 0, 0, calls, true], text);
+    assert.deepEqual(rowsOf(s).at(-1).readIds, [], `${text}: шилжүүлгийн мөр бичвэрт хариулаагүй (тунгалаг)`);
+  }
+  // Дугааргүй жижиг үсэгтэй кирилл өгүүлбэр → хуучнаар AI замаар (AI уншина, эмнэлгийн агуулгыг ажилтанд шилжүүлнэ)
+  const a = setup();
+  await toSummary(a);
+  a.claude = HUMAN_ASK;
+  const aCalls = a.claudeCalls.length;
+  assert.match((await say(a, 'нүүр хорсоод байна')).text, HANDOFF_RE);
+  assert.deepEqual([a.claudeCalls.length, a.ub.posts().length], [aCalls + 1, 0], 'AI уншсан');
+  // Цэвэр функц
+  for (const t of [PHONE, `${PHONE} bn`, `${PHONE} bainaa`, `${PHONE} руу залгаарай`, `${PHONE} руу залгаарай уу`, `${PHONE} лүү холбогдоорой`, `Бат Болд ${PHONE}`, `Bold bn ${PHONE}`,
+    `Batdorj bn ${PHONE}`, `Dorj baina ${PHONE}`, 'Утас 99112233 шүү',
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): холбогдох / захиалах хэллэг (кирилл, латин), сул үг, латин нэр
+    `${PHONE} руу залгаад өгөөрэй`, `${PHONE} руу залгаад өгнө үү`, `${PHONE} дугаар руу холбогдож өгөөрэй`, `${PHONE} дугаарт бүртгээрэй`, `${PHONE} руу мессеж бичээрэй`,
+    `${PHONE} руу смс илгээгээрэй`, `${PHONE} энэ дугаараар цаг аваарай`, `${PHONE} энэ дугаараар захиалъя`, `${PHONE} ruu zalgaarai`, `${PHONE} zalgaad ugnu uu`,
+    `${PHONE} sms bichiarai`, `${PHONE} deer holbogdooroi`, `Ene ${PHONE} dugaar shuu`, `${PHONE} baina shuu dee`, `${PHONE} Banzragch bn`, `${PHONE} Б.Болд bn`,
+    `${PHONE} Банзрагч байна`,
+    // эцсийн аудит (2026-12-12): хэний дугаар, нэр, «мэдээлэл явуулаарай», англи сул үг, талархал, эхний үсэг
+    `${PHONE} eej mini`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
+    `${PHONE} medeelel yavuulaarai`, `My number is ${PHONE}`, `Bayarlalaa ${PHONE}`, `B. Bold ${PHONE}`, `Call me ${PHONE} please`,
+    `${PHONE} end zalgaarai`, `${PHONE} ruu yariarai`, `${PHONE} yariarai`, `Bayartai ${PHONE}`, `${PHONE} Hurtsbaatar`]) assert.equal(F.isPhoneStepSentence(t), false, t);
+  // Өгсөн нэрийн үгийг жижиг үсгээр давтвал («99112233 bold», нэр нь «Bold») — өгүүлбэр биш; нэр өгөөгүй бол — өгүүлбэр
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold`, { knownName: 'Bold' }), false);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bat bold`, { knownName: 'Bat Bold' }), false);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold`), true);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold havdaad bn`, { knownName: 'Bold' }), true);
+  // Бүхэлдээ том үсэгтэй үг — өгсөн нэрийнх бол л сул (дахин шалгалт 2026-12-12)
+  assert.equal(F.isPhoneStepSentence(`${PHONE} BOLD`, { knownName: 'Bold' }), false);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} BOLD`), true);
+  // Хүчинтэй дугааргүй (захиалга үүсэхгүй) — зөвхөн латин өгүүлбэрийн / шинжийн үг: бусад үгтэй бол хуучнаар дахин асууна
+  for (const [t, want] of [['991122334 gehdee Bold', false], ['991122334 margaash irne', false], ['991122334 bold bn', true], ['991122334 harshlaa', true],
+    ['991122334 Havantai', true], ['991122334 nuur ulaigaad bn', true], ['991122334 bn', false]]) assert.equal(F.isPhoneStepSentence(t, { booking: false }), want, t);
+  for (const t of [`${PHONE} havdaj bn`, `${PHONE} garch bn`, `${PHONE} nuur havdaad bn`, `${PHONE} нүүр хорсоод байна`, `${PHONE} хавдаж байна`, `Нүүр Хорсоод ${PHONE}`,
+    `${PHONE} залгаарай, нүүр хавдаад байна`,
+    // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэг, болсон байдал, «-laa», нэр үг; хэллэгийг хассан ч шинж үлдэнэ
+    `${PHONE} jiremsen bn`, `${PHONE} havdsan bn`, `${PHONE} Havdaad bn`, `${PHONE} HAVDAAD BN`, `${PHONE} Uvduud bn`, `${PHONE} HAVDAAD`, `Havdaad bn ${PHONE}`,
+    `${PHONE} Ulaisan bn`, `${PHONE} Tuurlaa bn`, `${PHONE} Muu bn`, `${PHONE} bold bn`, `${PHONE} Mahmood`, `${PHONE} zalgaarai nuur havdaad bn`,
+    `Батга гараад байна ${PHONE} дугаараар захиалаарай`, `${PHONE} руу залгаад өгөөрэй, нүүр хавдаад байна`, `${PHONE} хар болж байна`,
+    // мэдэж үлдээсэн: «болж байна» — өгүүлбэр (ажилтанд; «хар болж байна» мэт шинжийг алгасахгүйн тулд)
+    `${PHONE} bolj bn`, `${PHONE} болж байна уу`,
+    // эцсийн аудит (2026-12-12, MAJOR): жагсаалтад ороогүй латин шинж, англи, том үсэгтэй шинжийн үг, кирилл «Хүндэрсэн / Цайрлаа»;
+    // бусад латин үг (аюулгүй тал — «margaash irne»)
+    `${PHONE} havdana`, `${PHONE} Havantai`, `${PHONE} harshlaa`, `${PHONE} Tsairlaa`, `${PHONE} Yaaraltai`, `${PHONE} swelling`, `Swelling ${PHONE}`,
+    `${PHONE} my face is swollen`, `${PHONE} Хүндэрсэн`, `${PHONE} Цайрлаа`, `${PHONE} margaash irne`, `${PHONE} Ulaan Bolson`, `${PHONE} HELP`,
+    `I cant breathe ${PHONE}`, `${PHONE} Huurai bn`, `${PHONE} Havantai bn`, `${PHONE} tuuralt garlaa`, `${PHONE} zagatnah yum`,
+    // дахин шалгалт (2026-12-12): жагсаалтад ороогүй том үсэгтэй шинж, «-tai / -tei / -gui» тэмдэг нэр, «yari-» + шинж
+    `${PHONE} OVCHTEI BN`, `${PHONE} BATGATAI BN`, `${PHONE} UHAANGUI BN`, `${PHONE} Ovchtei`, `${PHONE} Tolbotoi`, `${PHONE} ruu yariarai nuur havdaad bn`]) assert.equal(F.isPhoneStepSentence(t), true, t);
+  // isAckOnly: зөвхөн богино хариу (≤ 5 үг) — шинж, асуулт, ганц сул үг, талархал биш; үгийн сүүлийн давталт ямар ч урттай; урт бичвэрт шугаман
+  for (const t of ['ok ok ok ok ok ok', 'daa', 'dee dee', 'ok havdsan', 'ok?', 'Ok bayrlalaa', 'tulsun']) assert.equal(F.isAckOnly(t), false, t);
+  for (const t of ['okeyy', 'za za za za', 'ok ok ok ok', 'Ok tegii', 'zaa daa', 'zaaaa', 'okkk', `o${'k'.repeat(40)}`]) assert.equal(F.isAckOnly(t), true, t);
+  const t0 = performance.now();
+  for (const t of ['o'.repeat(300_000), `ok ${'k'.repeat(300_000)}`, 'za '.repeat(100_000), `o${'k'.repeat(300_000)}`]) F.isAckOnly(t);
+  assert.ok(performance.now() - t0 < 1000, `isAckOnly урт бичвэрт ${Math.round(performance.now() - t0)} мс`);
+});
+
+test('төлөгдөөгүй төлөвийн хариу (2026-12-12, F2): «Төлсөн бол дахин төлөх шаардлагагүй…» мөртэй, QPay товч хэвээр; урт үйлчилгээний нэр, зургийн сануулга, танилцуулгатай ч товчтой мессежийн 640 тэмдэгтэд бүтнээрээ багтана', () => {
+  const view = { payment: { status: 'pending', holdUntil: new Date('2026-12-01T02:15:00Z'), url: 'https://qpay.example/pay' } };
+  for (const serviceName of ['Арьсны үзлэг, оношлогоо', 'Ү'.repeat(300)]) {
+    const r = F.renderPayStatus({ serviceName, date: '2026-12-01', label: '14:00' }, view, { ref: 'abc', clinicPhone: '7600-0505' });
+    assert.ok(r.text.endsWith(F.PAY_TWICE_NOTE), r.text);
+    assert.deepEqual(r.buttons.map((b) => b.title), ['QPay-ээр төлөх', 'Төлбөр шалгах']);
+    const worst = `${AI_INTRO}\n\n${F.withNotice(r, F.mediaPayNotice()).text}`;
+    assert.ok(worst.length <= F.MSG_LIMITS.buttonText && worst.endsWith(F.PAY_TWICE_NOTE), `${worst.length}`);
+  }
 });

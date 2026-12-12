@@ -27,6 +27,7 @@
 import { randomInt } from 'node:crypto';
 import { detectRiskSignals } from '../social/intents.js';
 import { HUMAN_QUICK_REPLY, handoffTemplate } from '../social/disclosure.js';
+import { handoffTopic } from '../social/handoff-topic.js';
 
 export const FLOW_VERSION = 1;
 /** Ийм хугацаанд идэвхгүй бол урсгал дуусна */
@@ -157,7 +158,10 @@ export function parseTyped(text) {
  */
 const foldAnswer = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/ү/g, 'у').replace(/ө/g, 'о').replace(/й/g, 'и')
   .replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-const ANSWER_TAIL = '(?:шуу|шу|баина|бна|ээ|оо|аа|э|shuu|baina|bn|ee|oo|aa)*';
+// Төгсгөлийн «э»-гийн цуваа — нэг л янзаар («э+», цуваа бүтнээрээ): өмнө нь «ээ|э» хоёрдмол хуваалт урт цуваанд ЭКСПОНЕНЦИАЛ удаан
+// байв («Тиймээ» + 36 «э» + « шүү дээ» → 5.7 с, ≈ 45 «э» → функцийн хугацаа хэтэрнэ; бие даасан аудит 2026-12-12 — нэрийн / утасны
+// алхмын бичвэр бүр энд ордог). Таних хэлбэр өөрчлөгдөөгүй («ээ», «э»-гээр ямар ч урттай цуваа бүтдэг байсан)
+const ANSWER_TAIL = '(?:шуу|шу|баина|бна|э+(?!э)|оо|аа|shuu|baina|bn|ee|oo|aa)*';
 const NO_WORD = '(?:угуи|биш|буруу|ugui|ugu|ugvi|bish|buruu|no|nope)';
 const YES_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:мон|зов|тиим|заа?|ок|океи|ok|okay|okey|yes|tiim|zaa?|mun|mon|zuv|zov)(?:мон|зов|тиим)?${ANSWER_TAIL}$`, 'u');
 const NO_RE = new RegExp(`^(?:(?:минии)?нэр)?(?:тиим|мон|зов)?${NO_WORD}${ANSWER_TAIL}$`, 'u');
@@ -302,6 +306,202 @@ export function nameCandidate(text) {
   return s;
 }
 
+/**
+ * Нэрийн алхамд бичсэн бичвэр нэр биш, ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12): тийм бол engine нэр болгож авахгүй,
+ * дахин ч асуухгүй — хариуцсан ажилтанд шилжүүлнэ (захиалга зогсоно; ажилтан Page Inbox-оос эх бичвэрийг уншина). Учир нь
+ * «Нүүр хорсоод байна», «Арьс хуурайшаад байна», «nuur havdaad bn» мэт бичвэр нэрийн хэлбэртэй (үсэг, ≤ 4 үг) тул нэр болж,
+ * эсвэл «[нэр]» болж нуугдаад хэн ч уншдаггүй байв. Шинж (аль нэг нь):
+ *   · үйл үгийн хэлбэр (≥ 5 үсэгтэй үгийн төгсгөл): «…чихлаа / …чихсан», «…хгүй», «…аад / …ээд / …оод / …өөд», «…маар / …мээр»,
+ *     «…аарай / …ээрэй», «…аач / …ээч», «…ж / …ч байна» («Хорсож байна», «Хагарч байна» — «Дорж байна», «Банзрагч байна»,
+ *     «Серж байна», «Петрович байна» биш), «…сан / …сэн байна» («Гэмтсэн байна»; язгуур ≥ 3 үсэг — «Хасан байна» биш).
+ *     Дан «-лаа / -лээ», «-сан / -сэн» ОРОХГҮЙ — нэрэнд түгээмэл («Жаргалаа», «Гэрлээ», «Хасан»);
+ *   · бие, арьсны үг (үгийн эхлэлээс): нүүр, нүд, арьс, батга, толбо, хамар, уруул, хацар, шарх, сорви, хоолой, толгой, гэдэс,
+ *     цээж, хүзүү, нуруу, хумс, зовхи, дух; шинж: өвдөх, хавдах / хаван, улайх, загатнах, тууралт, хорсох, хагарах, гуужих, идээ,
+ *     ухаан, амьсгал, цус, гэмтэх, хуурайших, ширүүсэх, түлэгдэх, шатах, хүнд («Их өвдлөө» — «-лөө» төгсгөлтэй тул үйл үгээр
+ *     баригддаггүй); бие, муу, эвгүй, хэцүү, халуун, хөндүүр, дорой, хатуу, товойх, яр, «хөх / хар болсон»; «хэрэгтэй /
+ *     хэрэггүй» («Тусламж хэрэгтэй»);
+ *   · латин галиг: «bn», «bna», «baina», үйл үгийн төгсгөл («havdaad», «ulaigaad», «hgui» — ЖИЖИГ үсгээр эхэлсэн үг: «Mahmood»,
+ *     «Saeed» нэр), бие, арьсны үг, шинж («nuur», «batga», «uhaan», «amisgal»; «Aris», «Arsaa» — нэр байж болох тул биш);
+ *     «Bold bn», «Bat-Erdene baina» (том үсэгтэй нэр + туслах үг) — нэр; харин нэрийн хэсэг нь шинжийн үйл үг бол («Havdsan bn»,
+ *     «Havdaj baina», «Ovdoj bn», «Tuurlaa bn» — LATIN_INTRO_VERB_RE) — өгүүлбэр.
+ * Товчны үг («болих», «цуцлах», дугаар) хэзээ ч өгүүлбэр биш.
+ * «… гэж / гээд бичээрэй / бичээд өгөөрэй / оруулаарай / бичнэ үү» (нэрээ хэлж буй) төгсгөлийг тооцохгүй. Цэвэр «тийм» хариу («Tiim bn», «Mun baina» —
+ * parseAskAnswer 'y') өгүүлбэр биш: «нэр мөн үү» асуултын хариу — step уншиж, асуусан үгийг нэр болгоно (асуултгүй үед хуучнаар).
+ * Нийлэг нэрсийн ≈ 1150 хэлбэр (латин ч, жижиг үсгээр ч) дээр хуурамч эерэг 0 (офлайн хэмжсэн). parseName-ийг ӨӨРЧЛӨХГҮЙ —
+ * нууцлалын маск (privateMasks, isClearlyName) түүнээс хамаардаг.
+ */
+const SENTENCE_VERB_RE = /(?<!\p{L})\p{L}{2,}(?:чих(?:лаа|лоо|лөө|лээ|сан|сон|сэн|сөн|аад|оод|ээд|өөд|ав|ов|эв|өв)|хгүй|аад|ээд|оод|өөд|маар|мээр|моор|мөөр|аарай|ээрэй|оорой|өөрэй|аач|ээч|ооч|өөч)(?!\p{L})/iu;
+// «…ж / …ч байна / байгаа / байсан» (одоо үргэлжилж буй: «Хорсож байна», «Хагарч байна»); «-дорж» нэр («Дорж байна», «Батдорж байна») биш
+// «-гч» (нэр, үйлдэгч нэр: «Банзрагч байна»), орос нэр «Серж», «…вич» («Петрович байна») биш
+const CONVERB_RE = /(?<!\p{L})\p{L}{2,}(?<!дор)(?<!г)(?<!ер)(?<!ви)[жч]\s+(?:байна|байгаа|байсан|байх|байн|бна|бн)(?!\p{L})/iu;
+// «…сан / …сэн байна» (болсон байдал: «Гэмтсэн байна», «Хуурайшсан байна») — язгуур ≥ 3 үсэг («Хасан байна» нэр биш); «Лувсан»,
+// «Баасан» (нэр) биш — дахин аудит 2026-12-12; «-насан» гийгүүлэгчийн ард («Энхнасан», «Батнасан» — нэр; «Унасан байна» — өгүүлбэр
+// хэвээр) биш — эцсийн аудит 2026-12-12
+const PERFECT_RE = /(?<!\p{L})\p{L}{3,}(?<!лув|луб|баа|[бвгджзйклмнпрстфхцчшщ]на)(?:сан|сэн|сон|сөн)\s+(?:байна|байгаа|бна|бн)(?!\p{L})/iu;
+// «хамр-» зөвхөн «хамраа / хамрыг / хамрын» — «хамрагдах» (даатгалд хамрагдах) биш
+const SENTENCE_BODY_RE = new RegExp(
+  String.raw`(?<!\p{L})(?:нүүр|нүд|арьс|батга|батгу|батгы|толбо|толбы|хамар|хамр(?:аа|ыг|ын)(?!\p{L})|уруул|хацар|хацр|шарх|сорв|хоолой|толгой|гэдэс|гэдс|` +
+    String.raw`цээж|хүзүү|нуруу|хумс|зовх|дух|` +
+    // шинж (эрсдэлийн шалгалт баригдаагүй хэлбэр: «Их өвдлөө», «Хаван суугаад», «Хагарсан байна»)
+    // («Ухаант», «Цусмаа», «Идээбаяр» мэт нэр биш — «ухаан», «цус», «идээ» зөвхөн дагавартай бүтэн үг)
+    String.raw`өвд|өвч|хавд|хаван|хавагн|улай|загатн|тууралт|хорс|хагар|гууж|амьсга|гэмт|хуурайш|ширүүс|түлэгд|шат(?:сан|чих|аад)|` +
+    String.raw`(?:ухаан(?:аа|ы|ыг|д|гүй)?|цус(?:аа|ан|ны|ыг)?|идээ(?:л\p{L}*|ш\p{L}*|тэй)?|хүнд)(?!\p{L})|` +
+    // «Бие муу байна», «Дотор муу / эвгүй байна», «Хэцүү байна», «Халуун байна», «Хөндүүр байна», «Сул дорой байна», «Тарьсан
+    // газар хатуурсан», «Товойсон», «Яр гарсан», «Хөх болсон» (нэр болж байв — дахин аудит 2026-12-12; «Хөхөө», «Хараа» нэр — тул
+    // «хөх / хар» зөвхөн «бол-»-той; ганц «Дотор» — нэрийн жагсаалтын шалгалтад)
+    String.raw`(?:бие|биеэ|муу|эвгүй|хэцүү|халуун|хөндүүр|дорой|яр|хатуу)(?!\p{L})|хатуур|товой|чинэр|хатгуул|гүвдр|цайр(?:сан|чих|аад|лаа|ч)|(?:хөх|хар)\s+бол(?:сон|чих|лоо|оод)|` +
+    // «Хүндэрсэн», «Муудсан», «Муудлаа», «Цайрлаа» (эцсийн аудит 2026-12-12: нэр болж / утасны алхамд захиалга үүсгэж байв)
+    String.raw`хүнд(?:эр|р)|мууд|` +
+    String.raw`хэрэг(?:тэй|гүй)(?!\p{L}))`,
+  'iu',
+);
+const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa', 'uhaan', 'ukhaan', 'amisgal', 'amisgaa', 'zurh', 'zurkh', 'tsus',
+  // «Aris», «Arsaa» — нэр байж болно (дахин аудит 2026-12-12): «арьс»-ыг бусад үг (үйл үг, «bn», «nuur») илрүүлнэ
+  'nuur', 'nuuree', 'nuurend', 'nuurendee', 'nud', 'nude', 'nuduu', 'nuduud', 'ars', 'arisaa', 'batga', 'batgaa', 'tolbo', 'tolboo',
+  'uruul', 'uruulaa', 'hamar', 'khamar', 'hamraa', 'hooloi', 'khooloi', 'tolgoi', 'tolgoigoo', 'sharh', 'sharx',
+  // «Muu bn», «Haluun bn» (бие муу, халуурсан) — нэр биш (дахин аудит 2026-12-12)
+  'muu', 'bie', 'hetsuu', 'khetsuu', 'haluun', 'khaluun', 'hunduur', 'khunduur', 'hatuu', 'khatuu',
+  // «Ulaan Bolson», «Hoh Bolloo» (өнгө өөрчлөгдсөн), «Emch heregtei», «Tuslamj» — нэр биш (эцсийн аудит 2026-12-12)
+  'bolson', 'bolloo', 'bolchihson', 'bolchihloo', 'bolchson', 'bolchloo', 'emch', 'emchid', 'heregtei', 'kheregtei', 'xeregtei']);
+const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
+/** Латин туслах үг «байна» — утасны алхамд дугаартай хамт ганцаараа / сул үгтэй / латин нэртэй бол өгүүлбэрийн шинж БИШ («99112233 bn») */
+const LATIN_COPULA = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa']);
+/**
+ * Утасны алхамд дугаартай хамт бичдэг латин сул үг («utas 99112233», «Ene 99112233 dugaar shuu», «Minii utas bol 99112233 bn»,
+ * «99112233 eej mini», «My number is 99112233», «Bayarlalaa 99112233») — isPhoneStepSentence-ийн ЗӨВШӨӨРӨГДСӨН жагсаалт: үүнээс
+ * өөр латин үг (том үсгээр эхэлсэн нэрээс бусад) өгүүлбэр
+ */
+const PHONE_FILLER_LATIN = new Set([
+  'utas', 'utasnii', 'utsaa', 'utasaa', 'dugaar', 'dugaaraa', 'dugaaraar', 'dugaart', 'dugaariin', 'dugaariig', 'minii', 'mini', 'minih', 'manai', 'maani',
+  'mani', 'mine', 'minee', 'mni', 'tanii', 'tani', 'ene', 'end', 'ter', 'bol', 'bolno', 'bolnoo', 'shuu', 'shu', 'dee', 'de', 'daa', 'yum', 'ym', 'ruu',
+  'luu', 'ru', 'lu', 'deer', 'uu', 'yu', 'viber', 'vaiber', 'whatsapp', 'telegram', 'wechat',
+  // хэзээ залгах («99112233 oroi zalgaarai», «ajliin tsagaar») — үйл үг биш
+  'ajliin', 'tsagaar', 'tsagt', 'oroi', 'oroin', 'ugluu', 'ugluunii', 'udur', 'udriin', 'margaash', 'unuudur', 'umnu', 'umnuh',
+  // хэний дугаар («99112233 eej mini», «nuhriin dugaar») — эцсийн аудит 2026-12-12
+  'eej', 'eejiin', 'eejin', 'aav', 'aavin', 'aaviin', 'egch', 'egchiin', 'ah', 'ahiin', 'akh', 'duu', 'duugiin', 'nuhur', 'nuhriin', 'nukhur', 'nukhriin',
+  'ehner', 'ehneriin', 'ekhner', 'huu', 'huugiin', 'khuu', 'ohin', 'ohinii', 'okhin', 'naiz', 'naizin',
+  // хариу, талархал
+  'za', 'zaa', 'ok', 'okay', 'oki', 'okey', 'okei', 'okie', 'okk', 'kk', 'tiim', 'tiimee', 'mun', 'zuv', 'yes', 'bayarlalaa', 'bayrlalaa', 'bayarllaa',
+  'bayrllaa', 'barlalaa', 'bayrlaa', 'bayarlaa', 'bayartai', 'bayrtai', 'hairtai', 'thanks', 'thank', 'you', 'thx', 'ty',
+  // англи
+  'my', 'is', 'number', 'num', 'no', 'phone', 'mobile', 'tel', 'call', 'me', 'please', 'pls', 'plz', 'the', 'this', 'it', 'its', 'here', 'am']);
+const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
+/**
+ * Нэрээ хэлсэн латин хэлбэр: том үсгээр эхэлсэн ≤ 3 үг (эсвэл «Б.» эхний үсэг) + латин туслах үг «bn / baina» — «Bold bn»,
+ * «Bat-Erdene baina», «Б.Болд bn» (кирилл «Бат Болд байна» шиг нэр; бие даасан дахин аудит 2026-12-12). Нэрийн хэсэгт латин
+ * өгүүлбэрийн үг байвал («Havdaad bn», «Nuur Havdaad bn», «Mahmood bn» — сүүлийнх нь ховор, аюулгүй тал) өгүүлбэр хэвээр
+ */
+// Хоёр эхний үсэг («B. B. Bold bn»), туслах үгийн том үсэг («Bold BN») — эцсийн аудит 2026-12-12. БҮХЭЛДЭЭ том үсгээр бичсэн нэр
+// («BOLD BN») — ажилтанд хэвээр: жагсаалтад ороогүй том үсэгтэй шинж («OVCHTEI BN», «UHAANGUI BN») нэр болж байв (дахин шалгалт
+// 2026-12-12). Жижиг үсгээр бичсэн нэр («bold bn») — ажилтанд хэвээр (нэр эсвэл өгүүлбэр гэдгийг ялгах шинж алга)
+const LATIN_NAME_WORD = String.raw`\p{Lu}\p{Ll}+`;
+const LATIN_NAME_INTRO_RE = new RegExp(String.raw`^((?:\p{Lu}\.\s?){0,2}${LATIN_NAME_WORD}(?:[\s-]${LATIN_NAME_WORD}){0,2})\s+` +
+  String.raw`(?:bn|bna|baina|bainaa|Bn|Bna|Baina|Bainaa|BN|BNA|BAINA|BAINAA)[.!]*$`, 'u');
+/**
+ * Латин галигаар бичсэн шинжийн үйл үг (том үсгээр эхэлсэн ч): «…san / …sen bn» (болсон байдал — «Havdsan bn», «Gemtsen bn»),
+ * «…j / …ch bn» (одоо — «Havdaj baina», «Ulaij baina», «Ovdoj bn»), шинжийн язгуур + «-laa / -lee» («Tuurlaa bn»). Кирилл
+ * PERFECT_RE / CONVERB_RE-тэй ижил үл хамаарах нэр: «Luvsan», «Baasan», «Hasan» (язгуур < 3), «Dorj», «Batdorj», «Banzragch»;
+ * «Jargalaa», «Gerlee» (язгуур шинжийн биш) — нэр. Дахин аудит 2026-12-12: эдгээр нэр болж (эсвэл нэрийг дахин асуусаар) байв
+ */
+// «Khasan», «Hassan», «Enkhnasan», «Batnasan» (нэр) — «-san»-ий өмнөх «kha / has», гийгүүлэгч + «na» биш («Unasan» — өгүүлбэр хэвээр;
+// эцсийн аудит 2026-12-12)
+const LATIN_INTRO_VERB_RE = /^(?:[a-z]{3,}(?<!luv|lub|baa|kha|has|[bcdfghjklmnpqrstvwxz]na)s[aeiou]n|[a-z]{2,}(?<!dor)(?<!g)(?<!er)(?<!vi)(?:j|ch)|(?:k?h[ao]vd|ula[iy]|[ou]vd|zagatn|k?hoors|tuur|gemt|k?hagar|guuj|shat|idee|yar)[a-z]*l(?:aa|ee|oo))$/;
+/**
+ * Латин галигийн ШИНЖИЙН язгуур — том үсгээр эхэлсэн ч («Havdsan», «Havantai», «Harshlaa», «Tsairlaa», «Yaaraltai baina»), англи
+ * үг («Swelling», «Emergency», «Help»). Эцсийн аудит 2026-12-12: эдгээр нэрийн алхамд нэр болж (эсвэл «Havantai baina» → «Havantai»),
+ * утасны алхамд дугаартай хамт захиалга үүсгэж байв. Нэрэнд түгээмэл эхлэлтэй давхцахгүй язгуур л («Idee-», «Tsus-» — «Идээбаяр»,
+ * «Цусмаа» нэр тул зөвхөн дагавартай; «Tuul», «Khaliun», «Ulaanaa», «Khorloo» — нэр хэвээр; 4500+ нэрийн хэлбэрээр шалгасан).
+ * Дахин шалгалт (2026-12-12): «-тай / -тэй / -той» тэмдэг нэр («Ovchtei», «Batgatai», «Tolbotoi», «Sharhtai» — язгуур ≥ 3 үсэг:
+ * «Altai» нэр), «-гүй» («Uhaangui» — язгуур ≥ 4: «Nergui» нэр), «өвч», «хүнд», «дордсон», «чинэрсэн», «ширүүссэн», англи
+ * sore / acne / nausea / red / hot / dry / headache…; англи богино үг БҮТЭН үгээр л («hurt» — «Hurtsbaatar» нэр биш; «Red baina»
+ * main дээр нэрийг дахин асуудаг байсан — «Bold bn» → «Bold» дүрмээс хойш нэр болж байв)
+ */
+const LATIN_SYMPTOM_RE = new RegExp('^(?:(?:k?h|x)(?:avd|avan|avagn|arsh|oors|ors[oj]|agar|o(?:k?h|x)or|aluur|aluun|uurai|und(?:e?r|$)|atuur)|' +
+  'ulai|ulay|zagatn|tuur|[ou]vd|[ou]vch|gemt|guuj|muud|tsair|dord(?:l|s|oo|ch)|ya{1,2}ral|tulegd|tovoi|chiner|shir[uv][uv]s|' +
+  'shat(?:aad|san|sen|chih|laa|j$)|idee(?:tei|l|sh)|tsus(?:tai|ar|ra)|tusla|temperatur|[a-z]{3,}(?:tai|tei|toi)$|[a-z]{4,}gui$|' +
+  'swell(?:s|ed|ing)?$|swollen$|allerg|rash(?:es)?$|itch(?:y|ing|es)?$|pain(?:s|ful)?$|hurts?$|hurting$|burn(?:s|ed|ing|t)?$|' +
+  'bleed(?:s|ing)?$|blood(?:y)?$|breath(?:e|es|ing|less)?$|emergenc|urgent|help$|sos$|infect|fever|dizz|faint|sick$|injur|wound|' +
+  'bruis|numb$|sore$|aches?$|aching$|acne$|pimples?$|pus$|hives$|blisters?$|nause|vomit|unwell$|irritat|inflam|red(?:ness)?$|hot$|warm$|' +
+  'dry$|ill$|scars?$|bumps?$|lumps?$|sting(?:s|ing)?$|tender(?:ness)?$|puff(?:y|ed|iness)$|swole$|peel(?:s|ed|ing)?$|tingl|headaches?$|' +
+  'discharge$|ooz(?:e|es|ing)$|crust(?:y|s)?$|crack(?:ed|s)?$|emergens)');
+const isLatinSentenceWord = (/** @type {string} */ w) => {
+  const x = w.toLowerCase();
+  return LATIN_SENTENCE_WORDS.has(x) || LATIN_VERB_RE.test(x) || LATIN_INTRO_VERB_RE.test(x) || LATIN_SYMPTOM_RE.test(x);
+};
+/** «Bold bn» → «Bold» (нэрийн хэсэг); нэрийн хэсэгт латин өгүүлбэрийн / шинжийн үг байвал («Havdaad bn», «Havdsan bn») null */
+const latinIntro = (/** @type {string} */ s0) => {
+  const m = LATIN_NAME_INTRO_RE.exec(s0);
+  return m && !(m[1].match(/[A-Za-z]+/g) ?? []).some(isLatinSentenceWord) ? m[1] : null;
+};
+const sentenceText = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().replace(DICTATION_TAIL_RE, '');
+/**
+ * Нэрийн алхамд «Bold bn», «Bat-Erdene baina» → «Bold», «Bat-Erdene» (engine нэрийг үүгээр авна: өмнө нь «Bold bn» гэж хадгалж,
+ * «Bold baina»-д нэрийг дахин асуусаар байв — дахин аудит 2026-12-12); ийм хэлбэр биш бол null. parseName өөрчлөгдөхгүй
+ */
+export const latinIntroName = (text) => latinIntro(sentenceText(text));
+export function isSentenceLike(text) {
+  const s0 = sentenceText(text);
+  // «Bold bn» — нэр + туслах үг: туслах үгийг хасна (нэрийн хэсэгт латин өгүүлбэрийн үг байвал — «Havdaad bn» — хасахгүй)
+  const s = latinIntro(s0) ?? s0;
+  // Товчны үг («болих», «цуцлах», «1») ба цэвэр «тийм» — өгүүлбэр биш (step өөрөө уншина)
+  if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
+  if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
+  // Латин үйл үгийн төгсгөл — ЖИЖИГ үсгээр эхэлсэн үгэнд л («Mahmood», «Saeed» нэр биш); шинжийн язгуур — том үсгээр ч
+  return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_SYMPTOM_RE.test(w.toLowerCase()) ||
+    (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
+}
+
+/**
+ * Утасны алхамд дугаартай хамт бичдэг холбогдох / захиалах хэллэг — өгүүлбэрийн шинжид ТООЦОХГҮЙ (хасаад шалгана): «… руу
+ * залгаарай / залгаад өгөөрэй / залгаад өгнө үү», «… дээр холбогдоорой / холбогдож өгөөрэй», «… дугаараар захиалаарай / захиалъя»,
+ * «… бүртгээрэй / оруулаарай / тэмдэглээрэй», «… руу мессеж / смс бичээрэй / явуулаарай / илгээгээрэй», «… цаг авмаар байна /
+ * аваарай»; латин хос нь («ruu zalgaarai», «zalgaad ugnu uu», «zahialmaar bn», «tsag avmaar bn», «sms bichiarai»). PR B-ийн бие
+ * даасан шалгалт (2026-12-12, MINOR): эдгээр дугаар өгөх ердийн хэлбэр ажилтанд шилжиж байв. Зөвхөн эдгээр үгийг хасна — бусад
+ * үг хуучнаар шалгагдана («99112233 залгаарай, нүүр хавдаад байна» — өгүүлбэр)
+ */
+const CONTACT_PHRASE_RE = new RegExp(String.raw`(?<!\p{L})(?:(?:залга|холбогд|захиал|бүртгэ|оруул|тэмдэглэ)\p{L}*|(?:мессеж|мсж|смс|sms|msg|msj|мэдээлэл)\s+(?:бич|явуул|илгээ)\p{L}*|` +
+  String.raw`цаг\s+ав\p{L}*)(?:\s+өг\p{L}*)?(?!\p{L})`, 'giu');
+const LATIN_CONTACT_RE = /(?<![a-z])(?:(?:zalga|holbog|kholbog|zahial|zakhial|burtge|oruul|temdegle|yari)[a-z]*|(?:msj|msg|sms|mesej|messej|message|medeelel)\s+(?:bich|yavuul|ilgee)[a-z]*|(?:tsag|tsg)\s+av[a-z]*)(?:\s+ug[a-z]*)?(?![a-z])/gi;
+/**
+ * Утасны алхамд бичсэн бичвэр ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12, PR 80-ийн шалгалтын MAJOR 2) — тийм бол engine
+ * захиалга ҮҮСГЭХГҮЙ (дугаартай ч), ажилтанд. Кирилл — нэрийн алхмын дүрэм (isSentenceLike-ийн үйл үг, бие / шинжийн үг). Латин:
+ *  - `booking: true` (хүчинтэй дугаартай — захиалга үүсэх гэж буй) — ЗӨВШӨӨРӨГДСӨН жагсаалт: латин үг бүр дараахын нэг байх ёстой,
+ *    үгүй бол өгүүлбэр: туслах үг «bn / baina», дугаар өгөх сул үг (PHONE_FILLER_LATIN: «utas», «dugaar», «minii», «eej»,
+ *    «bayarlalaa», «my number is»…), ганц үсэг («B. Bold»), том үсгээр эхэлсэн НЭР — шинжийн үг биш («Bold», «Batdorj», «Khasan»,
+ *    «Enkhnasan»; «Havantai», «Harshlaa», «Swelling», «Mahmood» биш — isLatinSentenceWord), өгсөн нэрийн үг (`knownName` —
+ *    «99112233 bold», «99112233 BOLD», нэр нь «Bold» бол). Бүхэлдээ том үсэгтэй бусад үг («99112233 OVCHTEI BN») — өгүүлбэр
+ *    (дахин шалгалт 2026-12-12: жагсаалтад ороогүй том үсэгтэй шинж захиалга үүсгэж байв). Эцсийн аудит (2026-12-12, MAJOR): өмнө нь латин шинжийн
+ *    ЖАГСААЛТААР шалгадаг байсан тул жагсаалтад ороогүй шинж («99112233 havdana», «… harshlaa», «… tuuralttai», «… yaaraltai»,
+ *    «… my face is swollen», «Swelling 99112233») захиалга үүсгэж байв;
+ *  - `booking: false` (хүчинтэй дугааргүй — захиалга үүсэхгүй; хуучнаар дахин асууна / AI зам) — латин өгүүлбэрийн / шинжийн үг
+ *    (isLatinSentenceWord) байвал л өгүүлбэр; туслах үг «bn» — бусад үг бүгд сул / нэр биш бол («991122334 gehdee Bold» — дахин асууна).
+ * Холбогдох / захиалах хэллэгийг («ruu zalgaarai», «zahialmaar bn», «мэдээлэл явуулаарай») өмнө нь хасна.
+ * Мэдэж үлдээсэн (аюулгүй тал — ажилтанд, захиалгагүй): «99112233 margaash irne», «99112233 bat» мэт бусад латин үг, «99112233 bolj
+ * bn», «99112233 болж байна уу» («хар болж байна» мэт шинжийг алгасахгүйн тулд)
+ */
+export const isPhoneStepSentence = (text, { knownName = null, booking = true } = {}) => {
+  const s = sentenceText(String(text ?? '').replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' '));
+  if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
+  if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
+  const known = new Set(String(knownName ?? '').normalize('NFKC').toLowerCase().match(/[a-z]+/g) ?? []);
+  const words = s.match(/[A-Za-z]+/g) ?? [];
+  const neutral = (/** @type {string} */ w) => {
+    const l = w.toLowerCase();
+    return w.length === 1 || LATIN_COPULA.has(l) || PHONE_FILLER_LATIN.has(l) || known.has(l) ||
+      (/^[A-Z][a-z]+$/.test(w) && !isLatinSentenceWord(w));
+  };
+  if (booking) return !words.every(neutral);
+  const copulaFree = words.every(neutral);
+  return words.some((w) => (LATIN_COPULA.has(w.toLowerCase()) ? !copulaFree : isLatinSentenceWord(w)));
+};
+
+/**
+ * Урсгалын өөрийн шилжүүлэлтийн текст (нэрийн алхамд өгүүлбэр г.м.) — сэдвийг бичвэрээр нь сонгоно: AI замын кодын дохиогүй
+ * үеийн дүрэмтэй ижил (social/handoff-topic.js): хүнд шинж — латин галигаар ч («uruul havdaad bn») — 103-тай яаралтай текст,
+ * жирэмсэн, бүтээгдэхүүн…, бусад нь ерөнхий «хариуцсан ажилтанд шилжүүллээ».
+ */
+export const renderHandoff = (text, clinicPhone = '') => msg(handoffTemplate(handoffTopic({ text: String(text ?? '') }), clinicPhone), []);
+
 /* ---------- Нууцлах бичвэрийн ангилал (утасны алхам, урсгал тасарсны дараах цонх) ---------- */
 
 /** NFKC (бүтэн өргөнтэй / дугуйлсан цифр → энгийн), үл үзэгдэх тэмдэгт (тэг өргөнтэй зай, чиглэлийн тэмдэг)-ийг хасаж, зайг нэгтгэнэ */
@@ -414,8 +614,8 @@ function exactKnown(words, knownName) {
   return known.size > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.has(w));
 }
 /**
- * Үгс нь ТОДОРХОЙ нэр мөн үү (нэрийн хэлбэрийг parseName шалгасны дараа). Богино өгүүлбэр («Нүд харахгүй болчихлоо», «Толгой
- * эргээд», «Цуцлаарай») нэрийн хэлбэртэй ч нэр БИШ — тэдгээрийг нууцалж, AI-гүй хариулбал эмнэлгийн агуулга алдагдана. Иймээс
+ * Үгс нь ТОДОРХОЙ нэр мөн үү (нэрийн хэлбэрийг parseName шалгасны дараа). Богино өгүүлбэр («Нүүр хорсоод байна», «Арьс
+ * хуурайшаад», «Цуцлаарай») нэрийн хэлбэртэй ч нэр БИШ — тэдгээрийг нууцалж, AI-гүй хариулбал эмнэлгийн агуулга алдагдана. Иймээс
  * зөвхөн: нэрээ хэлж буйг заасан (`marked`); захиалгад өгсөн нэртэйгээ таарсан (`knownName`); товчлолтой («Б. Дорж», «Б.Дорж»,
  * «Дорж Б.»); эсвэл нэг мөрөнд ≥ 2 үг БҮГД том үсгээр эхэлсэн («Дорж Сүрэн», «Дорж Б» — `titledOk`: мөр шилжсэн, өгүүлбэрийн
  * цэгтэй бичвэрт гар утасны гар өөрөө том үсэг тавьдаг тул тэнд ҮГҮЙ). Бусад нь нэр гэж ТООЦОГДОХГҮЙ (хуучнаар AI замд).
@@ -465,7 +665,7 @@ export function classifyPrivate(text, opt = {}) {
  * Утасны алхамд `classifyPrivate` «нэр» гэж авсан хэсэг (дан нэр, эсвэл дугаарын хажуугийн нэр) нь захиалгад аль хэдийн өгсөн
  * нэртэй ЯГ ТААРААГҮЙ юу — хэлбэрээр нь (том үсгээр эхэлсэн үгс, «… гэдэг», «миний нэр …», «Б. Дорж») эсвэл өгсөн нэртэй
  * ойролцоогоор нь («Батгатай» ~ «Бат») л нэр гэж ТААСАН. Тийм бичвэр
- * хаягддаг (нэр болохгүй, «[нэр]» / «[утас]» болж нуугдана) — «Ухаан Алдлаа», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч энд ордог тул
+ * хаягддаг (нэр болохгүй, «[нэр]» / «[утас]» болж нуугдана) — «Нүүр Хорсоод», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч энд ордог тул
  * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
  */
 export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
@@ -519,7 +719,7 @@ export function askName(state, events, now) {
  *     engine нэрийг авна эсвэл дахин асууна — AI руу явахгүй;
  *   · утасны алхам идэвхтэй, эсвэл урсгал ажилтанд шилжиж тасарсны дараах цонх (`maskUntil` = thread.bkMaskUntil) —
  *     classifyPrivate: дугаар л бол БҮТЭН мессеж «[утас]»; дугаар + өөр агуулга бол зөвхөн цифрийн бөөгнөрөл «[утас]»;
- *     ТОДОРХОЙ нэр (isClearlyName) → «[нэр]». Нэрийн хэлбэртэй богино өгүүлбэрийг («Нүд харахгүй болчихлоо») НУУЦЛАХГҮЙ;
+ *     ТОДОРХОЙ нэр (isClearlyName) → «[нэр]». Нэрийн хэлбэртэй богино өгүүлбэрийг («Нүүр хорсоод байна») НУУЦЛАХГҮЙ;
  *   · хугацаа нь дууссан төлөв (cron арилгах хүртэл үлддэг): хугацаа дууссанаас хойш 30 минутад дугаартай бичвэр; нэрийн
  *     алхамд үлдсэн бол нэрийн хэлбэртэй бичвэр (engine «хугацаа дууссан» гэж эхнээс нь эхлүүлдэг — хуучин дүрэм).
  * Шийдвэр — мессеж ИРСЭН мөчөөр (`events[].at`): хожимдсон боловсруулалтад (алдаа, cron) ч тухайн үеийн алхмын дүрэм үйлчилнэ.
@@ -646,6 +846,34 @@ const PAY_Q_BEFORE_RE = /^(?:ор(?:сон|лоо|чи?х(?:сон|лоо))|тө
  *  орсон уу», «Мөнгөө төлчихлөө шүү» — нэр үгийн ард өгүүлэхүүнтэй */
 const PAY_NOUN_RE = /^(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\p{L}*$/iu;
 const PAY_PREDICATE_RE = new RegExp(`^(?:${[...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))', 'шалга(?:арай|ач|ж|ад|на|х)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))'].join('|')})$`, 'iu');
+/**
+ * Латин «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «okey», «oki», «k», «zaa», «za za», «ok ok», «Tiim shuu», «okeyy»,
+ * «za za za za», «Ok tegii», «zaa daa») — товчны «тийм» («ok», «za» — parseTyped) шиг танигдсан хариу: төлбөрийн алхамд төлөвийг
+ * харуулна, ажилтанд шилжүүлэхгүй (PR B-ийн бие даасан шалгалт 2026-12-12, NIT; эцсийн аудит: ≤ 5 үг, үгийн сүүлийн давтагдсан
+ * үсэг, «daa / dee / shuu» сул үг жинхэнэ хариутай хамт, «tegii / tegye»). Талархал, мэндчилгээ («thanks», «bayrlalaa»), «tulsun» —
+ * хамаарахгүй (ажилтанд)
+ */
+const ACK_EXTRA = new Set(['oki', 'okk', 'okkk', 'okie', 'okei', 'okey', 'k', 'kk', 'tegii', 'tegi', 'tegiy', 'tegye', 'tegey', 'tegie']);
+const ACK_PARTICLE = new Set(['daa', 'dee', 'shuu', 'shu', 'da', 'de', 'l']);
+export const isAckOnly = (text) => {
+  if (parseAskAnswer(text) === 'y') return true;
+  const words = String(text ?? '').normalize('NFKC').toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
+  if (!words.length || words.length > 5) return false;
+  // Үгийн сүүлийн давтагдсан үсгийг 1 ба 2 болгосон хэлбэр («okkk» → «ok», «okk»; «zaaaa» → «za», «zaa»). Гогцоогоор — шугаман:
+  // өмнөх `/(\p{L})\1+$/u` нэг үсгийн урт давталтад квадрат удаан байв (300 000 тэмдэгт > 20 с; дахин шалгалт 2026-12-12)
+  const forms = (/** @type {string} */ w) => {
+    const c = [...w];
+    let i = c.length - 1;
+    if (i < 1 || c[i - 1] !== c[i] || !/\p{L}/u.test(c[i])) return [w];
+    while (i > 0 && c[i - 1] === c[i]) i -= 1;
+    const base = c.slice(0, i + 1).join('');
+    return [w, base, base + c[i]];
+  };
+  const ack = (/** @type {string} */ w) => forms(w).some((x) => parseAskAnswer(x) === 'y' || ACK_EXTRA.has(x));
+  const particle = (/** @type {string} */ w) => forms(w).some((x) => ACK_PARTICLE.has(x));
+  return words.some(ack) && words.every((w) => ack(w) || particle(w));
+};
+
 export function isPayTalkOnly(text) {
   const t = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 60 || !isPaymentTalk(t) || detectRiskSignals(t).length) return false;
@@ -906,9 +1134,13 @@ export function renderPayStatus(info, view, { ref, clinicPhone = '', human = fal
     return { ...msg(`Төлбөрийн хугацаа дууссан тул цаг чөлөөлөгдлөө. Хэрэв та төлсөн бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}. Дахин захиалах бол «Цаг захиалах»-ыг дарна уу.`, [BOOK_QR, HUMAN_QR]), done: true, outcome: 'expired' };
   }
   const until = hhmmUb(view?.payment?.holdUntil);
-  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу.`;
+  // 2026-12-12 (эзэмшигч, PR 80-ийн шалгалтын F2): төлчихөөд «бүртгэгдээгүй» гэж харсан хүн ДАХИН төлөхгүй (QPay товч хэвээр)
+  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу. ${PAY_TWICE_NOTE}`;
   return { text: cap(text, MSG_LIMITS.buttonText), quickReplies: [], buttons: payButtons(ref, view?.payment?.url ?? null), done: false, outcome: 'pending' };
 }
+
+/** Төлөгдөөгүй төлөвийн хариуны сүүлийн мөр — гүйлгээ QPay / UB Beauty-д хэдэн минут хоцорч бүртгэгдэж болно */
+export const PAY_TWICE_NOTE = 'Төлсөн бол дахин төлөх шаардлагагүй — гүйлгээ бүртгэгдэхэд хэдэн минут болж магадгүй, хэсэг хүлээгээд дахин шалгана уу.';
 
 /** Тогтмол мэдэгдлүүд */
 export const NOTICE = Object.freeze({
