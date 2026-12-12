@@ -3,8 +3,10 @@
  */
 import { createCronHandler } from '../_lib/cron.js';
 import { getRuntime } from '../_lib/runtime.js';
+import { createVideoStore } from '../_lib/video-store.js';
 
-const handler = createCronHandler({ getRuntime: () => getRuntime() });
+// Нүүр хуудасны видеоны хадгалалт (Vercel Blob) — холбоогүй бол cron тэр алхмыг алгасна
+const handler = createCronHandler({ getRuntime: () => getRuntime(), videoStore: createVideoStore() });
 
 export function GET(request) {
   return handler(request);

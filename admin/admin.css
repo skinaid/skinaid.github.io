@@ -677,7 +677,17 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ce-item textarea { min-height: 76px; field-sizing: content; }
 .ce-video__thumb { width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
 .ce-video__thumb.is-short { width: 90px; aspect-ratio: 9 / 16; }
+.ce-video__cover { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.ce-video__cover .ce-video__thumb { flex: none; background: var(--purple-950); }
 .ce-item .hint { margin: 0; }
+/* «Бичлэг оруулах» самбар: товч, тайлбар, явцын зураас, мэдэгдэл (m-content.js — нэг зангилаа, дахин зурахад шилждэг) */
+.ce-upload { border: 1px dashed var(--line); border-radius: 16px; padding: 12px 14px; margin: 0 0 14px; display: grid; gap: 8px; min-width: 0; }
+.ce-upload .actions { margin-top: 0; }
+.ce-upload .hint { margin: 0; }
+.ce-upload .hint:empty { display: none; }
+.ce-upload__bar { width: 100%; height: 12px; accent-color: var(--purple); }
+.ce-upload__text { font-size: 12.5px; font-weight: 600; color: var(--purple-900); }
+.ce-upload__warn { display: grid; gap: 6px; justify-items: start; }
 .ce-item__hide { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; margin-right: auto; }
 
 .ce__preview { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow-sm); padding: 12px; display: flex; flex-direction: column; gap: 10px; }

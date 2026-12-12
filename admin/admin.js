@@ -9,7 +9,7 @@
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=0c4177b0';
-import * as contentEditor from './m-content.js?v=7a60ea00';
+import * as contentEditor from './m-content.js?v=926fc831';
 import * as bookings from './m-bookings.js?v=106027d0';
 import * as settings from './m-settings.js?v=dfe98e2e';
 import * as home from './m-home.js?v=08f2675a';

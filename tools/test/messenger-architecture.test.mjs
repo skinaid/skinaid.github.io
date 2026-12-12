@@ -29,6 +29,11 @@ const PHONE = 'api/_lib/booking/phone.js';
 const UB_READER = 'api/_lib/ub-booking-reader.js';
 const ADMIN_BOOKINGS_API = 'api/_lib/admin-bookings-api.js';
 const ADMIN_BOOKINGS = 'api/admin-bookings.js';
+// Admin «Видео бичлэг» — бичлэг шууд оруулах (Messenger-ээс ТУСДАА зам): Vercel Blob-ийн store + цэвэрлэгээ + admin route
+const VIDEO_STORE = 'api/_lib/video-store.js';
+const VIDEO_SWEEP = 'api/_lib/video-sweep.js';
+const ADMIN_VIDEO_API = 'api/_lib/admin-video-api.js';
+const ADMIN_VIDEO = 'api/admin-video.js';
 /** Файл бүрийн харьцангуй import-ууд → api/-аас эхэлсэн зам */
 const localImports = (f) => [...src[f].matchAll(/(?:from\s+|import\()\s*['"](\.[^'"]+)['"]/g)]
   .map((m) => join(f, '..', m[1]).split('\\').join('/'));
@@ -153,7 +158,7 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
   assert.match(src['api/_lib/cron.js'], /purgeBookingState\(/);
 });
 
-test('архитектур: SDK/сангийн import — Anthropic зөвхөн claude.js, GCP зөвхөн gcp-auth.js, @vercel/functions зөвхөн entry', () => {
+test('архитектур: SDK/сангийн import — Anthropic зөвхөн claude.js, GCP зөвхөн gcp-auth.js, @vercel/functions зөвхөн entry, @vercel/blob зөвхөн video-store.js', () => {
   const importsOf = (s) => [...s.matchAll(/(?:from\s+|import\()\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
   for (const [f, s] of Object.entries(src)) {
     for (const spec of importsOf(s)) {
@@ -163,15 +168,17 @@ test('архитектур: SDK/сангийн import — Anthropic зөвхөн
         'google-auth-library': ['api/_lib/gcp-auth.js'],
         '@vercel/oidc': ['api/_lib/gcp-auth.js'],
         '@vercel/functions': ['api/messenger.js'],
+        '@vercel/blob': [VIDEO_STORE],
       }[spec];
       assert.ok(allowed, `${f}: зөвшөөрөөгүй сан ${spec}`);
       assert.ok(allowed.includes(f), `${f}: ${spec}-г энд импортлохгүй`);
     }
   }
-  // claude.js, gcp-auth.js нь сангуудаа lazy import()-оор ачаална (тест npm install-гүй ажиллана)
+  // claude.js, gcp-auth.js, video-store.js нь сангуудаа lazy import()-оор ачаална (тест npm install-гүй ажиллана)
   assert.ok(!/^import .*@anthropic-ai\/sdk/m.test(src['api/_lib/claude.js']));
   assert.ok(!/^import .*google-auth-library/m.test(src['api/_lib/gcp-auth.js']));
-  for (const dep of ['@anthropic-ai/sdk', '@vercel/functions', '@vercel/oidc', 'google-auth-library']) {
+  assert.ok(!/^import .*@vercel\/blob/m.test(src[VIDEO_STORE]));
+  for (const dep of ['@anthropic-ai/sdk', '@vercel/blob', '@vercel/functions', '@vercel/oidc', 'google-auth-library']) {
     assert.ok(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).dependencies[dep], dep);
   }
 });
@@ -200,6 +207,13 @@ test('сан: npm install хийсэн бол бодит API манай хэрэ
   assert.equal(typeof new SDK({ apiKey: 'test-not-real' }).beta.messages.create, 'function');
   const fns = await import('@vercel/functions');
   assert.equal(typeof fns.waitUntil, 'function');
+  // Видео хадгалалт: video-store.js-ийн дууддаг функцүүд (сан суулгаагүй хуучин node_modules-д алгасна; сүлжээгүй — зөвхөн ачаална)
+  if (existsSync(join(ROOT, 'node_modules/@vercel/blob'))) {
+    const blob = await import('@vercel/blob');
+    for (const fn of ['issueSignedToken', 'presignUrl', 'parseStoreIdFromDelegationToken', 'head', 'del', 'list', 'BlobNotFoundError']) {
+      assert.equal(typeof blob[fn], 'function', `@vercel/blob: ${fn}`);
+    }
+  }
 });
 
 test('архитектур (admin захиалгын амьд төлөв): уншигч ЗӨВХӨН GET, юу ч хадгалахгүй/логлохгүй/илгээхгүй; зөвхөн api/admin-bookings.js хүрнэ; Messenger-ийн зам хүрэхгүй', () => {
@@ -242,6 +256,90 @@ test('архитектур (admin захиалгын амьд төлөв): ун�
   assert.equal((h.match(/reader\.read\(/g) || []).length, 1);
 });
 
+test('архитектур (admin видео оруулах): Blob-ийн SDK-д ЗӨВХӨН video-store.js; жинхэнэ store-ийг хоёр entry л үүсгэнэ; handler-ийн хамгаалалтын дараалал; агуулгыг уншсаны ДАРАА л устгана; Messenger-ийн зам хүрэхгүй', () => {
+  const importers = (target) => API.filter((f) => localImports(f).includes(target));
+  const CRON = 'api/_lib/cron.js';
+  const DAILY = 'api/cron/daily.js';
+  // Store: зөвхөн тохиргоог импортолно (Firestore, runtime, Messenger-гүй). Түүнийг handler + цэвэрлэгээ (тогтмол, нэрийн
+  // хэлбэр) ба хоёр entry (жинхэнэ store үүсгэхээр) импортолно; cron.js store-ийг deps-ээр авна
+  assert.deepEqual(localImports(VIDEO_STORE), ['api/_lib/config.js']);
+  assert.deepEqual(importers(VIDEO_STORE).sort(), [ADMIN_VIDEO_API, VIDEO_SWEEP, ADMIN_VIDEO, DAILY].sort());
+  assert.deepEqual(localImports(VIDEO_SWEEP), [VIDEO_STORE, 'api/_lib/errors.js']);
+  assert.deepEqual(importers(VIDEO_SWEEP).sort(), [ADMIN_VIDEO_API, CRON].sort());
+  assert.deepEqual(localImports(ADMIN_VIDEO_API), ['api/_lib/admin-auth.js', VIDEO_STORE, VIDEO_SWEEP]);
+  assert.deepEqual(importers(ADMIN_VIDEO_API), [ADMIN_VIDEO]);
+  assert.deepEqual(localImports(ADMIN_VIDEO).sort(), [ADMIN_VIDEO_API, 'api/_lib/firestore.js', 'api/_lib/gcp-auth.js', VIDEO_STORE].sort());
+  assert.deepEqual(importers(ADMIN_VIDEO), [], 'entry-г хэн ч импортлохгүй');
+  for (const [f, s] of Object.entries(src)) {
+    // Жинхэнэ store-ийг ЗӨВХӨН хоёр entry үүсгэнэ — handler, цэвэрлэгээ, cron.js нь deps-ээр авна (тестүүд SDK ачаалахгүй)
+    if (![VIDEO_STORE, ADMIN_VIDEO, DAILY].includes(f)) assert.ok(!/\bcreateVideoStore\b/.test(s), `${f}: createVideoStore`);
+    if (f !== ADMIN_VIDEO_API && f !== ADMIN_VIDEO) assert.ok(!/admin-video-api|createAdminVideoHandler/.test(s), `${f}: admin видеоны handler`);
+    // Blob-ийн SDK-ийн дуудлага, store-ийн хаяг — store-оос өөр хаана ч үгүй; env-ийн нэр — зөвхөн config.js
+    if (f !== VIDEO_STORE) assert.ok(!/\b(?:issueSignedToken|presignUrl)\b|vercel-storage\.com/.test(s), `${f}: Blob-ийн SDK / хаяг`);
+    if (f !== 'api/_lib/config.js') assert.ok(!/BLOB_READ_WRITE_TOKEN|BLOB_STORE_ID/.test(s), `${f}: Blob-ийн env`);
+  }
+  // Messenger-ийн илгээх зам, хүлээн авагч, AI-тай огт холбогдохгүй
+  for (const f of [VIDEO_STORE, VIDEO_SWEEP, ADMIN_VIDEO_API, ADMIN_VIDEO]) {
+    assert.ok(!/recipient|\bpsid\b|sendGuarded|createOutbound|createMetaSender|runtime\.js|claude|anthropic/i.test(src[f]), `${f}: Messenger / AI-ийн зам`);
+  }
+
+  // Store: SDK-г lazy import()-оор; сүлжээний дуудлага бүр call()-оор (нэвтрэлт + хугацааны хязгаар); өөрөө юу ч логлохгүй
+  const st = src[VIDEO_STORE];
+  assert.deepEqual([...st.matchAll(/\bmod\.(\w+)\(/g)].map((m) => m[1]).sort(), ['del', 'head', 'issueSignedToken', 'list', 'parseStoreIdFromDelegationToken', 'presignUrl']);
+  assert.deepEqual([...st.matchAll(/call\(\(mod, o\) => mod\.(\w+)\(/g)].map((m) => m[1]).sort(), ['del', 'head', 'issueSignedToken', 'list'], 'сүлжээний дуудлага бүр call()-оор');
+  // Хугацааны хязгаар = AbortController (AbortError). AbortSignal.timeout-ын TimeoutError-ыг SDK дахин оролддог тул хэрэглэхгүй
+  assert.match(st, /new AbortController\(\)/);
+  assert.ok(!/AbortSignal\.timeout/.test(st));
+  // Presigned холбоос: зөвхөн PUT, дарж бичихгүй, санамсаргүй дагаваргүй; зам, төрөл, хэмжээг store өөрөө тогтооно
+  assert.match(st, /operations: \['put'\]/);
+  assert.match(st, /addRandomSuffix: false, allowOverwrite: false/);
+  assert.match(st, /videoBytes: 41943040, posterBytes: 409600, maxSeconds: 180/);
+  assert.ok(!/console\./.test(st + src[VIDEO_SWEEP]), 'store, цэвэрлэгээ console руу шууд бичихгүй (log нь deps-ээр)');
+
+  // Цэвэрлэгээ: агуулгын баримт БАЙГАА, values нь мөр гэдгийг шалгасны ДАРАА л, ганц газраас, төлөвлөсөн объектыг л устгана
+  const sw = src[VIDEO_SWEEP];
+  const inSweep = (re) => { const i = sw.search(re); assert.ok(i >= 0, String(re)); return i; };
+  assert.match(sw, /CONTENT_DOC = 'public_content\/home'/);
+  assert.ok(inSweep(/fs\.get\(CONTENT_DOC\)/) < inSweep(/if \(!record\) return skip\('no_document'\)/));
+  assert.ok(inSweep(/if \(!record\) return skip\('no_document'\)/) < inSweep(/typeof values !== 'string'\) return skip\('bad_values'\)/));
+  assert.ok(inSweep(/return skip\('bad_values'\)/) < inSweep(/store\.removeObjects\(doomed\)/));
+  assert.equal((sw.match(/store\.remove\w*\(/g) || []).length, 1, 'цэвэрлэгээнд нэг л устгах дуудлага');
+
+  // Admin route: token, id, URL-ийг логлохгүй — логийн мөр бүр тогтмол мессеж + код (нэвтрэлт) / алдааны ангийн нэр (store)
+  const h = src[ADMIN_VIDEO_API];
+  assert.deepEqual([...h.matchAll(/\blog\(([^)]*)\)/g)].map((m) => m[1].trim()),
+    ['`[video] admin: нэвтрэлт татгалзсан (${code}', '`[video] admin: хадгалалтын алдаа (${kind}'], 'хоёр л лог');
+  assert.ok(!/console\.(?:log|error)\(/.test(h + src[ADMIN_VIDEO]));
+  assert.match(h, /'Cache-Control': 'no-store'/);
+  // Хамгаалалтын дараалал: Origin → Content-Type → token → бие → store холбосон эсэх → үйлдэл
+  const at = (re) => { const i = h.search(re); assert.ok(i >= 0, String(re)); return i; };
+  assert.ok(at(/fail\(403, 'origin'\)/) < at(/fail\(415, 'content_type'\)/));
+  assert.ok(at(/fail\(415, 'content_type'\)/) < at(/await verify\(/));
+  assert.ok(at(/await verify\(/) < at(/await request\.text\(\)/), 'token шалгахаас өмнө биеийг уншихгүй');
+  assert.ok(at(/await request\.text\(\)/) < at(/if \(!store\.configured\(\)\) return fail\(503, 'not_configured'\)/));
+  assert.ok(at(/fail\(503, 'not_configured'\)/) < at(/switch \(body\.action\)/));
+  // start: id-г сервер үүсгэнэ; хүсэлтийн биеэс юу ч авахгүй (аргументгүй)
+  assert.match(h, /randomBytes\(16\)\.toString\('hex'\)/);
+  assert.match(h, /async function start\(\) \{/);
+  assert.match(h, /case 'start':\s*return await start\(\);/);
+  // delete: агуулгыг уншсаны ДАРАА л, ганц газраас устгана; уншигдаагүй бол 503 (юу ч устгахгүй)
+  assert.ok(at(/fs\.get\(CONTENT_DOC\)/) < at(/store\.remove\(deleted\)/));
+  assert.equal((h.match(/store\.remove\w*\(/g) || []).length, 1, 'handler-т нэг л устгах дуудлага');
+  assert.match(h, /catch \{\s*return fail\(503, 'content_unavailable'\);/);
+
+  // cron: store-ийг deps-ээр (Blob-ийн SDK ачаалахгүй); БУСАД БҮХ АЖЛЫН ДАРАА (хувийн мэдээллийн цэвэрлэгээ, хямралын шалгалт,
+  // token-ийн шалгалтын хугацааг идэхгүй), статус бичихийн өмнө; ≥ 30 с үлдсэн үед л; алдаа тусгаарлагдсан
+  const c = src[CRON];
+  assert.ok(!localImports(CRON).includes(VIDEO_STORE));
+  const inCron = (re) => { const i = c.search(re); assert.ok(i >= 0, String(re)); return i; };
+  for (const earlier of [/syncUbCatalog\(/, /purgeBookingState\(/, /purgeExpired\(/, /purgeThreadMessages\(/, /purgeDraftExamples\(/, /rt\.guard\.check\(/, /checkPageToken\(/]) {
+    assert.ok(inCron(earlier) < inCron(/out\.videos = /), String(earlier));
+  }
+  assert.ok(inCron(/out\.videos = /) < inCron(/patchStatus\(\{ lastCronAt/));
+  assert.match(c, /out\.videos = !deps\.videoStore \? 'skipped:not_configured'\s*: Date\.now\(\) < deadline - 30_000/);
+  assert.match(c, /runSweep\(\{ store: deps\.videoStore, fs: rt\.store\.fs, now, log \}\)[\s\S]{0,120}\.catch\(\(\) => 'error'\)/);
+});
+
 test('архитектур: Claude-д зураг/видео/дуу явахгүй — хүсэлтэд зөвхөн текст (image/document блокгүй)', () => {
   const c = src['api/_lib/claude.js'] + src['api/_lib/social/prompt.js'];
   assert.ok(!/type:\s*['"](?:image|document)['"]/.test(c));
@@ -264,9 +362,10 @@ test('deploy: .vercelignore api/, package.json-ийг хаадаггүй; packag
   assert.deepEqual(v.crons, [{ path: '/api/cron/daily', schedule: '0 20 * * *' }]);
   assert.match(readFileSync(join(ROOT, '.gitignore'), 'utf8'), /^\/node_modules\/$/m);
   // api/-ийн доорх entry (Vercel функц) = зөвхөн эдгээр; туслах код «_»-тай хавтсанд
-  assert.deepEqual(API.filter((f) => !relative('api', f).split('/').some((p) => p.startsWith('_'))).sort(), ['api/admin-bookings.js', 'api/admin.js', 'api/content-image.js', 'api/cron/daily.js', 'api/messenger.js']);
+  assert.deepEqual(API.filter((f) => !relative('api', f).split('/').some((p) => p.startsWith('_'))).sort(), ['api/admin-bookings.js', 'api/admin-video.js', 'api/admin.js', 'api/content-image.js', 'api/cron/daily.js', 'api/messenger.js']);
   assert.equal(v.functions['api/admin.js'].maxDuration, 60);
   assert.equal(v.functions['api/admin-bookings.js'].maxDuration, 30);
+  assert.equal(v.functions['api/admin-video.js'].maxDuration, 30);
 });
 
 test('нууц: api/**-д нууцын утга, түлхүүрийн хэлбэр алга; env-ийн утгыг логлохгүй', () => {
