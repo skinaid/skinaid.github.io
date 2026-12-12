@@ -9,6 +9,10 @@
  *   1б. UB Beauty → settings/catalog үнэ, хугацаа (ub-catalog-sync.js; UBBEAUTY_SECRET_KEY-гүй бол алгасна)
  *   3. messenger_status/main: lastCronAt, env «тохируулсан эсэх» (boolean), Meta token-ийн шалгалт (байвал): `metaToken`
  *      (төлөв) + `metaTokenDetail` (Graph-ийн тоон код; амжилттай бол null)
+ *   4. Нүүр хуудасны видеоны хадгалалт (Vercel Blob): хаана ч холбогдоогүй үлдсэн файлыг арилгана (video-sweep.js;
+ *      store холбоогүй бол алгасна). Бусад бүх ажлын ДАРАА (статус бичихийн өмнө): удаан хариулах store нь хувийн
+ *      мэдээллийн цэвэрлэгээ, хямралын шалгалтын хугацааг идэхгүй. Store-ийг `deps.videoStore`-оор авна — энэ файл
+ *      Blob-ийн SDK-г ачаалахгүй
  * Хариунд зөвхөн тоо (хувийн мэдээлэлгүй).
  */
 import { configStatus, cronSecret } from './config.js';
@@ -18,12 +22,13 @@ import { metaConfig } from './social/meta-config.js';
 import { COL } from './store.js';
 import { describeError } from './errors.js';
 import { syncUbCatalog } from './ub-catalog-sync.js';
+import { runSweep } from './video-sweep.js';
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
 /**
  * @param {{ env?: Record<string, string|undefined>, getRuntime: () => any, fetchImpl?: typeof fetch, now?: () => Date, budgetMs?: number,
- *   log?: (m: string) => void }} deps
+ *   log?: (m: string) => void, videoStore?: { configured(): boolean, list(): Promise<any[]>, removeObjects(pathnames: string[]): Promise<void> } }} deps
  */
 export function createCronHandler(deps) {
   const env = deps.env ?? process.env;
@@ -91,6 +96,16 @@ export function createCronHandler(deps) {
         out.metaToken = state;
         if (Object.keys(detail).length) metaTokenDetail = detail;
       }
+      // Нүүр хуудасны видеоны хадгалалт: 48 цагаас хуучин, нийтэлсэн агуулгад байхгүй файл (нэг удаад ≤ 10 — video-sweep.js).
+      // Store өгөөгүй / холбоогүй бол алгасна; алдаа нь бусад ажлыг зогсоохгүй. СҮҮЛД ажиллана: хувийн мэдээллийн
+      // цэвэрлэгээ, хямралын шалгалтын хугацааг идэхгүй. Хугацааны төсөв: жагсаалт + Firestore get + устгах (тус бүр
+      // ≤ 10 с, ердийн үед < 1 с) — 30 с-ээс бага үлдсэн бол алгасна (маргааш)
+      out.videos = !deps.videoStore ? 'skipped:not_configured'
+        : Date.now() < deadline - 30_000
+          ? await runSweep({ store: deps.videoStore, fs: rt.store.fs, now, log })
+            .then((r) => (r.status === 'ok' ? `ok:${r.deleted}` : r.status))
+            .catch(() => 'error')
+          : 'skipped:time';
       await rt.store.patchStatus({ lastCronAt: now(), config: configStatus(env), metaToken: out.metaToken, metaTokenDetail });
     } catch (e) {
       log(`[messenger] cron алдаа: ${describeError(e)}`);
