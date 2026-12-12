@@ -3677,7 +3677,9 @@ test('төлбөрийн алхамд ЛАТИН бичвэр (2026-12-12, MAJOR
   // «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «zaa», «za za», «Tiim shuu») ч төлөв (PR B-ийн бие даасан шалгалт 2026-12-12)
   const o = setup();
   await toPay(o);
-  for (const text of ['ok', 'za', 'Za', 'OK', '👍', '50000', 'QPay-ээр төлсөн', 'zaa', 'okay', 'okey', 'oki', 'k', 'za za', 'ok ok', 'Tiim shuu', 'Yes!']) {
+  for (const text of ['ok', 'za', 'Za', 'OK', '👍', '50000', 'QPay-ээр төлсөн', 'zaa', 'okay', 'okey', 'oki', 'k', 'za za', 'ok ok', 'Tiim shuu', 'Yes!',
+    // эцсийн аудит (2026-12-12): үгийн сүүлийн давтагдсан үсэг, ≤ 5 давталт, «tegii», «daa» сул үг
+    'okeyy', 'za za za za', 'ok ok ok ok', 'Ok tegii', 'zaa daa']) {
     assert.ok((await say(o, text)).text.endsWith(PAY_PENDING), text);
   }
   assert.deepEqual([o.thread().state, o.thread().booking.step, offAt(o)], ['bot', 'pay', null]);
@@ -3695,7 +3697,10 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
   // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): захиалах / бүртгэх хэллэг, латин нэр + «bn» (дугаарын ард) ч захиална
   for (const text of [PHONE, `${PHONE} bn`, `${PHONE} baina`, `${PHONE} байна`, `${NAME} ${PHONE}`, `${PHONE} дээр холбогдоорой`, `Утас ${PHONE} шүү`, `Миний дугаар ${PHONE}`,
     `${PHONE} дугаараар захиалаарай`, `${PHONE} оруулаарай`, `${PHONE} цаг авмаар байна`, `${PHONE} zahialmaar bn`, `${PHONE} tsag avmaar bn`, `${PHONE} Batdorj bn`,
-    `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `Minii utas ${PHONE} bn`]) {
+    `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `Minii utas ${PHONE} bn`,
+    // эцсийн аудит (2026-12-12): хэний дугаар, «-nasan / Khasan» нэр, ТОМ үсэгтэй нэр, «мэдээлэл явуулаарай», англи сул үг, талархал
+    `${PHONE} eej mini`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
+    `${PHONE} BOLD`, `Bayarlalaa ${PHONE}`]) {
     const s = setup();
     await toSummary(s);
     assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
@@ -3713,7 +3718,12 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
   for (const [text, urgent] of [[`${PHONE} nuur havdaad bn`, true], [`${PHONE} uruul havdaad bn`, true], [`${PHONE} havdaj bn`, true], [`${PHONE} нүүр хорсоод байна`, false],
     [`Нүүр Хорсоод ${PHONE}`, false], ['Нүүр Хорсоод', false], ['991122334 nuur havdaad bn', true],
     // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэгтэй / болсон байдлын латин өгүүлбэр захиалга үүсгэж байв
-    [`${PHONE} havdsan bn`, true], [`${PHONE} Havdaad bn`, true], [`${PHONE} HAVDAAD BN`, true], [`${PHONE} Uvduud bn`, true], [`${PHONE} jiremsen bn`, false]]) {
+    [`${PHONE} havdsan bn`, true], [`${PHONE} Havdaad bn`, true], [`${PHONE} HAVDAAD BN`, true], [`${PHONE} Uvduud bn`, true], [`${PHONE} jiremsen bn`, false],
+    // эцсийн аудит (2026-12-12, MAJOR): латин шинжийн жагсаалтад ороогүй үг захиалга үүсгэж байв — одоо зөвшөөрөгдсөн жагсаалт
+    // (сул үг / нэрээс бусад латин үг → ажилтанд); кирилл «Хүндэрсэн». Сэдвийн текст — ерөнхий (латин «havdana», «yaaraltai»-д
+    // 103-тай текст өгөх нь тусдаа ажил — README)
+    [`${PHONE} havdana`, false], [`${PHONE} Havantai`, false], [`${PHONE} harshlaa`, false], [`${PHONE} Tsairlaa`, false], [`${PHONE} yaaraltai`, false],
+    [`${PHONE} my face is swollen`, false], [`Swelling ${PHONE}`, false], [`${PHONE} Хүндэрсэн`, false], [`${PHONE} margaash irne`, false]]) {
     const s = setup();
     await toSummary(s);
     const calls = s.claudeCalls.length;
@@ -3737,7 +3747,19 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
     `${PHONE} руу залгаад өгөөрэй`, `${PHONE} руу залгаад өгнө үү`, `${PHONE} дугаар руу холбогдож өгөөрэй`, `${PHONE} дугаарт бүртгээрэй`, `${PHONE} руу мессеж бичээрэй`,
     `${PHONE} руу смс илгээгээрэй`, `${PHONE} энэ дугаараар цаг аваарай`, `${PHONE} энэ дугаараар захиалъя`, `${PHONE} ruu zalgaarai`, `${PHONE} zalgaad ugnu uu`,
     `${PHONE} sms bichiarai`, `${PHONE} deer holbogdooroi`, `Ene ${PHONE} dugaar shuu`, `${PHONE} baina shuu dee`, `${PHONE} Banzragch bn`, `${PHONE} Б.Болд bn`,
-    `${PHONE} Банзрагч байна`]) assert.equal(F.isPhoneStepSentence(t), false, t);
+    `${PHONE} Банзрагч байна`,
+    // эцсийн аудит (2026-12-12): хэний дугаар, нэр, «мэдээлэл явуулаарай», англи сул үг, талархал, эхний үсэг
+    `${PHONE} eej mini`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
+    `${PHONE} medeelel yavuulaarai`, `My number is ${PHONE}`, `${PHONE} BOLD`, `Bayarlalaa ${PHONE}`, `B. Bold ${PHONE}`, `Call me ${PHONE} please`,
+    `${PHONE} end zalgaarai`]) assert.equal(F.isPhoneStepSentence(t), false, t);
+  // Өгсөн нэрийн үгийг жижиг үсгээр давтвал («99112233 bold», нэр нь «Bold») — өгүүлбэр биш; нэр өгөөгүй бол — өгүүлбэр
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold`, { knownName: 'Bold' }), false);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bat bold`, { knownName: 'Bat Bold' }), false);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold`), true);
+  assert.equal(F.isPhoneStepSentence(`${PHONE} bold havdaad bn`, { knownName: 'Bold' }), true);
+  // Хүчинтэй дугааргүй (захиалга үүсэхгүй) — зөвхөн латин өгүүлбэрийн / шинжийн үг: бусад үгтэй бол хуучнаар дахин асууна
+  for (const [t, want] of [['991122334 gehdee Bold', false], ['991122334 margaash irne', false], ['991122334 bold bn', true], ['991122334 harshlaa', true],
+    ['991122334 Havantai', true], ['991122334 nuur ulaigaad bn', true], ['991122334 bn', false]]) assert.equal(F.isPhoneStepSentence(t, { booking: false }), want, t);
   for (const t of [`${PHONE} havdaj bn`, `${PHONE} garch bn`, `${PHONE} nuur havdaad bn`, `${PHONE} нүүр хорсоод байна`, `${PHONE} хавдаж байна`, `Нүүр Хорсоод ${PHONE}`,
     `${PHONE} залгаарай, нүүр хавдаад байна`,
     // PR B-ийн бие даасан шалгалт (2026-12-12, MAJOR): том үсэг, болсон байдал, «-laa», нэр үг; хэллэгийг хассан ч шинж үлдэнэ
@@ -3745,7 +3767,12 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
     `${PHONE} Ulaisan bn`, `${PHONE} Tuurlaa bn`, `${PHONE} Muu bn`, `${PHONE} bold bn`, `${PHONE} Mahmood`, `${PHONE} zalgaarai nuur havdaad bn`,
     `Батга гараад байна ${PHONE} дугаараар захиалаарай`, `${PHONE} руу залгаад өгөөрэй, нүүр хавдаад байна`, `${PHONE} хар болж байна`,
     // мэдэж үлдээсэн: «болж байна» — өгүүлбэр (ажилтанд; «хар болж байна» мэт шинжийг алгасахгүйн тулд)
-    `${PHONE} bolj bn`, `${PHONE} болж байна уу`]) assert.equal(F.isPhoneStepSentence(t), true, t);
+    `${PHONE} bolj bn`, `${PHONE} болж байна уу`,
+    // эцсийн аудит (2026-12-12, MAJOR): жагсаалтад ороогүй латин шинж, англи, том үсэгтэй шинжийн үг, кирилл «Хүндэрсэн / Цайрлаа»;
+    // бусад латин үг (аюулгүй тал — «margaash irne»)
+    `${PHONE} havdana`, `${PHONE} Havantai`, `${PHONE} harshlaa`, `${PHONE} Tsairlaa`, `${PHONE} Yaaraltai`, `${PHONE} swelling`, `Swelling ${PHONE}`,
+    `${PHONE} my face is swollen`, `${PHONE} Хүндэрсэн`, `${PHONE} Цайрлаа`, `${PHONE} margaash irne`, `${PHONE} Ulaan Bolson`, `${PHONE} HELP`,
+    `I cant breathe ${PHONE}`, `${PHONE} Huurai bn`, `${PHONE} Havantai bn`, `${PHONE} tuuralt garlaa`, `${PHONE} zagatnah yum`]) assert.equal(F.isPhoneStepSentence(t), true, t);
 });
 
 test('төлөгдөөгүй төлөвийн хариу (2026-12-12, F2): «Төлсөн бол дахин төлөх шаардлагагүй…» мөртэй, QPay товч хэвээр; урт үйлчилгээний нэр, зургийн сануулга, танилцуулгатай ч товчтой мессежийн 640 тэмдэгтэд бүтнээрээ багтана', () => {

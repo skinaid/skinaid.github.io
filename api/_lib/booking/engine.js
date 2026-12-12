@@ -436,7 +436,9 @@ export function createBookingEngine(deps) {
         // хорсоод байна») хуучнаар AI замаар. `note.unread` — хаалтын мөч = мессеж + 8 с (төлбөрийн алхмын салаатай ижил)
         // `!code` — хуучин / танигдаагүй товчны гарчиг үйлчлүүлэгчийн бичвэр биш (хамгаалалт: одоогийн товчны гарчиг өгүүлбэр биш)
         const toAi = !phone && c?.kind !== 'phone' && c?.kind !== 'name' && !F.isUnreadable(text);
-        if (!toAi && !code && F.isPhoneStepSentence(text)) {
+        // Хүчинтэй дугаартай бол (захиалга үүсэх гэж буй) латин үгийг зөвшөөрөгдсөн жагсаалтаар — сул үг / нэрээс бусад нь
+        // өгүүлбэр; өгсөн нэрийн үгийг жижиг үсгээр давтвал («99112233 bold») өгүүлбэр биш (эцсийн аудит 2026-12-12)
+        if (!toAi && !code && F.isPhoneStepSentence(text, { knownName: state.name, booking: Boolean(phone) })) {
           note.unread = true;
           return end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true });
         }
