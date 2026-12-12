@@ -10,7 +10,7 @@ const groups = {
 const attrs = { map: 'Google Maps холбоос', position: 'Дараалал (0 бол нуух)', title: 'Тайлбар', src: 'Зураг', alt: 'Зургийн тайлбар', href: 'Холбоос', placeholder: 'Талбарын жишээ', content: 'Хайлтын мэдээлэл' };
 const shared = 'header.header,footer.footer,.drawer,.mobile-bar';
 const textLabels = { H1: 'Үндсэн гарчиг', H2: 'Гарчиг', H3: 'Дэд гарчиг', P: 'Тайлбар', A: 'Холбоосын нэр', BUTTON: 'Товчны нэр', TITLE: 'Хуудасны гарчиг' };
-const skip = 'script,style,svg,noscript,template,[data-home],#treatList,#treatChips,#priceList,[data-site],[data-count],#faq .faq__item,[data-videos],#ub-done,#ub-alert,#ub-service,#ub-slots,.form__ok,.sr-only,[data-pack-count],[data-pack] h3,.pack__price strong';
+const skip = 'script,style,svg,noscript,template,[data-home],#treatList,#treatChips,#priceList,#hubList .toc,#hubList h2,#hubList .list,[data-site],[data-count],#faq .faq__item,[data-videos],#ub-done,#ub-alert,#ub-service,#ub-slots,.form__ok,.sr-only,[data-pack-count],[data-pack] h3,.pack__price strong';
 const htmlSpace = /[\t\n\r ]+/g;
 const clean = (s) => s.replace(htmlSpace, ' ').trim();
 function hash(value) {
@@ -63,7 +63,10 @@ export function contentFields(doc, path, { includeCommon = false } = {}) {
     const label = [context, el.dataset.contentLabel || attrs[kind] || textLabels[el.tagName] || 'Бичвэр'].filter(Boolean).join(' · ');
     // Keep photo overrides when a developer replaces the underlying static photo file.
     const signature = special ? special : value;
-    const sig = hash([group, kind, el.tagName, signature].join('\0'));
+    // Hub (/emchilgee): ангиллын хэсэг deploy бүрт каталогоос хамаарч гарч, алга болдог. Хэсгийн id-г гарын үсэгт оруулснаар
+    // ижил бичвэртэй талбарын дугаар (nth) бусад хэсгээс хамаарахгүй — bake (статик DOM), admin, сайт (bake хийсэн DOM) ижил ID олно.
+    const scope = el.closest('#hubList > section[id]')?.id;
+    const sig = hash([group, kind, el.tagName, signature, ...(scope ? [scope] : [])].join('\0'));
     const occurrenceKey = (common ? 'common' : 'page') + sig;
     const nth = occurrences.get(occurrenceKey) || 0;
     occurrences.set(occurrenceKey, nth + 1);

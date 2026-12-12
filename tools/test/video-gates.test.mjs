@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import * as now from '../../assets/js/site-content.js';
-import * as old from './fixtures/site-content-307117e.js';
+import * as old from './fixtures/site-content-d1ec4da.js';
 
 const { VIDEO_KEY, VIDEO_EXTRA_KEY, MAX_VIDEOS, hostedVideo, hostedVideoId, validVideos, validVideoList, videoList, videosToMemory, videosToStored,
   videoCardsHTML, videoItems, videoPoster, renderPublicContent, restoreContent, parseContent, VIDEO_SRC_PATTERNS } = now;
@@ -302,15 +302,17 @@ test('a visitor who is watching a video keeps the player when newer content arri
   assert.equal(other.querySelector('#videos').hidden, false);
 });
 
-// ---------- Буцаалтын аюулгүй байдал: 307117e-ийн site-content.js-ийг ШИНЭ өгөгдөл дээр ажиллуулна ----------
+// ---------- Буцаалтын аюулгүй байдал: d1ec4da-ийн site-content.js-ийг ШИНЭ өгөгдөл дээр ажиллуулна ----------
+// d1ec4da = энэ өөрчлөлтийг нийлүүлэхийн өмнөх main (2026-12-12). Код буцаавал сайт яг тэр файл руу буцна. main дахин урагшилж
+// site-content.js өөрчлөгдвөл хуулбарыг шинэчилнэ: git show <main>:assets/js/site-content.js > fixtures/site-content-<main>.js
 
 test('the frozen copy of the old module is the real one', () => {
-  const path = fileURLToPath(new URL('./fixtures/site-content-307117e.js', import.meta.url));
+  const path = fileURLToPath(new URL('./fixtures/site-content-d1ec4da.js', import.meta.url));
   const bytes = readFileSync(path);
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), '0182c3343edb19fdfd90cf309a2f39a8831a0a63921bf2769d6b81647600c970');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), '5800e21b3b712d228062894964dfc2183031f78a77a18b10b2b0cf7594826f73');
   let original = null;
-  try { original = execFileSync('git', ['show', '307117e:assets/js/site-content.js'], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 22 }); } catch { /* git эсвэл түүх алга (хуулбар) — sha256 хангалттай */ }
-  if (original) assert.ok(original.equals(bytes), 'fixture equals git show 307117e:assets/js/site-content.js');
+  try { original = execFileSync('git', ['show', 'd1ec4da:assets/js/site-content.js'], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 22 }); } catch { /* git эсвэл түүх алга (хуулбар) — sha256 хангалттай */ }
+  if (original) assert.ok(original.equals(bytes), 'fixture equals git show d1ec4da:assets/js/site-content.js');
 });
 
 test('old data renders byte-identically with the old and the new module', () => {
