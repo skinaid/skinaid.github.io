@@ -773,7 +773,9 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .is-admin .field input:focus, .is-admin .field select:focus, .is-admin .field textarea:focus,
 .is-admin .select-inline select:focus, .is-admin .search input:focus { border-color: var(--purple); box-shadow: 0 0 0 3px rgba(101, 65, 134, .14); }
 .is-admin .field textarea { min-height: 84px; line-height: 1.5; }
-.is-admin .ms-rate textarea { min-height: 7rem; field-sizing: content; overflow-wrap: anywhere; }
+/* Тэмдэглэл / «Зөв хариу»: буулгасан бүтэн хариу гүйлгэхгүйгээр харагдана (агуулгаараа сунана); хэт урт бол дэлгэцийн
+   80%-д зогсож дотроо гүйлгэнэ. field-sizing-гүй хөтөчид том суурь өндөр + гараар сунгах бариул. */
+.is-admin .ms-rate textarea { min-height: 140px; max-height: 80vh; field-sizing: content; overflow-wrap: anywhere; resize: vertical; }
 .is-admin .hint { font-size: 12px; }
 
 /* Чип (шүүлтүүр) */
@@ -911,6 +913,7 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 .menu a:hover { background: #ffffff18; color: white; }
 .menu a[aria-current="page"] { color: white; background: var(--purple); box-shadow: inset 3px 0 var(--purple-300); }
 .nav__ic { display: grid; }
+.nav__ic .ic { width: 16px; height: 16px; }
 .nav__short { display: none; }
 .nav__label, .nav__group { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .nav__group:not(:first-child) + a { margin-top: 12px; }
