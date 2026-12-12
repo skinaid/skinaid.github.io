@@ -404,6 +404,16 @@ function matchesKnown(words, knownName) {
   return known.length > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.some((k) => nearKnown(w, k)));
 }
 /**
+ * Бичсэн үгс өгсөн нэрийн үгстэй ЯГ таарах эсэх (том / жижиг үсэг хамаагүй; зураас / цэгээр хуваана; нэг үсгийн товчлол болно).
+ * `matchesKnown` шиг ойролцоо БИШ: «Батгатай», «батга болдоггүй» нь «Бат Болд»-той ойролцоо боловч өгсөн нэр биш — тийм бичвэрийг
+ * «танигдсан оролт» гэж үзвэл уншаагүй агуулга тэмдэглэгдэхгүй үлдэнэ (7-р шалгалт). Зөвхөн `isNameGuess`-д; маскийн дүрэм хэвээр.
+ */
+function exactKnown(words, knownName) {
+  const plain = words.flatMap((w) => w.toLowerCase().split(/[.-]+/u)).filter(Boolean);
+  const known = new Set(String(knownName ?? '').toLowerCase().split(/[\s.-]+/u).filter((k) => k.length >= 2));
+  return known.size > 0 && plain.some((w) => w.length > 1) && plain.every((w) => w.length === 1 || known.has(w));
+}
+/**
  * Үгс нь ТОДОРХОЙ нэр мөн үү (нэрийн хэлбэрийг parseName шалгасны дараа). Богино өгүүлбэр («Нүд харахгүй болчихлоо», «Толгой
  * эргээд», «Цуцлаарай») нэрийн хэлбэртэй ч нэр БИШ — тэдгээрийг нууцалж, AI-гүй хариулбал эмнэлгийн агуулга алдагдана. Иймээс
  * зөвхөн: нэрээ хэлж буйг заасан (`marked`); захиалгад өгсөн нэртэйгээ таарсан (`knownName`); товчлолтой («Б. Дорж», «Б.Дорж»,
@@ -453,12 +463,13 @@ export function classifyPrivate(text, opt = {}) {
 }
 /**
  * Утасны алхамд `classifyPrivate` «нэр» гэж авсан хэсэг (дан нэр, эсвэл дугаарын хажуугийн нэр) нь захиалгад аль хэдийн өгсөн
- * нэртэй ТААРААГҮЙ юу — хэлбэрээр нь л (том үсгээр эхэлсэн үгс, «… гэдэг», «миний нэр …», «Б. Дорж») нэр гэж ТААСАН. Тийм бичвэр
+ * нэртэй ЯГ ТААРААГҮЙ юу — хэлбэрээр нь (том үсгээр эхэлсэн үгс, «… гэдэг», «миний нэр …», «Б. Дорж») эсвэл өгсөн нэртэй
+ * ойролцоогоор нь («Батгатай» ~ «Бат») л нэр гэж ТААСАН. Тийм бичвэр
  * хаягддаг (нэр болохгүй, «[нэр]» / «[утас]» болж нуугдана) — «Ухаан Алдлаа», «нүүр хорсоод гэдэг» мэт өгүүлбэр ч энд ордог тул
  * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
  */
 export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
-/** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй таараагүй — хэлбэрээр нь л таасан) талбартай */
+/** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй яг таараагүй — таасан) талбартай */
 function classify(text, opt = {}) {
   const s = tidy(text);
   if (!s) return null;
@@ -468,11 +479,11 @@ function classify(text, opt = {}) {
   const words = rest.match(/\p{L}[\p{L}.-]*/gu) ?? [];
   const plain = (w) => w.toLowerCase().replace(/[.-]+$/u, '');
   const extra = words.filter((w) => !PHONE_FILLER.has(plain(w)) && !(parts.length && MONEY_WORDS.has(plain(w))));
-  // Нэрийн хэлбэр: null (нэр биш) | { guess } — guess: өгсөн нэртэй таараагүй (хэлбэрээр нь л нэр гэж авсан)
+  // Нэрийн хэлбэр: null (нэр биш) | { guess } — guess: өгсөн нэртэй ЯГ таараагүй (хэлбэрээр / ойролцоогоор нь л нэр гэж авсан)
   const shaped = (core, marked) => {
     const w = core ? core.split(' ') : [];
     if (!w.length || !nameShape(w, opt.knownName, marked, oneLine(text))) return null;
-    return { guess: !matchesKnown(w, opt.knownName) };
+    return { guess: !exactKnown(w, opt.knownName) };
   };
   if (parts.length) {
     const named = extra.filter((w) => !NAME_WORDS.has(plain(w)));

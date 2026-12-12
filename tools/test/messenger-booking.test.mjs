@@ -3089,7 +3089,8 @@ test('«төлчихлөө» бичвэрийн зам — 5-р шалгалт (
 test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (2026-12-12): уншилгүй залгисан бичвэрийн үлдсэн оролтын цэгүүд (зөв дугаар + өөр агуулга, утасны алхамд хаягдсан «нэр», хугацаа нь дууссан нэрийн алхам); латин үсэгтэй цэвэр төлбөрийн яриа хаахгүй; урт хуучин мессежүүд шинэ эрсдэлтэй мессежийг таслахгүй', async () => {
   // (а) Утасны алхам: ЗӨВ дугаар + өөр агуулга нэг мессежид → захиалга хуучнаар үүснэ (AI дуудахгүй), гэхдээ үлдсэн бичвэрийг хэн ч
   // уншаагүй → хаалттай; дараа нь «Ажилтантай ярих» (гэмгүй) → «Төлчихлөө»: бот дуугүй, товч хариулна
-  for (const text of ['99112233 gehdee nuur ulaigaad bn', '99112233 нүд харахгүй болчихлоо', 'Ухаан Алдлаа 99112233', 'Нэр Дорж Сүрэн 99112233']) {
+  // («99112233 батга болдоггүй» — өгсөн нэр «Бат Болд»-той ОЙРОЛЦОО үгс: маскийн дүрэм нэр гэж авдаг ч өгсөн нэр биш; 7-р шалгалт)
+  for (const text of ['99112233 gehdee nuur ulaigaad bn', '99112233 нүд харахгүй болчихлоо', 'Ухаан Алдлаа 99112233', 'Нэр Дорж Сүрэн 99112233', '99112233 батга болдоггүй']) {
     const v = setup();
     await toSummary(v);
     const vCalls = v.claudeCalls.length;
@@ -3099,6 +3100,16 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     assert.match((await say(v, 'Ажилтантай ярих')).text, HANDOFF_RE);
     await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн уншаагүй агуулгын дараа: ${text}`);
     assert.ok((await tapPay(v, v.records()[0].id.slice(3))).text.endsWith(PAY_PENDING));
+  }
+  // (а2) Илгээх боломжгүй үед (ярианы өдрийн илгээлтийн таг дүүрсэн) утасны алхамд ирсэн зөв дугаар + өөр агуулга: хариу ч, захиалга ч
+  // үгүй ('drop') — гэхдээ тэр бичвэрийг хэн ч уншаагүй хэвээр → хаалттай. Дан дугаар хаягдсан бол уншаагүй агуулга алга — хаахгүй
+  for (const [text, shut] of [['99112233 gehdee nuur ulaigaad bn', true], ['99112233 нүд харахгүй болчихлоо', true], [PHONE, false]]) {
+    const d = setup();
+    await toSummary(d);
+    d.fake.seed(`messenger_threads/${HASH}`, { ...d.thread(), sendDayCount: 40 }, encodeFields);
+    const dSends = d.sends.length;
+    assert.equal(await say(d, text), undefined, text);
+    assert.deepEqual([d.sends.length, d.ub.posts().length, closed(d), d.thread().state, d.thread().booking.step, await pendingCount(d)], [dSends, 0, shut, 'bot', 'phone', 0], `илгээх боломжгүйгээс хаягдсан мессеж: ${text}`);
   }
   // …дугаар + туслах үг / ӨГСӨН нэр л бол танигдсан оролт — хаахгүй, бичвэрийн зам нээлттэй
   for (const text of [`${NAME} ${PHONE}`, `Утас ${PHONE} шүү`, `Миний нэр ${NAME}, утас ${PHONE}`]) {
@@ -3114,8 +3125,9 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   // (б) Утасны алхамд «тодорхой нэр» гэж ангилагдсан боловч ӨГСӨН нэртэй таараагүй бичвэр (том үсгээр бичсэн өгүүлбэр, «… гэдэг»,
   // өөр нэр): «Нэр засах» руу заагаад ХАЯГДАНА — нэр болохгүй, хураангуйд харагдахгүй, AI уншихгүй → хаалттай. Өгсөн нэрээ давтсан
   // бол танигдсан оролт; гараар бичсэн «Нэр засах» бол тушаал — хаахгүй
+  // («Батгатай», «Болдоо» — өгсөн нэртэй ойролцоо боловч ЯГ биш: танигдсан оролт биш; 7-р шалгалт)
   for (const [text, guess] of [['Ухаан Алдлаа', true], ['НҮД ХАРАХГҮЙ БОЛЧИХЛОО', true], ['нүүр хорсоод гэдэг', true], ['Миний нэр Дорж Сүрэн', true], ['Б. Дорж', true],
-    [NAME, false], ['Бат', false], [`Миний нэр ${NAME}`, false], ['Б. Болд', false]]) {
+    ['Батгатай', true], ['Болдоо', true], [NAME, false], ['Бат', false], ['бат болд', false], [`Миний нэр ${NAME}`, false], ['Б. Болд', false]]) {
     assert.equal(F.isNameGuess(text, NAME), guess, text);
     const k = setup();
     await toSummary(k);
@@ -3124,7 +3136,7 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
     assert.deepEqual([k.thread().booking.step, k.thread().booking.name, closed(k), k.claudeCalls.length], ['phone', NAME, guess, kCalls], text);
   }
   // …дугаар нь буруу (9 орон) + тааварласан нэр: дугаарыг дахин асууна, нэр шиг хэсэг хаягдсан → хаалттай; өгсөн нэртэй бол үгүй
-  for (const [text, guess] of [['Ухаан Алдлаа 991122334', true], [`${NAME} 991122334`, false]]) {
+  for (const [text, guess] of [['Ухаан Алдлаа 991122334', true], ['991122334 батгатай', true], [`${NAME} 991122334`, false]]) {
     const k = setup();
     await toSummary(k);
     assert.ok((await say(k, text)).text.startsWith(F.NOTICE.phoneRetry), text);
@@ -3132,8 +3144,10 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   }
   // (isNameGuess нь classifyPrivate-ийн хариуг өөрчлөхгүй — маск хуучнаар)
   assert.deepEqual([F.classifyPrivate('Ухаан Алдлаа', { knownName: NAME, fragments: true }), F.classifyPrivate('Ухаан Алдлаа 99112233', { knownName: NAME, fragments: true }),
-    F.isNameGuess('99112233 нүд харахгүй болчихлоо', NAME), F.isNameGuess('нүд харахгүй болчихлоо', NAME), F.isNameGuess(PHONE, NAME), F.isNameGuess('', NAME)],
-  [{ kind: 'name', mask: '[нэр]' }, { kind: 'phone', mask: '[утас]' }, false, false, false, false]);
+    F.isNameGuess('99112233 нүд харахгүй болчихлоо', NAME), F.isNameGuess('нүд харахгүй болчихлоо', NAME), F.isNameGuess(PHONE, NAME), F.isNameGuess('', NAME),
+    // зураастай нэр: «Бат-Эрдэнэ» ба «Бат Эрдэнэ» ижил; «Батга» ойролцоо л
+    F.isNameGuess('Бат-Эрдэнэ', 'Бат-Эрдэнэ'), F.isNameGuess('Бат Эрдэнэ', 'Бат-Эрдэнэ'), F.isNameGuess('Батга', 'Бат-Эрдэнэ'), F.classifyPrivate('Батгатай', { knownName: NAME, fragments: true })],
+  [{ kind: 'name', mask: '[нэр]' }, { kind: 'phone', mask: '[утас]' }, false, false, false, false, false, false, true, { kind: 'name', mask: '[нэр]' }]);
   const k2 = setup();
   await toSummary(k2);
   await say(k2, 'Нэр засах');

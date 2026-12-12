@@ -319,7 +319,9 @@ export function createPipeline(deps) {
           if (fr.type === 'drop') {
             await store.finishEvents(plan.eventStatus);
             actions.push('flow_blocked');
-            return { release: { ...base, ...fr.always } };
+            // Хариу яваагүй ч урсгал уншилгүй залгисан бичвэр (`fr.unread`) хаах шалтгаан хэвээр (доорх 'reply'-тай ижил мөч)
+            const off = fr.unread === true ? { payTextOff: latestOf([nextThread.payTextOff, causeAt(replyTo)]) } : {};
+            return { release: { ...base, ...fr.always, ...off } };
           }
           if (fr.type === 'reply') {
             const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr });
