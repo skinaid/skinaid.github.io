@@ -3206,6 +3206,22 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
   assert.match((await say(e, 'Сайн байна уу')).text, HANDOFF_RE);
   assert.deepEqual([e.thread().state, lastDraft(e).signals.includes('side_effect')], ['human', true], 'эхэнд бичсэн эрсдэлтэй мессеж 70 урт мессежийн цаанаас уншигдсан');
 
+  // …өргөн оролт ЭНЭ багцын `userText`-ийг орлохгүй — НЭМЭГДЭНЭ: дараалал алдагдаж хоцорч ирсэн мессеж (түүхэнд ботын хариуны ӨМНӨ
+  // байрлана — хариулаагүй сүүлд орохгүй, зөвхөн багцын текстээр уншигдана) төлөвийн мөртэй ярианд ч эрсдэлийн шалгалтад орно
+  const l = setup();
+  const early = l.clock().getTime() + 2500;   // эхний мессеж (+2 с) ба ботын эхний хариу (+3 с)-ын хооронд
+  const lp = await toHumanAtPay(l);
+  await quietly(l, lp.calls, () => say(l, 'Маргааш ажиллах уу'), 'ажилтных ярианы уншаагүй бичвэр');
+  assert.ok((await tapPay(l, lp.ref)).text.endsWith(PAY_PENDING));
+  toBot(l);
+  l.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+  l.advance(3000);
+  const lSends = l.sends.length;
+  await l.post(body([item(l, 'Нүүр хавдаад улайгаад байна', { ts: early }), item(l, 'Сайн байна уу')]));
+  assert.equal(l.sends.length, lSends + 1);
+  assert.match(l.sends.at(-1).text, HANDOFF_RE);
+  assert.deepEqual([l.thread().state, lastDraft(l).signals.includes('side_effect')], ['human', true], 'хоцорч ирсэн эрсдэлтэй мессеж төлөвийн мөртэй ярианд уншигдсан');
+
   // unansweredUserText: анхдагч таслалт хуучнаар (ЭХНИЙ 2000 тэмдэгт — ноорогийн userText өөрчлөгдөөгүй); `max` — өөр дээд урт
   const many = Array.from({ length: 30 }, (_, i) => ({ role: 'user', text: `${LONG} (${i})` }));
   const whole = many.map((m) => m.text).join('\n');
