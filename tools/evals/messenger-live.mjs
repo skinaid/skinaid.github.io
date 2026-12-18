@@ -16,7 +16,7 @@ import vm from 'node:vm';
 import { buildKnowledge } from '../../api/_lib/knowledge.js';
 import { buildSocialRequest } from '../../api/_lib/social/prompt.js';
 import { decideReply, parseProposal } from '../../api/_lib/social/policy.js';
-import { redactForLlm } from '../../api/_lib/guardrails.js';
+import { redactChatText } from '../../api/_lib/guardrails.js';
 import { createClaudeCaller, costMicroUsd } from '../../api/_lib/claude.js';
 import { compareRuns, gradeCase, summarize, userTextOf } from '../../api/_lib/eval.js';
 
@@ -50,7 +50,7 @@ let spent = 0;
 let stopped = false;
 async function runOne(c) {
   if (stopped) return;
-  const turns = c.turns.map((t) => ({ role: t.role, text: redactForLlm(t.text), attachments: [] }));
+  const turns = c.turns.map((t) => ({ role: t.role, text: redactChatText(t.text), attachments: [] }));
   const userText = userTextOf({ turns });
   const req = buildSocialRequest({ catalog: k.catalog, examples: k.examples, turns });
   const t0 = Date.now();

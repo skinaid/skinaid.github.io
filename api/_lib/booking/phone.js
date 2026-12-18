@@ -6,7 +6,7 @@
  * Дүрэм = UB Beauty-ийн src/lib/phone.ts (normalizePhone, isMnMobile)-тэй ИЖИЛ: цифрээс бусдыг хасна, 8-аас урт бөгөөд
  * 976-аар эхэлбэл угтварыг хасна, 8 орон, 5–9-өөр эхэлнэ.
  */
-import { findPii } from '../guardrails.js';
+import { scanChatPii } from '../guardrails.js';
 
 export const MN_MOBILE_RE = /^[5-9]\d{7}$/;
 
@@ -17,29 +17,60 @@ export function normalizeMnMobile(raw) {
   return MN_MOBILE_RE.test(d) ? d : null;
 }
 
+/** Цифрийн тоо (NFKC-ийн дараах бичвэрт) */
+const digitCount = (s) => (s.match(/\d/g) || []).length;
+
+/**
+ * Дугаарын хажууд ирдэг, өөр утга нэмдэггүй үгс: flow.js-ийн туслах үгс («Утас: 99112233», «Миний дугаар 99112233 байна»)
+ * + «Ок», «Мэ» (энэ байна), «Ут» (утас). Энэ модулийнх — flow.js-ийн жагсаалт өөрчлөгдвөл энд зөвхөн илүү хатуу (дахин асуух)
+ * болно. guardrails.js-ийн бусад богино үг («Та», «Би», «Ба», «Ээ»… + дугаар) нуухад «[утас]» болдог ч ЭНД туслах үг БИШ —
+ * регистрийн үсэг байж болох тул («Ба 85032114») захиалга үүсгэхгүй (өмнө нь ч «[РД]» — дахин асуудаг байв; аудит 2026-12-12).
+ */
+const PHONE_FILLER = new Set(['за', 'заа', 'утас', 'утасны', 'утсаа', 'утсны', 'дугаар', 'дугаараа', 'дугаарыг', 'миний', 'маань', 'минь', 'нь', 'энэ',
+  'бол', 'шүү', 'шдээ', 'шд', 'байна', 'гэсэн', 'гар', 'холбоо', 'барих', 'холбогдох', 'utas', 'dugaar', 'za', 'tel', 'phone', 'mobile', 'number',
+  'ок', 'ok', 'мэ', 'ут']);
+/** Дугаараас гадна зөвхөн туслах үг (нэр, өөр утгатай үг байхгүй) — «Утас-[ ]», «Миний дугаар [ ] шүү» @param {string} rest */
+const fillerOnly = (rest) => (rest.match(/\p{L}[\p{L}.-]*/gu) ?? []).every((w) => PHONE_FILLER.has(w.toLowerCase().replace(/[.-]+$/u, '')));
+/**
+ * Регистр шиг: хоёр үсэгтэй үгэнд шууд эсвэл цэг, зураас, хаалт, үл үзэгдэх тэмдэгтээр НААЛДСАН цифр («Ба.85032114»,
+ * «Та–85032114», «Ут.99112233», «За74‎95‎18‎70»; «УБ-85032114» нь «[РД]»), эсвэл ТОМ хоёр дахь үсэгтэй үг + зай + цифр
+ * («ЗА 74‎95‎18‎70», «OK 9911 - 2233» — REGISTER_RE-ийн богино үгийн үл хамаарал шиг: зөвхөн жижиг / эхний үсэг нь том). Шинэ
+ * хэлбэрт (`wide`) захиалга үүсгэхгүй — өмнө нь ч танигддаггүй байв (аудит 2026-12-12).
+ */
+const REGISTER_LIKE_RE = /(?<!\p{L})(?:\p{L}{2}[.()\/\-‐-―−\p{Cf}\uFE0E\uFE0F\u20E3]*|\p{L}\p{Lu}[^\S\uFEFF]+)\d/u;
+
 /**
  * Нэг мессежийн авч яваа ЦОР ГАНЦ утас. Meta-ийн «утасны дугаараа илгээх» товчны payload зөв бол түүнийг; эс бөгөөс
- * түүхий текстэд (нууцлалын «[утас]»-тай ИЖИЛ regex — guardrails.js findPii) олдсон бүх утас НЭГ л Монгол дугаар байвал.
- * Хоёр өөр дугаар, гадаад дугаар, олдоогүй → null (таамаглахгүй — «дугаараа дахин илгээнэ үү»).
+ * түүхий текстэд (ярианы нууцлалын «[утас]»-тай ИЖИЛ дүрэм — guardrails.js scanChatPii) олдсон бүх утас НЭГ л Монгол дугаар байвал:
+ * «99112233», «Утас-99112233», «9911 - 2233», «9911/2233», «За 99112233», «Дугаар нь 99112233». Өмнө нь танигддаггүй байсан
+ * хэлбэрт (`wide` — өргөн хэлбэр, богино үгтэй) дугаараас гадна ЗӨВХӨН туслах үг байх ёстой (өөр цифр, регистр шиг «Ба.85032114»,
+ * «ЗА 9911 - 2233» ч болохгүй): «Утас-99112233 Амьсгал Давчдаад», «Бат Болд 9911 - 2233» → null, өмнөх шигээ дахин асууна
+ * (нэрийн хэлбэртэй ч өөр утгатай үгээс захиалга үүсгэж, тэдгээрийг «[утас]» дор нуухгүй — 2026-12-12, утасны алхмын засвараас
+ * үл хамааран аюулгүй).
+ * Хоёр өөр дугаар, гадаад дугаар, 9+ оронтой тоо, регистрийн дугаар («УБ99112233», «ЗА 99112233»), мөнгөний тэмдэгтэй дугаар
+ * («99112233₮», «99112233 төг» — нуугдана, гэхдээ мөнгө байж болно), олдоогүй → null (таамаглахгүй — «дугаараа дахин илгээнэ үү»).
  * @param {unknown} rawText @param {unknown} [rawQuickReplyPayload] @returns {string|null}
  */
 export function pickLivePhone(rawText, rawQuickReplyPayload) {
   const fromButton = typeof rawQuickReplyPayload === 'string' ? normalizeMnMobile(rawQuickReplyPayload) : null;
   if (fromButton) return fromButton;
   if (typeof rawText !== 'string' || !rawText) return null;
-  const hits = findPii(rawText).filter((h) => h.kind === 'phone');
-  if (!hits.length) return null;
-  const found = new Set();
-  let rest = rawText.normalize('NFKC');
-  for (const h of hits) {
-    const p = normalizeMnMobile(h.match);
-    if (!p) return null;
-    found.add(p);
-    rest = rest.split(h.match).join(' ');
+  const { hits, rest } = scanChatPii(rawText);
+  // Мөнгөний тэмдэгтэй дугаарыг (`money`) авахгүй — цифр нь доорх үлдэгдэлд тоологдож null болно
+  const phones = hits.filter((h) => h.kind === 'phone' && !h.money);
+  if (!phones.length) return null;
+  // Олдсон дугаараас гадна өөр урт тоо (нуугаагүй цифр, хоёр дахь дугаар утасны regex-ийн заагт таарахгүй үлддэг — «99112233
+  // 88112233»; РД, урт дугаар, мөнгөний тэмдэгтэй тоо) байвал аль нь болохыг таамаглахгүй. Жижиг тоо («2 цагт») саад биш.
+  const other = digitCount(rest) + hits.filter((h) => !phones.includes(h)).reduce((n, h) => n + digitCount(h.match), 0);
+  if (other > 2) return null;
+  // Шинээр танигдсан хэлбэр (`wide`): дугаараас гадна ЗӨВХӨН туслах үг. Өөр хувийн мэдээлэл (имэйл, РД…), өөр ЯМАР Ч цифр
+  // («Ок (50) )(52) (64) (87(81» — 4+ тусгаарлагчийн цаана үлдсэн тоо), туслах бус үг, эсвэл регистр шиг (REGISTER_LIKE_RE) бол
+  // өмнөх шигээ таамаглахгүй
+  if (phones.some((h) => h.wide) && (hits.length > phones.length || other > 0 || !fillerOnly(rest) || REGISTER_LIKE_RE.test(rawText.normalize('NFKC')))) {
+    return null;
   }
-  // Олдсон дугаараас гадна өөр урт тоо (хоёр дахь дугаар утасны regex-ийн заагт таарахгүй үлддэг — «99112233 88112233») байвал
-  // аль нь болохыг таамаглахгүй
-  if ((rest.match(/\d/g) || []).length > 2) return null;
+  const found = new Set(phones.map((h) => normalizeMnMobile(h.match)));
+  if (found.has(null)) return null;
   return found.size === 1 ? [...found][0] : null;
 }
 

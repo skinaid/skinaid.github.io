@@ -25,7 +25,7 @@
 import { anthropicConfigured } from './config.js';
 import { AuthError, createTokenVerifier } from './admin-auth.js';
 import { readBody } from './webhook.js';
-import { redactForLlm } from './guardrails.js';
+import { redactChatText } from './guardrails.js';
 import { ADMIN_TESTS_PER_DAY, adminTestCostPerMonth, adminTestsPerMonth, EVAL_LIMITS, ubDay, ubMonth } from './store.js';
 import { EVAL_CASES } from './generated/eval-cases.js';
 import { compareRuns, gradeCase, summarize } from './eval.js';
@@ -220,7 +220,7 @@ export function createAdminHandler(deps) {
       const rev = knowledgeRevOf(k);
       const cases = EVAL_CASES.slice(from, from + EVAL_LIMITS.chunk);
       const runCase = async (c) => {
-        const turns = c.turns.map((x) => ({ role: x.role, text: redactForLlm(x.text) }));
+        const turns = c.turns.map((x) => ({ role: x.role, text: redactChatText(x.text) }));
         return { c, r: await rt.agent.testDraft({ k, turns, kind: 'eval' }) };
       };
       // Эхний хэсэг: кэш хоосон байж болно (мэдлэг/заавар сая өөрчлөгдсөн). Зэрэг 6 дуудлага тус бүр кэшээ шинээр бичдэг
@@ -349,7 +349,7 @@ export function createAdminHandler(deps) {
       return fail(500, 'knowledge_error');
     }
     if (clock() - started > TEST_START_BUDGET_MS) return fail(503, 'timeout');
-    const r = await rt.agent.testDraft({ k, text: redactForLlm(raw) });
+    const r = await rt.agent.testDraft({ k, text: redactChatText(raw) });
     try {
       await rt.store.saveAdminRun({ run: r.run, month });
     } catch (e) {

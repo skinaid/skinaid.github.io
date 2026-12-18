@@ -4,7 +4,8 @@
  * Эх сурвалж: skinaid/ubbeauty@1a43c95c src/lib/social/meta-events.ts (TS → JS, логик өөрчлөгдөөгүй).
  *
  * Хувийн мэдээллийн дүрэм:
- *   · Хэрэглэгчийн текст ЗӨВХӨН `redactForLlm`-оор нууцалсан (утас, имэйл, РД → [утас]…), ≤ 2000 тэмдэгт.
+ *   · Хэрэглэгчийн (echo-гийн ч) текст ЗӨВХӨН `redactChatText`-ээр нууцалсан (утас, имэйл, РД → [утас]…; ярианы өргөн
+ *     хэлбэр — «Утас-99112233», «9911 - 2233»), ≤ 2000 тэмдэгт.
  *   · PSID-г хадгалахгүй — пэйж тус бүрийн HMAC hash (`psidHash`). LLM руу hash ч явахгүй.
  *   · Хавсралтын ЗӨВХӨН ТӨРӨЛ (image/video/audio/file/sticker) — Meta CDN-ийн URL, координат хадгалахгүй.
  *   · read / delivery / reaction / message_edit / optin-ийг алгасна.
@@ -14,7 +15,7 @@
  *     webhook-ийн хүсэлтийн санах ойд (webhook.js → pipeline → booking/engine.js → UB Beauty).
  */
 import { createHash, createHmac } from 'node:crypto';
-import { findPii, redactForLlm } from '../guardrails.js';
+import { findPii, redactChatText } from '../guardrails.js';
 import { pickLivePhone } from '../booking/phone.js';
 
 /**
@@ -43,7 +44,7 @@ export function psidHash(pageId, psid, key) {
   return createHmac('sha256', key).update(`${pageId}:${psid}`).digest('hex');
 }
 
-const redact = (text) => redactForLlm(str(text)).slice(0, MESSENGER_TEXT_MAX);
+const redact = (text) => redactChatText(str(text)).slice(0, MESSENGER_TEXT_MAX);
 
 /** mid-гүй event-ийн тогтмол түлхүүр (Meta давтан илгээвэл ижил) */
 function syntheticKey(kind, pageId, psid, ts, extra) {
