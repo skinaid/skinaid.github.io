@@ -26,13 +26,24 @@ export const shortThread = (id) => String(id ?? '').slice(0, 8);
 export const CAP_LIMITS = { runsMax: 100000, usdMax: 1000 };
 export const DEFAULTS = { mode: 'off', killSwitch: false, monthlyRunCap: 3000, monthlyCostCapUsd: 50, autoAudience: 'test', testThreads: [] };
 
-/** Чиглэлийн тэмдгийн өнгө (шошгыг сервер ноорогт хадгална: draft.labels.route) */
+/** Чиглэлийн тэмдгийн өнгө */
 export const ROUTE_TONE = { auto_candidate: 'ok', draft: 'info', handoff: 'warn', silent: 'muted' };
+/**
+ * Чиглэлийн нэр (admin-д харуулах). Сервер ноорогт хадгалдаг `labels.route` (api/_lib/social/labels.js) нь хуучин нэртэй
+ * хэвээр — admin түлхүүрээр нь энэ нэрийг харуулна, тиймээс хуучин карт ч шинэ нэрээр харагдана.
+ */
+export const ROUTE_TEXT = { auto_candidate: 'AI хариулах боломжтой', draft: 'Хүн хянана', handoff: 'Ажилтанд шилжсэн', silent: 'Чимээгүй' };
+/** Карт / туршилтын хариуны чиглэлийн тэмдэг: AI-ийн хариу үйлчлүүлэгчид ИЛГЭЭГДСЭН бол «AI хариулсан», үгүй бол «AI хариулж болох» */
+export function routeBadgeText(d) {
+  if (!d) return '';
+  if (d.route === 'auto_candidate') return d.sendStatus === 'sent' ? 'AI хариулсан' : 'AI хариулж болох';
+  return ROUTE_TEXT[d.route] || (d.labels && d.labels.route) || String(d.route || '');
+}
 
 /** Үнэлгээ — firestore.rules messenger_drafts.rating, api/_lib/social/labels.js SOCIAL_RATING_TEXT */
 export const RATINGS = [
   { key: 'good', label: 'Зөв' },
-  { key: 'edited', label: 'Засвартай' },
+  { key: 'edited', label: 'Бага зэрэг засах' },
   { key: 'wrong', label: 'Буруу' },
 ];
 export const ratingLabel = (k) => (RATINGS.find((r) => r.key === k) || {}).label || '';
@@ -253,14 +264,33 @@ export function ubMonth(ms = Date.now()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ulaanbaatar', year: 'numeric', month: '2-digit' }).format(new Date(ms)).slice(0, 7);
 }
 
-/** Ноорогийн шүүлт: all | unrated | handoff | auto | flow. Захиалгын алхам (AI-гүй) үнэлгээ, «Автомат боломжтой»-д орохгүй. */
+/** «Автомат» БҮХ үйлчлүүлэгчид, зогсоолтгүй — AI-ийн хариу хүн бүрд очдог үе (isLiveThread-ийн «бүгд» салаа) */
+export const liveForAll = (s) => Boolean(s && s.mode === 'auto' && s.killSwitch === false && s.autoAudience === 'all');
+
+/**
+ * Ноорогийн шүүлт: all | handoff | auto | unrated | flow (ажилтан хамгийн түрүүнд харах ёстой нь 2-рт).
+ * Захиалгын алхам (AI-гүй) «Хянаагүй», «AI хариулсан»-д орохгүй. `auto`, `handoff`-ийн нэр, тайлбар горимоос хамаарна —
+ * filterText(); `liveLabel` / `liveHint` = AI бүх үйлчлүүлэгчид шууд хариулж буй үед (liveForAll + сервер илгээж чадна).
+ */
 export const FILTERS = [
-  { key: 'all', label: 'Бүгд' },
-  { key: 'unrated', label: 'Үнэлээгүй' },
-  { key: 'auto', label: 'Автомат боломжтой' },
-  { key: 'handoff', label: 'Ажилтанд шилжүүлэх' },
-  { key: 'flow', label: 'Цаг захиалгын алхам' },
+  { key: 'all', label: 'Бүгд', hint: 'Messenger-ээр ирсэн сүүлийн асуултууд, шинэ нь дээрээ.' },
+  {
+    key: 'handoff', label: 'Ажилтанд шилжсэн',
+    hint: 'AI хариулаагүй — ажилтан Meta Inbox-оос хариулна уу. «Автомат» горимд үйлчлүүлэгч «ажилтанд шилжүүллээ» гэсэн мессеж авдаг.',
+  },
+  {
+    key: 'auto', label: 'AI хариулж болох', liveLabel: 'AI хариулсан',
+    hint: 'AI өөрөө хариулж болох асуултууд. Хариу зөв эсэхийг хянаж тэмдэглэнэ үү. Одоогийн горимд хариу хүн бүрд очдоггүй — илгээсэн эсэхийг карт бүр харуулна.',
+    liveHint: 'AI өөрөө хариулсан. Хариу зөв эсэхийг хянаж тэмдэглэнэ үү. Илгээсэн эсэхийг карт бүр харуулна.',
+  },
+  { key: 'unrated', label: 'Хянаагүй', hint: 'AI-ийн хариу зөв эсэхийг хараахан тэмдэглээгүй. Тэмдэглэл AI-ийн чанарыг хэмжинэ.' },
+  { key: 'flow', label: 'Чатаар цаг захиалга', hint: 'Цаг захиалах алхмуудыг AI биш, бот явуулсан. Хянах шаардлагагүй.' },
 ];
+/** Шүүлтийн нэр, тайлбар. `live` = AI бүх үйлчлүүлэгчид ОДОО шууд хариулж байгаа эсэх (тохиргоо ачаалаагүй = false) */
+export function filterText(key, live) {
+  const f = FILTERS.find((x) => x.key === key) || FILTERS[0];
+  return { label: (live && f.liveLabel) || f.label, hint: (live && f.liveHint) || f.hint };
+}
 export function draftMatches(d, filter) {
   if (filter === 'flow') return isFlowDraft(d);
   if (filter === 'unrated') return !d.rating && !isFlowDraft(d);
@@ -347,7 +377,7 @@ export function validateExample(v) {
 }
 
 /**
- * Үнэлсэн ноорог → жишээ (нэг товч): Засвартай → сайн (хариу = ажилтны зөв хариу), Зөв → сайн (AI-ийн хариу),
+ * Үнэлсэн ноорог → жишээ (нэг товч): Бага зэрэг засах (edited) → сайн (хариу = ажилтны зөв хариу), Зөв → сайн (AI-ийн хариу),
  * Буруу → муу (AI-ийн хариу + ажилтны тайлбар). Текстгүй (зураг) эсвэл үнэлээгүй бол null.
  */
 export function exampleFromDraft(d) {
@@ -364,7 +394,7 @@ export function exampleFromDraft(d) {
 
 /**
  * Ноорогийн жишээний төлөв: 'none' (жишээ болгох боломжгүй), 'new', 'same', 'stale' (үнэлгээ өөрчлөгдсөн — жишээ хуучин
- * үнэлгээтэй: төрөл зөрсөн, эсвэл «Засвартай» болсон ч жишээ AI-ийн хуучин хариутай хэвээр).
+ * үнэлгээтэй: төрөл зөрсөн, эсвэл «Бага зэрэг засах» болсон ч жишээ AI-ийн хуучин хариутай хэвээр).
  */
 export function exampleState(d, cur) {
   const v = exampleFromDraft(d);
@@ -625,7 +655,7 @@ export function evalBlockedReason(results) {
   const reason = list[0].reason;
   return claudeErrorText(reason) && reason !== 'temporary' && list.every((r) => r.reason === reason) ? reason : '';
 }
-/** 3-р үе шатны гейт: «Автомат боломжтой» ноорогийн ≥ 85% шууд эсвэл бага засвартай, ≥ 50 үнэлгээ */
+/** 3-р үе шатны гейт: «AI хариулах боломжтой» (auto_candidate) ноорогийн ≥ 85% шууд эсвэл бага засвартай, ≥ 50 үнэлгээ */
 export const AUTO_GATE = { share: 0.85, minRated: 50, smallEdit: 0.3 };
 export const ECHO_TEXT = {
   automation_fast_gap: 'Meta автомат (хэрэглэгчээс ≤ 15 с)', automation_template: 'Meta автомат (давтагдсан загвар)',
@@ -686,7 +716,7 @@ export function aggregateDays(byDay, days) {
   return { totals: t, series };
 }
 
-/** Үнэлсэн ноорогууд → нарийвчлал; «Автомат боломжтой»-д шууд эсвэл бага засвар (editRatio < 0.3) */
+/** Үнэлсэн ноорогууд → нарийвчлал; «AI хариулах боломжтой»-д шууд эсвэл бага засвар (editRatio < 0.3) */
 export function ratingStats(drafts) {
   const s = { rated: 0, good: 0, edited: 0, wrong: 0, small: 0, auto: { rated: 0, good: 0, small: 0 } };
   for (const d of drafts) {

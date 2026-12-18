@@ -21,12 +21,12 @@ import { collection, query, limit, getDocs, doc, getDoc, writeBatch, serverTimes
 import { db, $, $$, esc, fmtDate, errText, session, setStatus, msOf, DEFAULTS } from './core.js?v=2c361933';
 import { dialog, snack, showErrors, clearErrors, clearFieldError, attachCounters, refreshCounters } from './ui.js?v=0c4177b0';
 import {
-  ROUTE_TONE, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
+  ROUTE_TONE, routeBadgeText, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
   kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
   claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts, pickDirtyForm, saveHeld,
-} from './messenger-lib.js?v=33e780c0';
-import { api, apiMsg } from './messenger-api.js?v=f1c7dcbd';
+} from './messenger-lib.js?v=1bb428f7';
+import { api, apiMsg } from './messenger-api.js?v=b0d16ae8';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -216,7 +216,7 @@ function tryHtml(r, run) {
   const src = (r.sourceIds || []).length ? `Ашигласан мэдлэг: ${r.sourceIds.map((id) => esc(sourceLabel(id))).join(', ')}. ` : '';
   return `<article class="ms-card" aria-labelledby="msTryResH">
     <header class="ms-card__head">
-      <h3 id="msTryResH" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--${tone}">${esc(l.route || r.route)}</span> ${esc(l.intent || r.intent || '')}</h3>
+      <h3 id="msTryResH" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--${tone}">${esc(routeBadgeText(r))}</span> ${esc(l.intent || r.intent || '')}</h3>
       <span class="muted">${esc(usd3(run.costMicroUsd))} · ${esc(String(Math.round((Number(run.durationMs) || 0) / 100) / 10))} с${esc(cache)}</span>
     </header>
     ${block('Үйлчлүүлэгч (нууцалсан)', r.userText)}
@@ -657,7 +657,7 @@ function renderEx() {
         <button class="btn btn--outline btn--sm" type="button" data-ex-edit="${esc(r.id)}" aria-label="Засах: ${esc(excerpt(r.userText, 60))}">Засах</button>
         <button class="btn btn--danger-ghost btn--sm" type="button" data-ex-del="${esc(r.id)}" aria-label="Устгах: ${esc(excerpt(r.userText, 60))}">Устгах</button>
       </div>
-    </li>`).join('') : '<li class="empty"><p><strong>Жишээ алга.</strong></p><p class="muted">«Ноорог» хэсэгт үнэлсэн ноорогоос «Жишээ болгох» дарж эсвэл «Шинэ жишээ»-ээр нэмнэ үү.</p></li>';
+    </li>`).join('') : '<li class="empty"><p><strong>Жишээ алга.</strong></p><p class="muted">«Асуултууд» хэсэгт үнэлсэн картаас «Жишээ болгох» дарж эсвэл «Шинэ жишээ»-ээр нэмнэ үү.</p></li>';
 }
 
 const readEx = () => ({

@@ -1,13 +1,13 @@
 /* ==========================================================================
    SKIN AID admin — Messenger AI → «Тойм» (2-р үе шат): өдрийн нэгтгэл (messenger_usage/<УБ өдөр> — сервер ноорогтой нэг
-   commit-д бичдэг) ба үнэлгээний нарийвчлал (messenger_drafts ratedAt ≥ …). 3-р үе шатны гейт: «Автомат боломжтой»
+   commit-д бичдэг) ба үнэлгээний нарийвчлал (messenger_drafts ratedAt ≥ …). 3-р үе шатны гейт: «AI хариулах боломжтой»
    ноорогийн ≥ 85% шууд эсвэл бага засвартай (≥ 50 үнэлгээ).
    Квот: таб нээх / хугацаа солих бүрт ≤ 32 + ≤ 500 read. Бүх текст esc()-ээр; тоо — текстээр шууд (өнгө зөвхөн хэмжээ).
    Үнэлгээний цонх = өдрийн нэгтгэлийн цонх (УБ-ын N хуанлийн өдөр, өнөөдрийг оруулаад).
    ========================================================================== */
 import { collection, query, where, orderBy, limit, getDocs, getDoc, doc, documentId } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, errText, session, setStatus } from './core.js?v=2c361933';
-import { usd, lastDays, bookingStatusText, aggregateDays, ratingStats, AUTO_GATE, ECHO_TEXT, RUN_STATUS_TEXT, SEND_KIND_TEXT, sendReasonText, ubMonth } from './messenger-lib.js?v=33e780c0';
+import { ROUTE_TEXT, ratingLabel, usd, lastDays, bookingStatusText, aggregateDays, ratingStats, AUTO_GATE, ECHO_TEXT, RUN_STATUS_TEXT, SEND_KIND_TEXT, sendReasonText, ubMonth } from './messenger-lib.js?v=1bb428f7';
 
 const RATING_LIMIT = 500;
 const box = $('#msOverview'), status = $('#msOvStatus'), chips = $('#msOvChips');
@@ -19,7 +19,6 @@ let loading = false;
 let getMonth = () => ({ usage: null, settings: null });
 export function initOverview(d) { if (d.getMonth) getMonth = d.getMonth; }
 
-const ROUTE_LABEL = { auto_candidate: 'Автомат боломжтой', draft: 'Хүн хянана', handoff: 'Ажилтанд шилжүүлнэ', silent: 'Чимээгүй' };
 const INTENT_LABEL = {
   greeting: 'Мэндчилгээ', thanks: 'Талархал', hours: 'Цагийн хуваарь', location: 'Хаяг, байршил', contact: 'Холбоо барих',
   service_info: 'Үйлчилгээний мэдээлэл', price: 'Үнэ', promotion: 'Урамшуулал', booking: 'Цаг захиалах', human_request: 'Ажилтантай ярих',
@@ -53,9 +52,9 @@ function bars(entries, labelOf, total) {
 /** Өдөр бүрийн ноорог — босоо нимгэн багана (hover/фокуст тайлбар), доор нь хүснэгт */
 function daily(series) {
   const max = Math.max(1, ...series.map((s) => s.drafts));
-  return `<div class="ms-cols" role="img" aria-label="Өдөр бүрийн ноорог: ${esc(series.map((s) => `${fmtDay(s.day)} ${s.drafts}`).join(', '))}">${series.map((s) => `<span class="ms-cols__c" title="${esc(s.day + ': ' + Number(s.drafts) + ' ноорог')}"><span class="ms-cols__bar" style="height:${s.drafts ? Math.max(4, Math.round((100 * s.drafts) / max)) : 0}%"></span></span>`).join('')}</div>
+  return `<div class="ms-cols" role="img" aria-label="Өдөр бүрийн асуулт: ${esc(series.map((s) => `${fmtDay(s.day)} ${s.drafts}`).join(', '))}">${series.map((s) => `<span class="ms-cols__c" title="${esc(s.day + ': ' + Number(s.drafts) + ' асуулт')}"><span class="ms-cols__bar" style="height:${s.drafts ? Math.max(4, Math.round((100 * s.drafts) / max)) : 0}%"></span></span>`).join('')}</div>
     <div class="ms-cols__axis" aria-hidden="true"><span>${esc(fmtDay(series[0].day))}</span><span>${esc(fmtDay(series[series.length - 1].day))}</span></div>
-    <details class="ms-ctx"><summary>Хүснэгтээр</summary><div class="ms-tbl-wrap" tabindex="0" role="region" aria-label="Өдөр бүрийн ноорог"><table class="ms-tbl"><thead><tr><th scope="col">Өдөр</th><th scope="col">Ноорог</th></tr></thead><tbody>${series.map((s) => `<tr><td>${esc(s.day)}</td><td>${Number(s.drafts)}</td></tr>`).join('')}</tbody></table></div></details>`;
+    <details class="ms-ctx"><summary>Хүснэгтээр</summary><div class="ms-tbl-wrap" tabindex="0" role="region" aria-label="Өдөр бүрийн асуулт"><table class="ms-tbl"><thead><tr><th scope="col">Өдөр</th><th scope="col">Асуулт</th></tr></thead><tbody>${series.map((s) => `<tr><td>${esc(s.day)}</td><td>${Number(s.drafts)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 function gateHtml(r) {
   const g = r.gate;
@@ -85,9 +84,9 @@ function render(agg, r) {
   const total = (Number(t.costMicroUsd) || 0) + (Number(t.adminCostMicroUsd) || 0);
   box.innerHTML = `
     <dl class="ms-tiles">
-      ${tile(`Ноорог (${days} хоног)`, Number(t.drafts), `Өнөөдөр ${Number(today)}`)}
-      ${tile('Үнэлгээ — «Зөв»', pct(share(r.good, r.rated)), `Засвартай ${pct(share(r.edited, r.rated))} · Буруу ${pct(share(r.wrong, r.rated))} · ${Number(r.rated)} үнэлгээ`)}
-      ${tile('«Автомат боломжтой» — шууд эсвэл бага засвар', pct(r.gate.share), `${Number(r.auto.rated)} үнэлгээ · зорилт ≥ ${Math.round(AUTO_GATE.share * 100)}% ${gateHtml(r)}`)}
+      ${tile(`Асуулт (${days} хоног)`, Number(t.drafts), `Өнөөдөр ${Number(today)}`)}
+      ${tile('Үнэлгээ — «Зөв»', pct(share(r.good, r.rated)), `${esc(ratingLabel('edited'))} ${pct(share(r.edited, r.rated))} · Буруу ${pct(share(r.wrong, r.rated))} · ${Number(r.rated)} үнэлгээ`)}
+      ${tile('«AI хариулах боломжтой» — зөв эсвэл бага зэрэг засах', pct(r.gate.share), `${Number(r.auto.rated)} үнэлгээ · зорилт ≥ ${Math.round(AUTO_GATE.share * 100)}% ${gateHtml(r)}`)}
       ${tile(`AI хариуны зардал (${days} хоног)`, esc(usd(t.costMicroUsd)), `Туршилт, eval ${esc(usd(t.adminCostMicroUsd))} · нийт ${esc(usd(total))}${usage && settings ? ` · энэ сар бүгд ${esc(usd(usage.costMicroUsd))} / $${esc(String(settings.monthlyCostCapUsd))}` : ''}`)}
       ${tile('AI алдаа, татгалзал', Number(t.aiErrors), Object.entries(t.runs).map(([k, v]) => `${esc(RUN_STATUS_TEXT[k] || k)} ${Number(v)}`).join(' · ') || '—')}
       ${tile('Үйлчлүүлэгчид илгээсэн («Автомат»)', Number(t.sentTotal), [
@@ -99,13 +98,13 @@ function render(agg, r) {
       ${tile('Кэшээс уншсан', pct(t.cacheHit), 'Давтагдах заавар, мэдлэгийг кэшээс уншсан хувь — өндөр бол хямд')}
     </dl>
     <div class="ms-ov-grid">
-      <section class="panel"><h3 class="ms-sub">Өдөр бүрийн ноорог</h3>${agg.series.length ? daily(agg.series) : ''}</section>
-      <section class="panel"><h3 class="ms-sub">Чиглэл (код шийдсэн)</h3>${routeEntries.length ? bars(routeEntries, (k) => ROUTE_LABEL[k] || other(k), t.drafts) : '<p class="muted">Мэдээлэл алга.</p>'}</section>
+      <section class="panel"><h3 class="ms-sub">Өдөр бүрийн асуулт</h3>${agg.series.length ? daily(agg.series) : ''}</section>
+      <section class="panel"><h3 class="ms-sub">Чиглэл (код шийдсэн)</h3>${routeEntries.length ? bars(routeEntries, (k) => ROUTE_TEXT[k] || other(k), t.drafts) : '<p class="muted">Мэдээлэл алга.</p>'}</section>
       <section class="panel"><h3 class="ms-sub">Сэдэв (эхний 8)</h3>${intentEntries.length ? bars(intentEntries, (k) => INTENT_LABEL[k] || other(k), t.drafts) : '<p class="muted">Мэдээлэл алга.</p>'}</section>
       <section class="panel"><h3 class="ms-sub">Пэйжийн хариу хэнийх вэ</h3>${echoEntries.length ? bars(echoEntries, (k) => ECHO_TEXT[k] || other(k)) : '<p class="muted">Хугацаанд пэйжээс хариу илгээгдээгүй.</p>'}<p class="muted ms-small">«Meta автомат» гэж андуурсан ажилтны хариуг шалгана (сүүдэрт ажилтан ≤ 15 с-д, «Автомат» горимын амьд ярианд ≤ 8 с-д хариулбал автомат гэж тоологддог).</p></section>
     </div>
     <section class="panel"><h3 class="ms-sub">Чатаар хийсэн захиалга (сүүлийн 30)</h3>${bookingsHtml(r.bookings)}<p class="muted ms-small">Нэр, утас энд хадгалагддаггүй — дэлгэрэнгүйг UB Beauty-ийн «Ирсэн захиалгууд»-аас («Messenger AI туслахаар захиалсан» тэмдэглэлтэй) харна. Төлөв нь үйлчлүүлэгч «Төлбөр шалгах» дарахад л шинэчлэгддэг тул эцсийн төлөвийг UB Beauty-ээс шалгана.</p></section>
-    <p class="muted ms-small">Өдрийн нэгтгэл энэ хувилбараас (2026-11-27) хойш тоологдоно. Хугацаа = Улаанбаатарын ${days} хуанлийн өдөр (өнөөдрийг оруулаад); үнэлгээ = энэ хугацаанд «Ноорог»-т үнэлсэн ноорог.</p>`;
+    <p class="muted ms-small">Өдрийн нэгтгэл энэ хувилбараас (2026-11-27) хойш тоологдоно. Хугацаа = Улаанбаатарын ${days} хуанлийн өдөр (өнөөдрийг оруулаад); үнэлгээ = энэ хугацаанд «Асуултууд»-д үнэлсэн карт.</p>`;
 }
 
 /** @param {boolean} [force] ачаалж байсан ч шинээр (хугацаа сольсон, «Шинэчлэх») — өмнөхийн үр дүнг үл тооно */

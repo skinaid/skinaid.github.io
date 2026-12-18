@@ -1,6 +1,6 @@
 /* ==========================================================================
    SKIN AID admin — Модуль: Messenger AI (сүүдэр: ноорог л; «Автомат»: зөвшөөрсөн сэдэвт сервер шууд хариулна)
-   «Ноорог»: AI-ийн бичсэн хариуны санал (messenger_drafts) → «Зөв / Засвартай / Буруу» үнэлгээ → «Жишээ болгох»;
+   «Асуултууд» (messenger_drafts — кодоор «ноорог»): AI-ийн хариуны санал → «Зөв / Бага зэрэг засах / Буруу» үнэлгээ → «Жишээ болгох»;
    «Автомат» горимд илгээсэн эсэх (sendStatus — сервер бичнэ), «Туршилтын акаунт болгох».
    «Сургалт» (2-р үе шат): m-messenger-train.js — туршилтын асуулт, мэдлэг, жишээ, AI-д юу орж байна.
    «Тохиргоо»: горим (Унтраалттай / Сүүдэр / Автомат), «Автомат»-ын үзэгчид (туршилтын акаунт / бүгд), яаралтай зогсоох,
@@ -12,16 +12,16 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus, autoGrow } from './ui.js?v=0c4177b0';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, isMediaFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=33e780c0';
-import * as training from './m-messenger-train.js?v=cf4fb6cd';
-import * as overview from './m-messenger-overview.js?v=ba673214';
-import { api } from './messenger-api.js?v=f1c7dcbd';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, isMediaFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, filterText, liveForAll, routeBadgeText, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=1bb428f7';
+import * as training from './m-messenger-train.js?v=d8d5dc0a';
+import * as overview from './m-messenger-overview.js?v=b7d6e9de';
+import { api } from './messenger-api.js?v=b0d16ae8';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
 const tabList = $('#msTabs');
 const tabs = $$('[role="tab"]', tabList);
-const list = $('#msList'), meta = $('#msMeta'), more = $('#msMore'), chips = $('#msChips');
+const list = $('#msList'), meta = $('#msMeta'), more = $('#msMore'), chips = $('#msChips'), filterHint = $('#msFilterHint');
 const form = $('#msForm'), errBox = $('#msErr'), status = $('#msSaveStatus'), btnSave = $('#btnMsSave'), btnStop = $('#btnMsStop');
 const loadBox = $('#msLoad'), loadMsg = $('#msLoadMsg'), stateBox = $('#msState');
 
@@ -74,11 +74,22 @@ tabList.addEventListener('keydown', (e) => {
 });
 
 /* ---------- Ноорог ---------- */
-chips.innerHTML = FILTERS.map((f, i) => `<button class="chip${i === 0 ? ' is-active' : ''}" type="button" data-f="${f.key}" aria-pressed="${i === 0}">${esc(f.label)} <span data-n></span></button>`).join('');
+chips.innerHTML = FILTERS.map((f, i) => `<button class="chip${i === 0 ? ' is-active' : ''}" type="button" data-f="${f.key}" aria-pressed="${i === 0}"><span data-l>${esc(f.label)}</span> <span data-n></span></button>`).join('');
+/**
+ * Шүүлтийн нэр + сонгосон шүүлтийн тайлбар — горимоос хамаарна (тохиргоо ачаалсан / хадгалсны дараа renderBanner дуудна).
+ * «AI хариулсан» зөвхөн бүгдэд шууд хариулах горимд, сервер илгээж чадах үед (туузтай адил sendBlocker — худал хэлэхгүй).
+ */
+function renderChipLabels() {
+  const live = Boolean(saved && liveForAll(saved) && !sendBlocker(lastState));
+  $$('.chip', chips).forEach((c) => { $('[data-l]', c).textContent = filterText(c.dataset.f, live).label; });
+  filterHint.textContent = filterText(filter, live).hint;
+}
+renderChipLabels();
 chips.addEventListener('click', (e) => {
   const b = e.target.closest('.chip'); if (!b) return;
   filter = b.dataset.f;
   $$('.chip', chips).forEach((c) => { const on = c.dataset.f === filter; c.classList.toggle('is-active', on); c.setAttribute('aria-pressed', String(on)); });
+  renderChipLabels();
   renderDrafts();
 });
 
@@ -128,7 +139,7 @@ function flowCardHtml(d) {
   const media = isMediaFlowDraft(d);
   return `<article class="ms-card ms-card--flow" data-id="${id}" aria-labelledby="msh-${id}">
     <header class="ms-card__head">
-      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Цаг захиалгын алхам</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}${media ? ' <span class="ms-tone ms-tone--warn">Зураг / файл ирсэн</span>' : ''}</h2>
+      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Чатаар цаг захиалга</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}${media ? ' <span class="ms-tone ms-tone--warn">Зураг / файл ирсэн</span>' : ''}</h2>
       <span class="muted">${esc(fmtDate(d.createdAt))}</span>
     </header>
     <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : `<em class="muted">${media ? '(зураг / файл илгээсэн)' : '(товч дарсан)'}</em>`}</p></div>
@@ -152,7 +163,7 @@ function cardHtml(d) {
   const req = pick === 'edited';
   return `<article class="ms-card${d.rating ? ' is-rated' : ''}" data-id="${id}" aria-labelledby="msh-${id}">
     <header class="ms-card__head">
-      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--${tone}">${esc(l.route || d.route)}</span> ${esc(l.intent || d.intent || '')}</h2>
+      <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--${tone}">${esc(routeBadgeText(d))}</span> ${esc(l.intent || d.intent || '')}</h2>
       <span class="muted">${esc(fmtDate(d.createdAt))}${d.rating ? ` · <strong class="ms-rated">Үнэлсэн: ${esc(ratingLabel(d.rating))}</strong>` : ''}</span>
     </header>
     <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : '<em class="muted">(текстгүй — зураг/файл)</em>'}</p></div>
@@ -163,13 +174,13 @@ function cardHtml(d) {
     ${sendRow(d)}
     <p class="ms-why">${reasons.length ? `Шалтгаан: ${reasons.map(esc).join('; ')}. ` : ''}${typeof d.confidence === 'number' ? `AI итгэл: ${Math.round(d.confidence * 100)}%. ` : ''}${d.aiReason ? `AI-ийн тайлбар: ${esc(d.aiReason)}` : ''}</p>
     <fieldset class="ms-rate" data-rate="${id}">
-      <legend>Энэ ноорог зөв үү?</legend>
+      <legend>AI-ийн хариу зөв үү?</legend>
       <div class="ms-rate__opts">${RATINGS.map((r) => `<label class="ms-opt"><input type="radio" name="msr-${id}" value="${r.key}"${pick === r.key ? ' checked' : ''}> ${esc(r.label)}</label>`).join('')}</div>
       <div class="field">
         <label for="msn-${id}">${noteLabel(req)}</label>
         <textarea id="msn-${id}" data-note="${id}" maxlength="2000" rows="2" aria-describedby="mss-${id}"${req ? ' aria-required="true"' : ''}${err && req ? ' aria-invalid="true"' : ''}>${esc(note)}</textarea>
       </div>
-      <div class="actions"><button class="btn btn--primary btn--sm" type="button" data-save="${id}"${busy.has(d.id) ? ' disabled' : ''}>Үнэлгээ хадгалах</button><span class="status${err ? ' is-err' : ''}" id="mss-${id}" data-st="${id}" role="status">${esc(err)}</span></div>
+      <div class="actions"><button class="btn btn--primary btn--sm" type="button" data-save="${id}"${busy.has(d.id) ? ' disabled' : ''}>Хадгалах</button><span class="status${err ? ' is-err' : ''}" id="mss-${id}" data-st="${id}" role="status">${esc(err)}</span></div>
     </fieldset>
     ${exampleRow(d)}
   </article>`;
@@ -181,14 +192,19 @@ function renderDrafts() {
   $$('.chip', chips).forEach((c) => { $('[data-n]', c).textContent = counts[c.dataset.f] ? `(${counts[c.dataset.f]})` : ''; });
   list.setAttribute('aria-busy', 'false');
   if (!drafts.length) {
-    list.innerHTML = '<div class="empty"><p><strong>Ноорог алга.</strong></p><p class="muted">Meta апп холбогдож, горим «Сүүдэр» эсвэл «Автомат» болсны дараа Messenger-т ирсэн асуулт бүрт AI ноорог энд гарна. «Сүүдэр» горимд үйлчлүүлэгч рүү юу ч илгээгдэхгүй.</p></div>';
+    list.innerHTML = '<div class="empty"><p><strong>Асуулт алга.</strong></p><p class="muted">Meta апп холбогдож, горим «Сүүдэр» эсвэл «Автомат» болсны дараа Messenger-т ирсэн асуулт бүр энд гарна. «Сүүдэр» горимд үйлчлүүлэгч рүү юу ч илгээгдэхгүй.</p></div>';
   } else {
-    list.innerHTML = shown.length ? shown.map(cardHtml).join('') : '<div class="empty"><p class="muted">Энэ шүүлтэд ноорог алга.</p></div>';
+    list.innerHTML = shown.length ? shown.map(cardHtml).join('') : '<div class="empty"><p class="muted">Энэ шүүлтэд асуулт алга.</p></div>';
     if (!CSS.supports('field-sizing', 'content')) {
       $$('textarea[data-note]', list).forEach((ta) => autoGrow(ta, Infinity));
     }
   }
-  meta.textContent = drafts.length ? `${drafts.length} ноорог ачаалсан${cursor ? '' : ' (бүгд)'} · үнэлээгүй ${counts.unrated}` : '';
+  // «Сүүлийн 30 асуулт (эхний – сүүлийн огноо) · хянаагүй 20»; бүгдийг ачаалсан бол «Нийт»
+  const span = drafts.length ? [fmtDate(drafts[drafts.length - 1].createdAt), fmtDate(drafts[0].createdAt)].filter(Boolean) : [];
+  // Нэг өдөр бол сүүлийнхийг цагаар л (fmtDate = «YYYY-MM-DD HH:MM»)
+  const last = span.length === 2 && span[0].slice(0, 10) === span[1].slice(0, 10) ? span[1].slice(11) : span[1];
+  const range = span.length === 2 && span[0] !== span[1] ? ` (${span[0]} – ${last})` : span.length ? ` (${span[0]})` : '';
+  meta.textContent = drafts.length ? `${cursor ? 'Сүүлийн' : 'Нийт'} ${drafts.length} асуулт${range} · хянаагүй ${counts.unrated}` : '';
 }
 
 async function loadDrafts(append = false) {
@@ -253,7 +269,7 @@ list.addEventListener('click', async (e) => {
   if (x) {
     const d = drafts.find((r) => r.id === x.dataset.ex);
     // Хадгалаагүй үнэлгээтэй бол эхлээд хадгалуулна (жишээ нь ХАДГАЛСАН үнэлгээнээс үүснэ)
-    if (d && cardDirty(d)) { showCardErr(d.id, 'Эхлээд «Үнэлгээ хадгалах» дарна уу.'); x.focus(); return; }
+    if (d && cardDirty(d)) { showCardErr(d.id, 'Эхлээд үнэлгээгээ «Хадгалах» товчоор хадгална уу.'); x.focus(); return; }
     // Урьдчилан бөглөсөн засварлагч «Сургалт» табд нээгдэнэ (хувийн мэдээллийг арилгаад хадгална)
     if (d) await training.exampleFromDraftAction(d, x);
     return;
@@ -268,7 +284,7 @@ list.addEventListener('change', (e) => {
   if (!r) return;
   const id = r.closest('[data-rate]').dataset.rate;
   ratingPick.set(id, r.value);
-  // «Засвартай» → тэмдэглэлийн шошгыг «Зөв хариу (заавал)» болгоно (мөрийг дахин зурахгүй — фокус алдахгүй)
+  // «Бага зэрэг засах» (edited) → тэмдэглэлийн шошгыг «Зөв хариу (заавал)» болгоно (мөрийг дахин зурахгүй — фокус алдахгүй)
   const lbl = $(`label[for="msn-${CSS.escape(id)}"]`, list);
   if (lbl) lbl.innerHTML = noteLabel(r.value === 'edited');
   const ta = $(`#msn-${CSS.escape(id)}`, list);
@@ -303,12 +319,12 @@ async function saveRating(id) {
   const rating = ratingPick.has(id) ? ratingPick.get(id) : d.rating;
   const note = String(noteDraft.has(id) ? noteDraft.get(id) : d.note || '').trim().slice(0, 2000);
   if (!RATINGS.some((r) => r.key === rating)) {
-    showCardErr(id, '«Зөв», «Засвартай», «Буруу»-гийн нэгийг сонгоно уу.');
+    showCardErr(id, `${RATINGS.map((r) => `«${r.label}»`).join(', ')}-гийн нэгийг сонгоно уу.`);
     elOf(id, '.ms-card[data-id="ID"] .ms-rate input[type="radio"]')?.focus();
     return;
   }
   if (rating === 'edited' && note.length < 2) {
-    showCardErr(id, '«Засвартай» гэж үнэлэхэд зөв хариуг бичнэ үү.');
+    showCardErr(id, `«${ratingLabel('edited')}»-ыг сонгоход зөв хариуг бичнэ үү.`);
     elOf(id, '#msn-ID')?.focus();
     return;
   }
@@ -533,6 +549,7 @@ $('#btnMsRetry').addEventListener('click', loadSettings);
 
 /** Цэсийн дээд хэсгийн төлвийн мөр (AI одоо ажиллаж байгаа эсэх) */
 function renderBanner() {
+  renderChipLabels();
   const b = $('#msModeBanner');
   if (!saved) { b.hidden = true; return; }
   b.hidden = false;
@@ -590,7 +607,7 @@ function renderTestThreads() {
   ttList.innerHTML = rows.length
     ? rows.map((t, i) => {
       const d = last(t);
-      const hint = d ? `сүүлийн мессеж: «${esc(String(d.userText).slice(0, 60))}» · ${esc(fmtDate(d.createdAt))}` : 'ачаалсан ноорогт энэ ярианы мессеж алга';
+      const hint = d ? `сүүлийн мессеж: «${esc(String(d.userText).slice(0, 60))}» · ${esc(fmtDate(d.createdAt))}` : 'ачаалсан асуултуудад энэ ярианы мессеж алга';
       return `<li class="ms-tt"><span>Туршилтын акаунт ${i + 1} <code>${esc(shortThread(t))}…</code><br><small class="muted">${hint}</small></span><button class="btn btn--outline btn--sm" type="button" data-tt-del="${esc(t)}" aria-label="Туршилтын акаунт ${i + 1}-ийг хасах">Хасах</button></li>`;
     }).join('')
     : '<li class="muted">Туршилтын акаунт алга.</li>';
@@ -668,7 +685,7 @@ async function save() {
   const v = readForm();
   const caps = parseCaps(v.runs, v.usd);
   if (caps.error) {
-    // Хадгалах мөр / Ctrl+S «Ноорог» таб дээрээс дарагдсан байж болно — алдааг харагдах табд гаргана
+    // Хадгалах мөр / Ctrl+S «Асуултууд» таб дээрээс дарагдсан байж болно — алдааг харагдах табд гаргана
     selectTab('settings');
     showErrors(errBox, [caps.error === 'runs'
       ? { msg: `Сард AI хариу бичих хязгаар 0–${CAP_TEXT.runs} бүхэл тоо байна.`, el: $('#ms-runs') }
@@ -697,7 +714,7 @@ async function save() {
     const n = next.testThreads.length;
     if (!(await dialog({
       title: '«Автомат» горимыг асаах уу?',
-      body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. Ноорогийн картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
+      body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. «Асуултууд» табын картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
         'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «хариуцсан ажилтанд шилжүүллээ» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
       confirm: '«Автомат» асаах', cancel: 'Болих', safe: true,
     }))) return;
@@ -800,7 +817,7 @@ registerForm('messenger', {
       const id = [...ratingPick.keys(), ...noteDraft.keys()].find((k) => $(`[data-save="${CSS.escape(k)}"]`, list));
       const b = id && $(`[data-save="${CSS.escape(id)}"]`, list);
       if (b) { b.scrollIntoView({ block: 'center' }); b.focus(); }
-      snack('Үнэлгээг картын «Үнэлгээ хадгалах» товчоор хадгална.');
+      snack('Үнэлгээг картын «Хадгалах» товчоор хадгална.');
     }
   },
   discard: () => {

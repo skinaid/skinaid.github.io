@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=af1991e9">
-  <link rel="stylesheet" href="/admin/admin.css?v=0be51e84">
+  <link rel="stylesheet" href="/admin/admin.css?v=9c2bc027">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -323,7 +323,7 @@
       <!-- Модуль: Messenger AI (1-р үе шат: сүүдэр) -->
       <section class="view" id="view-messenger" aria-labelledby="h-messenger" hidden>
         <div class="main__head">
-          <div><h1 id="h-messenger">Messenger AI</h1><p>Facebook Messenger-т ирсэн асуулт бүрт AI хариуны ноорог бичнэ. <strong>«Сүүдэр» горимд үйлчлүүлэгч рүү юу ч илгээхгүй</strong> — ажилтан Meta Inbox-оос өөрөө хариулж, энд ноорогт үнэлгээ өгнө, «Сургалт»-д AI-д мэдлэг, жишээ заана. «Автомат» горимд AI зөвшөөрсөн сэдэвт шууд хариулна (доорх өнгөт мөр одоогийн төлөвийг харуулна). Эмнэлгийн асуулт, зураг, гомдол, мөнгөний асуудал үргэлж ажилтанд очно.</p></div>
+          <div><h1 id="h-messenger">Messenger AI</h1><p>Messenger-ээр ирсэн асуулт бүрийг энд харуулна: AI хариулсан уу, ажилтанд шилжсэн үү, чатаар цаг захиалсан уу. Одоогийн горимыг доорх өнгөт мөр харуулна. Эмнэлгийн асуулт, зураг, гомдол, мөнгөний асуудал үргэлж ажилтанд очно.</p></div>
           <button class="btn btn--outline btn--sm" type="button" id="btnMsReload">Дахин ачаалах</button>
         </div>
         <p class="ms-modebar" id="msModeBanner" role="status" hidden></p>
@@ -333,7 +333,7 @@
           <button class="btn btn--outline btn--sm" type="button" id="btnMsEvalBarShow">Харах</button>
         </div>
         <div class="ms-tabs" role="tablist" id="msTabs" aria-label="Messenger AI">
-          <button type="button" role="tab" id="msTabDrafts" data-tab="drafts" aria-controls="msPanelDrafts" aria-selected="true">Ноорог</button>
+          <button type="button" role="tab" id="msTabDrafts" data-tab="drafts" aria-controls="msPanelDrafts" aria-selected="true">Асуултууд</button>
           <button type="button" role="tab" id="msTabOverview" data-tab="overview" aria-controls="msPanelOverview" aria-selected="false" tabindex="-1">Тойм</button>
           <button type="button" role="tab" id="msTabTrain" data-tab="train" aria-controls="msPanelTrain" aria-selected="false" tabindex="-1">Сургалт</button>
           <button type="button" role="tab" id="msTabSettings" data-tab="settings" aria-controls="msPanelSettings" aria-selected="false" tabindex="-1">Тохиргоо</button>
@@ -341,12 +341,13 @@
 
         <div id="msPanelDrafts" role="tabpanel" aria-labelledby="msTabDrafts" tabindex="-1">
           <div class="toolbar">
-            <div class="chips" id="msChips" role="group" aria-label="Ноорог шүүх"></div>
+            <div class="chips" id="msChips" role="group" aria-label="Асуулт шүүх"></div>
           </div>
+          <p class="ms-filter-hint" id="msFilterHint" aria-live="polite"></p>
           <div class="toolbar toolbar--meta"><span class="toolbar__meta" id="msMeta" role="status" tabindex="-1"></span></div>
           <div class="ms-list" id="msList" aria-busy="true"></div>
           <div class="actions actions--center">
-            <button class="btn btn--outline btn--sm" type="button" id="msMore" hidden>Цааш ачаалах (хуучин ноорог)</button>
+            <button class="btn btn--outline btn--sm" type="button" id="msMore" hidden>Цааш ачаалах (өмнөх асуултууд)</button>
           </div>
         </div>
 
@@ -439,7 +440,7 @@
                 <h2 id="msExH">Жишээ — сайн ба муу хариу</h2>
                 <button class="btn btn--primary btn--sm" type="button" id="btnMsExNew">Шинэ жишээ</button>
               </div>
-              <p>AI-д хэв маяг, өнгө аяс заана (үнэ, баримтыг мэдлэгээс л авна). «Ноорог» хэсэгт үнэлсэн ноорогоос «Жишээ болгох» товчоор бөглөөд хадгална. Хадгалсан жишээг AI 1 минутын дотор ашиглана; хязгаар хэтэрвэл хамгийн шинэ 30 нь орно.</p>
+              <p>AI-д хэв маяг, өнгө аяс заана (үнэ, баримтыг мэдлэгээс л авна). «Асуултууд» хэсэгт үнэлсэн картаас «Жишээ болгох» товчоор бөглөөд хадгална. Хадгалсан жишээг AI 1 минутын дотор ашиглана; хязгаар хэтэрвэл хамгийн шинэ 30 нь орно.</p>
               <form id="msExForm" class="ms-editor" novalidate hidden aria-labelledby="msExFormH">
                 <h3 id="msExFormH" class="ms-editor__title" tabindex="-1">Шинэ жишээ</h3>
                 <div class="err-summary" id="msExErr" hidden></div>
@@ -558,7 +559,7 @@
             </div>
             <div class="panel">
               <h2 id="msTestHead" tabindex="-1">Туршилтын акаунт</h2>
-              <p>«Автомат» горимыг «Зөвхөн туршилтын акаунт» гэж асаахад AI зөвхөн эдгээр ярианд шууд хариулна. Нэмэх: өөрийн Facebook акаунтаар пэйж рүү мессеж бичээд, «Ноорог» таб дээрх тэр ноорогийн «Туршилтын акаунт болгох» товчийг дарна (10 хүртэл). Жагсаалтын өөрчлөлт шууд хадгалагдана.</p>
+              <p>«Автомат» горимыг «Зөвхөн туршилтын акаунт» гэж асаахад AI зөвхөн эдгээр ярианд шууд хариулна. Нэмэх: өөрийн Facebook акаунтаар пэйж рүү мессеж бичээд, «Асуултууд» таб дээрх тэр картын «Туршилтын акаунт болгох» товчийг дарна (10 хүртэл). Жагсаалтын өөрчлөлт шууд хадгалагдана.</p>
               <ul class="ms-items" id="msTestThreads"></ul>
               <span class="status" id="msTestStatus" role="status"></span>
             </div>
@@ -653,6 +654,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=d169041c"></script>
+  <script type="module" src="/admin/admin.js?v=c13febe5"></script>
 </body>
 </html>

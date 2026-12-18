@@ -562,6 +562,9 @@ body.has-savebar .snackbar { bottom: 92px; }
 .ms-sub { font-size: 13px; font-weight: 800; color: var(--purple-900); margin: 4px 0 6px; }
 .ms-notes { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 4px; font-size: 12.5px; overflow-wrap: anywhere; }
 .ms-small { font-size: 11.5px; overflow-wrap: anywhere; }
+/* Messenger AI → «Асуултууд»: сонгосон шүүлтийн нэг мөр тайлбар */
+.ms-filter-hint { margin: -4px 0 6px; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.ms-filter-hint:empty { display: none; }
 .ms-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; font-size: 11.5px; line-height: 1.5; background: var(--purple-50); border-radius: 12px; padding: 10px 12px; margin: 8px 0 0; }
 /* Messenger AI → Eval */
 .ms-prog { width: 100%; height: 10px; margin: 10px 0 4px; accent-color: var(--purple); }

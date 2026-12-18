@@ -21,6 +21,7 @@ test('admin ↔ сервер: горим, үнэлгээ, route, таг, анх�
   assert.deepEqual(A.RATINGS.map((r) => r.key), [...SOCIAL_RATINGS]);
   for (const r of A.RATINGS) assert.equal(r.label, SOCIAL_RATING_TEXT[r.key]);
   assert.deepEqual(Object.keys(A.ROUTE_TONE).sort(), [...SOCIAL_ROUTES].sort());
+  assert.deepEqual(Object.keys(A.ROUTE_TEXT).sort(), [...SOCIAL_ROUTES].sort());
   assert.deepEqual(A.CAP_LIMITS, { ...SOCIAL_CAP_LIMITS });
   assert.equal(A.DEFAULTS.monthlyRunCap, SOCIAL_DEFAULTS.runs);
   assert.equal(A.DEFAULTS.monthlyCostCapUsd, SOCIAL_DEFAULTS.usd);
@@ -39,6 +40,8 @@ test('admin: normalizeSettings, parseCaps = серверийнх (ижил ор�
     assert.deepEqual(A.normalizeSettings(d), { mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: s.testThreads, chatBooking: s.chatBooking }, JSON.stringify(d));
     // «Амьд яриа»-ны тодорхойлолт admin ба серверт ИЖИЛ (тууз, картын тэмдэг худал хэлэхгүй)
     for (const t of [H, 'd'.repeat(64), 'bad']) assert.equal(A.isLiveThread(A.normalizeSettings(d), t), isLive(s, t), `${JSON.stringify(d)} ${t.slice(0, 3)}`);
+    // «AI хариулсан» шүүлтийн нэр = туршилтын бус ярианд сервер шууд хариулах үе
+    assert.equal(A.liveForAll(A.normalizeSettings(d)), isLive(s, 'e'.repeat(64)), JSON.stringify(d));
   }
   for (const [r, u] of [['3000', '12,5'], ['3000', '1,000'], ['', ''], ['1,000', '$12.5'], ['100001', '1'], ['1', '1000.5'], ['-1', '1'], ['abc', '1'], ['0', '0']]) {
     const srv = parseSocialCaps(r, u);
@@ -146,7 +149,7 @@ test('admin: ноорогийн шүүлт, зардлын формат', () => 
   assert.equal(ds.filter((d) => A.draftMatches(d, 'handoff')).length, 1);
   assert.equal(A.usd(1_234_567), '$1.23');
   assert.equal(A.usd(null), '$0.00');
-  assert.equal(A.ratingLabel('edited'), 'Засвартай');
+  assert.equal(A.ratingLabel('edited'), 'Бага зэрэг засах');
 });
 
 test('admin: m-messenger.js — бүх текстийг esc()-ээр; Firestore-д зөвхөн rules-ийн зөвшөөрсөн талбар бичнэ', () => {
@@ -205,7 +208,7 @@ test('сургалт: мэдлэг, жишээний хязгаар ≤ firestor
   assert.ok(!A.newKbId().startsWith('x_') && !A.newExampleId().startsWith('x_'), 'гараар үүсгэсэн жишээ ноорогийн id-тай давхцахгүй');
 });
 
-test('сургалт: ноорог → жишээ (Засвартай → сайн/зөв хариу, Зөв → сайн/AI хариу, Буруу → муу), текстгүй/үнэлээгүй → null', () => {
+test('сургалт: ноорог → жишээ (Бага зэрэг засах → сайн/зөв хариу, Зөв → сайн/AI хариу, Буруу → муу), текстгүй/үнэлээгүй → null', () => {
   const d = { id: 'd_1', userText: 'Үзлэг хэд вэ?', reply: 'Үзлэг ₮45,000', templateReply: null };
   assert.deepEqual(A.exampleFromDraft({ ...d, rating: 'edited', note: 'Арьсны үзлэг ₮50,000.' }), { kind: 'good', userText: 'Үзлэг хэд вэ?', reply: 'Арьсны үзлэг ₮50,000.', note: '' });
   assert.deepEqual(A.exampleFromDraft({ ...d, rating: 'good', note: '' }), { kind: 'good', userText: 'Үзлэг хэд вэ?', reply: 'Үзлэг ₮45,000', note: '' });
@@ -266,7 +269,7 @@ test('сургалт (аудит 2026-11-27): ноорогийн жишээни�
   const cur = { kind: 'good', reply: 'Үзлэг ₮45,000' };
   assert.equal(A.exampleState(d, cur), 'same');
   assert.equal(A.exampleState({ ...d, rating: 'wrong', note: 'Буруу үнэ' }, cur), 'stale', 'Зөв → Буруу');
-  assert.equal(A.exampleState({ ...d, rating: 'edited', note: 'Арьсны үзлэг ₮50,000.' }, cur), 'stale', 'Зөв → Засвартай (жишээ AI-ийн хуучин хариутай)');
+  assert.equal(A.exampleState({ ...d, rating: 'edited', note: 'Арьсны үзлэг ₮50,000.' }, cur), 'stale', 'Зөв → Бага зэрэг засах (жишээ AI-ийн хуучин хариутай)');
   assert.equal(A.exampleState({ ...d, rating: 'edited', note: 'Арьсны үзлэг ₮50,000.' }, { kind: 'good', reply: 'Арьсны үзлэг ₮50,000 (нэргүй болгосон).' }), 'same', 'ажилтан зассан жишээ — хуучирсан биш');
   const kb = A.kbBudget([
     { id: 'k_1', title: 'а'.repeat(10), body: 'б'.repeat(100), status: 'published' },
@@ -417,13 +420,13 @@ test('admin (чатаар цаг захиалах): сонголт = серве�
     { mode: 'auto', testThreads: [H], chatBooking: 'all' }, { mode: 'auto', testThreads: [H] }, { mode: 'shadow', chatBooking: 'all' }, { mode: 'auto', killSwitch: true, autoAudience: 'all', chatBooking: 'all' }, null]) {
     for (const t of [H, other, 'bad']) assert.equal(A.isBookingLiveThread(A.normalizeSettings(d), t), bookingLive(serverNormalize(d), t), `${JSON.stringify(d)} ${t.slice(0, 3)}`);
   }
-  // Ноорогийн шүүлт: алхмын ноорог (flow) «Үнэлээгүй», «Автомат боломжтой»-д орохгүй; өөрийн шүүлттэй
+  // Ноорогийн шүүлт: алхмын ноорог (flow) «Хянаагүй», «AI хариулсан»-д орохгүй; өөрийн шүүлттэй
   const ds = [{ route: 'auto_candidate', rating: null }, { route: 'auto_candidate', rating: null, flow: { step: 'day' } }, { route: 'handoff', rating: null, flow: { step: 'pay' } }, { route: 'auto_candidate', flowStart: true }];
   assert.deepEqual(['all', 'unrated', 'auto', 'handoff', 'flow'].map((f) => ds.filter((d) => A.draftMatches(d, f)).length), [4, 2, 2, 1, 2]);
   assert.ok(A.FILTERS.some((f) => f.key === 'flow'));
   assert.equal(A.isFlowDraft({ flow: 'x' }), false);
-  // Алхмын дунд зураг / файл ирсэн ноорог (`flow.media`): бот захиалгыг үргэлжлүүлсэн ч «Ажилтанд шилжүүлэх» шүүлтэд харагдана
-  // (зургийг хүн үзэх ёстой); «Автомат боломжтой», «Үнэлээгүй»-д орохгүй хэвээр
+  // Алхмын дунд зураг / файл ирсэн ноорог (`flow.media`): бот захиалгыг үргэлжлүүлсэн ч «Ажилтанд шилжсэн» шүүлтэд харагдана
+  // (зургийг хүн үзэх ёстой); «AI хариулсан», «Хянаагүй»-д орохгүй хэвээр
   const media = { route: 'auto_candidate', rating: null, flow: { step: 'name', media: true } };
   assert.deepEqual(['all', 'unrated', 'auto', 'handoff', 'flow'].map((f) => A.draftMatches(media, f)), [true, false, false, true, true]);
   assert.deepEqual([A.isMediaFlowDraft(media), A.isMediaFlowDraft({ flow: { step: 'name' } }), A.isMediaFlowDraft({ flow: { step: 'name', media: 'yes' } }), A.isMediaFlowDraft({ media: true }), A.isMediaFlowDraft(null)], [true, false, false, false, false]);
@@ -590,4 +593,50 @@ test('сургалт (хяналтын 2-р засвар, PR #68): татгал�
   assert.match(src('index.html'), /<h3 id="msKbFormH" class="ms-editor__title" tabindex="-1">/);
   // Ctrl+S: дарагдсан хэвээр байгаа товчны автомат давталт хадгалалтыг давтахгүй (preventDefault хэвээр — хөтчийн «хуудас хадгалах» гарахгүй)
   assert.match(src('ui.js'), /if \(!f \|\| !f\.save \|\| !session\.user\) return;\n\s*e\.preventDefault\(\);\n\s*if \(e\.repeat\) return;[^\n]*\n\s*if \(f\.isDirty\(\) && !document\.querySelector\('dialog\[open\]'\)\) f\.save\(\);/);
+});
+
+test('admin «Асуултууд»: шүүлтийн нэр, дараалал, тайлбар горимоос хамаарна; картын чиглэлийн нэр түлхүүрээр', () => {
+  // Эзэмшигч 2026-12-18 баталсан үг: ажилтан хамгийн түрүүнд харах «Ажилтанд шилжсэн» 2-рт
+  assert.deepEqual(A.FILTERS.map((f) => f.key), ['all', 'handoff', 'auto', 'unrated', 'flow']);
+  const shadow = A.normalizeSettings({ mode: 'shadow' });
+  const autoTest = A.normalizeSettings({ mode: 'auto', testThreads: ['c'.repeat(64)] });
+  const autoAll = A.normalizeSettings({ mode: 'auto', autoAudience: 'all' });
+  const stopped = A.normalizeSettings({ mode: 'auto', autoAudience: 'all', killSwitch: true });
+  const live = (s) => A.liveForAll(s);
+  const labels = (s) => A.FILTERS.map((f) => A.filterText(f.key, live(s)).label);
+  assert.deepEqual(labels(autoAll), ['Бүгд', 'Ажилтанд шилжсэн', 'AI хариулсан', 'Хянаагүй', 'Чатаар цаг захиалга']);
+  // Бүгдэд шууд хариулахгүй үед (сүүдэр, зөвхөн туршилт, зогсоосон, тохиргоо ачаалаагүй) «AI хариулсан» гэж худал хэлэхгүй
+  for (const s of [shadow, autoTest, stopped, null]) assert.equal(A.filterText('auto', live(s)).label, 'AI хариулж болох', JSON.stringify(s));
+  assert.match(A.filterText('auto', live(autoAll)).hint, /^AI өөрөө хариулсан\./u);
+  for (const s of [shadow, autoTest, stopped, null]) assert.doesNotMatch(A.filterText('auto', live(s)).hint, /хариулсан\./u);
+  // Тайлбар бүр нэг мөр, хоосон биш; үл мэдэх түлхүүр → «Бүгд»
+  for (const f of A.FILTERS) for (const l of [false, true]) assert.ok(A.filterText(f.key, l).hint.length > 20 && !A.filterText(f.key, l).hint.includes('\n'), f.key);
+  assert.equal(A.filterText('nope', true).label, 'Бүгд');
+  assert.equal(A.filterText('unrated', true).hint, 'AI-ийн хариу зөв эсэхийг хараахан тэмдэглээгүй. Тэмдэглэл AI-ийн чанарыг хэмжинэ.');
+  // Картын тэмдэг: сервер хадгалсан хуучин `labels.route` биш, түлхүүрээр; илгээсэн бол «AI хариулсан»
+  const old = { auto_candidate: 'Автомат боломжтой', handoff: 'Ажилтанд шилжүүлнэ', draft: 'Хүн хянана', silent: 'Чимээгүй' };
+  const badge = (route, sendStatus) => A.routeBadgeText({ route, sendStatus, labels: { route: old[route] } });
+  assert.deepEqual([badge('auto_candidate', 'sent'), badge('auto_candidate', null), badge('auto_candidate', 'failed'), badge('auto_candidate', 'skipped')],
+    ['AI хариулсан', 'AI хариулж болох', 'AI хариулж болох', 'AI хариулж болох']);
+  assert.deepEqual([badge('handoff', 'sent'), badge('draft'), badge('silent')], ['Ажилтанд шилжсэн', 'Хүн хянана', 'Чимээгүй']);
+  assert.equal(A.routeBadgeText({ route: 'future_route', labels: { route: 'Шинэ' } }), 'Шинэ', 'үл мэдэх чиглэл → серверийн шошго');
+  assert.equal(A.routeBadgeText({ route: 'future_route' }), 'future_route');
+  assert.equal(A.routeBadgeText(null), '');
+  assert.deepEqual(A.RATINGS.map((r) => r.label), ['Зөв', 'Бага зэрэг засах', 'Буруу']);
+  // Хуудсууд хуучин шошгыг (l.route) биш шинэ нэрийг харуулна; хуучин үг admin-ий харагдах текстэд үлдээгүй
+  const src = ['m-messenger.js', 'm-messenger-train.js', 'm-messenger-overview.js', 'messenger-lib.js', 'index.html']
+    .map((n) => [n, readFileSync(new URL(`../../admin/${n}`, import.meta.url), 'utf8')]);
+  const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/<!--[\s\S]*?-->/g, '');
+  for (const [n, t] of src) {
+    assert.doesNotMatch(t, /l\.route \|\|/, n);
+    for (const w of ['Автомат боломжтой', 'Ажилтанд шилжүүлнэ', 'Засвартай', 'Үнэлээгүй', 'үнэлээгүй', 'Цаг захиалгын алхам', 'Үнэлгээ хадгалах', 'ноорог ачаалсан']) {
+      assert.ok(!strip(t).includes(w), `${n}: «${w}»`);
+    }
+  }
+  const html = src.find(([n]) => n === 'index.html')[1];
+  assert.match(html, /id="msTabDrafts"[^>]*>Асуултууд</);
+  assert.match(html, /id="msFilterHint"/);
+  // «AI хариулсан» = туузтай ижил нөхцөл (сервер илгээж чадахгүй бол «AI хариулж болох» хэвээр)
+  const page = src.find(([n]) => n === 'm-messenger.js')[1];
+  assert.match(page, /liveForAll\(saved\) && !sendBlocker\(lastState\)/);
 });
