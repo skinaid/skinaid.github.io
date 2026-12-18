@@ -211,26 +211,43 @@ test('латин яаралтай үг: ЗӨВХӨН текст сонголт �
     assert.ok(!LATIN_URGENT_RE.test(t), t);
     assert.equal(pick(t), 'generic', t);
   }
+  // 2026-12-12: яаралтай шинжийн латин хос (EMERGENCY_STEMS-ийн) — нэрийн алхмын өгүүлбэрийн шилжүүлэг ч энэ сонголтоор
+  for (const t of ['amisgal davchdaj bn', 'amisgaa davchdaad bna', 'amisgal boogdood bn', 'uhaan aldlaa', 'ukhaan aldsan', 'uhaan balartaad bn', 'muujraad bn',
+    'nud harahgui bolchihloo', 'nud minii burelzeed bn', 'haraa buudgersen', 'tolgoi ergeed bn', 'tolgoi ergeldeed bn', 'zurh delseed bn', 'zurkh tugsheed bn',
+    'booljood bn', 'ogiulaad bn', 'tsus zogsohgui bn', 'tsus ih garch bn', 'nuur murichihlaa', 'hel eedreed bn', 'tataad unasan', 'gar tatvalzaad bn']) {
+    assert.ok(LATIN_URGENT_RE.test(t), t);
+    assert.equal(pick(t), 'urgent', t);
+    assert.deepEqual(detectRiskSignals(t).filter((s) => s !== 'injection'), [], t);
+  }
+  for (const t of ['amisgaliin dasgal', 'nudnii dood heseg', 'tolgoin aris', 'uhaantai', 'tsusnii shinjilgee', 'harahgui bn uu', 'tolgoi ergedeg uu', 'zurh setgel',
+    'bolj bn uu', 'bolj baina', 'nudnees us ih garch bn', 'Bolor', 'tugsh', 'ergeh uu',
+    // дахин аудит 2026-12-12: «tataad une» (утас татах эмчилгээний үнэ), «tolgoi ergeldeg uu» (асуулт)
+    'utas tataad une ni hed ve', 'nuur tataad une hed ve', 'tolgoi ergeldeg uu']) {
+    assert.ok(!LATIN_URGENT_RE.test(t), t);
+    assert.equal(pick(t), 'generic', t);
+  }
   // Кирилл бичвэрт латин жагсаалт хамаарахгүй (кирилл нь кодын дохиогоор)
   assert.ok(!LATIN_URGENT_RE.test('Нүүр хавдаад байна'));
   assert.equal(pick('Нүүр хавдаад байна'), 'urgent');
 });
 
-test('кирилл хүнд шинж (яаралтай текстэд нэрлэсэн): ЗӨВХӨН текст сонголт — кодын дохио, чиглэл өөрчлөгдөхгүй', () => {
+test('кирилл хүнд шинж (яаралтай текстэд нэрлэсэн): яаралтай текст; 2026-12-12-оос кодын дохио ч (side_effect — intents.js EMERGENCY_STEMS)', () => {
   // Нийлэг жишээ (үйлчлүүлэгчийн мессеж биш)
   const positives = ['Тарилга хийлгэсний дараа амьсгал давчдаад байна', 'Тарилгын дараа хараа бүдгэрээд байна',
     'Филлерийн дараа арьс цайгаад хөхрөөд байна', 'Филлер хийлгэсэн газар цайчихлаа', 'Уруул хавдаад амьсгалахад хэцүү байна'];
   for (const t of positives) {
     assert.ok(SEVERE_RE.test(t), t);
     for (const ai of [null, 'medical', 'price']) assert.equal(pick(t, ai), 'urgent', `${t} / ${ai}`);
+    // Өмнө нь ЗӨВХӨН текст сонголт байсан (гаж нөлөөний үггүй мессежид кодын дохио өгдөггүй) — одоо кодын дохио: AI «мэнд» /
+    // «эмнэлгийн» гэсэн ч гаж нөлөөний сэдэв, ажилтанд
+    assert.ok(detectRiskSignals(t).includes('side_effect'), t);
+    for (const ai of ['greeting', 'medical', 'price']) assert.equal(resolveIntent(ai, detectRiskSignals(t)), 'side_effect', `${t} / ${ai}`);
   }
-  // Кодын дохио өөрчлөгдөөгүй: гаж нөлөөний үггүй мессежид side_effect дохио нэмэгдэхгүй
-  assert.deepEqual(detectRiskSignals('Филлер хийлгэсэн газар цайчихлаа'), []);
-  assert.equal(resolveIntent('medical', detectRiskSignals('Тарилгын дараа хараа бүдгэрээд байна')), 'medical');
-  // Сөрөг: нэр үг, үйлчилгээ, өнгөрсөн / асуух хэлбэр
+  // Сөрөг: нэр үг, үйлчилгээ, өнгөрсөн / асуух хэлбэр — текст ч, кодын дохио ч биш
   for (const t of ['Арьс цайруулах тарилга хэд вэ', 'Глутатион хийлгээд арьс цайсан уу', 'Хараа сайжруулах', 'амьсгалын дасгал', 'Хөхрөлт арилгах тос']) {
     assert.ok(!SEVERE_RE.test(t), t);
     assert.notEqual(pick(t), 'urgent', t);
+    assert.deepEqual(detectRiskSignals(t), [], t);
   }
 });
 
@@ -272,4 +289,19 @@ test('агент fallbackDraft (AI алдаа): кодын дохиогоор с
   const r = await bad.agent.fallbackDraft({ psidHash: HASH, replyToEventId: 'e_4', live: true, reason: 'ai_error' });
   assert.ok(r.send.text.endsWith(urgentReply(CLINIC.phoneDisplay)), r.send.text);
   assert.deepEqual([bad.saved[0].draft.intent, bad.saved[0].draft.templateKey, bad.saved[0].draft.reasons], ['other', 'urgent', ['ai_error']]);
+});
+
+test('агент fallbackDraft: сэдвийн текст БҮТЭН хариулаагүй текстээр (2026-12-12) — 2000 тэмдэгтийн цаана бичсэн яаралтай шинж 103-тай текст авна', async () => {
+  // 1995 + мөр шилжилт → эхний 2000 тэмдэгтэд «Ухаа» л үлдэнэ (язгуур бүтэн биш)
+  const LONG = 'Маргааш ажиллах уу, хэдэн цагаас хэдэн цаг хүртэл ажилладаг вэ? '.repeat(40).slice(0, 1995);
+  const saved = [];
+  const store = {
+    recentTurns: async () => [{ role: 'user', text: LONG, attachments: [] }, { role: 'user', text: 'Ухаан алдлаа', attachments: [] }],
+    saveDraftEx: async (p) => { saved.push(p); return { draftId: `d_${saved.length}`, created: true }; },
+  };
+  const agent = createAgent({ store, knowledge: { load: async () => ({ phone: '7600-1111' }) }, callClaude: async () => { throw new Error('Claude дуудагдах ёсгүй'); }, env: {}, now: () => new Date(T0), log: () => {} });
+  const r = await agent.fallbackDraft({ psidHash: HASH, replyToEventId: 'e_5', live: true, reason: 'ai_error' });
+  assert.ok(r.send.text.endsWith(urgentReply('7600-1111')), r.send.text);
+  // Ноорогийн userText хуучнаар (эхний 2000 тэмдэгт — «Ухаан ал…» таслагдсан); дохио, текст бүтэн текстээс
+  assert.deepEqual([saved[0].draft.templateKey, saved[0].draft.signals, saved[0].draft.userText.includes('Ухаан алдлаа')], ['urgent', ['side_effect'], false]);
 });
