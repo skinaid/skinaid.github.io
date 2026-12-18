@@ -2,7 +2,7 @@
  * Admin «Нүүр хуудас» → «Видео бичлэг»: бичлэг шууд оруулах — POST https://www.skinaid.mn/api/admin-video. Логик:
  * api/_lib/admin-video-api.js. Файл энэ функцээр ДАМЖИХГҮЙ (presigned холбоосоор хөтчөөс Vercel Blob руу шууд);
  * Messenger-ийн runtime, Anthropic-ийг ачаалахгүй. Firestore: нийтэлсэн агуулгыг УНШИНА (устгахын өмнө холбоос шалгах);
- * БИЧИХ нь зөвхөн олгосон зөвшөөрлийн бүртгэл (`video_permits/open` — admin-video-api.js PERMITS_DOC).
+ * БИЧИХ нь зөвхөн олгосон зөвшөөрлийн бүртгэл (`video_permits/open` — admin-video-api.js PERMITS_DOC, `start` дээр).
  */
 import { createAdminVideoHandler } from './_lib/admin-video-api.js';
 import { createVideoStore } from './_lib/video-store.js';

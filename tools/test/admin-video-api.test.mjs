@@ -463,35 +463,42 @@ test('start: зэрэг хоёр хүсэлт бүртгэлийг дарахг�
   assert.ok(!s.order.some((o) => Array.isArray(o) && o[0] === 'issue'));
 });
 
-test('delete: устгасан бичлэгийн зөвшөөрлийг бүртгэлээс хасна (болиулсан оруулалт тоолуурт үлдэхгүй); чадахгүй бол устгалын хариу хэвээр', async () => {
-  const s = setup({ permits: { [A]: T0 + HOUR, [B]: T0 + HOUR, [C]: T0 - 1 } });
+test('delete: зөвшөөрлийн бүртгэлд ХҮРЭХГҮЙ — presigned холбоос устгалын дараа ч хүчинтэй тул start + delete давтаж дээд тоог тойрохгүй', async () => {
+  const s = setup({ permits: { [A]: T0 + HOUR, [B]: T0 + HOUR } });
   s.mem.put(A, { video: null });
   const r = await s.call({ action: 'delete', ids: [A] });
   assert.deepEqual(r.json, { ok: true, deleted: [A], kept: [] });
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [A]], GP, CP]);
-  assert.deepEqual(await s.permits(), { [B]: T0 + HOUR }, 'A хасагдсан, хугацаа нь дууссан C мөн');
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [A]]]);
+  assert.deepEqual(await s.permits(), { [A]: T0 + HOUR, [B]: T0 + HOUR }, 'хугацаагаараа л дуусна');
 
-  // Бүртгэлд байхгүй id → бичихгүй
-  s.order.length = 0;
-  await s.call({ action: 'delete', ids: [C] });
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [C]], GP]);
-
-  // Ашиглагдаж буй (kept) бичлэгийн зөвшөөрөлд хүрэхгүй
-  const used = setup({ content: { values: valuesWith(B) }, permits: { [B]: T0 + HOUR } });
-  await used.call({ action: 'delete', ids: [B] });
-  assert.deepEqual(used.order, [`get ${CONTENT_DOC}`]);
-
-  // Бүртгэл уншигдаагүй / бичигдээгүй → устгалын хариу өөрчлөгдөхгүй, лог алга
-  for (const match of [(u) => String(u).endsWith(`/${PERMITS_DOC}`), (u) => String(u).endsWith(':commit')]) {
-    const f = setup({ permits: { [A]: T0 + HOUR } });
-    f.mem.put(A);
-    f.fake.failNext.push({ match, ...UNAVAILABLE });
-    const x = await f.call({ action: 'delete', ids: [A] });
-    assert.equal(x.status, 200);
-    assert.deepEqual(x.json, { ok: true, deleted: [A], kept: [] });
-    assert.equal(f.mem.objects.size, 0);
-    assert.deepEqual(f.logs, []);
+  // Хулгайлсан token-оор: start → delete давтана → устгасан зөвшөөрөл ч тоологдсоор, 41 дэх нь 409
+  const t = setup();
+  let issued = 0;
+  for (let i = 0; i < 45; i++) {
+    const x = await t.call({ action: 'start' });
+    if (x.status !== 200) { assert.equal(x.status, 409); break; }
+    issued++;
+    await t.call({ action: 'delete', ids: [x.json.id] });
   }
+  assert.equal(issued, 41, '2×40 = 80 ≤ 80 → 41 дэх нь олгогдоно, 42 дахь нь 409');
+  // Хугацаа нь дуусмагц дахин олгоно
+  t.advance(UPLOAD_TTL_MS + PERMIT_MARGIN_MS + 1);
+  assert.equal((await t.call({ action: 'start' })).status, 200);
+});
+
+test('start: нүүр зураг л ирсэн зөвшөөрлийн бичлэгийн файл тоологдсоор (файл бүрээр, id-аар биш)', async () => {
+  // 30 зөвшөөрөл, тус бүрийн нүүр зураг л ирсэн (30 объект) + бичлэгийн 30 файл хүлээгдэж байна = 60; өөр 10 бүтэн бичлэг (20) = 80 → олгоно
+  const ids = Array.from({ length: 30 }, (_, i) => vid(300 + i));
+  let s = setup({ permits: Object.fromEntries(ids.map((id) => [id, T0 + HOUR])) });
+  for (const id of ids) s.mem.put(id, { video: null, ageH: 0 });
+  for (let i = 0; i < 10; i++) s.mem.put(vid(400 + i), { ageH: 0 });
+  assert.equal((await s.call({ action: 'start' })).status, 200);
+  // Дараагийнх нь: 60 + 20 + 2 (сая олгосон) = 82 → 409
+  assert.equal((await s.call({ action: 'start' })).status, 409);
+  // Бүх файл нь ирсэн зөвшөөрөл давхар тоологдохгүй
+  s = setup({ permits: Object.fromEntries(ids.map((id) => [id, T0 + HOUR])) });
+  for (const id of ids) s.mem.put(id, { ageH: 0 });   // 60 объект
+  assert.equal((await s.call({ action: 'start' })).status, 200);   // 60 + 2 (шинэ нь хараахан тоологдоогүй) → олгоно
 });
 
 // ── verify ───────────────────────────────────────────────────────────────
@@ -580,7 +587,7 @@ test('delete: нийтэлсэн агуулгад байгаа бичлэг ҮЛ
   assert.equal(r.status, 200);
   assert.deepEqual(r.json, { ok: true, deleted: [B, C, D], kept: [A] });
   assert.deepEqual([...s.mem.objects.keys()].sort(), [jpg(A), mp4(A)].sort());
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [B, C, D]], GP], 'зөвшөөрлийн бүртгэл алга → бичихгүй');
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [B, C, D]]]);
   assert.deepEqual(s.logs, []);
 
   // Бүгд холбогдсон → store руу огт хүрэхгүй
@@ -605,7 +612,7 @@ test('delete: агуулгын баримт огт байхгүй → `settings/
   const r = await s.call({ action: 'delete', ids: [A, B] });
   assert.deepEqual(r.json, { ok: true, deleted: [A, B], kept: [] });
   assert.equal(s.mem.objects.size, 0);
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, `get ${CONTENT_PROBE_DOC}`, ['remove', [A, B]], GP]);
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, `get ${CONTENT_PROBE_DOC}`, ['remove', [A, B]]]);
 
   // Хоёр баримт хоёулаа алга: сервер өөр төсөл / сан руу зааж байж магадгүй (Firestore-ийн клиент аливаа 404-ийг null болгодог)
   // → нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгахгүй
