@@ -364,6 +364,27 @@ const LATIN_SENTENCE_WORDS = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina
   // «Ulaan Bolson», «Hoh Bolloo» (өнгө өөрчлөгдсөн), «Emch heregtei», «Tuslamj» — нэр биш (эцсийн аудит 2026-12-12)
   'bolson', 'bolloo', 'bolchihson', 'bolchihloo', 'bolchson', 'bolchloo', 'emch', 'emchid', 'heregtei', 'kheregtei', 'xeregtei']);
 const LATIN_VERB_RE = /^[a-z]{2,}(?:aad|eed|ood|uud|hgui|xgui|khgui|chihlee|chihlaa|chihloo|chlaa|chlee|chloo|maar|meer|moor)$/;
+/** Латин туслах үг «байна» — утасны алхамд дугаартай хамт ганцаараа / сул үгтэй / латин нэртэй бол өгүүлбэрийн шинж БИШ («99112233 bn») */
+const LATIN_COPULA = new Set(['bn', 'bna', 'bnaa', 'bnu', 'bnuu', 'baina', 'bainaa']);
+/**
+ * Утасны алхамд дугаартай хамт бичдэг латин сул үг («utas 99112233», «Ene 99112233 dugaar shuu», «Minii utas bol 99112233 bn»,
+ * «99112233 eej mini», «My number is 99112233», «Bayarlalaa 99112233») — isPhoneStepSentence-ийн ЗӨВШӨӨРӨГДСӨН жагсаалт: үүнээс
+ * өөр латин үг (том үсгээр эхэлсэн нэрээс бусад) өгүүлбэр
+ */
+const PHONE_FILLER_LATIN = new Set([
+  'utas', 'utasnii', 'utsaa', 'utasaa', 'dugaar', 'dugaaraa', 'dugaaraar', 'dugaart', 'dugaariin', 'dugaariig', 'minii', 'mini', 'minih', 'manai', 'maani',
+  'mani', 'mine', 'minee', 'mni', 'tanii', 'tani', 'ene', 'end', 'ter', 'bol', 'bolno', 'bolnoo', 'shuu', 'shu', 'dee', 'de', 'daa', 'yum', 'ym', 'ruu',
+  'luu', 'ru', 'lu', 'deer', 'uu', 'yu', 'viber', 'vaiber', 'whatsapp', 'telegram', 'wechat',
+  // хэзээ залгах («99112233 oroi zalgaarai», «ajliin tsagaar») — үйл үг биш
+  'ajliin', 'tsagaar', 'tsagt', 'oroi', 'oroin', 'ugluu', 'ugluunii', 'udur', 'udriin', 'margaash', 'unuudur', 'umnu', 'umnuh',
+  // хэний дугаар («99112233 eej mini», «nuhriin dugaar») — эцсийн аудит 2026-12-12
+  'eej', 'eejiin', 'eejin', 'aav', 'aavin', 'aaviin', 'egch', 'egchiin', 'ah', 'ahiin', 'akh', 'duu', 'duugiin', 'nuhur', 'nuhriin', 'nukhur', 'nukhriin',
+  'ehner', 'ehneriin', 'ekhner', 'huu', 'huugiin', 'khuu', 'ohin', 'ohinii', 'okhin', 'naiz', 'naizin',
+  // хариу, талархал
+  'za', 'zaa', 'ok', 'okay', 'oki', 'okey', 'okei', 'okie', 'okk', 'kk', 'tiim', 'tiimee', 'mun', 'zuv', 'yes', 'bayarlalaa', 'bayrlalaa', 'bayarllaa',
+  'bayrllaa', 'barlalaa', 'bayrlaa', 'bayarlaa', 'bayartai', 'bayrtai', 'hairtai', 'thanks', 'thank', 'you', 'thx', 'ty',
+  // англи
+  'my', 'is', 'number', 'num', 'no', 'phone', 'mobile', 'tel', 'call', 'me', 'please', 'pls', 'plz', 'the', 'this', 'it', 'its', 'here', 'am']);
 const DICTATION_TAIL_RE = /\s+(?:гэж|гээд)\s+(?:бич|оруул|тэмдэглэ)\p{L}*(?:\s+(?:өгөөрэй|өгнө\s+үү|өгөөч|үү))?[.!]*$/iu;
 /**
  * Нэрээ хэлсэн латин хэлбэр: том үсгээр эхэлсэн ≤ 3 үг (эсвэл «Б.» эхний үсэг) + латин туслах үг «bn / baina» — «Bold bn»,
@@ -429,6 +450,50 @@ export function isSentenceLike(text) {
   return (s.match(/[A-Za-z]+/g) ?? []).some((w) => LATIN_SENTENCE_WORDS.has(w.toLowerCase()) || LATIN_SYMPTOM_RE.test(w.toLowerCase()) ||
     (/^[a-z]/.test(w) && LATIN_VERB_RE.test(w)));
 }
+
+/**
+ * Утасны алхамд дугаартай хамт бичдэг холбогдох / захиалах хэллэг — өгүүлбэрийн шинжид ТООЦОХГҮЙ (хасаад шалгана): «… руу
+ * залгаарай / залгаад өгөөрэй / залгаад өгнө үү», «… дээр холбогдоорой / холбогдож өгөөрэй», «… дугаараар захиалаарай / захиалъя»,
+ * «… бүртгээрэй / оруулаарай / тэмдэглээрэй», «… руу мессеж / смс бичээрэй / явуулаарай / илгээгээрэй», «… цаг авмаар байна /
+ * аваарай»; латин хос нь («ruu zalgaarai», «zalgaad ugnu uu», «zahialmaar bn», «tsag avmaar bn», «sms bichiarai»). PR B-ийн бие
+ * даасан шалгалт (2026-12-12, MINOR): эдгээр дугаар өгөх ердийн хэлбэр ажилтанд шилжиж байв. Зөвхөн эдгээр үгийг хасна — бусад
+ * үг хуучнаар шалгагдана («99112233 залгаарай, нүүр хавдаад байна» — өгүүлбэр)
+ */
+const CONTACT_PHRASE_RE = new RegExp(String.raw`(?<!\p{L})(?:(?:залга|холбогд|захиал|бүртгэ|оруул|тэмдэглэ)\p{L}*|(?:мессеж|мсж|смс|sms|msg|msj|мэдээлэл)\s+(?:бич|явуул|илгээ)\p{L}*|` +
+  String.raw`цаг\s+ав\p{L}*)(?:\s+өг\p{L}*)?(?!\p{L})`, 'giu');
+const LATIN_CONTACT_RE = /(?<![a-z])(?:(?:zalga|holbog|kholbog|zahial|zakhial|burtge|oruul|temdegle|yari)[a-z]*|(?:msj|msg|sms|mesej|messej|message|medeelel)\s+(?:bich|yavuul|ilgee)[a-z]*|(?:tsag|tsg)\s+av[a-z]*)(?:\s+ug[a-z]*)?(?![a-z])/gi;
+/**
+ * Утасны алхамд бичсэн бичвэр ӨГҮҮЛБЭР мөн үү (эзэмшигчийн шийдвэр 2026-12-12, PR 80-ийн шалгалтын MAJOR 2) — тийм бол engine
+ * захиалга ҮҮСГЭХГҮЙ (дугаартай ч), ажилтанд. Кирилл — нэрийн алхмын дүрэм (isSentenceLike-ийн үйл үг, бие / шинжийн үг). Латин:
+ *  - `booking: true` (хүчинтэй дугаартай — захиалга үүсэх гэж буй) — ЗӨВШӨӨРӨГДСӨН жагсаалт: латин үг бүр дараахын нэг байх ёстой,
+ *    үгүй бол өгүүлбэр: туслах үг «bn / baina», дугаар өгөх сул үг (PHONE_FILLER_LATIN: «utas», «dugaar», «minii», «eej»,
+ *    «bayarlalaa», «my number is»…), ганц үсэг («B. Bold»), том үсгээр эхэлсэн НЭР — шинжийн үг биш («Bold», «Batdorj», «Khasan»,
+ *    «Enkhnasan»; «Havantai», «Harshlaa», «Swelling», «Mahmood» биш — isLatinSentenceWord), өгсөн нэрийн үг (`knownName` —
+ *    «99112233 bold», «99112233 BOLD», нэр нь «Bold» бол). Бүхэлдээ том үсэгтэй бусад үг («99112233 OVCHTEI BN») — өгүүлбэр
+ *    (дахин шалгалт 2026-12-12: жагсаалтад ороогүй том үсэгтэй шинж захиалга үүсгэж байв). Эцсийн аудит (2026-12-12, MAJOR): өмнө нь латин шинжийн
+ *    ЖАГСААЛТААР шалгадаг байсан тул жагсаалтад ороогүй шинж («99112233 havdana», «… harshlaa», «… tuuralttai», «… yaaraltai»,
+ *    «… my face is swollen», «Swelling 99112233») захиалга үүсгэж байв;
+ *  - `booking: false` (хүчинтэй дугааргүй — захиалга үүсэхгүй; хуучнаар дахин асууна / AI зам) — латин өгүүлбэрийн / шинжийн үг
+ *    (isLatinSentenceWord) байвал л өгүүлбэр; туслах үг «bn» — бусад үг бүгд сул / нэр биш бол («991122334 gehdee Bold» — дахин асууна).
+ * Холбогдох / захиалах хэллэгийг («ruu zalgaarai», «zahialmaar bn», «мэдээлэл явуулаарай») өмнө нь хасна.
+ * Мэдэж үлдээсэн (аюулгүй тал — ажилтанд, захиалгагүй): «99112233 margaash irne», «99112233 bat» мэт бусад латин үг, «99112233 bolj
+ * bn», «99112233 болж байна уу» («хар болж байна» мэт шинжийг алгасахгүйн тулд)
+ */
+export const isPhoneStepSentence = (text, { knownName = null, booking = true } = {}) => {
+  const s = sentenceText(String(text ?? '').replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' '));
+  if (!s || parseAskAnswer(s) === 'y' || parseTyped(s)) return false;
+  if (SENTENCE_VERB_RE.test(s) || CONVERB_RE.test(s) || PERFECT_RE.test(s) || SENTENCE_BODY_RE.test(s)) return true;
+  const known = new Set(String(knownName ?? '').normalize('NFKC').toLowerCase().match(/[a-z]+/g) ?? []);
+  const words = s.match(/[A-Za-z]+/g) ?? [];
+  const neutral = (/** @type {string} */ w) => {
+    const l = w.toLowerCase();
+    return w.length === 1 || LATIN_COPULA.has(l) || PHONE_FILLER_LATIN.has(l) || known.has(l) ||
+      (/^[A-Z][a-z]+$/.test(w) && !isLatinSentenceWord(w));
+  };
+  if (booking) return !words.every(neutral);
+  const copulaFree = words.every(neutral);
+  return words.some((w) => (LATIN_COPULA.has(w.toLowerCase()) ? !copulaFree : isLatinSentenceWord(w)));
+};
 
 /**
  * Урсгалын өөрийн шилжүүлэлтийн текст (нэрийн алхамд өгүүлбэр г.м.) — сэдвийг бичвэрээр нь сонгоно: AI замын кодын дохиогүй
@@ -781,6 +846,34 @@ const PAY_Q_BEFORE_RE = /^(?:ор(?:сон|лоо|чи?х(?:сон|лоо))|тө
  *  орсон уу», «Мөнгөө төлчихлөө шүү» — нэр үгийн ард өгүүлэхүүнтэй */
 const PAY_NOUN_RE = /^(?:төлбөр|мөнг|урьдчилгаа|шилжүүлэг|гүйлгээ)\p{L}*$/iu;
 const PAY_PREDICATE_RE = new RegExp(`^(?:${[...PAY_DONE, 'хий(?:сэн|лээ|чи?х(?:сэн|лээ))', 'ор(?:сон|лоо|чи?х(?:сон|лоо))', 'шалга(?:арай|ач|ж|ад|на|х)', 'баталгааж(?:сан|лаа|ив|чи?х(?:сан|лаа))'].join('|')})$`, 'iu');
+/**
+ * Латин «ok / za»-гийн бичлэгийн хувилбар, давталт («okay», «okey», «oki», «k», «zaa», «za za», «ok ok», «Tiim shuu», «okeyy»,
+ * «za za za za», «Ok tegii», «zaa daa») — товчны «тийм» («ok», «za» — parseTyped) шиг танигдсан хариу: төлбөрийн алхамд төлөвийг
+ * харуулна, ажилтанд шилжүүлэхгүй (PR B-ийн бие даасан шалгалт 2026-12-12, NIT; эцсийн аудит: ≤ 5 үг, үгийн сүүлийн давтагдсан
+ * үсэг, «daa / dee / shuu» сул үг жинхэнэ хариутай хамт, «tegii / tegye»). Талархал, мэндчилгээ («thanks», «bayrlalaa»), «tulsun» —
+ * хамаарахгүй (ажилтанд)
+ */
+const ACK_EXTRA = new Set(['oki', 'okk', 'okkk', 'okie', 'okei', 'okey', 'k', 'kk', 'tegii', 'tegi', 'tegiy', 'tegye', 'tegey', 'tegie']);
+const ACK_PARTICLE = new Set(['daa', 'dee', 'shuu', 'shu', 'da', 'de', 'l']);
+export const isAckOnly = (text) => {
+  if (parseAskAnswer(text) === 'y') return true;
+  const words = String(text ?? '').normalize('NFKC').toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
+  if (!words.length || words.length > 5) return false;
+  // Үгийн сүүлийн давтагдсан үсгийг 1 ба 2 болгосон хэлбэр («okkk» → «ok», «okk»; «zaaaa» → «za», «zaa»). Гогцоогоор — шугаман:
+  // өмнөх `/(\p{L})\1+$/u` нэг үсгийн урт давталтад квадрат удаан байв (300 000 тэмдэгт > 20 с; дахин шалгалт 2026-12-12)
+  const forms = (/** @type {string} */ w) => {
+    const c = [...w];
+    let i = c.length - 1;
+    if (i < 1 || c[i - 1] !== c[i] || !/\p{L}/u.test(c[i])) return [w];
+    while (i > 0 && c[i - 1] === c[i]) i -= 1;
+    const base = c.slice(0, i + 1).join('');
+    return [w, base, base + c[i]];
+  };
+  const ack = (/** @type {string} */ w) => forms(w).some((x) => parseAskAnswer(x) === 'y' || ACK_EXTRA.has(x));
+  const particle = (/** @type {string} */ w) => forms(w).some((x) => ACK_PARTICLE.has(x));
+  return words.some(ack) && words.every((w) => ack(w) || particle(w));
+};
+
 export function isPayTalkOnly(text) {
   const t = String(text ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 60 || !isPaymentTalk(t) || detectRiskSignals(t).length) return false;
@@ -1041,9 +1134,13 @@ export function renderPayStatus(info, view, { ref, clinicPhone = '', human = fal
     return { ...msg(`Төлбөрийн хугацаа дууссан тул цаг чөлөөлөгдлөө. Хэрэв та төлсөн бол эмнэлэгтэй холбогдоно уу: ${clinicPhone}. Дахин захиалах бол «Цаг захиалах»-ыг дарна уу.`, [BOOK_QR, HUMAN_QR]), done: true, outcome: 'expired' };
   }
   const until = hhmmUb(view?.payment?.holdUntil);
-  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу.`;
+  // 2026-12-12 (эзэмшигч, PR 80-ийн шалгалтын F2): төлчихөөд «бүртгэгдээгүй» гэж харсан хүн ДАХИН төлөхгүй (QPay товч хэвээр)
+  const text = `Төлбөр хараахан бүртгэгдээгүй байна: ${when(info)}. ${until ? `${until} хүртэл` : 'Хугацаандаа'} төлөөд «Төлбөр шалгах»-ыг дахин дарна уу. ${PAY_TWICE_NOTE}`;
   return { text: cap(text, MSG_LIMITS.buttonText), quickReplies: [], buttons: payButtons(ref, view?.payment?.url ?? null), done: false, outcome: 'pending' };
 }
+
+/** Төлөгдөөгүй төлөвийн хариуны сүүлийн мөр — гүйлгээ QPay / UB Beauty-д хэдэн минут хоцорч бүртгэгдэж болно */
+export const PAY_TWICE_NOTE = 'Төлсөн бол дахин төлөх шаардлагагүй — гүйлгээ бүртгэгдэхэд хэдэн минут болж магадгүй, хэсэг хүлээгээд дахин шалгана уу.';
 
 /** Тогтмол мэдэгдлүүд */
 export const NOTICE = Object.freeze({
