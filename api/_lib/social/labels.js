@@ -63,7 +63,8 @@ export const socialIntentText = (intent) => intentDef(intent).label;
 
 /** Ажилтны үнэлгээ (firestore.rules messenger_drafts.rating-тай ИЖИЛ) */
 export const SOCIAL_RATINGS = Object.freeze(['good', 'edited', 'wrong']);
-export const SOCIAL_RATING_TEXT = Object.freeze({ good: 'Зөв', edited: 'Засвартай', wrong: 'Буруу' });
+/** Шошго (admin «Асуултууд»-ын сонголт — admin/messenger-lib.js RATINGS-тэй ИЖИЛ). Хадгалдаг утга = түлхүүр (good/edited/wrong). */
+export const SOCIAL_RATING_TEXT = Object.freeze({ good: 'Зөв', edited: 'Бага зэрэг засах', wrong: 'Буруу' });
 
 /** Бодлогын шалтгааны код → ажилтанд харагдах тайлбар */
 export const SOCIAL_REASON_TEXT = Object.freeze({
