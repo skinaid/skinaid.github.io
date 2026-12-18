@@ -240,7 +240,7 @@
      бичлэг эсвэл YouTube). Газар дээрээ тоглох эхийн хоёр хэв нь site-content.js-ийнхтэй ЯГ ижил байх ёстой
      (tools/test/video-gates.test.mjs тулгана): зөвхөн сайтын файл эсвэл хадгалах сангийн серверээс өгсөн нэр. ---------- */
   const VIDEO_LOCAL = /^\/assets\/video\/[a-z0-9][a-z0-9-]{0,60}\.mp4(?:\?v=[a-f\d]+)?$/;
-  const VIDEO_HOSTED = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
+  const VIDEO_HOSTED = /^https:\/\/5zpkqq2ikwuk26te\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
   // Оруулсан бичлэгийг админ устгасны дараа ч хуудасны өмнөх хувилбарт карт нь үлдсэн байж болно (файл нь алга).
   // Тэр картыг авна (нуухгүй — :only-child / :has() загвар хэвээр ажиллана); сүүлчийнх бол хэсэг, цэсний холбоосыг нууна.
   const dropVideo = (el) => {
@@ -255,15 +255,23 @@
     const card = img.closest('a.video[data-video-src]');
     return card && VIDEO_HOSTED.test(card.dataset.videoSrc) ? card : null;
   };
-  // Зургийн `error` дээш хөөрдөггүй тул барих шатанд сонсоно: нүүр зураг нь алга = бичлэг устсан (сүлжээ тасарсан үед хэвээр үлдээнэ)
+  // Файл ҮНЭХЭЭР устсан (хадгалах сан бичлэгийн файлд 404 гэж хариулсан) үед л картыг авна. Түр алдаа (5xx, 429, сүлжээ
+  // тасрах, зар хориглогч) бол карт үлдэнэ — дараагийн ачаалалтад дахин харагдана. Зөвхөн VIDEO_HOSTED-ийг давсан хаягийг
+  // шалгана (HEAD: файлыг татахгүй). Сан CORS-оор (`*`) хариулдаг, 404 нь кэшлэгддэггүй (2026-12-18 шалгасан).
+  const dropIfGone = (el, src) => {
+    if (!window.fetch || !VIDEO_HOSTED.test(src)) return;
+    fetch(src, { method: 'HEAD', cache: 'no-store', credentials: 'omit' })
+      .then((r) => { if (r.status === 404 && el.isConnected) dropVideo(el); }, () => {});
+  };
+  // Зургийн `error` дээш хөөрдөггүй тул барих шатанд сонсоно: нүүр зураг ачаалагдсангүй → бичлэг устсан эсэхийг шалгана
   document.addEventListener('error', (event) => {
-    const card = navigator.onLine !== false && event.target && event.target.tagName === 'IMG' && hostedCard(event.target);
-    if (card) dropVideo(card);
+    const card = event.target && event.target.tagName === 'IMG' && hostedCard(event.target);
+    if (card) dropIfGone(card, card.dataset.videoSrc);
   }, true);
   // Энэ скрипт ажиллахаас өмнө аль хэдийн ачаалагдаж чадаагүй зураг
   document.querySelectorAll('#videos a.video[data-video-src] img').forEach((img) => {
     const card = img.complete && !img.naturalWidth && hostedCard(img);
-    if (card) dropVideo(card);
+    if (card) dropIfGone(card, card.dataset.videoSrc);
   });
 
   document.addEventListener('click', (event) => {
@@ -288,10 +296,10 @@
       if (poster) video.poster = poster.currentSrc || poster.src;
       video.setAttribute('aria-label', card.getAttribute('aria-label') || 'Видео бичлэг');
       video.addEventListener('play', () => document.querySelectorAll('#videos video').forEach((v) => { if (v !== video) v.pause(); }));
-      // Оруулсан бичлэгийн файл алга (устгасан) бол хоосон тоглуулагч үлдээхгүй; сүлжээ тасарсан үед хэвээр үлдээнэ
+      // Оруулсан бичлэгийн файл алга (устгасан) бол хоосон тоглуулагч үлдээхгүй; түр алдаа бол хэвээр үлдээнэ
       if (hosted) {
         video.addEventListener('error', () => {
-          if (video.error && video.error.code === 4 && navigator.onLine !== false) dropVideo(box);
+          if (video.error && video.error.code === 4) dropIfGone(box, src);
         });
       }
       // Холбоосыг (a) div болгоно — тоглуулагчийн товч холбоос дотор байж болохгүй; гарчиг хэвээр доор нь үлдэнэ
@@ -500,7 +508,7 @@
   let backendPromise = null;
   const loadBackend = () => {
     if (!backendPromise) {
-      backendPromise = import('/assets/js/backend.js?v=59c4a409')
+      backendPromise = import('/assets/js/backend.js?v=88b7b310')
         .then(() => window.SkinAidBackend || null)
         .catch(() => { document.dispatchEvent(new Event('skinaid:backend-failed')); return null; });
     }

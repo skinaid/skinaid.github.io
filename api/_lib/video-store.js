@@ -27,7 +27,7 @@
 import { blobConfig } from './config.js';
 
 /** Сайтад зөвшөөрөх байршуулсан бичлэгийн URL — assets/js/site-content.js дахь хуулбартай ИЖИЛ (тест тулгана) */
-export const HOSTED_VIDEO = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
+export const HOSTED_VIDEO = /^https:\/\/5zpkqq2ikwuk26te\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
 /** Store дахь манай объектын нэр — цэвэрлэгээ (video-sweep.js) зөвхөн ийм нэртэйг устгана */
 export const VIDEO_OBJECT = /^video\/[0-9a-f]{32}\.(mp4|jpg)$/;
 /** Бичлэгийн id — сервер үүсгэнэ (randomBytes(16) → hex) */

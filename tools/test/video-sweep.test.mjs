@@ -12,7 +12,7 @@ import { createFakeFirestore } from './_fake-firestore.mjs';
 
 const T0 = Date.parse('2026-12-12T20:00:00Z'); // УБ 04:00 — cron-ын цаг
 const HOUR = 3_600_000;
-const HOST = 'abcd1234efgh5678.public.blob.vercel-storage.com';
+const HOST = '5zpkqq2ikwuk26te.public.blob.vercel-storage.com';
 const id = (n) => n.toString(16).padStart(32, '0');
 const mp4 = (n) => `video/${id(n)}.mp4`;
 const jpg = (n) => `video/${id(n)}.jpg`;
