@@ -15,20 +15,24 @@
  *   · status — `{ limits }`: хөтөч жижигрүүлэхдээ баримтлах дээд хэмжээ (байт), үргэлжлэх хугацаа (с)
  *   · start  — сервер шинэ id үүсгэж ХОЁР presigned PUT холбоос (mp4 + нүүр зураг) буцаана: `{ id, video: { url,
  *              headers }, poster: { url, headers }, expiresAt (ms) }`. `headers` = хөтөч PUT-тэйгээ хамт илгээх
- *              толгойнууд (Content-Type-аас гадна). Өмнө нь store-ийн объектыг тоолно: MAX_VIDEO_OBJECTS-оос их бол
- *              цэвэрлэгээг (video-sweep.js) НЭГ удаа ажиллуулж дахин тоолно; хэвээр бол 409 `store_full`
+ *              толгойнууд (Content-Type-аас гадна). Өмнө нь тоолно: store-ийн объект + файл нь хараахан ирээгүй,
+ *              хугацаа нь дуусаагүй зөвшөөрөл бүрд 2 (PERMITS_DOC). MAX_VIDEO_OBJECTS-оос их бол цэвэрлэгээг
+ *              (video-sweep.js) НЭГ удаа ажиллуулж дахин тоолно; хэвээр бол 409 `store_full`. Олгох зөвшөөрлөө
+ *              холбоосоос ӨМНӨ бүртгэнэ (уншсан хувилбар хэвээр бол л — зэрэг хүсэлт бие биенээ дарахгүй)
  *   · verify — id бүрийн ХОЁР файл store-д байгаа эсэх: байвал `{ url, bytes }` (store-ийн буцаасан нийтийн URL — сайтын
  *              зөвшөөрдөг HOSTED_VIDEO хэлбэртэй биш бол 502 `store_url`), аль нэг нь алга бол null
  *   · delete — нийтэлсэн агуулга (`public_content/home` → `values`)-д id нь байгаа бичлэгийг ҮЛДЭЭЖ (`kept`), бусдын хоёр
  *              файлыг устгана (`deleted`). Агуулга уншигдаагүй бол юу ч устгахгүй (503 `content_unavailable`). Баримт
  *              огт байхгүй (нүүр хуудсыг admin-аас хараахан хадгалаагүй) бол холбоосгүй гэж үзнэ — ГЭХДЭЭ зөвхөн
  *              `settings/site` баримт уншигдаж байвал: Firestore-ийн клиент аливаа 404-ийг «баримт алга» (null) болгодог
- *              тул буруу төсөл / сан руу заасан сервер нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгах ёсгүй
- * Store-ийн (Vercel Blob) алдаа = 502 `store_error`.
+ *              тул буруу төсөл / сан руу заасан сервер нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгах ёсгүй.
+ *              Устгасан бичлэгийн зөвшөөрлийг бүртгэлээс хасна (чадахгүй бол хугацаа нь өөрөө дуусна)
+ * Store-ийн (Vercel Blob) болон зөвшөөрлийн бүртгэлийн (Firestore) алдаа = 502 `store_error`.
  */
 import { randomBytes } from 'node:crypto';
 import { AuthError, createTokenVerifier } from './admin-auth.js';
-import { errorKind, HOSTED_VIDEO, VIDEO_ID, VIDEO_LIMITS } from './video-store.js';
+import { setWrite } from './firestore.js';
+import { errorKind, HOSTED_VIDEO, UPLOAD_TTL_MS, VIDEO_ID, VIDEO_LIMITS, VIDEO_PREFIX } from './video-store.js';
 import { CONTENT_DOC, runSweep } from './video-sweep.js';
 
 /** Агуулгын баримт алга үед «энэ бол admin-ий бичдэг сан мөн» гэдгийг нотлох баримт (admin «Тохиргоо» хадгалдаг; deploy-ийн
@@ -44,6 +48,13 @@ export const ADMIN_VIDEO_MAX_IDS = 20;
 export const ADMIN_VIDEO_CONCURRENCY = 10;
 /** Store дахь `video/` объектын дээд тоо (бичлэг бүр 2 объект) — үүнээс их бол шинэ бичлэг эхлүүлэхгүй */
 export const MAX_VIDEO_OBJECTS = 80;
+/** Олгосон upload-ын зөвшөөрлүүд: `{ permits: { <id>: <дуусах хугацаа, ms> } }`. Зөвхөн серверийн баримт (firestore.rules —
+ *  «бусад бүх зам: хориотой»; сервер IAM-аар бичнэ). Файл нь хараахан ирээгүй зөвшөөрөл бүр store-ийн дээд тоонд 2 объект
+ *  болж тооцогдоно: хулгайлсан admin token-оор олон зөвшөөрөл зэрэг авч санг дүүргэхээс сэргийлнэ. Бичих бүрд хугацаа нь
+ *  дууссаныг хасна (баримт ~40-өөс олон мөртэй болохгүй). */
+export const PERMITS_DOC = 'video_permits/open';
+/** Зөвшөөрлийн бүртгэлийн хугацаа = presigned холбоосын хугацаа (UPLOAD_TTL_MS) + цагийн зөрүүний нөөц */
+export const PERMIT_MARGIN_MS = 60_000;
 /** Эрхийн алдаа (401 биш 403): нэвтэрсэн ч admin биш */
 const FORBIDDEN = new Set(['not_admin', 'email_not_verified', 'bad_provider']);
 
@@ -64,6 +75,16 @@ export function cleanVideoIds(v) {
   return out;
 }
 
+/** Баримтын `permits` → хугацаа нь дуусаагүй, зөв хэлбэрийн зөвшөөрлүүд `{ id: until }` (I/O-гүй) */
+export function openPermits(data, t) {
+  const out = {};
+  const m = data && data.permits;
+  if (m && typeof m === 'object' && !Array.isArray(m)) {
+    for (const [id, until] of Object.entries(m)) if (VIDEO_ID.test(id) && Number.isSafeInteger(until) && until > t) out[id] = until;
+  }
+  return out;
+}
+
 /** Store-ийн буцаасан URL-ууд яг энэ бичлэгийнх, сайтын зөвшөөрдөг хэлбэртэй эсэх (нүүр зураг = ижил зам, `.jpg`) */
 function hostedPair(id, file) {
   return typeof file.url === 'string' && HOSTED_VIDEO.test(file.url) && file.url.endsWith(`/video/${id}.mp4`)
@@ -74,7 +95,7 @@ function hostedPair(id, file) {
  * @param {{
  *   store: { configured(): boolean, issue(id: string): Promise<any>, head(id: string): Promise<any>, remove(ids: string[]): Promise<void>,
  *     removeObjects(pathnames: string[]): Promise<void>, list(): Promise<{ pathname: string, uploadedAt: number }[]> },
- *   fs: { get(path: string): Promise<any> },
+ *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
  *   verifyIdToken?: (token: unknown) => Promise<unknown>, log?: (m: string) => void, origin?: string,
  *   now?: () => Date, newId?: () => string,
  * }} deps
@@ -88,15 +109,43 @@ export function createAdminVideoHandler(deps) {
   const now = deps.now ?? (() => new Date());
   const newId = deps.newId ?? (() => randomBytes(16).toString('hex'));
 
-  /** start: store дүүрсэн эсэх (дүүрсэн бол цэвэрлэгээ НЭГ удаа) → presigned PUT холбоосууд. Хүсэлтийн биеийг авахгүй. */
+  /** Зөвшөөрлийн бүртгэл → { doc (precondition-д), open: хүчинтэй зөвшөөрлүүд } */
+  async function readPermits(t) {
+    const doc = await fs.get(PERMITS_DOC);
+    return { doc, open: openPermits(doc && doc.data, t) };
+  }
+  /** Бүртгэлийг бүтнээр нь солино — уншсан хувилбар хэвээр бол л (өөр хүсэлт энэ хооронд бичсэн бол isPrecondition алдаа) */
+  function writePermits(doc, open) {
+    return fs.commit([setWrite(PERMITS_DOC, { permits: open }, doc ? { updateTime: doc.updateTime } : { exists: false })]);
+  }
+
+  /** start: store дүүрсэн эсэх (дүүрсэн бол цэвэрлэгээ НЭГ удаа) → зөвшөөрлийг бүртгэнэ → presigned PUT холбоосууд.
+   *  Хүсэлтийн биеийг авахгүй. */
   async function start() {
-    let count = (await store.list()).length;
-    if (count > MAX_VIDEO_OBJECTS) {
+    const t = now().getTime();
+    let objects = await store.list();
+    let permits = await readPermits(t);
+    // Объект + файл нь хараахан ирээгүй зөвшөөрөл бүрд 2 (файл нь ирсэн бол объект нь аль хэдийн тоологдсон)
+    const used = () => {
+      const stored = new Set(objects.map((o) => String(o.pathname).slice(VIDEO_PREFIX.length, VIDEO_PREFIX.length + 32)));
+      return objects.length + 2 * Object.keys(permits.open).filter((one) => !stored.has(one)).length;
+    };
+    if (used() > MAX_VIDEO_OBJECTS) {
       await runSweep({ store, fs, now });
-      count = (await store.list()).length;
+      objects = await store.list();
     }
-    if (count > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
+    if (used() > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
     const id = newId();
+    const until = t + UPLOAD_TTL_MS + PERMIT_MARGIN_MS;
+    try {
+      await writePermits(permits.doc, { ...permits.open, [id]: until });
+    } catch (e) {
+      if (!(e && e.isPrecondition)) throw e;
+      // Өөр зөвшөөрөл яг энэ хооронд бүртгэгдсэн: дахин уншиж, тоолж, НЭГ удаа дахин оролдоно (дахин зөрвөл store_error)
+      permits = await readPermits(t);
+      if (used() > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
+      await writePermits(permits.doc, { ...permits.open, [id]: until });
+    }
     const links = await store.issue(id);
     return json({
       ok: true,
@@ -155,8 +204,23 @@ export function createAdminVideoHandler(deps) {
     if (typeof values !== 'string') return fail(503, 'content_unavailable');
     const kept = ids.filter((id) => values.includes(id));
     const deleted = ids.filter((id) => !values.includes(id));
-    if (deleted.length) await store.remove(deleted);
+    if (deleted.length) {
+      await store.remove(deleted);
+      await dropPermits(deleted);
+    }
     return json({ ok: true, deleted, kept });
+  }
+
+  /** Устгасан бичлэгийн зөвшөөрлийг бүртгэлээс хасна: болиулсан / бүтэлгүйтсэн оруулалт тоолуурт 30 минут үлдэхгүй.
+   *  Чадахгүй бол (Firestore-ийн алдаа, зэрэг бичилт) юу ч хийхгүй — бүртгэл нь хугацаагаараа хүчингүй болно; устгалын
+   *  хариу үүнээс хамаарахгүй. */
+  async function dropPermits(ids) {
+    try {
+      const { doc, open } = await readPermits(now().getTime());
+      if (!doc || !ids.some((one) => Object.hasOwn(open, one))) return;
+      for (const one of ids) delete open[one];
+      await writePermits(doc, open);
+    } catch { /* хугацаа нь өөрөө дуусна */ }
   }
 
   return async function POST(request) {

@@ -11,8 +11,9 @@ import { ADMIN_EMAILS, createTokenVerifier } from '../../api/_lib/admin-auth.js'
 import { ADMIN_ORIGIN } from '../../api/_lib/admin-api.js';
 import {
   ADMIN_VIDEO_CONCURRENCY, ADMIN_VIDEO_MAX_BODY, ADMIN_VIDEO_MAX_IDS, ADMIN_VIDEO_ORIGIN, cleanVideoIds, CONTENT_PROBE_DOC, createAdminVideoHandler, MAX_VIDEO_OBJECTS,
+  openPermits, PERMIT_MARGIN_MS, PERMITS_DOC,
 } from '../../api/_lib/admin-video-api.js';
-import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
+import { createFirestore, encodeFields, setWrite } from '../../api/_lib/firestore.js';
 import { createVideoStore, HOSTED_VIDEO, STORE_TIMEOUT_MS, UPLOAD_TTL_MS, VIDEO_ID, VideoStoreTimeout } from '../../api/_lib/video-store.js';
 import { CONTENT_DOC } from '../../api/_lib/video-sweep.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -42,7 +43,8 @@ const certs = ({ fail = false } = {}) => async () => (fail
 // ── Орчин ────────────────────────────────────────────────────────────────
 
 const STORE = 'abcd1234efgh5678';
-const HOST = `${STORE}.public.blob.vercel-storage.com`;
+// Нийтийн хаягийн хост = манай сан (сайтын шалгуурт тогтмол). STORE нь зөвхөн зохиомол store-id.
+const HOST = '5zpkqq2ikwuk26te.public.blob.vercel-storage.com';
 const vid = (n) => n.toString(16).padStart(32, '0');
 const mp4 = (id) => `video/${id}.mp4`;
 const jpg = (id) => `video/${id}.jpg`;
@@ -119,8 +121,16 @@ function setup(opt = {}) {
   const doc = opt.content === undefined ? { values: valuesWith(), updatedAt: new Date(T0 - HOUR) } : opt.content;
   if (doc !== null) fake.seed(CONTENT_DOC, doc, encodeFields);
   if (opt.probe !== null) fake.seed(CONTENT_PROBE_DOC, { hours: 'Өдөр бүр 09:00–19:00' }, encodeFields);
+  if (opt.permits) fake.seed(PERMITS_DOC, { permits: opt.permits }, encodeFields);
   const real = createFirestore({ projectId: 'skinaid-mn', getAccessToken: async () => 'test-access-token', fetchImpl: fake.fetchImpl });
-  const fs = { get: async (path) => { order.push(`get ${path}`); return real.get(path); } };
+  const fs = {
+    get: async (path) => { order.push(`get ${path}`); return real.get(path); },
+    commit: async (writes) => {
+      order.push(`commit ${writes.map((w) => (w.update ? w.update.name : w.delete)).join(',')}`);
+      if (opt.beforeCommit) await opt.beforeCommit(real);
+      return real.commit(writes);
+    },
+  };
   const handler = createAdminVideoHandler({
     store: opt.store ?? mem.store,
     fs,
@@ -142,8 +152,12 @@ function setup(opt = {}) {
     return { res, request, status: res.status, text, json: JSON.parse(text) };
   };
   const failContent = (failure) => fake.failNext.push({ match: (u) => String(u).endsWith(`/${CONTENT_DOC}`), ...failure });
-  return { mem, fake, logs, order, tokens, handler, call, now, failContent, advance: (ms) => { t += ms; } };
+  const permits = async () => (await real.get(PERMITS_DOC))?.data?.permits;
+  return { mem, fake, real, logs, order, tokens, handler, call, now, failContent, permits, advance: (ms) => { t += ms; } };
 }
+const GP = `get ${PERMITS_DOC}`;
+const CP = `commit ${PERMITS_DOC}`;
+const UNTIL = T0 + UPLOAD_TTL_MS + PERMIT_MARGIN_MS;
 const UNAVAILABLE = { status: 503, body: { error: { code: 503, status: 'UNAVAILABLE', message: 'x' } } };
 
 // ── Хамгаалалт ───────────────────────────────────────────────────────────
@@ -283,9 +297,10 @@ test('start: сервер id үүсгэнэ; хоёр presigned PUT холбоо
     assert.equal(part.headers['x-content-type'], type);
     for (const v of Object.values(part.headers)) assert.equal(typeof v, 'string');
   }
-  // Store-оос зөвхөн тоолж (≤ 80 → цэвэрлэгээгүй), дараа нь id-гаар зөвшөөрөл авна
-  assert.deepEqual(s.order, ['list', ['issue', [r.json.id]]]);
-  assert.equal(s.fake.calls.length, 0, 'дүүрээгүй үед агуулгыг уншихгүй');
+  // Store-оос тоолж, зөвшөөрлийн бүртгэлийг уншина (≤ 80 → цэвэрлэгээгүй) → зөвшөөрлөө бүртгээд → id-гаар холбоос авна
+  assert.deepEqual(s.order, ['list', GP, CP, ['issue', [r.json.id]]]);
+  assert.ok(!s.fake.calls.some((c) => String(c.url).endsWith(`/${CONTENT_DOC}`)), 'дүүрээгүй үед агуулгыг уншихгүй');
+  assert.deepEqual(await s.permits(), { [r.json.id]: UNTIL });
 
   // id бүр шинэ, санамсаргүй
   const ids = new Set([r.json.id]);
@@ -301,7 +316,7 @@ test('start: сервер id үүсгэнэ; хоёр presigned PUT холбоо
   assert.equal(evil.status, 200);
   assert.notEqual(evil.json.id, 'f'.repeat(32));
   assert.match(evil.json.id, VIDEO_ID);
-  assert.deepEqual(s.order, ['list', ['issue', [evil.json.id]]], 'store-д зөвхөн серверийн id очно (ганц аргумент)');
+  assert.deepEqual(s.order, ['list', GP, CP, ['issue', [evil.json.id]]], 'store-д зөвхөн серверийн id очно (ганц аргумент)');
   assert.equal(evil.json.expiresAt, T0 + UPLOAD_TTL_MS);
   assert.ok(!evil.text.includes('text/html') && !evil.text.includes('index.html') && !evil.text.includes('passwd'));
   assert.deepEqual(s.logs, []);
@@ -320,7 +335,7 @@ test('start: store дүүрсэн (> 80 объект) → цэвэрлэгээ �
   pairs(s, 1, 40, 100);
   let r = await s.call({ action: 'start' });
   assert.equal(r.status, 200);
-  assert.deepEqual(s.order, ['list', ['issue', [r.json.id]]]);
+  assert.deepEqual(s.order, ['list', GP, CP, ['issue', [r.json.id]]]);
   assert.equal(s.mem.objects.size, 80);
 
   // 82 объект: 36 бичлэг сайтад холбогдсон, 5 нь хуучин өнчин → цэвэрлэгээ 10 объект устгаж, зөвшөөрөл олгоно
@@ -334,8 +349,8 @@ test('start: store дүүрсэн (> 80 объект) → цэвэрлэгээ �
   assert.match(r.json.id, VIDEO_ID);
   assert.equal(s.mem.objects.size, 72);
   for (const id of linked) assert.ok(s.mem.objects.has(mp4(id)) && s.mem.objects.has(jpg(id)), 'холбогдсон бичлэг үлдсэн');
-  assert.deepEqual(s.order.map((o) => (Array.isArray(o) ? o[0] : o)), ['list', 'list', `get ${CONTENT_DOC}`, 'removeObjects', 'list', 'issue']);
-  assert.equal(s.order[3][1].length, 10);
+  assert.deepEqual(s.order.map((o) => (Array.isArray(o) ? o[0] : o)), ['list', GP, 'list', `get ${CONTENT_DOC}`, 'removeObjects', 'list', CP, 'issue']);
+  assert.equal(s.order[4][1].length, 10);
   assert.deepEqual(s.logs, []);
 
   // 82 объект, бүгд шинэ (48 цагаас дотогш) → цэвэрлэгээ юу ч устгахгүй → 409; зөвшөөрөл олгохгүй
@@ -344,8 +359,9 @@ test('start: store дүүрсэн (> 80 объект) → цэвэрлэгээ �
   r = await s.call({ action: 'start' });
   assert.equal(r.status, 409);
   assert.deepEqual(r.json, { ok: false, error: 'store_full' });
-  assert.deepEqual(s.order, ['list', 'list', `get ${CONTENT_DOC}`, 'list']);
+  assert.deepEqual(s.order, ['list', GP, 'list', `get ${CONTENT_DOC}`, 'list']);
   assert.equal(s.mem.objects.size, 82);
+  assert.equal(await s.permits(), undefined, 'зөвшөөрөл бүртгээгүй');
 
   // 100 хуучин өнчин объект: нэг цэвэрлэгээ 10-ыг л устгана → 90 → 409; дараагийн хүсэлт → 80 → зөвшөөрнө
   s = setup();
@@ -372,6 +388,112 @@ test('start: store дүүрсэн (> 80 объект) → цэвэрлэгээ �
   }
 });
 
+test('start: файл нь хараахан ирээгүй, хугацаа нь дуусаагүй зөвшөөрөл бүр 2 объект болж тоологдоно (хулгайлсан token-оор санг дүүргэхгүй)', async () => {
+  const open = (from, n, until = T0 + 10 * 60_000) => Object.fromEntries(Array.from({ length: n }, (_, i) => [vid(from + i), until]));
+  // 40 объект + 20 нээлттэй зөвшөөрөл = 80 → дүүрээгүй; зөвшөөрөл олгоно, бүртгэлд 21 болно
+  let s = setup({ permits: open(500, 20) });
+  for (let i = 0; i < 20; i++) s.mem.put(vid(1 + i), { ageH: 1 });
+  let r = await s.call({ action: 'start' });
+  assert.equal(r.status, 200);
+  assert.equal(Object.keys(await s.permits()).length, 21);
+  // Дахин нэг: 40 + 2×21 = 82 > 80 → цэвэрлэгээ (бүгд шинэ — юу ч устахгүй) → 409; бүртгэл өөрчлөгдөхгүй
+  s.order.length = 0;
+  r = await s.call({ action: 'start' });
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.json, { ok: false, error: 'store_full' });
+  assert.deepEqual(s.order, ['list', GP, 'list', `get ${CONTENT_DOC}`, 'list']);
+  assert.equal(Object.keys(await s.permits()).length, 21);
+  // 31 минутын дараа бүх зөвшөөрлийн хугацаа дуусна → дахин олгоно; бичихдээ хугацаа нь дууссаныг хасна
+  s.advance(31 * 60_000);
+  r = await s.call({ action: 'start' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await s.permits(), { [r.json.id]: T0 + 31 * 60_000 + UPLOAD_TTL_MS + PERMIT_MARGIN_MS });
+
+  // Файл нь ирсэн зөвшөөрлийг давхар тоолохгүй: 80 объект (40 бичлэг), бүгд зөвшөөрөлтэй → 80 → олгоно
+  const ids = Array.from({ length: 40 }, (_, i) => vid(700 + i));
+  s = setup({ permits: Object.fromEntries(ids.map((id) => [id, T0 + 60_000])) });
+  for (const id of ids) s.mem.put(id, { ageH: 0 });
+  assert.equal((await s.call({ action: 'start' })).status, 200);
+
+  // Буруу хэлбэрийн мөрийг үл тооно (хугацаа дууссан, id буруу, тоо биш)
+  const junk = { [vid(1)]: T0 - 1, [vid(2)]: T0, ['F'.repeat(32)]: T0 + HOUR, x: T0 + HOUR, [vid(3)]: 'soon', [vid(4)]: T0 + 0.5, [vid(5)]: T0 + HOUR };
+  assert.deepEqual(openPermits({ permits: junk }, T0), { [vid(5)]: T0 + HOUR });
+  for (const data of [undefined, null, {}, { permits: null }, { permits: [] }, { permits: 'x' }]) assert.deepEqual(openPermits(data, T0), {});
+  s = setup({ permits: junk });
+  r = await s.call({ action: 'start' });
+  assert.deepEqual(await s.permits(), { [vid(5)]: T0 + HOUR, [r.json.id]: UNTIL }, 'бичихдээ хогийг хасна');
+});
+
+test('start: зэрэг хоёр хүсэлт бүртгэлийг дарахгүй — уншсан хувилбар өөрчлөгдсөн бол дахин уншиж НЭГ удаа оролдоно; дахин зөрвөл 502', async () => {
+  // Яг бичихийн өмнө өөр хүсэлт зөвшөөрөл бүртгэв → precondition алдаа → дахин уншиж хоёуланг нь хадгална
+  let once = true;
+  let s = setup({
+    beforeCommit: async (real) => {
+      if (!once) return;
+      once = false;
+      await real.commit([setWrite(PERMITS_DOC, { permits: { [C]: T0 + HOUR } }, { exists: false })]);
+    },
+  });
+  let r = await s.call({ action: 'start' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(s.order, ['list', GP, CP, GP, CP, ['issue', [r.json.id]]]);
+  assert.deepEqual(await s.permits(), { [C]: T0 + HOUR, [r.json.id]: UNTIL });
+
+  // Дахин уншихад дүүрсэн болсон → 409, бүртгэлд нэмэхгүй
+  once = true;
+  s = setup({
+    beforeCommit: async (real) => {
+      if (!once) return;
+      once = false;
+      await real.commit([setWrite(PERMITS_DOC, { permits: Object.fromEntries(Array.from({ length: 41 }, (_, i) => [vid(900 + i), T0 + HOUR])) }, { exists: false })]);
+    },
+  });
+  r = await s.call({ action: 'start' });
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.json, { ok: false, error: 'store_full' });
+  assert.equal(Object.keys(await s.permits()).length, 41);
+
+  // Хоёр удаа зөрвөл → 502 store_error, холбоос олгохгүй
+  let n = 0;
+  s = setup({ beforeCommit: async (real) => { n++; await real.commit([setWrite(PERMITS_DOC, { permits: { [vid(n)]: T0 + HOUR } })]); } });
+  r = await s.call({ action: 'start' });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.json, { ok: false, error: 'store_error' });
+  assert.deepEqual(s.logs, ['[video] admin: хадгалалтын алдаа (FirestoreError)']);
+  assert.ok(!s.order.some((o) => Array.isArray(o) && o[0] === 'issue'));
+});
+
+test('delete: устгасан бичлэгийн зөвшөөрлийг бүртгэлээс хасна (болиулсан оруулалт тоолуурт үлдэхгүй); чадахгүй бол устгалын хариу хэвээр', async () => {
+  const s = setup({ permits: { [A]: T0 + HOUR, [B]: T0 + HOUR, [C]: T0 - 1 } });
+  s.mem.put(A, { video: null });
+  const r = await s.call({ action: 'delete', ids: [A] });
+  assert.deepEqual(r.json, { ok: true, deleted: [A], kept: [] });
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [A]], GP, CP]);
+  assert.deepEqual(await s.permits(), { [B]: T0 + HOUR }, 'A хасагдсан, хугацаа нь дууссан C мөн');
+
+  // Бүртгэлд байхгүй id → бичихгүй
+  s.order.length = 0;
+  await s.call({ action: 'delete', ids: [C] });
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [C]], GP]);
+
+  // Ашиглагдаж буй (kept) бичлэгийн зөвшөөрөлд хүрэхгүй
+  const used = setup({ content: { values: valuesWith(B) }, permits: { [B]: T0 + HOUR } });
+  await used.call({ action: 'delete', ids: [B] });
+  assert.deepEqual(used.order, [`get ${CONTENT_DOC}`]);
+
+  // Бүртгэл уншигдаагүй / бичигдээгүй → устгалын хариу өөрчлөгдөхгүй, лог алга
+  for (const match of [(u) => String(u).endsWith(`/${PERMITS_DOC}`), (u) => String(u).endsWith(':commit')]) {
+    const f = setup({ permits: { [A]: T0 + HOUR } });
+    f.mem.put(A);
+    f.fake.failNext.push({ match, ...UNAVAILABLE });
+    const x = await f.call({ action: 'delete', ids: [A] });
+    assert.equal(x.status, 200);
+    assert.deepEqual(x.json, { ok: true, deleted: [A], kept: [] });
+    assert.equal(f.mem.objects.size, 0);
+    assert.deepEqual(f.logs, []);
+  }
+});
+
 // ── verify ───────────────────────────────────────────────────────────────
 
 test('verify: хоёр файл ХОЁУЛАА байвал { url, bytes } (store-ийн буцаасан хаяг); аль нэг нь алга → null; хүсэлтийн дарааллаар', async () => {
@@ -393,6 +515,7 @@ test('verify: хоёр файл ХОЁУЛАА байвал { url, bytes } (stor
 test('verify: store-ийн буцаасан хаяг сайтын зөвшөөрдөг хэлбэртэй биш → 502 store_url (хаягийг буцаахгүй)', async () => {
   const bad = {
     'өөр хост': (id) => ({ url: `https://evil.example/video/${id}.mp4`, bytes: 1, posterUrl: `https://evil.example/video/${id}.jpg`, posterBytes: 1 }),
+    'өөр (нийтийн) сан': (id) => ({ url: `https://${STORE}.public.blob.vercel-storage.com/video/${id}.mp4`, bytes: 1, posterUrl: `https://${STORE}.public.blob.vercel-storage.com/video/${id}.jpg`, posterBytes: 1 }),
     'private store': (id) => ({ url: `https://${STORE}.private.blob.vercel-storage.com/video/${id}.mp4`, bytes: 1, posterUrl: `https://${STORE}.private.blob.vercel-storage.com/video/${id}.jpg`, posterBytes: 1 }),
     'http': (id) => ({ url: `http://${HOST}/video/${id}.mp4`, bytes: 1, posterUrl: `http://${HOST}/video/${id}.jpg`, posterBytes: 1 }),
     'санамсаргүй дагавартай': (id) => ({ url: `https://${HOST}/video/${id}-AbCd12.mp4`, bytes: 1, posterUrl: `https://${HOST}/video/${id}-AbCd12.jpg`, posterBytes: 1 }),
@@ -457,7 +580,7 @@ test('delete: нийтэлсэн агуулгад байгаа бичлэг ҮЛ
   assert.equal(r.status, 200);
   assert.deepEqual(r.json, { ok: true, deleted: [B, C, D], kept: [A] });
   assert.deepEqual([...s.mem.objects.keys()].sort(), [jpg(A), mp4(A)].sort());
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [B, C, D]]]);
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, ['remove', [B, C, D]], GP], 'зөвшөөрлийн бүртгэл алга → бичихгүй');
   assert.deepEqual(s.logs, []);
 
   // Бүгд холбогдсон → store руу огт хүрэхгүй
@@ -482,7 +605,7 @@ test('delete: агуулгын баримт огт байхгүй → `settings/
   const r = await s.call({ action: 'delete', ids: [A, B] });
   assert.deepEqual(r.json, { ok: true, deleted: [A, B], kept: [] });
   assert.equal(s.mem.objects.size, 0);
-  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, `get ${CONTENT_PROBE_DOC}`, ['remove', [A, B]]]);
+  assert.deepEqual(s.order, [`get ${CONTENT_DOC}`, `get ${CONTENT_PROBE_DOC}`, ['remove', [A, B]], GP]);
 
   // Хоёр баримт хоёулаа алга: сервер өөр төсөл / сан руу зааж байж магадгүй (Firestore-ийн клиент аливаа 404-ийг null болгодог)
   // → нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгахгүй
@@ -557,6 +680,16 @@ test('store-ийн алдаа → 502 store_error; лог = тогтмол ме�
       assert.ok(!/[0-9a-f]{32}|https?:|Access denied/.test(m), name);
       for (const token of s.tokens) assert.ok(!m.includes(token) && !m.includes(token.split('.')[2]), name);
     }
+  }
+  // start: зөвшөөрлийн бүртгэл уншигдаагүй / бичигдээгүй (Firestore) → 502 store_error, холбоос олгохгүй
+  for (const [name, match] of [['унших', (u) => String(u).endsWith(`/${PERMITS_DOC}`)], ['бичих', (u) => String(u).endsWith(':commit')]]) {
+    const f = setup();
+    f.fake.failNext.push({ match, ...UNAVAILABLE });
+    const r = await f.call({ action: 'start' });
+    assert.equal(r.status, 502, name);
+    assert.deepEqual(r.json, { ok: false, error: 'store_error' }, name);
+    assert.deepEqual(f.logs, ['[video] admin: хадгалалтын алдаа (FirestoreError)'], name);
+    assert.ok(!f.order.some((o) => Array.isArray(o) && o[0] === 'issue'), `${name}: холбоос олгоогүй`);
   }
   // verify: нэг уншилт унавал үлдсэнийг эхлүүлэхгүй (зэрэг эхэлсэн хэсгээс цааш)
   const s = setup();

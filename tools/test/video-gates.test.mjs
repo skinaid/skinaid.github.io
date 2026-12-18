@@ -18,33 +18,38 @@ const privacyHtml = read('privacy/index.html');
 const parse = (html) => new JSDOM(html).window.document;
 const statics = videoItems(parse(homeHtml));
 
-const HOST = 'https://abcd1234efgh5678.public.blob.vercel-storage.com';
+// Манай цорын ганц сан (skinaid-video): хост нь гурван шалгуурт тогтмол
+const STORE = '5zpkqq2ikwuk26te';
+const HOST = `https://${STORE}.public.blob.vercel-storage.com`;
 const hex = (n) => String(n).padStart(32, '0');
 const H = (n) => `${HOST}/video/${hex(n)}.mp4`;
 const yt = (id) => 'https://youtu.be/' + id;
 const item = (url, title = '', hidden = false) => ({ url, title, hidden });
 const cardUrls = (doc) => [...doc.querySelectorAll('#videos [data-videos] > a.video')].map((a) => a.dataset.videoSrc || a.dataset.videoId);
+const other = (store) => `https://${store}.public.blob.vercel-storage.com/video/${hex(1)}.mp4`;
 
 const ACCEPT = [
   H(1),
   `${HOST}/video/0123456789abcdef0123456789abcdef.mp4`,
-  'https://abcd.public.blob.vercel-storage.com/video/' + 'f'.repeat(32) + '.mp4',
-  'https://' + 'a1'.repeat(31) + 'z.public.blob.vercel-storage.com/video/' + hex(7) + '.mp4',
+  `${HOST}/video/${'f'.repeat(32)}.mp4`,
+  `${HOST}/video/${hex(7)}.mp4`,
 ];
 const REJECT = [
+  // Өөр сан (хэлбэр нь зөв ч манайх биш) — хост тогтмол
+  other('abcd1234efgh5678'), other('abcd'), other('a1'.repeat(31) + 'z'), other('5zpkqq2ikwuk26tf'), other('5zpkqq2ikwuk26t'),
+  other('5zpkqq2ikwuk26tee'), other('x5zpkqq2ikwuk26te'), other('5ZPKQQ2IKWUK26TE'), other('5zpkqq2ikwuk26te.evil'),
   H(1).replace('https:', 'http:'),
-  H(1).replace('abcd1234efgh5678', 'ABCD1234EFGH5678'),
-  'https://abc.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',                       // сангийн нэр богино
-  'https://' + 'a'.repeat(64) + '.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',     // урт
+  'https://abc.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
+  'https://' + 'a'.repeat(64) + '.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
   'https://ab-cd.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://evil.abcd.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://abcd1234.private.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://abcd1234.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://abcd1234.public.blob.vercel-storage.com.evil.example/video/' + hex(1) + '.mp4',
-  'https://evil.example/abcd1234.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://user@abcd1234.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
-  'https://abcd1234.public.blob.vercel-storage.com:443/video/' + hex(1) + '.mp4',
-  'https://abcd1234.public.blob.vercel-storage.com//video/' + hex(1) + '.mp4',
+  `https://evil.${STORE}.public.blob.vercel-storage.com/video/${hex(1)}.mp4`,
+  `https://${STORE}.private.blob.vercel-storage.com/video/${hex(1)}.mp4`,
+  `https://${STORE}.blob.vercel-storage.com/video/${hex(1)}.mp4`,
+  `https://${STORE}.public.blob.vercel-storage.com.evil.example/video/${hex(1)}.mp4`,
+  `https://evil.example/${STORE}.public.blob.vercel-storage.com/video/${hex(1)}.mp4`,
+  `https://user@${STORE}.public.blob.vercel-storage.com/video/${hex(1)}.mp4`,
+  `https://${STORE}.public.blob.vercel-storage.com:443/video/${hex(1)}.mp4`,
+  `https://${STORE}.public.blob.vercel-storage.com//video/${hex(1)}.mp4`,
   `${HOST}/video/../video/${hex(1)}.mp4`,
   `${HOST}/videos/${hex(1)}.mp4`,
   `${HOST}/${hex(1)}.mp4`,
@@ -62,11 +67,11 @@ const REJECT = [
   `${HOST}/video/${hex(1)}.mp4/`,
   `${HOST}/video/${hex(1)}.mp4" onerror="1`,
   ' ' + H(1), H(1) + ' ', H(1) + '\n', '\n' + H(1),
-  '//abcd1234.public.blob.vercel-storage.com/video/' + hex(1) + '.mp4',
+  `//${STORE}.public.blob.vercel-storage.com/video/${hex(1)}.mp4`,
   'javascript:' + H(1), 'data:video/mp4;base64,AAAA', 'blob:' + H(1), '', null, undefined, 42, {}, [H(1)],
 ];
 
-test('hosted video: only the store-issued name on the public Blob host is accepted', () => {
+test('hosted video: only the store-issued name on OUR public Blob store is accepted', () => {
   for (const url of ACCEPT) assert.equal(hostedVideo(url), url, url);
   for (const url of REJECT) assert.equal(hostedVideo(url), null, JSON.stringify(url));
   assert.equal(hostedVideoId(H(5)), hex(5));

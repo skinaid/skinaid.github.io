@@ -675,6 +675,9 @@ body.has-savebar .snackbar { bottom: 92px; }
 
 .ce-list { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .ce-list__title { font-size: 13px; margin: 0 0 10px; color: var(--purple-900); }
+/* «Видео бичлэг»: жагсаалт (оруулах товчтой) хэсгийн эхэнд, гарчгийн талбарууд түүний дараа */
+.ce-sec__body > .ce-list:first-child { margin-top: 8px; padding-top: 0; border-top: 0; }
+.ce-list + .ce-card { margin-top: 18px; border-top: 1px solid var(--line); }
 .ce-item { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px 14px; margin: 0 0 12px; display: grid; gap: 10px; min-width: 0; }
 .ce-item legend { padding-inline: 6px; font-size: 11.5px; font-weight: 800; color: var(--muted); }
 .ce-item textarea { min-height: 76px; field-sizing: content; }

@@ -339,7 +339,7 @@ test('the contact page takes phone, e-mail and hours from the saved settings and
 
 test('an uploaded video is baked into the home page, the menu link of sub pages follows, and the live pass agrees', async () => {
   const { videoItems, videosToStored, VIDEO_KEY } = await import('../../assets/js/site-content.js');
-  const url = 'https://abcd1234efgh5678.public.blob.vercel-storage.com/video/0123456789abcdef0123456789abcdef.mp4';
+  const url = 'https://5zpkqq2ikwuk26te.public.blob.vercel-storage.com/video/0123456789abcdef0123456789abcdef.mp4';
   const statics = videoItems(parse(home));
   const stored = videosToStored({ [VIDEO_KEY]: [{ url, title: 'Шинэ <бичлэг>', hidden: false }, ...statics] }, statics);
   const html = bakeHome(stored);

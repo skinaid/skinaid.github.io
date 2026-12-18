@@ -223,8 +223,9 @@ export function youtubeId(value) {
 const LOCAL_VIDEO = /^\/assets\/video\/[a-z0-9][a-z0-9-]{0,60}\.mp4(?:\?v=[a-f\d]+)?$/;
 export const localVideo = (value) => (typeof value === 'string' && LOCAL_VIDEO.test(value.trim()) ? value.trim() : null);
 /** Админаас оруулсан бичлэг: Vercel Blob-ын нийтийн сан, серверийн өгсөн нэр (video/<32 hex>.mp4). Query, порт, өөр зам — үгүй.
- *  Сангийн ID-г тогтоогоогүй (сан кодоос хойш үүснэ); жагсаалтыг зөвхөн админ бичнэ. */
-const HOSTED_VIDEO = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
+ *  Хост нь манай ЦОРЫН ГАНЦ сан (skinaid-video, 2026-12-12 үүссэн) — өөр сангийн хаягийг хүлээж авахгүй. Сан солигдвол
+ *  гурван хуулбарыг (энд, main.js, api/_lib/video-store.js) хамт солино; сервер шинэ сангийн хаягийг `store_url`-аар тодорхой татгалзана. */
+const HOSTED_VIDEO = /^https:\/\/5zpkqq2ikwuk26te\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;
 export const hostedVideo = (value) => (typeof value === 'string' && HOSTED_VIDEO.test(value) ? value : null);
 /** Оруулсан бичлэгийн дугаар (сан дахь нэрийн 32 тэмдэгт) — устгах, шалгахад */
 export const hostedVideoId = (value) => (hostedVideo(value) ? value.slice(-36, -4) : null);

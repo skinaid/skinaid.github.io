@@ -13,7 +13,7 @@ import { uploadControl, openPhotoPicker, setImageValue, queueImage, imagePreview
 import { doc, getDocFromServer, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { $, $$, db, session, errText } from './core.js?v=2c361933';
 import { registerForm, refreshDirty, snack, dialog } from './ui.js?v=0c4177b0';
-import { contentFields, parseContent, safeValue, pageKey, MAX_PAYLOAD, MAX_VALUE, FAQ_KEY, faqItems, validFaq, VIDEO_KEY, MAX_VIDEOS, youtubeId, localVideo, hostedVideo, hostedVideoId, videoPoster, videoItems, validVideos, validVideoList, videosToMemory, videosToStored, applyVideos, applyContent, applyFaq, cardLists, validCards, applyCards, restoreContent } from '../assets/js/site-content.js?v=d0531c5a';
+import { contentFields, parseContent, safeValue, pageKey, MAX_PAYLOAD, MAX_VALUE, FAQ_KEY, faqItems, validFaq, VIDEO_KEY, MAX_VIDEOS, youtubeId, localVideo, hostedVideo, hostedVideoId, videoPoster, videoItems, validVideos, validVideoList, videosToMemory, videosToStored, applyVideos, applyContent, applyFaq, cardLists, validCards, applyCards, restoreContent } from '../assets/js/site-content.js?v=19d78197';
 import { findClaims } from './claims.js?v=b71d5c91';
 import { createVideoJob, videoStatus, verifyVideos, deleteVideos } from './video-upload.js?v=1aca28ba';
 import { videoErrorText, canResend, progressOf, deleteOutcome, deleteText } from './video-rules.js?v=60e6be02';
@@ -108,7 +108,8 @@ let videoNotice = null;          // { text, error } — сүүлийн үр дү
 let videoRedraw = null;          // «Бичлэгүүд» жагсаалтыг дахин зурах (renderList тогтооно)
 let videoShown = '';
 const freshVideos = new Set();   // энэ удаа оруулж, шалгагдсан, хараахан хадгалаагүй байж болох файлын дугаар
-const staleVideos = new Set();   // хадгалах сангаас арилгах ёстой боловч чадаагүй файлын дугаар — дахин оролдоно
+const staleVideos = new Set();   // хадгалах сангаас арилгах ёстой (устгаж байгаа, эсвэл чадаагүй) файлын дугаар — дахин оролдоно
+const deletingVideos = new Map(); // яг одоо устгах хүсэлт явж буй файл → хүсэлтийн тоо: анхааруулга эдгээрийг тоолохгүй
 const hostedIds = (items) => (items || []).map((item) => hostedVideoId(item && item.url)).filter(Boolean);
 const VIDEO_WAIT = 'Бичлэг оруулж дуусаагүй байна. Дуусахыг хүлээх эсвэл «Болих» дарсны дараа хадгална уу.';
 const VIDEO_NOTE = {
@@ -177,8 +178,10 @@ function paintVideoPanel() {
       : videoService.code === 'no_server' ? '' : 'Бичлэг шууд оруулах боломжийг шалгаж чадсангүй.' + (why === videoErrorText('') ? '' : ' ' + why);
   videoNote.hidden = !videoNote.textContent;
   videoRecheck.hidden = quiet;
-  videoWarnBox.hidden = !staleVideos.size;
-  videoWarn.textContent = staleVideos.size ? 'Жагсаалтаас хассан ' + staleVideos.size + ' бичлэгийн файлыг хадгалах сангаас арилгаж чадсангүй. Сүлжээгээ шалгаад «Дахин оролдох» дарна уу (эс бөгөөс 3 хоногийн дотор автоматаар устна).' : '';
+  // Анхааруулга зөвхөн хүсэлт нь БҮТЭЛГҮЙТСЭН файлд (хүсэлт явж байх 2–3 секундэд «чадсангүй» гэж харуулахгүй)
+  const failed = [...staleVideos].filter((one) => !deletingVideos.has(one)).length;
+  videoWarnBox.hidden = !failed;
+  videoWarn.textContent = failed ? 'Жагсаалтаас хассан ' + failed + ' бичлэгийн файлыг хадгалах сангаас арилгаж чадсангүй. Сүлжээгээ шалгаад «Дахин оролдох» дарна уу (эс бөгөөс 3 хоногийн дотор автоматаар устна).' : '';
 }
 
 /** Явцын мөр. Хувийг зураас нарийн харуулна; бичвэр (дэлгэц уншигч уншдаг) шат солигдох болон 10% тутамд л шинэчлэгдэнэ. */
@@ -207,12 +210,17 @@ async function removeVideoFiles(ids) {
   const list = [...new Set(ids)];
   if (!list.length) return { done: true, gone: 0, used: 0 };
   const id = generation;
-  for (const one of list) { freshVideos.delete(one); staleVideos.add(one); }
+  for (const one of list) { freshVideos.delete(one); staleVideos.add(one); deletingVideos.set(one, (deletingVideos.get(one) || 0) + 1); }
   let outcome = null;
   try { outcome = deleteOutcome(list, await deleteVideos(list)); } catch (_) { /* staleVideos-д үлдэнэ */ }
+  if (id !== generation) return { done: false, gone: 0, used: 0 };   // гарсан (reset бүртгэлийг цэвэрлэсэн)
+  for (const one of list) {
+    const left = (deletingVideos.get(one) || 1) - 1;
+    if (left) deletingVideos.set(one, left); else deletingVideos.delete(one);
+  }
   // Хариу ирсэн файл бүр «арилгах ёстой» бүртгэлээс гарна: устсан, эсвэл хадгалсан жагсаалтад ашиглагдаж байгаа (= арилгах ёсгүй)
-  if (outcome && id === generation) for (const one of [...outcome.gone, ...outcome.used]) staleVideos.delete(one);
-  if (id === generation) paintVideoPanel();
+  if (outcome) for (const one of [...outcome.gone, ...outcome.used]) staleVideos.delete(one);
+  paintVideoPanel();
   return { done: !!outcome && !outcome.pending.length, gone: outcome ? outcome.gone.length : 0, used: outcome ? outcome.used.length : 0 };
 }
 
@@ -260,6 +268,12 @@ function startVideo(file) {
 async function runVideo() {
   const job = videoJob;
   if (!job || videoRun || saving || !ready) return;
+  // «Дахин илгээх» хүлээх хооронд жагсаалт дүүрсэн байж болно (холбоосоор нэмсэн): ажил хэвээр, мөр хассаны дараа дахин дарна
+  if ((listValue(draft, videoList) || []).length >= MAX_VIDEOS) {
+    videoNotice = { text: videoErrorText('list_full'), error: true };
+    paintVideoPanel();
+    return;
+  }
   videoRun = job;
   videoNotice = null;
   lock();
@@ -457,12 +471,17 @@ for (const b of $$('[data-device]', previewBox)) {
     markActive(true);
   });
 }
-$('#contentPreviewToggle').addEventListener('click', (event) => {
-  const collapsed = previewBox.classList.toggle('is-collapsed');
-  event.currentTarget.setAttribute('aria-expanded', String(!collapsed));
-  event.currentTarget.textContent = collapsed ? 'Харах' : 'Нуух';
+const previewToggle = $('#contentPreviewToggle');
+function setPreviewCollapsed(collapsed) {
+  previewBox.classList.toggle('is-collapsed', collapsed);
+  previewToggle.setAttribute('aria-expanded', String(!collapsed));
+  previewToggle.textContent = collapsed ? 'Харах' : 'Нуух';
   if (!collapsed) fitFrame();
-});
+}
+previewToggle.addEventListener('click', () => setPreviewCollapsed(!previewBox.classList.contains('is-collapsed')));
+// Утас, жижиг таблет (≤ 860px): харагдац анх хураалттай. Дээд талд наалддаг тул нээлттэй үед дэлгэцийн талыг эзэлж, доорх
+// талбар, товчийг (жишээ нь «Бичлэг оруулах») халхалдаг. Хураалттай үед нарийн мөр л үлдэнэ; «Харах»-аар нээнэ.
+if (window.matchMedia && matchMedia('(max-width: 860px)').matches) setPreviewCollapsed(true);
 
 /* ---------- Талбарууд ---------- */
 function updateState() {
@@ -573,13 +592,13 @@ function renderList(body, spec) {
   const ordered = isFaq || isVideo;   // дарааллыг «Дээш / Доош»-оор (картууд байрлалын тоогоор)
   block.append(make('h3', 'ce-list__title', isFaq ? 'Асуулт, хариултууд' : isVideo ? 'Бичлэгүүд' : 'Нэмэлт ' + spec.name.toLowerCase()));
   if (isVideo) {
-    block.append(make('p', 'hint', '«Бичлэг оруулах» товчоор бичлэгээ шууд оруулна; YouTube дээрх бичлэгийг «Холбоосоор нэмэх»-ээр тавина (youtube.com/watch?v=…, youtu.be/…, Shorts). «Дээш / Доош»-оор эрэмбэлнэ; бүгдийг нуувал хэсэг ба цэсний «Бичлэг» холбоос нуугдана.'));
-    block.append(make('p', 'hint', 'Анхаар: «Сайтаас нуух» нь нууцлал биш — бичлэгийг зөвхөн нүүр хуудаснаас далдална; файл нь нээлттэй хэвээр, хаяг нь сайтын эх кодоос харагдана. Нийтэд гаргах зөвшөөрөлгүй бичлэгийг оруулж хадгалахгүй байна уу. Бичлэгийг бүр мөсөн авах бол «Устгах» дараад «Хадгалах» дарна: тэгэхэд файл нь хадгалах сангаас устна.'));
-    block.append(videoPanel);   // нэг л зангилаа: хэсгийг дахин зурахад шинэ блок руу шилжинэ
+    block.prepend(videoPanel);   // хэсгийн хамгийн дээр; нэг л зангилаа: хэсгийг дахин зурахад шинэ блок руу шилжинэ
+    block.append(make('p', 'hint', 'YouTube холбоос (youtube.com/watch?v=…, youtu.be/…, Shorts) бас болно. «Дээш / Доош»-оор эрэмбэлнэ; бүгдийг нуувал сайтын «Бичлэг» хэсэг, цэсний холбоос нуугдана.'));
   }
   const editor = make('div');
   editor.id = 'editor-' + spec.key;
   block.append(editor);
+  if (isVideo) block.append(make('p', 'hint', 'Анхаар: «Сайтаас нуух» нь нууцлал биш — бичлэг зөвхөн нүүр хуудаснаас далдлагдана, файл нь нээлттэй хэвээр, хаяг нь сайтын эх кодоос харагдана. Нийтэд гаргах зөвшөөрөлгүй бичлэг оруулахгүй байна уу. Бүр мөсөн авах бол «Устгах», дараа нь «Хадгалах» дарна: файл хадгалах сангаас устна.'));
   body.append(block);
   const redraw = (focusIndex) => {
     editor.replaceChildren();
@@ -734,6 +753,10 @@ function render() {
       note.href = href;
       body.append(note);
     }
+    // «Видео бичлэг»: бичлэгийн жагсаалт (дээрээ «Бичлэг оруулах» товчтой) хэсгийн гарчгийн талбаруудаас ӨМНӨ — утсан дээр
+    // хэсгийг нээмэгц товч харагдана, шинэ мөр товчны яг доор нэмэгдэнэ
+    const lead = groupLists.filter((spec) => spec === videoList);
+    for (const spec of lead) renderList(body, spec);
     for (const [key, cardFields] of byGroup.get(name)) {
       group.first ??= cardFields[0].id;
       const card = make('div', 'ce-card');
@@ -764,7 +787,7 @@ function render() {
       else for (const field of loose) card.append(fieldRow(field, section));
       body.append(card);
     }
-    for (const spec of groupLists) renderList(body, spec);
+    for (const spec of groupLists) if (!lead.includes(spec)) renderList(body, spec);
     // Нэг удаад нэг хэсэг нээлттэй (хайлтын үед бүх тохирсон хэсэг нээгдэнэ)
     section.addEventListener('toggle', () => {
       if (!section.open) return;
@@ -1060,6 +1083,7 @@ registerForm('content', {
     stopVideo();   // энд нэвтрэлт аль хэдийн дууссан: серверт хандахгүй
     freshVideos.clear();
     staleVideos.clear();
+    deletingVideos.clear();
     videoService = null;
     videoRedraw = null;
     clearImageUploads();
