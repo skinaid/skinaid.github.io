@@ -1,7 +1,8 @@
 /* ==========================================================================
    SKIN AID admin — Messenger AI → «Сургалт» (2-р үе шат). m-messenger.js импортолж холбоно (initTraining).
    · Туршилтын асуулт — POST /api/admin {action:'test'} (Firebase ID token): ноорогтой ижил хариу, хадгалахгүй, илгээхгүй.
-   · Мэдлэг (messenger_kb: FAQ, бодлого; тусгай id «voice» = брэнд дуу хоолой) — ноорог / нийтэлсэн.
+   · Мэдлэг (messenger_kb: FAQ, бодлого; тусгай id «voice» = брэнд дуу хоолой) — «AI ашиглахгүй» (draft) / «AI ашигладаг»
+     (published); шүүлт бүрийн доор нэг мөр тайлбар (#msKbHint).
    · Жишээ (messenger_examples: сайн/муу) — ноорогоос (exampleFromDraftAction: урьдчилан бөглөсөн засварлагч — хувийн
      мэдээллийг арилгаад хадгална) эсвэл гараар.
    · AI-д юу орж байна — POST /api/admin {action:'knowledge'} (LLM-гүй).
@@ -23,10 +24,10 @@ import { dialog, snack, showErrors, clearErrors, clearFieldError, attachCounters
 import {
   ROUTE_TONE, routeBadgeText, KB_LIMITS, KB_VOICE_ID, KB_VOICE_TITLE, KB_REV_ID, KB_STATUS, EX_KINDS, kbStatusLabel, exKindLabel, newKbId, newExampleId,
   exampleIdForDraft, validateKb, validateExample, exampleFromDraft, exampleState, sortKb, EXCLUDE_TEXT, usd3,
-  kbBudget, exampleBudget, KB_BUDGET, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
-  claudeErrorText, evalBlockedReason, KB_FILTERS, kbMatches, kbCounts, pickDirtyForm, saveHeld,
-} from './messenger-lib.js?v=1bb428f7';
-import { api, apiMsg } from './messenger-api.js?v=b0d16ae8';
+  kbBudget, exampleBudget, usd, evalWhyText, evalReasonsText, evalHandoffReasons, newServiceKbId, kbServiceId,
+  claudeErrorText, evalBlockedReason, KB_FILTERS, kbFilterHint, kbMetaText, kbMatches, kbCounts, pickDirtyForm, saveHeld,
+} from './messenger-lib.js?v=f4a157f7';
+import { api, apiMsg } from './messenger-api.js?v=527d2e67';
 
 const READ_LIMIT = 100;
 const loadBox = $('#msTrLoad'), loadMsg = $('#msTrLoadMsg');
@@ -36,7 +37,7 @@ const exForm = $('#msExForm'), exErr = $('#msExErr'), exUser = $('#ms-ex-user'),
 const knowOut = $('#msKnowOut'), knowStatus = $('#msKnowStatus'), knowBtn = $('#btnMsKnow'), knowDrafts = $('#ms-know-drafts');
 const btnKbNew = $('#btnMsKbNew'), btnVoice = $('#btnMsVoice'), btnExNew = $('#btnMsExNew');
 const subList = $('#msSubTabs'), subTabs = $$('[role="tab"]', subList);
-const kbChips = $('#msKbChips'), kbSearch = $('#msKbSearch');
+const kbChips = $('#msKbChips'), kbSearch = $('#msKbSearch'), kbHint = $('#msKbHint');
 const evalBar = $('#msEvalBar'), evalBarText = $('#msEvalBarText');
 const svcSum = $('#msSvcSum'), svcSearch = $('#msSvcSearch'), svcCat = $('#msSvcCat'), svcIssues = $('#msSvcIssues'), svcMeta = $('#msSvcMeta'), svcOut = $('#msSvcOut'), svcReload = $('#btnMsSvcReload');
 
@@ -315,17 +316,17 @@ function svcRowHtml(r) {
   }
   const qa = kbReady ? linkedKb(r.id) : [];
   const pub = qa.filter((x) => x.status === 'published').length;
-  const qaText = !kbReady ? '' : qa.length ? `Асуулт-хариулт: ${qa.length}${qa.length > pub ? ` (ноорог ${qa.length - pub})` : ''}` : '';
+  const qaText = !kbReady ? '' : qa.length ? `Асуулт-хариулт: ${qa.length}${qa.length > pub ? ` (${kbStatusLabel('draft')} ${qa.length - pub})` : ''}` : '';
   if (qaText) facts.push(qaText);
   // no_price-ийг дээрх «Үнэ: ажилтан хэлнэ» аль хэдийн хэлдэг
   const notes = r.checks.filter((c) => CHECK_TEXT[c] && c !== 'no_price').map((c) => `<li class="ms-chk ms-chk--${CHECK_LEVEL[c]}">${esc(CHECK_TEXT[c])}</li>`).join('');
-  // Гарчгийн эхний «<нэр> — »-г хасаж богиносгоно; ноорог бол тэмдэглэнэ
+  // Гарчгийн эхний «<нэр> — »-г хасаж богиносгоно; «AI ашиглахгүй» бол тэмдэглэнэ
   const short = (t) => {
     const x = String(t || '');
     const pre = [`${r.name} — `, `Багц «${r.name}» — `].find((p) => x.startsWith(p));
     return excerpt(pre ? x.slice(pre.length) : x, 40);
   };
-  const qaLinks = qa.map((x) => `<button class="btn btn--ghost btn--sm" type="button" data-kb-edit="${esc(x.id)}" aria-label="Засах: ${esc(x.title)}">${esc(short(x.title))}${x.status === 'published' ? '' : ' (ноорог)'}</button>`).join('');
+  const qaLinks = qa.map((x) => `<button class="btn btn--ghost btn--sm" type="button" data-kb-edit="${esc(x.id)}" aria-label="Засах: ${esc(x.title)}">${esc(short(x.title))}${x.status === 'published' ? '' : ` (${esc(kbStatusLabel('draft'))})`}</button>`).join('');
   const key = `${r.kind}:${r.id}`;
   return `<li class="ms-item ms-svc" data-key="${esc(key)}">
     <div class="ms-item__body">
@@ -440,6 +441,7 @@ function syncKbChips(counts) {
     c.setAttribute('aria-pressed', String(on));
     $('[data-n]', c).textContent = counts ? `(${counts[c.dataset.f]})` : '';
   });
+  if (kbHint) setText(kbHint, kbFilterHint(kbFilter));
 }
 syncKbChips(null);   // ачаалахаас өмнө ч «Бүгд» сонгогдсон харагдана
 function renderKb() {
@@ -449,10 +451,8 @@ function renderKb() {
   syncKbChips(kbReady ? kbCounts(all) : null);
   if (kbReady) {
     const b = kbBudget(all);
-    // «Нийтэлсэн»-ий тоо шүүлтийн товчин дээр; AI-д орох хэмжээ = нийтэлсэн мэдлэгийнх (шүүлтээс үл хамаарна)
-    setText(kbMeta, all.length
-      ? `${rows.length < all.length ? `${all.length} бичлэгээс ${rows.length} нь харагдаж байна` : `${all.length} бичлэг`} · AI-д орох хэмжээ ${fmtN(b.chars)} / ${fmtN(KB_BUDGET.chars)} тэмдэгт${b.over ? ' — ХЭТЭРСЭН: зарим бичлэг AI-д орохгүй' : ''}${all.length >= READ_LIMIT ? ` (эхний ${READ_LIMIT})` : ''}`
-      : '');
+    // «AI ашигладаг»-ийн тоо шүүлтийн товчин дээр; AI уншдаг хэмжээ = «AI ашигладаг» мэдлэгийнх (шүүлтээс үл хамаарна)
+    setText(kbMeta, kbMetaText({ total: all.length, shown: rows.length, budget: b, capped: all.length >= READ_LIMIT ? READ_LIMIT : 0 }));
     kbMeta.classList.toggle('is-warn', b.over);
   }
   kbList.innerHTML = !kbReady ? '' : !rows.length && all.length ? '<li class="empty"><p><strong>Шүүлтэд тохирох мэдлэг алга.</strong></p><p class="muted">Дээрх шүүлт, хайлтаа өөрчилнө үү.</p></li>' : rows.length ? rows.map((r) => {
@@ -524,7 +524,7 @@ async function closeKb({ force = false, refocus = true } = {}) {
   if (!kbEdit) return true;
   if (!force && kbDirty() && !(await dialog({ title: 'Хадгалаагүй өөрчлөлт байна', body: 'Мэдлэгийн засварыг хадгалахгүй хаах уу?', confirm: 'Хадгалалгүй хаах', cancel: 'Үлдэх', danger: true }))) return false;
   const { id, opener, fromSvc } = kbEdit;
-  // Жагсаалт дахь байр: хадгалсны дараа мөр шүүлтээс гарвал (ноорог → нийтэлсэн) дараагийн мөр рүү аваачна
+  // Жагсаалт дахь байр: хадгалсны дараа мөр шүүлтээс гарвал («AI ашиглахгүй» → «AI ашигладаг») дараагийн мөр рүү аваачна
   const at = $$('[data-kb-edit]', kbList).findIndex((b) => b.dataset.kbEdit === id);
   kbEdit = null;
   kbForm.hidden = true;
@@ -576,7 +576,7 @@ async function saveKb() {
     kb.set(ed.id, { id: ed.id, ...data, updatedAt: new Date() });
     if (kbEdit === ed) { setBusy('', kbForm); await closeKb({ force: true }); }
     else renderKb();
-    snack(v.status === 'published' ? 'Мэдлэг нийтлэгдлээ — AI 1 минутын дотор ашиглана' : 'Мэдлэг ноорог хэлбэрээр хадгалагдлаа');
+    snack(v.status === 'published' ? 'Хадгаллаа — AI 1 минутын дотор ашиглана' : 'Хадгаллаа — AI ашиглахгүй');
   } catch (e) {
     if (!alive(g)) return;
     setStatus(kbStatusEl, errText(e), 'err');
@@ -854,7 +854,7 @@ function knowHtml(k, withDrafts) {
   return `<dl class="ms-kv">
       <div><dt>Сайтын үйлчилгээ / багц</dt><dd>${N(f.service)} / ${N(f.package)}</dd></div>
       <div><dt>Эмчилгээний хуудас</dt><dd>${N(f.page)}</dd></div>
-      <div><dt>${withDrafts ? 'Мэдлэг (ноорог ч)' : 'Нийтэлсэн мэдлэг'}</dt><dd>${N(f.kb)}</dd></div>
+      <div><dt>${withDrafts ? 'Мэдлэг («AI ашиглахгүй» нь ч орсон)' : 'AI ашигладаг мэдлэг'}</dt><dd>${N(f.kb)}</dd></div>
       <div><dt>Жишээ (сайн / муу)</dt><dd>${examples.filter((x) => x.kind === 'good').length} / ${examples.filter((x) => x.kind === 'bad').length}</dd></div>
       <div><dt>Брэнд дуу хоолой</dt><dd>${k.voice ? 'тохируулсан' : 'алга'}</dd></div>
       <div><dt>Хэмжээ (тэмдэгт)</dt><dd>${fmtN(N(k.chars?.knowledge) + N(k.chars?.examples))}</dd></div>
