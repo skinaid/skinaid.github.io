@@ -316,9 +316,12 @@ export const EX_LIMITS = { userText: 2000, reply: 2000, note: 500 };
 export const KB_VOICE_ID = 'voice';
 export const KB_REV_ID = '_rev';
 export const KB_VOICE_TITLE = 'Брэнд дуу хоолой, заавар';
+/** Мэдлэгийн төлөв. Түлхүүр (draft / published) нь сервер, firestore.rules-тэй ижил хэвээр; зөвхөн харагдах нэр солигдсон —
+ *  эзэмшигчийн сонголт (2026-12-18): «Ноорог / Нийтэлсэн» → «AI ашиглахгүй / AI ашигладаг». «Нийтэлсэн» нь сайтад
+ *  нийтэлсэн мэт, «ноорог» нь AI-ийн хариуны ноорогтой андуурагддаг байв. */
 export const KB_STATUS = [
-  { key: 'draft', label: 'Ноорог', hint: 'AI ашиглахгүй. «Шалгалт» хэсгийн «Туршилтын асуулт»-д «Ноорог (нийтлээгүй) мэдлэгийг хамт турших»-ыг чагталж шалгана.' },
-  { key: 'published', label: 'Нийтэлсэн', hint: 'AI 1 минутын дотор ашиглаж эхэлнэ.' },
+  { key: 'draft', label: 'AI ашиглахгүй', hint: 'Хадгалагдана, гэхдээ AI ашиглахгүй. «Шалгалт» хэсгийн «Туршилтын асуулт»-д «AI ашиглахгүй мэдлэгийг ч хамт турших»-ыг чагталж шалгана.' },
+  { key: 'published', label: 'AI ашигладаг', hint: 'AI 1 минутын дотор ашиглаж эхэлнэ.' },
 ];
 /** Сервер prompt-д оруулах хэмжээ (api/_lib/social/catalog-safe.js KB_LIMITS, examples.js EXAMPLE_LIMITS — тест тулгана) */
 export const KB_BUDGET = { chars: 40000, entries: 100, entryChars: 1900 };
@@ -357,7 +360,7 @@ export function validateKb(v) {
   else if (chars(title) > KB_LIMITS.title) errs.push({ field: 'title', msg: `Гарчиг ${KB_LIMITS.title} тэмдэгтээс урт байна.` });
   if (!body) errs.push({ field: 'body', msg: 'Агуулгыг бичнэ үү.' });
   else if (chars(body) > KB_LIMITS.body) errs.push({ field: 'body', msg: `Агуулга ${KB_LIMITS.body} тэмдэгтээс урт байна.` });
-  if (!KB_STATUS.some((s) => s.key === v.status)) errs.push({ field: 'status', msg: '«Ноорог» эсвэл «Нийтэлсэн»-ийг сонгоно уу.' });
+  if (!KB_STATUS.some((s) => s.key === v.status)) errs.push({ field: 'status', msg: 'Төлвийг сонгоно уу: «AI ашигладаг» эсвэл «AI ашиглахгүй».' });
   return errs;
 }
 
@@ -405,12 +408,25 @@ export function exampleState(d, cur) {
   return 'same';
 }
 
-/** Нийтэлсэн мэдлэгийн AI-д орох ойролцоо хэмжээ (серверийнхтэй ижил тооцоо, нууцлалгүй) */
+/** «AI ашигладаг» (published) мэдлэгийн AI-д орох ойролцоо хэмжээ (серверийнхтэй ижил тооцоо, нууцлалгүй) */
 export function kbBudget(rows) {
   const pub = rows.filter((r) => r.status === 'published' && r.id !== KB_VOICE_ID && r.id !== KB_REV_ID);
   const len = (r) => Math.min(KB_BUDGET.entryChars, chars(String(r.title ?? '').trim()) + 3 + chars(String(r.body ?? '').trim()));
   const total = pub.reduce((n, r) => n + len(r), 0);
   return { published: pub.length, chars: total, over: total > KB_BUDGET.chars || pub.length > KB_BUDGET.entries };
+}
+/**
+ * Мэдлэгийн жагсаалтын доорх мөр: тоо + AI уншдаг текстийн хэмжээ, хувиар. «бичлэг» гэж бичихгүй — admin-д «бичлэг» =
+ * видео (нүүр хуудасны «Бичлэг оруулах»). Хэмжээ нь шүүлтээс үл хамаарна (зөвхөн «AI ашигладаг»).
+ * @param {{ total: number, shown: number, budget: { chars: number, over: boolean }, capped?: number }} o  capped = уншсан дээд тоо (хүрсэн бол)
+ */
+export function kbMetaText({ total, shown, budget, capped = 0 }) {
+  if (!total) return '';
+  const n = (v) => Number(v).toLocaleString('en-US');
+  const used = Number(budget.chars) || 0;
+  const pct = used > 0 && used * 100 < KB_BUDGET.chars ? '<1' : String(Math.round((used * 100) / KB_BUDGET.chars));
+  return `${shown < total ? `Нийт ${total}, харагдаж буй ${shown}` : `Нийт ${total}`} · AI уншдаг текст ${n(used)} / ${n(KB_BUDGET.chars)} тэмдэгт (${pct}%)`
+    + `${budget.over ? ' — ХЭТЭРСЭН: зарим мэдлэгийг AI уншихгүй' : ''}${capped ? ` (эхний ${capped})` : ''}`;
 }
 /** AI-д орох жишээний тоо: ШИНЭ нь эхэнд, тоо ба нийт хэмжээний хязгаартай (сервер examples.js-тэй ижил) */
 export function exampleBudget(rows) {
@@ -428,18 +444,23 @@ export function exampleBudget(rows) {
   return { used, chars: total };
 }
 
-/** Мэдлэгийн жагсаалтын эрэмбэ: брэнд дуу хоолой → нийтэлсэн → ноорог, тус бүр гарчгаар */
+/** Мэдлэгийн жагсаалтын эрэмбэ: брэнд дуу хоолой → «AI ашигладаг» → «AI ашиглахгүй», тус бүр гарчгаар */
 export function sortKb(rows) {
   const rank = (r) => (r.id === KB_VOICE_ID ? 0 : r.status === 'published' ? 1 : 2);
   return [...rows].filter((r) => r.id !== KB_REV_ID).sort((a, b) => rank(a) - rank(b) || String(a.title).localeCompare(String(b.title), 'mn'));
 }
 
-/** Мэдлэгийн жагсаалтын шүүлт: all | published | draft. «Нийтэлсэн» биш бүхэн = ноорог (жагсаалтын тэмдэгтэй ижил). */
+/**
+ * Мэдлэгийн жагсаалтын шүүлт: all | published | draft. «AI ашигладаг» биш бүхэн = «AI ашиглахгүй» (жагсаалтын тэмдэгтэй
+ * ижил). Нэр = KB_STATUS-ийнх; `hint` = шүүлтийн доорх нэг мөр тайлбар (#msKbHint).
+ */
 export const KB_FILTERS = [
-  { key: 'all', label: 'Бүгд' },
-  { key: 'published', label: 'Нийтэлсэн' },
-  { key: 'draft', label: 'Ноорог' },
+  { key: 'all', label: 'Бүгд', hint: 'Хадгалсан бүх мэдлэг. AI зөвхөн «AI ашигладаг» тэмдэгтэйг нь уншина.' },
+  { key: 'published', label: kbStatusLabel('published'), hint: 'AI үйлчлүүлэгчид хариулахдаа эдгээрийг ашиглана. Засвар 1 минутын дотор тусна.' },
+  { key: 'draft', label: kbStatusLabel('draft'), hint: 'Хадгалагдсан ч AI ашигладаггүй: батлахыг хүлээж буй, эсвэл түр зогсоосон мэдлэг (жишээ нь дууссан урамшуулал).' },
 ];
+/** Шүүлтийн доорх тайлбар; үл мэдэх түлхүүр → «Бүгд»-ийнх */
+export const kbFilterHint = (key) => (KB_FILTERS.find((f) => f.key === key) || KB_FILTERS[0]).hint;
 const kbFold = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 /**
  * Мөр шүүлт + хайлтад тохирох эсэх. Хайлт: гарчиг, агуулга, `extra` (холбосон үйлчилгээний нэр) — том/жижиг үсэг
@@ -561,7 +582,7 @@ export const apiErrorText = (code, body) => (code === 'ai_error' ? aiErrorText(b
 
 /** «AI-д юу орж байна»-ийн хасагдсан шалтгаан (api/_lib/knowledge.js, catalog-safe.js, examples.js) */
 export const EXCLUDE_TEXT = {
-  draft: 'ноорог (нийтлээгүй)',
+  draft: '«AI ашиглахгүй» төлөвтэй',
   pii: 'утас, имэйл, регистр эсвэл урт дугаар илэрсэн — AI-д оруулаагүй',
   empty: 'хоосон',
   invalid: 'төрөл буруу',

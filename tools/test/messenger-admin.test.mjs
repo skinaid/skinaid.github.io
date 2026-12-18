@@ -640,3 +640,39 @@ test('admin «Асуултууд»: шүүлтийн нэр, дараалал, �
   const page = src.find(([n]) => n === 'm-messenger.js')[1];
   assert.match(page, /liveForAll\(saved\) && !sendBlocker\(lastState\)/);
 });
+
+test('admin «Мэдлэг»: төлөв «AI ашигладаг / AI ашиглахгүй», шүүлтийн тайлбар, доорх мөр (эзэмшигч 2026-12-18)', () => {
+  // Түлхүүр хэвээр (сервер, rules — дээрх тест), зөвхөн харагдах нэр солигдсон
+  assert.deepEqual(A.KB_STATUS.map((s) => [s.key, s.label]), [['draft', 'AI ашиглахгүй'], ['published', 'AI ашигладаг']]);
+  assert.deepEqual(A.KB_FILTERS.map((f) => [f.key, f.label]), [['all', 'Бүгд'], ['published', 'AI ашигладаг'], ['draft', 'AI ашиглахгүй']]);
+  for (const f of A.KB_FILTERS) assert.ok(f.hint.length > 20 && !f.hint.includes('\n'), f.key);
+  assert.equal(A.kbFilterHint('published'), 'AI үйлчлүүлэгчид хариулахдаа эдгээрийг ашиглана. Засвар 1 минутын дотор тусна.');
+  assert.match(A.kbFilterHint('draft'), /^Хадгалагдсан ч AI ашигладаггүй: .*урамшуулал\)\.$/u);
+  assert.equal(A.kbFilterHint('nope'), A.kbFilterHint('all'));
+  assert.equal(A.kbStatusLabel('archived'), '');
+  assert.doesNotMatch(A.EXCLUDE_TEXT.draft, /ноорог|нийтл/u);
+  assert.deepEqual(A.validateKb({ title: 'Т', body: 'А', status: 'x' }).map((e) => e.msg), ['Төлвийг сонгоно уу: «AI ашигладаг» эсвэл «AI ашиглахгүй».']);
+  // Доорх мөр: «бичлэг» гэж бичихгүй (admin-д = видео), хэмжээ хувиар
+  const b = (chars, over = false) => ({ chars, over });
+  assert.equal(A.kbMetaText({ total: 38, shown: 38, budget: b(7615) }), 'Нийт 38 · AI уншдаг текст 7,615 / 40,000 тэмдэгт (19%)');
+  assert.equal(A.kbMetaText({ total: 38, shown: 20, budget: b(7615) }), 'Нийт 38, харагдаж буй 20 · AI уншдаг текст 7,615 / 40,000 тэмдэгт (19%)');
+  assert.equal(A.kbMetaText({ total: 3, shown: 3, budget: b(120) }), 'Нийт 3 · AI уншдаг текст 120 / 40,000 тэмдэгт (<1%)');
+  assert.equal(A.kbMetaText({ total: 1, shown: 0, budget: b(0) }), 'Нийт 1, харагдаж буй 0 · AI уншдаг текст 0 / 40,000 тэмдэгт (0%)');
+  assert.equal(A.kbMetaText({ total: 100, shown: 100, budget: b(41000, true), capped: 100 }),
+    'Нийт 100 · AI уншдаг текст 41,000 / 40,000 тэмдэгт (103%) — ХЭТЭРСЭН: зарим мэдлэгийг AI уншихгүй (эхний 100)');
+  assert.equal(A.kbMetaText({ total: 0, shown: 0, budget: b(0) }), '');
+  // Хуучин нэр Messenger AI-ийн харагдах текстэд үлдээгүй («ноорог» = зөвхөн AI-ийн хариуны ноорог, жишээ нь «Сүүдэр (ноорог л)»)
+  const read = (n) => readFileSync(new URL(`../../admin/${n}`, import.meta.url), 'utf8');
+  const index = read('index.html');
+  const view = index.slice(index.indexOf('id="view-messenger"'), index.indexOf('id="view-catalog"'));
+  assert.ok(view.length > 1000 && view.includes('id="msKbHint"'));
+  const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/<!--[\s\S]*?-->/g, '');
+  for (const [n, t] of [['index.html#view-messenger', view], ['m-messenger-train.js', read('m-messenger-train.js')], ['messenger-lib.js', read('messenger-lib.js')]]) {
+    for (const w of ['Нийтэлсэн', 'нийтэлсэн', 'нийтлэгдлээ', 'нийтлээгүй', 'Ноорог мэдлэг', 'ноорог хэлбэрээр', '(ноорог)', '(ноорог $', 'бичлэгээс']) {
+      assert.ok(!strip(t).includes(w), `${n}: «${w}»`);
+    }
+  }
+  const train = read('m-messenger-train.js');
+  assert.match(train, /if \(kbHint\) setText\(kbHint, kbFilterHint\(kbFilter\)\);/);
+  assert.match(train, /setText\(kbMeta, kbMetaText\(\{ total: all\.length, shown: rows\.length, budget: b,/);
+});

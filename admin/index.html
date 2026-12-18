@@ -381,7 +381,7 @@
                   <button class="btn btn--primary btn--sm" type="button" id="btnMsKbNew">Шинэ мэдлэг</button>
                 </div>
               </div>
-              <p>Зогсоол, төлбөрийн хэлбэр, цуцлах нөхцөл гэх мэт. «Нийтэлсэн» мэдлэгийг AI 1 минутын дотор ашиглаж эхэлнэ; энд бичсэн үнэ, хөнгөлөлтийг AI тухайн бичлэгийг иш татан хэлж болно. Утас, имэйл бүү бич — систем яаралтай үед өөрөө нэмдэг (тийм бичлэг AI-д орохгүй).</p>
+              <p>Зогсоол, төлбөрийн хэлбэр, цуцлах нөхцөл гэх мэт. «AI ашигладаг» гэж тэмдэглэсэн мэдлэгийг AI 1 минутын дотор ашиглаж эхэлнэ; энд бичсэн үнэ, хөнгөлөлтийг AI яг энэ мэдлэгээс иш татан хэлж болно. Утас, имэйл бүү бич — систем яаралтай үед өөрөө нэмдэг (утас, имэйлтэй мэдлэгийг AI уншихгүй).</p>
               <form id="msKbForm" class="ms-editor" novalidate hidden aria-labelledby="msKbFormH">
                 <h3 id="msKbFormH" class="ms-editor__title" tabindex="-1">Шинэ мэдлэг</h3>
                 <div class="err-summary" id="msKbErr" hidden></div>
@@ -408,6 +408,7 @@
                   <input type="search" id="msKbSearch" placeholder="Гарчиг, агуулгаар хайх" aria-label="Мэдлэг хайх" autocomplete="off" enterkeyhint="search">
                 </div>
               </div>
+              <p class="ms-filter-hint" id="msKbHint" aria-live="polite"></p>
               <p class="toolbar__meta" id="msKbMeta" role="status"></p>
               <ul class="ms-items" id="msKbList" aria-labelledby="msKbH"></ul>
             </section>
@@ -478,7 +479,7 @@
                   <label for="ms-try">Үйлчлүүлэгчийн мессеж</label>
                   <textarea id="ms-try" maxlength="1000" rows="3" data-count-chars aria-describedby="msTryStatus" placeholder="жишээ: Арьсны үзлэг хэд вэ? Хэдэн цагт ажилладаг вэ?"></textarea>
                 </div>
-                <label class="ms-check"><input type="checkbox" id="ms-try-drafts"> <span>Ноорог (нийтлээгүй) мэдлэгийг хамт турших</span></label>
+                <label class="ms-check"><input type="checkbox" id="ms-try-drafts"> <span>AI ашиглахгүй мэдлэгийг ч хамт турших</span></label>
                 <div class="actions"><button class="btn btn--primary" type="submit" id="btnMsTry">AI-аас ноорог авах</button><span class="status" id="msTryStatus" role="status"></span></div>
               </form>
               <div class="ms-list ms-try-out" id="msTryOut"></div>
@@ -486,10 +487,10 @@
 
             <section class="panel" aria-labelledby="msKnowH">
               <h2 id="msKnowH">AI-д юу орж байна</h2>
-              <p>Сайтын каталог, эмчилгээний хуудас, нийтэлсэн мэдлэг, жишээнээс аль нь AI-д очиж байгааг, аль нь яагаад ороогүйг серверээс шалгана (төлбөргүй).</p>
+              <p>Сайтын каталог, эмчилгээний хуудас, «AI ашигладаг» мэдлэг, жишээнээс аль нь AI-д очиж байгааг, аль нь яагаад ороогүйг серверээс шалгана (төлбөргүй).</p>
               <div class="actions">
                 <button class="btn btn--outline" type="button" id="btnMsKnow">Шалгах</button>
-                <label class="ms-check"><input type="checkbox" id="ms-know-drafts"> <span>Ноорог мэдлэгийг хамт</span></label>
+                <label class="ms-check"><input type="checkbox" id="ms-know-drafts"> <span>AI ашиглахгүй мэдлэгийг ч хамт</span></label>
                 <span class="status" id="msKnowStatus" role="status"></span>
               </div>
               <div id="msKnowOut"></div>
@@ -654,6 +655,6 @@
   <script src="/admin/pages-status.js?v=84a1c566"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=c13febe5"></script>
+  <script type="module" src="/admin/admin.js?v=a9ef8da4"></script>
 </body>
 </html>
