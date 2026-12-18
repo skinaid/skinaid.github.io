@@ -52,7 +52,7 @@ const SOFT_HANDOFF = new Set(['llm_needs_human', 'low_confidence', 'empty_reply'
  * байхгүй бүхэн — шинэ шалтгаан нэмэгдвэл анхдагчаар хаалттай): кодын эрсдэлийн дохио, AI-ийн эрсдэлтэй сэдэв / `human_reason =
  * 'risk'`, AI эргэлзсэн (`low_confidence`), латин бичвэр (`foreign_script` — кодын шалгалт уншдаггүй), AI хариу өгөөгүй (алдаа,
  * татгалзсан, сарын / өдрийн хязгаар).
- * AI-ийн ӨӨРИЙН сэдэв (`aiIntent` — proposal.intent) мөн эрсдэлгүй байх ёстой: «Ажилтантай ярья, нүд харахгүй болчихлоо» мессежид
+ * AI-ийн ӨӨРИЙН сэдэв (`aiIntent` — proposal.intent) мөн эрсдэлгүй байх ёстой: «Ажилтантай ярья, нүүр хорсоод байна» мессежид
  * кодын «ажилтан хүссэн» дохио сэдвийг дарж (policy.js resolveIntent), AI-ийн «эмнэлгийн асуулт» гэсэн ангилал шалтгаануудад
  * харагдахгүй үлддэг байв (4-р шалгалт). Танигдаагүй сэдэв = гэмгүй биш.
  */
@@ -166,21 +166,28 @@ export function createAgent(deps) {
   }
 
   /**
-   * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + `riskTurns`-ийн өргөн хариулаагүй сүүл (unansweredTail `wide`):
-   * ажилтных ярианд явсан төлбөрийн төлөвийн мөр (`statusOnly`), зөвхөн өөрийн багцад хариулсан захиалгын товчны / зургийн хариу
-   * (`readIds`) — тэдгээрийн ӨМНӨ үлдсэн хариулаагүй мессежүүд; цонх дүүрэн бол урт цонхоор (riskWindow). Өргөн сүүл `turns`-ийн
-   * нарийн сүүлээс илүү зүйлгүй бол `userText` хэвээр (ердийн хариу, түүний 2000 тэмдэгтийн таслалт өөрчлөгдөхгүй). Энэ оролт кодын
-   * дохио, бодлогын шалгалт (policy.js decideReply — латин бичвэр `foreign_script` г.м.), шилжүүлэх загварын сонголтод орно; AI-д
-   * очих ярианы мөрүүд (buildSocialRequest), ноорогийн `userText` хуучнаар.
+   * Эрсдэлийн дохио / бодлогын шалгалтын оролт = `userText` + хариулаагүй мессежүүдийн БҮТЭН текст (таслалтгүй шахам — RISK_CHARS):
+   * `riskTurns`-ийн өргөн хариулаагүй сүүл (unansweredTail `wide`: ажилтных ярианд явсан төлбөрийн төлөвийн мөр (`statusOnly`),
+   * зөвхөн өөрийн багцад хариулсан захиалгын товчны / зургийн хариу (`readIds`) — тэдгээрийн ӨМНӨ үлдсэн мессежүүд ч; цонх дүүрэн бол
+   * урт цонхоор — riskWindow), `turns`-ийн нарийн сүүл, энэ багцын мессежүүд ч (`batchText`). Бүтэн текст `userText`-тэй ижил
+   * (ердийн богино яриа) бол `userText` хэвээр. ЗӨВХӨН кодын шалгалтад (дохио, бодлогын шалгалт — policy.js decideReply, латин бичвэр
+   * `foreign_script` г.м., шилжүүлгийн текстийн сэдэв) — Claude-ийн оролт (buildSocialRequest), ноорогийн `userText`, зардал
+   * өөрчлөгдөхгүй.
    */
-  const riskInput = (userText, turns, riskTurns = turns) => {
-    const narrow = unansweredUserText(turns, { max: RISK_CHARS });
+  const riskInput = (userText, turns, riskTurns = turns, batchText = []) => {
     // Таслалтгүй шахам (RISK_CHARS): анхдагч «эхний 2000 тэмдэгт» таслалт урт цонхтой хамт хуучин урт мессежүүдийн ард бичсэн
-    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно
+    // эрсдэлтэй мессежийг гээдэг байв (6-р шалгалт) — цонхонд багтсан хариулаагүй мессеж БҮР эрсдэлийн шалгалтад орно.
+    // 2026-12-12 (эзэмшигчийн шийдвэр): ердийн ярианд ч — нэг удаад 2000 тэмдэгтээс урт бичсэн бол (урт мессеж, олон мессеж)
+    // `userText`-ийн тасалсан хэсэгт (ихэвчлэн сүүлийн хэсэгт) бичсэн «нүүр хавдаад байна» шалгалтгүй үлддэг байв
+    const narrow = unansweredUserText(turns, { max: RISK_CHARS });
     const wide = unansweredTail(riskTurns, { wide: true }).texts.join('\n').slice(0, RISK_CHARS);
-    // Илүү зүйл байвал: `userText` (энэ багц) + БҮТЭН өргөн текст байгаа дарааллаараа (сүүлийн хэсэг давхардана — дохио хайхад
-    // саадгүй; төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч зэрэгцээ үлдэнэ)
-    return wide.length > narrow.length ? [userText, wide].filter(Boolean).join('\n') : userText;
+    const tail = wide.length > narrow.length ? wide : narrow;
+    // Түүхийн сүүлд ороогүй багцын мессеж (дараалал алдагдаж хоцорч ирсэн — baseDraft-тай ижил дүрэм)
+    const extra = (Array.isArray(batchText) ? batchText : []).filter((x) => typeof x === 'string' && x && !tail.includes(x));
+    const full = [...extra, tail].filter(Boolean).join('\n');
+    // `userText` (энэ багц) + БҮТЭН текст байгаа дарааллаараа — зөвхөн НЭМЭГДЭНЭ (давхардал дохио хайхад саадгүй; таслалтаар хуваагдсан
+    // үг ч, төлөвийн мөрийн хоёр талд хуваагдсан өгүүлбэр ч бүтнээрээ үлдэнэ): өмнө шилжүүлдэг байсан мессеж одоо ч шилжинэ
+    return full === userText ? userText : [userText, full].filter(Boolean).join('\n');
   };
   /**
    * Эрсдэлийн шалгалтын мөрүүд: TAIL_TURNS-ийн цонх дүүрэн БӨГӨӨД өргөн хариулаагүй сүүл цонхны эхэнд хүртэл үргэлжилсэн (ажилтан /
@@ -459,10 +466,11 @@ export function createAgent(deps) {
       ]);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
       // Эрсдэлийн шалгалтын оролт: ажилтных ярианд явсан төлбөрийн төлөвийн мөр (`statusOnly`), өөрийн багцад л хариулсан захиалгын
-      // товчны / зургийн хариу (`readIds`) — тэдгээрийн ӨМНӨХ хариулаагүй мессежүүд ч орно (ноорогийн `userText`, төлбөрийн ярианы
-      // шалгалт хуучнаар — зөвхөн сүүлийн хэсэг). Хариулаагүй сүүл 10 мөрийн цонхны эхэнд хүртэл үргэлжилсэн бол урт цонх (riskWindow)
+      // товчны / зургийн хариу (`readIds`) — тэдгээрийн ӨМНӨХ хариулаагүй мессежүүд ч орно; хариулаагүй мессежүүд БҮТНЭЭРЭЭ (2000
+      // тэмдэгтийн таслалтгүй — ноорогийн `userText`, төлбөрийн ярианы шалгалт хуучнаар). Хариулаагүй сүүл 10 мөрийн цонхны эхэнд
+      // хүртэл үргэлжилсэн бол урт цонх (riskWindow)
       const riskTurns = await riskWindow(psidHash, turns, live);
-      const riskText = riskInput(base.userText, turns, riskTurns);
+      const riskText = riskInput(base.userText, turns, riskTurns, batchText);
       const signals = detectRiskSignals(riskText);
 
       // Сарын хязгаар: LLM-гүй, ажилтанд
@@ -557,8 +565,8 @@ export function createAgent(deps) {
       const turns = await store.recentTurns(psidHash, TAIL_TURNS);
       const base = baseDraft(psidHash, replyToEventId, turns, live, batchText);
       // Текстийг AI-ийн замтай ИЖИЛ эрсдэлийн оролтоор сонгоно (төлөвийн / товчны хариуны цаана, 10 мөрөөс цааш үлдсэн хариулаагүй
-      // мессеж ч): яаралтай асуудалд «яаралтай» текст. Ноорогийн `userText` хуучнаар
-      const riskText = riskInput(base.userText, turns, await riskWindow(psidHash, turns, live));
+      // мессеж ч, 2000 тэмдэгтийн цаана бичсэн нь ч): яаралтай асуудалд «яаралтай» (103-тай) текст. Ноорогийн `userText` хуучнаар
+      const riskText = riskInput(base.userText, turns, await riskWindow(psidHash, turns, live), batchText);
       const signals = detectRiskSignals(riskText);
       const tpl = templateFor(resolveIntent('other', signals), signals, await clinicPhoneOrDefault(), riskText);
       const wouldSend = templateText(tpl.text, thread, live);
