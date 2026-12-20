@@ -880,6 +880,19 @@ test('шилжүүлгийн текст сэдвээр: AI «гаж нөлөө»
   assert.deepEqual([ok.drafts()[0].route, ok.drafts()[0].templateKey], ['auto_candidate', null]);
 });
 
+test('шилжүүлгийн текст: процедур дурдаагүй яаралтай шинж (нийлэг: халуурах + нүүр хавдах) → webhook → AI → яаралтай текст, процедур таамаглахгүй (2026-12-20)', async () => {
+  for (const ai of ['side_effect', 'medical']) {
+    const s = setup({ claude: () => claudeOk({ intent: ai, needs_human: true, confidence: 0.9, reply: 'Ажилтан холбогдоно.' }) });
+    await s.post(body([msg('m_fever', 'Халуураад нүүр хавдаад байна')]));
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.intent, d.signals, d.templateKey, d.templateReply], ['handoff', 'side_effect', ['side_effect'], 'urgent', urgentReply('7600-0505')], ai);
+    assert.equal(s.sends.length, 1, ai);
+    assert.equal(s.sends[0].text, handoffMessage(urgentReply('7600-0505'), { clinicName: 'SkinAid', withDisclosure: true }), ai);
+    assert.ok(!/процедур/iu.test(s.sends[0].text), s.sends[0].text);
+    assert.equal(s.thread().state, 'human', ai);
+  }
+});
+
 test('урсгал: зураг → зургийн загвар хариу + human; зөвхөн стикер (👍) → хариу үгүй, яриа bot хэвээр', async () => {
   const s = setup();
   await s.post(body([img('m_img')]));
