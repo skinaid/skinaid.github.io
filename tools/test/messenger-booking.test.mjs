@@ -4146,12 +4146,14 @@ test('«X-тай» байдлын мэдэгдлийн хэлбэр (2026-12-20,
       const v = setup();
       await prep(v);
       v.claude = AI_GREET;
+      // (төлбөрийн алхамд 1 захиалга аль хэдийн байна — toPay-ийнх) энэ мессежийн ӨМНӨХ / ДАРААХ тоо: шинэ захиалга 0
+      const [posts0, records0] = [v.ub.posts().length, v.records().length];
       const r = await say(v, say1);
       const why = `${ctx}: ${t}`;
       assert.ok(r.text.endsWith(T_GENERIC) || r.text.includes(`${T_GENERIC}\n\n`), `${why}: ${r.text}`);
       assert.ok(!r.text.includes('Сайн байна уу!') || r.text.startsWith(AI_INTRO), `${why}: AI-ийн хариу илгээгдсэн`);
-      assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.records().length, lastDraft(v).route], ['human', keep, keep ? 1 : 0, 'handoff'], why);
-      assert.equal(v.ub.posts().length, keep ? 1 : 0, `${why}: шинэ захиалга`);
+      assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.records().length, lastDraft(v).route], ['human', keep, records0, 'handoff'], why);
+      assert.equal(v.ub.posts().length - posts0, 0, `${why}: шинэ захиалга`);
     }
   }
 });
@@ -4284,9 +4286,11 @@ test('994304c-ийн шалгалт (2026-12-20, нийлэг): хуучин / �
   const pay = setup();
   await toPay(pay);
   pay.claude = AI_GREET;
+  const payCalls0 = pay.ub.calls.length;
   const m = await say(pay, 'халуунтай', { qr: 'BK:zzzzzzzz:1' });
   assert.equal(m.text, `${T_GENERIC}\n\n${F.payKeptNote}`);
-  assert.deepEqual([pay.thread().state, pay.thread().booking.step, pay.ub.posts().length, pay.records().length], ['human', 'pay', 1, 1]);
+  // toPay-ийн 1 захиалга хэвээр (тоо 1 = хуучин захиалга); энэ мессежээр UB Beauty руу ямар ч дуудлага (шинэ захиалга) явахгүй
+  assert.deepEqual([pay.thread().state, pay.thread().booking.step, pay.ub.posts().length, pay.records().length, pay.ub.calls.length - payCalls0], ['human', 'pay', 1, 1, 0]);
   // Ердийн хуучин товч (ботын гарчиг) — алхмыг шинэ token-оор дахин харуулна (хуучнаар)
   const stale = await run(toSummary, (v) => [item(v, '14:00', { qr: 'BK:zzzzzzzz:1' })]);
   assert.ok(stale.r.text.startsWith(F.NOTICE.stale), stale.r.text);
@@ -4330,4 +4334,64 @@ test('хэт урт мессеж (2026-12-20, нийлэг): webhook нууцл�
   const ok = await say(exact, t2000);
   assert.ok(ok.text.includes('Сайн байна уу!'), ok.text.slice(0, 60));
   assert.deepEqual([lastDraft(exact).route, userRows(exact).at(-1)], ['auto_candidate', t2000]);
+});
+
+test('төлбөрийн алхам, шинж / хэлбэр / таслагдсан бичвэр (2026-12-20, нийлэг): ХУУЧИН захиалга, hold, төлбөрийн төлөв хэвээр — энэ мессежээр UB Beauty руу дуудлага 0 (шинэ захиалга 0); «Төлбөр шалгах» хариу хяналтынхтай ижил (зөвхөн шилжүүлсний дараах AI танилцуулгын мөр нэмэгдэнэ — 8f8060a-ийн эрсдэл / латин шилжүүлэлттэй ижил); төлсний дараа ижил', async () => {
+  // Хяналт: ижил захиалга, шинж бичээгүй — «Төлбөр шалгах» (төлөөгүй), дараа нь төлсөн
+  const control = setup();
+  const { ref: cref, id: cid } = await toPay(control);
+  const cUnpaid = await tapPay(control, cref);
+  assert.equal(cUnpaid.text, PAY_PENDING);
+  control.ub.pay(cid);
+  const cPaid = await tapPay(control, cref);
+  assert.match(cPaid.text, /^Төлбөр төлөгдөж, таны цаг баталгаажлаа/);
+  const ubView = (v) => JSON.stringify([...v.ub.bookings.values()].map((b) => [b.id, b.status, b.payment?.paid ?? null, b.payment?.holdUntil ?? null, b.phone, b.start]));
+  const isPayPath = (c) => /^\/bookings\/[0-9a-f-]{36}(?:\/payment\/check)?$/.test(c.path);
+  // `note` — хариуны төгсгөлд «Захиалга тань хэвээр…» (F.payKeptNote): урсгал өөрөө шилжүүлсэн (товч, таслагдсан, латин) — тийм; кирилл
+  // чөлөөт бичвэр AI замаар (policy) шилжсэн — үгүй (8f8060a-д кодын эрсдэлийн дохиотой кирилл бичвэрт ч ийм). Аль алинд нь захиалга хэвээр
+  for (const [label, sendIt, tpl, note] of [
+    ['«халуунтай байна»', (v) => say(v, 'халуунтай байна'), T_GENERIC, false],
+    ['«би халуунтай»', (v) => say(v, 'би халуунтай'), T_GENERIC, false],
+    ['«халуунтай байна уу»', (v) => say(v, 'халуунтай байна уу'), T_GENERIC, false],
+    ['«халуунтай юм шиг байна»', (v) => say(v, 'халуунтай юм шиг байна'), T_GENERIC, false],
+    ['дугаар + «халуунтай»', (v) => say(v, `${PHONE} халуунтай`), T_GENERIC, false],
+    ['хуучин товч + «халуунтай»', (v) => say(v, 'халуунтай', { qr: 'BK:zzzzzzzz:1' }), T_GENERIC, true],
+    ['2000+ тэмдэгт, таслагдсан хэсэгт эрсдэл', (v) => say(v, `${'Сайн байна уу. '.repeat(140)} Нүүр хавдаад амьсгал давчдаж байна`), T_GENERIC, true],
+    // жишиг (8f8060a-д ч ажилтанд шилждэг байсан): кодын эрсдэлийн дохио (AI зам), латин бичвэр (урсгал)
+    ['эрсдэл «Нүүр хавдаад байна» (жишиг)', (v) => say(v, 'Нүүр хавдаад байна'), T_URGENT, false],
+    ['латин «nuur havdaad bn» (жишиг)', (v) => say(v, 'nuur havdaad bn'), T_URGENT, true],
+  ]) {
+    const v = setup();
+    const { ref, id } = await toPay(v);
+    v.claude = AI_GREET;
+    const [calls0, ub0, rec0, bk0] = [v.ub.calls.length, ubView(v), JSON.stringify(v.records()), JSON.stringify(v.thread().booking)];
+    const r = await sendIt(v);
+    // Ажилтанд + «Захиалга тань хэвээр…»; энэ мессежээр UB Beauty руу ЯМАР Ч дуудлага явахгүй (POST /bookings — шинэ захиалга — 0)
+    assert.equal(r.text, note ? `${tpl}\n\n${F.payKeptNote}` : tpl, `${label}: ${r.text.slice(0, 60)}`);
+    assert.deepEqual(v.ub.calls.slice(calls0).map((c) => `${c.method} ${c.path}`), [], `${label}: UB Beauty-гийн дуудлага`);
+    assert.equal(v.ub.posts().length, 1, `${label}: toPay-ийн НЭГ захиалга л`);
+    // Хуучин захиалга, hold, төлбөрийн төлөв — UB Beauty, бүртгэл, ярианы төлөвт хэвээр
+    assert.deepEqual([ubView(v), JSON.stringify(v.records()), JSON.stringify(v.thread().booking)], [ub0, rec0, bk0], `${label}: захиалга / hold өөрчлөгдсөн`);
+    assert.equal(v.thread().state, 'human', label);
+    // «Төлчихлөө» бичвэр — ажилтан уншаагүй: бот дуугүй, UB дуудлагагүй (хуучнаар)
+    const quiet0 = [v.sends.length, v.ub.calls.length];
+    await say(v, 'Төлчихлөө');
+    assert.deepEqual([v.sends.length, v.ub.calls.length], quiet0, `${label}: «Төлчихлөө»`);
+    // «Төлбөр шалгах» (төлөөгүй): хяналтын текст + товч; шилжүүлгийн дараах анхны ботын мессеж тул танилцуулгын мөр (toHuman →
+    // lastBotSentAt null — 8f8060a-ийн эрсдэл / латин шилжүүлэлтийн дараа ч ижил). Зөвхөн тухайн захиалгын төлөв шалгах дуудлага
+    const calls1 = v.ub.calls.length;
+    const unpaid = await tapPay(v, ref);
+    assert.equal(unpaid.text, `${AI_INTRO}\n\n${cUnpaid.text}`, `${label}: ${unpaid.text.slice(0, 80)}`);
+    assert.deepEqual(unpaid.quickReplies, cUnpaid.quickReplies, `${label}: товч`);
+    assert.ok(v.ub.calls.length > calls1 && v.ub.calls.slice(calls1).every(isPayPath), `${label}: ${v.ub.calls.slice(calls1).map((c) => c.path)}`);
+    assert.equal(v.ub.posts().length, 1, `${label}: шалгалтаар шинэ захиалга`);
+    // Төлсний дараа — текст хяналттай яг ижил (баталгаажсан); ажилтанд шилжсэн ярианд «Ажилтантай ярих» товчгүй (8f8060a-ийн эрсдэл /
+    // латин шилжүүлэлтийн дараа ч ижил — яриа аль хэдийн ажилтных)
+    v.ub.pay(id);
+    const paid = await tapPay(v, ref);
+    assert.deepEqual(cPaid.quickReplies.map((q) => q.payload), ['HUMAN']);
+    assert.deepEqual([paid.text, paid.quickReplies], [cPaid.text, []], `${label}: төлсний дараа`);
+    assert.equal(v.ub.posts().length, 1, label);
+    assertNoLeak(v);
+  }
 });
