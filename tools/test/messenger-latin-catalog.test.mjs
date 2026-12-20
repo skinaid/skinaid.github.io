@@ -494,11 +494,11 @@ test('урсгалын нөхцөл (mixedCatalogText): хэсэгчилсэн �
 test('Б зам, хуучинтай харьцуулалт: нэр таарсан холимог мессежийн шинж / танихгүй үлдэгдэл — хуучин хил (isForeignScript + дохио) ДАВУУЛДАГ, одоо ажилтанд', () => {
   const botoxAi = { reply: 'Ботокс (Botox) тарилгын үнэ ₮350,000.', source_ids: ['service:botox'] };
   for (const [text, p, cat] of [
-    ['Botox халуунтай байна', botoxAi, CB],
+    ['Botox ханиадтай байна', botoxAi, CB],
     ['Botox халуун байна', botoxAi, CB],
-    ['Botox хийлгээд халуунтай байна', botoxAi, CB],
-    ['Botox-ын дараа нүүр халуу оргиод байна', botoxAi, CB],
-    ['TCA Peel-ийн дараа халуунтай байна', {}, C],
+    ['Botox хийлгээд ханиадтай байна', botoxAi, CB],
+    ['Botox-ын дараа нүүр хорсоод байна', botoxAi, CB],
+    ['TCA Peel-ийн дараа ханиадтай байна', {}, C],
     ['TCA Peel хaвдсaн', {}, C],
     ['TCA Peel хэд хийлгэх вэ', {}, C],
     ['TCA Peel хийлгэж болох уу', {}, C],
@@ -786,13 +786,13 @@ test('урсгал: тодорхойгүй асуулт, тоон тодотго
 
 test('урсгал, холимог: шинж / танихгүй үлдэгдэл, «хэд» дангаараа, хэсэгчилсэн нэр, хоёр үйлчилгээ, AI-ийн зөрүү → ажилтанд; ойлгосон асуулт → загвар (AI-ийн текст биш)', async () => {
   const botoxAi = { reply: 'Ботокс (Botox) тарилгын үнэ ₮350,000.', source_ids: ['service:botox'] };
-  for (const text of ['Botox халуунтай байна', 'Botox-ын дараа нүүр халуу оргиод байна', 'Botox хийлгээд халуунтай байна']) {
+  for (const text of ['Botox ханиадтай байна', 'Botox-ын дараа нүүр хорсоод байна', 'Botox хийлгээд ханиадтай байна']) {
     assert.deepEqual(detectRiskSignals(text), [], `хуучин дохио барихгүй: ${text}`);
     await assertHandoff(text, { catalog: CATALOG_BOTOX, ai: botoxAi });
   }
   // «Botox хэд вэ» — бүтэн нэртэй ч үнийн үггүй (тоо / давтамж уу, үнэ үү) → ажилтанд; «Botox-ын үнэ хэд вэ» → загвар (доор)
   await assertHandoff('Botox хэд вэ', { catalog: CATALOG_BOTOX, ai: botoxAi });
-  for (const text of ['TCA Peel хaвдсaн', 'TCA Peel-ийн дараа халуунтай байна', 'TCA Peel хэд вэ', 'Peel үнэ хэд вэ', 'TCA Pink үнэ хэд вэ', 'Pink, Chanel үнэ хэд вэ',
+  for (const text of ['TCA Peel хaвдсaн', 'TCA Peel-ийн дараа ханиадтай байна', 'TCA Peel хэд вэ', 'Peel үнэ хэд вэ', 'TCA Pink үнэ хэд вэ', 'Pink, Chanel үнэ хэд вэ',
     'TCA Peel ботокс үнэ хэд вэ', 'TCA Peel хэд хийлгэх вэ', 'Glutathione үнэ хэд вэ', 'TCA Peel хийдэггүй юу', 'TCA Peel-ийн тухай мэдээлэл өгөөч', 'Mono Thread үнэ хэд вэ',
     'TCA Peel үнэтэй юу', 'ok TCA Peel үнэ хэд вэ']) {
     await assertHandoff(text);
