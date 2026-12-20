@@ -765,6 +765,13 @@ test('нууцлал — нэгдэл (redactChatText, 2026-12-20): тусдаа
     // урт тоо болж залгагдсан хэсэг («[дугаар]») — үлдсэн хагас нь «[утас]» (өөр шошготой нийлэхгүй)
     ['99112233 9911 - 5566', '[дугаар][утас]', '[дугаар] - 5566'],
     ['85727033\n7676 - 4157 2 цагт', '[дугаар][утас] 2 цагт', '[дугаар] - 4157 2 цагт'],
+    // нэгдэл шошгоны хилийг хөдөлгөж нарийн дүрэмд шинэ таарц үүсгэдэг («(9911) 22 33 [утас]») — өөрчлөгдөхөө болитол давтана
+    // (хараат бус хяналт 2026-12-20); хуучин гаралтад бүтэн ил байсан «(9911) 22 33» ч нуугдана
+    ['Утас: (9911) 22 33 8811 - 5566\n7711 - 4455 шүү', 'Утас: [утас] [утас] шүү', 'Утас: (9911) 22 33 8811 - [утас] - 4455 шүү'],
+    ['(9911) 22-33 8811 - 5566\n7711 - 4455', '[утас] [утас]', '(9911) 22-33 8811 - [утас] - 4455'],
+    ['986402) 71 5418 5797 8704', '[утас] [утас]', '986402) 71 5418 [утас]'],
+    // гоо зүйн: нэгдэл улсын кодын ил цифрийг ч авна (хувийн мэдээлэл биш, ил болох зүйлгүй)
+    ['(+976) 99112233', '(+[утас]', '(+976) [утас]'],
   ]) {
     assert.equal(redactChatText(t), want, t);
     assert.ok(subsequence(digitsOf(want), digitsOf(before)), `${t}: шинээр ил цифр`);
@@ -798,10 +805,43 @@ test('нууцлал — нэгдэл (redactChatText, 2026-12-20): тусдаа
     for (const half of [a.slice(0, 4), a.slice(4), b.slice(0, 4), b.slice(4)]) assert.ok(!digitsOf(once).includes(half), JSON.stringify([t, once]));
     assert.equal(redactChatText(once), once, JSON.stringify(t));
   }
+  // Замбараагүй олон дугаартай мессеж (ер бусын бүлэглэл, хаалт, мөр шилжилт, мөнгө, цаг, keycap, үл үзэгдэх тэмдэгт): гаралт
+  // тогтвортой, нарийн / ярианы шүүлтүүр дотроос нь утас олохгүй (AI-ийн хүсэлтийн assertNoPii унахгүй), мэдлэгийн шүүлтүүрээс бага
+  // нуухгүй (үлдсэн цифр нь redactForLlm-ийн гаралтын цифрийн дэд дараалал)
+  const MESSY = [(d) => `(${d.slice(0, 4)}) ${d.slice(4, 6)} ${d.slice(6)}`, (d) => `${d.slice(0, 4)}  ${d.slice(4, 6)} ${d.slice(6)}`, (d) => `${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5)}`,
+    (d) => `${d.slice(0, 6)}\n${d.slice(6)}`, (d) => `${d.slice(0, 7)} ${d.slice(7)}`, (d) => `${d.slice(0, 6)}) ${d.slice(6)}`, (d) => `(+976) ${d}`, (d) => [...d].join(' '),
+    (d) => `${d.slice(0, 4)}\u200b${d.slice(4)}`, (d) => [...d].map((c) => `${c}\uFE0F\u20E3`).join(''), (d) => d.slice(0, 4), (d) => d.slice(0, 2), ...SHAPES];
+  const GLUE = [...GAPS, '-', '–', '.', '(', ')', '\uFEFF', '\u2060', 'Утас: ', 'За ', ' 2 цагт ', ' 50,000₮ ', ' 12:30 ', ' 12/09 ', ' 90/60 ', '₮', ':', '*', '+', ''];
+  for (let i = 0; i < 1500; i++) {
+    let t = '';
+    for (let k = 0, n = 2 + rnd(6); k < n; k++) t += MESSY[rnd(MESSY.length)](mobile()) + GLUE[rnd(GLUE.length)];
+    const once = redactChatText(t);
+    assert.equal(redactChatText(once), once, JSON.stringify(t));
+    assert.deepEqual(findPii(once), [], JSON.stringify([t, once]));
+    assert.deepEqual(findChatPii(once), [], JSON.stringify([t, once]));
+    assert.ok(subsequence(digitsOf(once), digitsOf(redactForLlm(t))), JSON.stringify([t, once]));
+  }
+  // Чиглэсэн: ер бусын бүлэглэлтэй дугаар + мөр шилжилт / зайгаар залгасан хоёр дугаар — нэгдлийн давталтгүй хувилбарт ~8% нь
+  // нарийн дүрэмд утас үлдээдэг байв (хараат бус хяналт 2026-12-20)
+  const ODD = [(d) => `(${d.slice(0, 4)}) ${d.slice(4, 6)} ${d.slice(6)}`, (d) => `${d.slice(0, 4)}  ${d.slice(4, 6)} ${d.slice(6)}`, (d) => `${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5)}`,
+    (d) => `${d.slice(0, 6)}) ${d.slice(6)}`, (d) => `${d.slice(0, 7)} ${d.slice(7)}`, (d) => `${d.slice(0, 4)} ${d.slice(4, 6)}-${d.slice(6)}`];
+  for (let i = 0; i < 400; i++) {
+    const [b, c] = [mobile(), mobile()];
+    const sep = [' - ', '-', '–', '/', ' '][rnd(5)];
+    const t = `${ODD[rnd(ODD.length)](mobile())} ${b.slice(0, 4)}${sep}${b.slice(4)}${['\n', ' ', ' / ', '\n\n'][rnd(4)]}${c.slice(0, 4)}${sep}${c.slice(4)}`;
+    const once = redactChatText(t);
+    assert.equal(redactChatText(once), once, JSON.stringify(t));
+    assert.deepEqual(findPii(once), [], JSON.stringify([t, once]));
+  }
+  // Хадгалсан бичвэр AI-ийн хүсэлтэд орохдоо унахгүй (buildSocialRequest → assertNoPii)
+  const catalog = buildSocialCatalog(catalogInput);
+  for (const t of ['Утас: (9911) 22 33 8811 - 5566\n7711 - 4455 шүү', '986402) 71 5418 5797 8704', '9911  22 33 8811 - 5566\n7711 - 4455', '9911 - 5566\n8811 - 2233']) {
+    assert.doesNotThrow(() => buildSocialRequest({ catalog, turns: [{ role: 'user', text: redactChatText(t) }] }), t);
+  }
   // Хурд: нэгдэл нь өргөн хэлбэрийг ЭХ бичвэр дээр дахин хайна — урт / олон дугаартай мессежид удаашрахгүй (×26 BOM эхэнд — алдаа
   // буцаж ирвэл хэдхэн секундэд унана)
   for (const [t, ms] of [['9911–2233' + '\uFEFF'.repeat(26) + 'x', 200], ['9911 - 5566\n8811 - 2233\n'.repeat(80), 500], ['9911 - 5566 8811 - 2233 '.repeat(80), 500],
-    [('88 63 49 27 62 ').repeat(130), 500], ['9️⃣'.repeat(600), 500]]) {
+    [('88 63 49 27 62 ').repeat(130), 500], ['9️⃣'.repeat(600), 500], ['(9911) 22 33 8811 - 5566\n7711 - 4455 '.repeat(60), 500]]) {
     const t0 = performance.now();
     redactChatText(t);
     assert.ok(performance.now() - t0 < ms, `${t.slice(0, 12)}… (${t.length})`);
