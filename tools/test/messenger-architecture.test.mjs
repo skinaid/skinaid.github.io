@@ -270,7 +270,8 @@ test('архитектур (admin видео оруулах): Blob-ийн SDK-д
   assert.deepEqual(importers(VIDEO_STORE).sort(), [ADMIN_VIDEO_API, VIDEO_SWEEP, ADMIN_VIDEO, DAILY].sort());
   assert.deepEqual(localImports(VIDEO_SWEEP), [VIDEO_STORE, 'api/_lib/errors.js']);
   assert.deepEqual(importers(VIDEO_SWEEP).sort(), [ADMIN_VIDEO_API, CRON].sort());
-  assert.deepEqual(localImports(ADMIN_VIDEO_API), ['api/_lib/admin-auth.js', VIDEO_STORE, VIDEO_SWEEP]);
+  // firestore.js: зөвхөн бичилтийн builder (setWrite) — зөвшөөрлийн бүртгэлд; клиентийг entry deps-ээр өгнө
+  assert.deepEqual(localImports(ADMIN_VIDEO_API), ['api/_lib/admin-auth.js', 'api/_lib/firestore.js', VIDEO_STORE, VIDEO_SWEEP]);
   assert.deepEqual(importers(ADMIN_VIDEO_API), [ADMIN_VIDEO]);
   assert.deepEqual(localImports(ADMIN_VIDEO).sort(), [ADMIN_VIDEO_API, 'api/_lib/firestore.js', 'api/_lib/gcp-auth.js', VIDEO_STORE].sort());
   assert.deepEqual(importers(ADMIN_VIDEO), [], 'entry-г хэн ч импортлохгүй');
@@ -330,6 +331,18 @@ test('архитектур (admin видео оруулах): Blob-ийн SDK-д
   assert.ok(at(/fs\.get\(CONTENT_DOC\)/) < at(/store\.remove\(deleted\)/));
   assert.equal((h.match(/store\.remove\w*\(/g) || []).length, 1, 'handler-т нэг л устгах дуудлага');
   assert.match(h, /catch \{\s*return fail\(503, 'content_unavailable'\);/);
+  // Firestore-д бичих нь ЗӨВХӨН зөвшөөрлийн бүртгэл (серверийн баримт): нэг commit, нэг setWrite, precondition-тэй;
+  // firestore.rules түүнд дүрэм нээгээгүй (клиент «бусад бүх зам: хориотой»-д унана)
+  assert.match(h, /export const PERMITS_DOC = 'video_permits\/open';/);
+  assert.deepEqual([...h.matchAll(/\bfs\.commit\(\[setWrite\((\w+),/g)].map((m) => m[1]), ['PERMITS_DOC'], 'нэг л бичилт');
+  assert.equal((h.match(/\.commit\(/g) || []).length, 1);
+  assert.equal((h.match(/setWrite\(/g) || []).length, 1);
+  assert.match(h, /doc \? \{ updateTime: doc\.updateTime \} : \{ exists: false \}/);
+  // Зөвшөөрлийг холбоос олгохоос ӨМНӨ бүртгэнэ
+  assert.ok(at(/await writePermits\(permits\.doc/) < at(/await store\.issue\(id\)/));
+  const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+  assert.ok(!rules.includes('video_permits'), 'firestore.rules зөвшөөрлийн бүртгэлд дүрэм нээхгүй');
+  assert.match(rules, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
 
   // cron: store-ийг deps-ээр (Blob-ийн SDK ачаалахгүй); БУСАД БҮХ АЖЛЫН ДАРАА (хувийн мэдээллийн цэвэрлэгээ, хямралын шалгалт,
   // token-ийн шалгалтын хугацааг идэхгүй), статус бичихийн өмнө; ≥ 30 с үлдсэн үед л; алдаа тусгаарлагдсан
