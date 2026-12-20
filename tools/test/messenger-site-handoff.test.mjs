@@ -61,7 +61,7 @@ const proposal = (over = {}) => JSON.stringify({
 const claudeOk = (over) => ({ status: 'ok', text: proposal(over), model: MESSENGER_MODEL, usage: { input_tokens: 120, output_tokens: 60 } });
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-function setup({ settings = SITE_ON, ub: ubOpt = {} } = {}) {
+function setup({ settings = SITE_ON, ub: ubOpt = {}, catalog = CATALOG } = {}) {
   const fake = createFakeFirestore();
   let now = T0;
   const clock = () => new Date(now);
@@ -69,7 +69,7 @@ function setup({ settings = SITE_ON, ub: ubOpt = {} } = {}) {
   const store = createStore(fs, { now: clock });
   if (settings) fake.seed('messenger_settings/main', settings, encodeFields);
   fake.seed('settings/site', SITE, encodeFields);
-  fake.seed('settings/catalog', CATALOG, encodeFields);
+  fake.seed('settings/catalog', catalog, encodeFields);
   const s = { claude: null, avail: null, metaSend: null, beforeSend: null, ubHook: null };
   const claudeCalls = [];
   const callClaude = async (req) => { claudeCalls.push(req); return s.claude ? s.claude(req) : claudeOk(); };
@@ -1008,4 +1008,37 @@ test('site flow price reply states chat did not confirm a time', async () => {
   assert.deepEqual(price.quickReplies, [{ ...F.RESUME_QR }, { ...HUMAN_QUICK_REPLY }]);
   assert.equal(s.thread().booking.site, true);
   assert.equal(s.records().length, 0);
+});
+
+test('латин холимог «цаг авъя» (нэгтгэл 2026-12-20, policy.js decideReplyWithCatalog `flowOnly`): энэ горимд ЗӨВХӨН урсгалын (кодын) алхам «site» төрлөөр — AI-ийн текст биш, чатын захиалга биш, UB-д POST алга; унтраалттай бол ажилтанд; сүүдэрт юу ч илгээхгүй', async () => {
+  const LT = { id: 'ub-bbbbbbbb', c: 'laser', n: 'Laser Toning', d: 'Пигментийн лазер', t: '60 мин', p: '₮15,000', ub: [SVC.laser] };
+  const catalog = { services: [...CATALOG.services, LT], packages: [] };
+  const AI_TEXT = 'Laser Toning-д цаг захиалъя. Өвдөлтгүй, нэг удаад л арилна.';
+  const ai = () => claudeOk({ source_ids: ['service:ub-bbbbbbbb'], reply: AI_TEXT });
+  const s = setup({ catalog });
+  s.claude = ai;
+  const m = await say(s, 'Laser Toning-д цаг авъя');
+  assert.ok(m.text.endsWith('“Лазер эмчилгээ” үйлчилгээнд цаг захиалах уу?') && !m.text.includes('Өвдөлтгүй') && !/https?:/.test(m.text), m.text);
+  assert.deepEqual(titles(m).slice(0, 3), ['Тийм', 'Өөр үйлчилгээ', 'Болих']);
+  assert.deepEqual(s.sent(), { site: 1 });
+  const [d] = s.drafts();
+  assert.deepEqual([d.route, d.flowStart, d.scriptFlow, d.reasons, d.reply, d.wouldSend.includes(AI_TEXT)], ['auto_candidate', true, true, ['booking_flow'], AI_TEXT, false]);
+  assert.deepEqual([s.thread().state, s.thread().booking.site, s.thread().booking.step], ['bot', true, 'confirmSvc']);
+  const days = await tap(s, 'Тийм');
+  assert.ok(linkDays(days).length > 0, days.text);
+  for (const b of days.buttons.filter((x) => x.type === 'web_url')) assert.equal(b.url, bookingDayUrl(SVC.laser, new URL(b.url).searchParams.get('day')));
+  assert.deepEqual(s.sent(), { site: 2 });
+  assert.deepEqual([s.ub.posts().length, s.records().length], [0, 0]);
+  // «Чатаар цаг захиалах» унтраалттай: урсгал эхлэхгүй → ажилтанд (AI-ийн текст, холбоос биш)
+  const off = setup({ catalog, settings: AUTO });
+  off.claude = ai;
+  const h = await say(off, 'Laser Toning-д цаг авъя');
+  assert.ok(!h.text.includes('Өвдөлтгүй') && !/https?:/.test(h.text), h.text);
+  assert.deepEqual([off.thread().state, off.thread().booking ?? null, off.drafts()[0].route, off.drafts()[0].scriptFlow ?? null], ['human', null, 'handoff', null]);
+  assert.ok(off.drafts()[0].reasons.includes('foreign_script'));
+  // Сүүдэр: юу ч илгээхгүй, урсгал эхлэхгүй (ноорог AI-ийн хариугаар — үнэлгээ хуучнаар)
+  const sh = setup({ catalog, settings: { ...SITE_ON, mode: 'shadow' } });
+  sh.claude = ai;
+  assert.equal(await say(sh, 'Laser Toning-д цаг авъя'), undefined);
+  assert.deepEqual([sh.sent(), sh.thread()?.booking ?? null, sh.drafts()[0].scriptFlow ?? null], [{}, null, null]);
 });

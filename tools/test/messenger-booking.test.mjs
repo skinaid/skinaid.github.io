@@ -4482,3 +4482,90 @@ test('delayed name-step event keeps handoff context in the flow card', async () 
   assert.match(html, /Messenger-ээс эх мессежийг шалгана уу/);
   assert.doesNotMatch(html, /Дорж халуунтай/);
 });
+
+test('урсгал (латин, 2026-12-20): холимог «цаг захиалах» хүсэлт → ЗӨВХӨН урсгалын (кодын) алхам, AI-ийн текст хэзээ ч биш; урсгал эхлэхгүй (UB унасан, унтраалттай, шинж, өөр иш…) → ажилтанд; холимог үнийн асуулт → каталогийн загвар + чат доторх товч; идэвхтэй урсгалд латин бичвэрийг урсгал өөрөө барина; бүхэлдээ кирилл хуучнаар', async () => {
+  const LT = { id: 'ub-bbbbbbbb', c: 'laser', n: 'Laser Toning', d: 'Пигментийн лазер', t: '60 мин', p: '₮15,000', ub: [SVC.laser] };
+  const catalog = { services: [...CATALOG.services, LT], packages: [] };
+  const AI_TEXT = 'Laser Toning-д цаг захиалъя. Өвдөлтгүй, нэг удаад л арилна.';
+  const ai = (over = {}) => () => claudeOk({ source_ids: ['service:ub-bbbbbbbb'], reply: AI_TEXT, ...over });
+  const noAi = (label, m) => assert.ok(m && !m.text.includes('Өвдөлтгүй') && !m.text.includes(AI_TEXT), `${label}: ${m?.text}`);
+
+  // 1. Урсгал эхэлнэ: иш татсан ГАНЦ үйлчилгээний баталгаажуулалт — AI-ийн текст биш; ноорогт AI-ийн текст хянах зорилгоор л
+  for (const text of ['Laser Toning-д цаг авъя', 'Laser Toning цаг захиалъя', 'Сайн байна уу, Laser Toning хийлгэмээр байна']) {
+    const s = setup({ catalog });
+    s.claude = ai();
+    const m = await say(s, text);
+    noAi(text, m);
+    assert.ok(m.text.endsWith('“Лазер эмчилгээ” үйлчилгээнд цаг захиалах уу?'), `${text}: ${m.text}`);
+    assert.deepEqual(titles(m).slice(0, 3), ['Тийм', 'Өөр үйлчилгээ', 'Болих'], text);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.flowStart, d.scriptFlow, d.reasons, d.reply, d.wouldSend.includes(AI_TEXT)], ['auto_candidate', true, true, ['booking_flow'], AI_TEXT, false], text);
+    assert.equal(s.thread().state, 'bot', text);
+    assert.match((await tap(s, 'Тийм')).text, /аль өдөр ирэх вэ\?$/, text);
+    assert.equal(s.thread().booking.svc.id, SVC.laser, text);
+  }
+
+  // 2. Урсгал эхэлж чадахгүй / нөхцөл биелэхгүй → ажилтанд (AI-ийн текст, сайтын холбоос биш)
+  const expectStaff = async (label, text, over = {}, opt = {}) => {
+    const r = setup({ catalog, ...opt });
+    r.claude = ai(over);
+    if (opt.ubDown) r.ub.failNext({ match: (m, p) => p === '/clinic', status: 503, body: { error: { code: 'MIGRATION_PENDING' } } });
+    const h = await say(r, text);
+    noAi(label, h);
+    assert.ok(HANDOFF_RE.test(h.text) && !/https?:/.test(h.text), `${label}: ${h.text}`);
+    assert.deepEqual([r.thread().state, r.thread().booking ?? null, r.drafts()[0].route, r.drafts()[0].scriptFlow ?? null], ['human', null, 'handoff', null], label);
+    assert.ok(r.drafts()[0].reasons.includes('foreign_script'), label);
+    return r;
+  };
+  await expectStaff('UB унасан', 'Laser Toning-д цаг авъя', {}, { ubDown: true });
+  for (const [label, text, over, opt] of [
+    ['чатаар захиалах унтраалттай', 'Laser Toning-д цаг авъя', {}, { settings: { ...AUTO, chatBooking: 'off' } }],
+    ['шинж + захиалга', 'Laser Toning хийлгээд халуунтай байна, цаг авъя', {}],
+    ['үгүйсгэл / цуцлалт', 'Laser Toning цаг цуцлах', {}],
+    ['хоёр үйлчилгээ', 'Laser Toning, Арьсны үзлэг цаг авъя', {}],
+    ['хэсэгчилсэн нэр', 'Toning цаг авъя', { source_ids: [] }],
+    ['AI өөр үйлчилгээ иш татсан', 'Laser Toning-д цаг авъя', { source_ids: ['service:ub-aaaaaaaa'] }],
+    ['AI үнэ гэж ангилсан', 'Laser Toning-д цаг авъя', { intent: 'price' }],
+    ['AI эргэлзсэн', 'Laser Toning-д цаг авъя', { needs_human: true, human_reason: 'other', confidence: 0.5 }],
+    ['бүхэлдээ латин', 'Laser Toning tsag avya', {}],
+  ]) {
+    const r = await expectStaff(label, text, over, opt);
+    assert.equal(r.ub.posts().length, 0, label);
+  }
+  // Сүүдэр / туршилтын акаунт биш: илгээхгүй, UB дуудлага 0
+  for (const [label, settings] of [['сүүдэр', { ...AUTO, mode: 'shadow' }], ['туршилтын акаунт биш', { ...AUTO, testThreads: ['e'.repeat(64)] }]]) {
+    const o = setup({ catalog, settings });
+    o.claude = ai();
+    assert.equal(await say(o, 'Laser Toning-д цаг авъя'), undefined, label);
+    assert.deepEqual([o.ub.calls.length, o.thread().booking ?? null], [0, null], label);
+  }
+
+  // 3. Холимог үнийн асуулт (урсгалгүй үед): каталогийн загвар (AI-ийн нэмэлт текст биш) + чат доторх «Цаг захиалах» товч
+  const q = setup({ catalog });
+  q.claude = ai({ intent: 'price', reply: `Laser Toning-ийн үнэ ₮15,000. ${AI_TEXT}` });
+  const pm = await say(q, 'Laser Toning-ийн үнэ хэд вэ');
+  noAi('үнэ', pm);
+  assert.ok(pm.text.endsWith(`Манайд «Laser Toning» үйлчилгээний үнэ ₮15,000.\n\n${CHAT_BOOK_HINT}`), pm.text);
+  assert.deepEqual(pm.quickReplies, [{ ...F.BOOK_QR }, { ...HUMAN_QUICK_REPLY }]);
+  assert.equal(q.drafts()[0].replySource, 'latin_catalog');
+  // Идэвхтэй урсгалд латин үсэгтэй бичвэрийг захиалгын урсгал өөрөө (AI-гүй) барина — одоогийн алхмыг дахин асууна (хуучнаар,
+  // «урсгал: хуучин товч … латин бичвэр»): AI дуудагдахгүй, AI-ийн текст явахгүй, алхам хэвээр
+  const a = setup({ catalog });
+  await say(a, 'Цаг захиалмаар байна');
+  await tap(a, '1');
+  const step = a.thread().booking.step;
+  const calls = a.claudeCalls.length;
+  a.claude = ai({ intent: 'price', reply: `Laser Toning-ийн үнэ ₮15,000. ${AI_TEXT}` });
+  for (const text of ['Laser Toning-ийн үнэ хэд вэ', 'Laser Toning-д цаг авъя']) {
+    const am = await say(a, text);
+    noAi(text, am);
+    assert.match(am.text, /^Доорх товчноос сонгоно уу\./, text);
+    assert.deepEqual([a.claudeCalls.length, a.thread().state, a.thread().booking.step], [calls, 'bot', step], text);
+  }
+
+  // 4. Бүхэлдээ кирилл «цаг захиалах» хуучнаар (AI bookingReply → урсгал)
+  const c = setup({ catalog });
+  c.claude = ai({ source_ids: ['service:ub-aaaaaaaa'], reply: 'Мэдээж, цаг захиалахад тусалъя.' });
+  assert.ok((await say(c, 'Үзлэгт цаг авъя')).text.endsWith('“Арьсны үзлэг, оношлогоо” үйлчилгээнд цаг захиалах уу?'));
+  assert.equal(c.drafts()[0].scriptFlow ?? null, null);
+});

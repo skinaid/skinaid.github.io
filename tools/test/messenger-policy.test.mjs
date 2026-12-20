@@ -141,7 +141,12 @@ test("бодлого («Автомат»): кирилл биш бичвэр (л�
     assert.equal(isForeignScript(t, KNOWN), false, t);
   }
   assert.equal(decide({ mode: "auto", userText: "sain bn uu" }).route, "auto_candidate");
-  assert.equal(decide({ mode: "auto", userText: "Botox хэд вэ", knowledgeText: KNOWN }).route, "auto_candidate");
+  // Кирилл өгүүлбэр доторх латин брэнд (2026-12-20): AI-ийн чөлөөт текст «Автомат»-д шууд явахгүй — каталогийн ГАНЦ мөрийн тодорхой
+  // үнэ / байгаа эсэхийн асуултад кодын загвар л (policy.js decideReplyWithCatalog; messenger-latin-catalog). «Botox хэд вэ» — үнийн
+  // үггүй (тоо уу, үнэ үү) → мөртэй ч ажилтанд; мөр өгөөгүй бол мэдлэгийн текстийн үгийг «танигдсан нэр» гэж үзэхгүй (fail-closed)
+  for (const catalogRows of [undefined, [{ id: "service:s1", name: "Ботокс (Botox) тарилга", price: "₮50,000", variants: 0 }]]) {
+    assert.ok(decide({ mode: "auto", userText: "Botox хэд вэ", knowledgeText: KNOWN, catalogRows }).reasons.includes("foreign_script"));
+  }
   // Мэдлэгт БАЙХГҮЙ латин үг (брэнд ч гэсэн) → ажилтанд: код танихгүй үгийг эрсдэлгүй гэж таамаглахгүй
   assert.equal(isForeignScript("Dysport хэд вэ", KNOWN), true);
   assert.equal(isForeignScript("Botox хэд вэ"), true, "мэдлэг өгөөгүй бол бүх латин үг танихгүй");
