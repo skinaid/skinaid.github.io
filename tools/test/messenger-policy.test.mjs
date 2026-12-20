@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
+import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, isStateStatement, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
 import { CONFIDENCE_MIN, decideReply, deliveryFor, parseProposal, resolveIntent } from '../../api/_lib/social/policy.js';
 import { SOCIAL_MODES, SOCIAL_RATINGS, SOCIAL_REASON_TEXT, SOCIAL_ROUTES, SOCIAL_ROUTE_TEXT, socialReasonText, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { buildSocialCatalog, groupThousands, priceAmounts } from '../../api/_lib/social/catalog-safe.js';
@@ -378,6 +378,28 @@ test("утас: хос цифр «99 11 22 33», «99-11-22-33» нууцлаг�
   for (const t of ["Үнэ 80 000₮", "50 000 000₮", "2026-11-24", "09:00-19:00", "Захиалга 12345678"]) assert.deepEqual(findPii(t), [], t);
 });
 
+
+test('«Автомат»: кирилл «X-тай байна» (өөрийн байдлын мэдэгдлийн ХЭЛБЭР) → ажилтанд (state_statement); сүүдэрт хуучнаар; шинж таамаглахгүй (2026-12-20)', () => {
+  for (const t of ['халуунтай байна', 'Халуунтай байна', 'Би халуунтай байна', 'халуунтай', 'Халуунтай!', 'Ханиадтай байна', 'Өчигдрөөс хойш халуунтай байгаа', 'Халуунтай бн',
+    'Нүүр минь халуунтай байна', 'халуунтай\n[утас]', '[утас] халуунтай',
+    // сул үг завсарласан, төлөөний үгтэй, богино асуулт (мөр бүхэлдээ «X-тай» + сул үг)
+    'халуунтай юм шиг байна', 'Би жаахан халуунтай юм шиг байна', 'би халуунтай', 'Би халуунтай', 'халуунтай байна уу', 'Халуунтай байна уу?', 'Халуунтай болчихлоо',
+    // хэлбэрийн дүрэм тул шинж биш ч орно (fail-closed — ажилтанд; ажлын ачаалал ажилтны хяналтад)
+    'Асуулттай байна', 'Завтай байна', 'Сонирхолтой байна', 'Завтай байна уу', 'Завтай юу', 'Хөнгөлөлттэй байна уу']) {
+    assert.equal(isStateStatement(t), true, t);
+    assert.deepEqual(detectRiskSignals(t).filter((x) => x !== 'injection'), [], `${t}: кодын эрсдэлийн дохио (энэ дүрэмгүйгээр) барихгүй`);
+    const d = decide({ mode: 'auto', userText: t });
+    assert.deepEqual([d.route, d.reasons, d.delivery], ['handoff', ['state_statement'], 'send'], t);
+    assert.deepEqual([decide({ mode: 'shadow', userText: t }).route, decide({ mode: 'shadow', userText: t }).reasons], ['auto_candidate', []], `${t}: сүүдэрт хуучнаар`);
+  }
+  // Тооцохгүй: урт асуулт, модаль, салах ёс / хайр, төлөөний үг, бусад хэлбэр («-лаа», «-ж байна» — өөр дүрэм / AI), латин (foreign_script)
+  for (const t of ['Маргааш 10 цагт завтай байна уу', 'Урамшуулалтай үйлчилгээ байгаа юу', 'Хөнгөлөлттэй үнэ хэд вэ', 'Маргааш цаг авах боломжтой байна уу', 'Цаг авах хэрэгтэй байна', 'Баяртай', 'Хайртай шүү', 'Тантай холбогдох боломжтой юу?',
+    'Сайн байна уу', 'Үнэ нь хэд вэ', 'Ботокс хийлгэмээр байна', 'Ажилтантай ярья', 'халуурч байна', 'haluuntai bn', '', 'За\n[утас]']) {
+    assert.equal(isStateStatement(t), false, t);
+    assert.ok(!decide({ mode: 'auto', userText: t }).reasons.includes('state_statement'), t);
+  }
+  assert.ok(SOCIAL_REASON_TEXT.state_statement);
+});
 
 // ── Шошго, тохиргоо ───────────────────────────────────────────────────────
 

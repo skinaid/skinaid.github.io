@@ -8,6 +8,7 @@
  *   1. Ажилтан ярианд хариулж байвал (state human/paused) бот чимээгүй.
  *   2. Сэдэв (LLM эсвэл кодын дохио) эрсдэлтэй → хүнд. Кодын дохио LLM-ийн ангиллыг ДАРНА.
  *   2а. «Автомат» горимд кирилл биш бичвэр (латин галиг г.м.) → хүнд: кодын дохио (2) зөвхөн кирилл үг таньдаг.
+ *   2б. «Автомат» горимд кирилл «X-тай байна» (өөрийн байдлын мэдэгдлийн хэлбэр) → хүнд (шинж таамаглахгүй).
  *   3. AI итгэл бага, хариу хоосон, мэдлэгт байхгүй ₮/% дүн, валютгүй дүн («25,000-аар», «50 мянгаар»), мэдлэгт
  *      байхгүй хөнгөлөлт/үнэгүй/бэлэг/хувь → хүнд (үнэ, санал ЗӨВХӨН мэдлэгээс; SkinAid аудит 2026-11-25).
  *      `facts` өгвөл (агент үргэлж өгнө): дүн, хувь, хөнгөлөлтийн үг ЗӨВХӨН ИШ ТАТСАН (source_ids) баримтаас; үгүйсгэсэн
@@ -22,7 +23,7 @@
  * Энэ нь зөвхөн БОДЛОГЫН зөвшөөрөл — жинхэнэ илгээлтийг ../outbound.js sendGuarded л шийднэ (үзэгчид, зогсоолт, 24 цаг…).
  */
 import { hasBlocking, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions } from '../guardrails.js';
-import { detectRiskSignals, intentDef, isForeignScript, isIntent, SIGNAL_INTENT } from './intents.js';
+import { detectRiskSignals, intentDef, isForeignScript, isIntent, isStateStatement, SIGNAL_INTENT } from './intents.js';
 
 /** Үүнээс доош итгэлтэй саналыг хүнд шилжүүлнэ */
 export const CONFIDENCE_MIN = 0.7;
@@ -108,6 +109,10 @@ export function decideReply(input) {
   // найдаж шууд хариулахгүй, ажилтанд (аудит 2026-11-26). Сүүдэрт ноорог хэвээр (үнэлгээ, eval өөрчлөгдөхгүй).
   // Мэдлэгт байгаа латин үг (брэнд, үйлчилгээний нэр) саад биш — танихгүй латин үг нэг л байвал ажилтанд.
   if (input.mode === 'auto' && isForeignScript(input.userText, input.knowledgeText)) human.push('foreign_script');
+  // «Автомат» горим: кирилл «X-тай байна» (өөрийн байдлын мэдэгдлийн ХЭЛБЭР — «халуунтай байна») кодын эрсдэлийн дохиогүй ч AI-ийн
+  // ангилалд дан найдаж шууд хариулахгүй, ажилтанд (2026-12-20, fail-closed; шинж / онош таамаглахгүй — intents.js isStateStatement).
+  // Сүүдэрт ноорог хэвээр (eval өөрчлөгдөхгүй)
+  if (input.mode === 'auto' && isStateStatement(input.userText)) human.push('state_statement');
   if (p.needs_human) human.push('llm_needs_human');
   if (!(Number(p.confidence) >= CONFIDENCE_MIN)) human.push('low_confidence');
   if (!reply) human.push('empty_reply');

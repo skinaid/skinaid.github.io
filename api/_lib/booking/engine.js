@@ -22,7 +22,7 @@ import { cleanStaff, providersFor, roleWords } from '../../../assets/js/booking-
 import { bookingUrl } from '../booking-link.js';
 import { CLINIC } from '../clinic-facts.js';
 import { HUMAN_QUICK_REPLY } from '../social/disclosure.js';
-import { detectRiskSignals } from '../social/intents.js';
+import { detectRiskSignals, isStateStatement } from '../social/intents.js';
 import { bookingLive } from '../social/settings-logic.js';
 import * as F from './flow.js';
 import { maskPhone, normalizeMnMobile } from './phone.js';
@@ -351,7 +351,7 @@ export function createBookingEngine(deps) {
    * хугацаа нь дууссан нэрийн алхамд ирсэн бичвэр): AI руу ч яваагүй, ажилтан ч үзээгүй — эмнэлгийн агуулгатай байж болзошгүй.
    * `handle` үр дүнд `unread: true` болгож дамжуулна (pipeline: «төлчихлөө» бичвэрийн зам хаагдана). Танигдсан оролт (товч, дугаар, сонголтын тоо / нэр, нэр гэж авсан бичвэр, тийм / үгүй) тэмдэглэгдэхгүй.
    */
-  async function step({ psidHash, thread, event, livePhone, deadline, preflight }, note = {}) {
+  async function step({ psidHash, thread, event, livePhone, deadline, preflight, batch }, note = {}) {
     const t = now();
     const state = F.isActive(thread?.booking, t) ? thread.booking : null;
     const code = event?.payload?.quick_reply || event?.payload?.postback || '';
@@ -443,8 +443,20 @@ export function createBookingEngine(deps) {
           return end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true });
         }
         if (phone) {
-          // Зөв дугаартай хамт ӨӨР агуулга бичсэн (өгүүлбэр биш — «Нэр Дорж Сүрэн 99112233»; өгүүлбэр бол дээр ажилтанд): захиалга
-          // хуучнаар үүснэ, гэхдээ үлдсэн бичвэрийг AI ч, ажилтан ч уншаагүй (дугаар + туслах үг / өгсөн нэр л бол танигдсан оролт)
+          // 2026-12-20 (FAIL-CLOSED, нийлэг шалгалт — эзэмшигч батлаагүй): зөв дугаартай хамт ТАНИГДААГҮЙ үлдэгдэл (сул үг,
+          // туслах үг, өгсөн нэрийн үгээс бусад — flow.js phoneStepLeftover: «99112233 халуунтай байна», «Миний нэр Хялбар, утас
+          // 99112233», «Бат Болд 99112233 маргааш», таамагласан өөр нэр «Нэр Дорж Сүрэн 99112233») → захиалга ҮҮСГЭХГҮЙ, хариуцсан
+          // ажилтанд (сэдвийн текст — өгүүлбэрийн салаатай ижил). Өмнө нь захиалга үүсэж, үлдэгдлийг хэн ч уншдаггүй байв.
+          // Таамагласан нэр захиалгыг ЗӨВШӨӨРӨХГҮЙ. Хадгалалтын маск (classifyPrivate) өөрчлөгдөөгүй.
+          // Код + дугаар (энд хүрсэн код = танигдаагүй / буруу хэлбэр — танигдсан товч дээр шийдэгдсэн) ч, багцын ӨӨР мессеж (товч —
+          // «Цаг солих» дарсан ч, танигдаагүй үлдэгдэлтэй бичвэр ч) ч мөн: аль утгаар нь гэдэг нь тодорхойгүй — захиалгагүй ажилтанд
+          const others = (batch?.events ?? []).filter((e) => e && e.id !== event?.id);
+          if (code || F.phoneStepLeftover(text, state.name).length
+            || others.some((e) => Boolean(e.code) || F.phoneStepLeftover(e.text ?? '', state.name).length > 0)) {
+            note.unread = true;
+            return end(F.renderHandoff([...others.map((e) => e.text ?? ''), text].join('\n'), ctx().clinicPhone), { handoff: true });
+          }
+          // Үлдэгдэл бүгд танигдсан ч AI уншаагүй хэлбэр («99112233 bn» — 'mixed') — захиалга үүснэ, уншаагүйд тооцно (хуучнаар)
           if (c?.kind === 'mixed' || guess) note.unread = true;
           return book({ psidHash, thread, state, phone, eventId: event.id, deadline, preflight });
         }
@@ -609,7 +621,9 @@ export function createBookingEngine(deps) {
       // ажилтан хараахан уншаагүй: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с (pipeline causeAt — дараалал алдагдсан автомат
       // хариу шалтгааныг шийдэхгүй; өмнө нь нэрийг дахин асуухад ч ийм байв), боловсруулсан «одоо» биш (утас, төлбөрийн
       // алхмын шилжүүлэлттэй ижил)
-      if (input.thread?.booking?.step === 'name' && batchEvents.some((e) => !e?.code && F.isSentenceLike(e?.text))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true });
+      // 2026-12-20 (нийлэг шалгалт): «Би халуунтай» нэр «халуунтай» болж урсгал үргэлжилдэг байв — «X-тай» байдлын мэдэгдлийн хэлбэр
+      // (intents.js isStateStatement; шинж таамаглахгүй) ч мөн өгүүлбэр. «-тай»-гаар төгссөн нэр («Жаргалтай») ч ажилтанд — эзэмшигч хянана
+      if (input.thread?.booking?.step === 'name' && batchEvents.some((e) => !e?.code && (F.isSentenceLike(e?.text) || isStateStatement(e?.text ?? '')))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true });
       // Багцад товч биш өөр мессеж хамт ирсэн (асуулт + товч) — асуултыг алгасахгүй: AI хариулна
       if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return pass();
       // Текстгүй, товчгүй мессеж (зураг г.м. багцын сүүлд ирсэн) — урсгалын оролт биш

@@ -669,6 +669,32 @@ export function classifyPrivate(text, opt = {}) {
  * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
  */
 export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
+/**
+ * Утасны алхамд ХҮЧИНТЭЙ дугаартай хамт ирсэн, ТАНИГДААГҮЙ үлдэгдэл (2026-12-20, нийлэг шалгалт) — хоосон бол л engine захиалга
+ * үүсгэнэ; үгүй бол захиалгагүй, хариуцсан ажилтанд (FAIL-CLOSED). Өмнө нь энд ЗӨВХӨН хориглосон хэлбэрийг (өгүүлбэр, шинжийн үг —
+ * isPhoneStepSentence) хайдаг байсан тул жагсаалтад ороогүй бичвэр («99112233 халуунтай байна», үсгийн алдаатай, кирилл-латин
+ * холимог үг), нэрийн тэмдэгтэй дурын үг («Миний нэр Хялбар, утас 99112233»), өгсөн нэр + өөр үг («Бат Болд 99112233 маргааш»),
+ * таамагласан өөр нэр («Нэр Дорж Сүрэн 99112233», «99112233 Hurtsbaatar») захиалга үүсгэж, бичвэрийг хэн ч уншдаггүй байв.
+ * Танигдсан = ЗӨВШӨӨРӨГДСӨН жагсаалт (шинж, онош таамаглахгүй — үгийн утгыг тайлбарлахгүй): дугаар өгөх сул үг (PHONE_FILLER,
+ * PHONE_FILLER_LATIN), туслах үг «bn / baina», нэрийг заасан үг («нэр», «гэдэг»), мөнгөний үг, холбогдох / захиалах хэллэг
+ * (CONTACT_PHRASE_RE, LATIN_CONTACT_RE), латин жагсаалтын кирилл хос (талархал, «руу / дээр»), ганц үсэг (эхний үсэг — «Б.Болд»),
+ * захиалгад аль хэдийн ӨГСӨН нэрийн үг (жижиг / том үсгээр ч; галиг — «Bat Bold» ≠ «Бат Болд» — танигдаагүй). Дугаарын хэсэгт
+ * (phoneParts) ороогүй цифр — танигдаагүй. Эможи, цэг таслал — тооцохгүй.
+ * @returns {string[]}  танигдаагүй үгс (жижиг үсгээр)
+ */
+export function phoneStepLeftover(text, knownName = null) {
+  const s = tidy(text);
+  const parts = phoneParts(s);
+  let rest = s;
+  for (let i = parts.length - 1; i >= 0; i--) rest = `${rest.slice(0, parts[i].start)} ${rest.slice(parts[i].end)}`;
+  rest = rest.replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' ');
+  const known = new Set(String(knownName ?? '').normalize('NFKC').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean));
+  return (rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !(/^\p{L}$/u.test(w) || PHONE_STEP_WORDS.has(w) || known.has(w)));
+}
+/** phoneStepLeftover-ийн танигдсан үгс (дугаар өгөх, туслах, нэрийг заасан, мөнгөний үг + латин жагсаалтын кирилл хос) */
+const PHONE_STEP_WORDS = new Set([...PHONE_FILLER, ...PHONE_FILLER_LATIN, ...LATIN_COPULA, ...NAME_WORDS, ...MONEY_WORDS,
+  'баярлалаа', 'баярлаа', 'баярллаа', 'баяртай', 'ок', 'тийм', 'зөв', 'дээ', 'даа', 'юм', 'руу', 'рүү', 'луу', 'лүү', 'дээр',
+  'дугаарт', 'дугаараар', 'дугаарын', 'утсаар', 'утсанд']);
 /** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй яг таараагүй — таасан) талбартай */
 function classify(text, opt = {}) {
   const s = tidy(text);
