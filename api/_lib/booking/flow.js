@@ -7,12 +7,15 @@
  *   { v: 1, flowId (16 үсэг), step: 'cat'|'svc'|'confirmSvc'|'day'|'staff'|'time'|'name'|'phone'|'pay',
  *     token (8 үсэг — сүүлд ИЛГЭЭСЭН цэсний), options[] (одоогийн цэсний утгууд; дугаар = индекс + 1), page,
  *     cat, svc { id, name, dur }, staff { mode: 'any'|'one', id, name }, win, date, slot { start, label, doctorId, doctorName },
- *     name (захиалга дуустал л), ask (нэр мөн эсэхийг асуусан үг — name-тэй ижил хугацаанд), media + mediaAt (энэ урсгалд
- *     зураг / файл ирсэн эсэх, анхных нь мөч), ref (12 үсэг), bookingId, holdUntil, info { serviceName, date, label }, startedAt, updatedAt }
+ *     name (захиалга дуустал л), ask (нэр мөн эсэхийг асуусан үг — name-тэй ижил хугацаанд), media (энэ урсгалд зургийн
+ *     сануулга очсон эсэх; 2026-12-20-оос өмнөх төлөвийн `mediaAt` уншигдахгүй), ref (12 үсэг), bookingId, holdUntil,
+ *     info { serviceName, date, label }, startedAt, updatedAt }
  *   `messenger_threads/{h}.bkMaskUntil` — урсгал нэр / утасны алхамд ажилтанд шилжиж тасарсан бол (cancelFields) энэ мөч хүртэл
  *   ирсэн нэр / дугаар шиг бичвэрийг нууцална (privateMasks). Зөвхөн огноо — хувийн мэдээлэл биш.
- *   `messenger_threads/{h}.bkMediaAt` — зургийн хариу урсгалыг дуусгасан («төлөгдөж баталгаажлаа» г.м.) бол тэр зургийн мөч:
- *   араас нь дараалан (MEDIA_BURST_MS дотор) ирсэн зураг мөн л «нэг удаа» (engine.media). Зөвхөн огноо; хуучирмагц арилна.
+ *   `messenger_threads/{h}.bkMediaAt` — нээлттэй ЗУРГИЙН ЦУВАА: урсгалын дунд сануулга авсан зургийн мөч (урсгал үргэлжилсэн
+ *   хариутай нэг бичилтээр). Араас нь MEDIA_BURST_MS дотор, хооронд өөр мессежгүй ирсэн зураг мөн л «нэг удаа» (engine.media).
+ *   Үйлчлүүлэгчийн өөр мессеж (бичвэр, товч, стикер) ирмэгц, хуучирмагц pipeline арилгана. Урсгалыг дуусгасан хариу тэмдэг
+ *   үлдээхгүй (F3, 2026-12-20). Зөвхөн огноо.
  *   `messenger_threads/{h}.payTextOff` (мөч | байхгүй) — ажилтных ярианд «төлчихлөө» гэсэн бичвэрт төлбөрийн төлөвөөр
  *   хариулах зам хаалттай: хамгийн сүүлийн хаах шалтгааны мөч (pipeline.js тооцно — шалтгаануудыг тэндээс үзнэ үү).
  *
@@ -98,7 +101,7 @@ const CLEARED = Object.freeze({ booking: null, bkExpireAt: null });
 /** Нэр / утас асуудаг алхам — эдгээрт тасарсан урсгалын дараа ч үйлчлүүлэгч нэр, дугаараа бичиж болзошгүй */
 const PRIVATE_STEPS = new Set(['name', 'phone']);
 const within = (at, now, ms) => { const d = asDate(at); return Boolean(d) && now.getTime() - d.getTime() < ms; };
-/** Нэг дор дараалан илгээсэн зургууд (мессеж тус бүр тусдаа ирдэг) — анхных нь мөчөөс ийм хугацаанд ирсэн нь «нэг удаа» */
+/** Зургийн цуваа (мессеж тус бүр тусдаа ирдэг) — сануулга авсан зургаас ийм хугацаанд, хооронд өөр мессежгүй ирсэн нь «нэг удаа» */
 export const MEDIA_BURST_MS = 60_000;
 
 /**
@@ -240,6 +243,25 @@ const nameCore = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, 
   .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
   .trim();
 
+/**
+ * Тийм / үгүй гэсэн хариуны хажуугийн сул үг — foldAnswer-ын хэлбэрээр («ү → у», «ө → о», «й → и»: «шүү» = «шуу», «байна» =
+ * «баина»), нийлүүлж бичсэн «шүүдээ», латин галиг ч («shvv» — «ү»-гийн оронд «v») — answerOnly-д
+ */
+const ANSWER_PARTICLES = new Set(['шуу', 'шу', 'ш', 'шуудээ', 'дээ', 'дэ', 'даа', 'доо', 'шдээ', 'шдэ', 'шд', 'ээ', 'аа', 'оо', 'баина', 'бна', 'л',
+  'shuu', 'shu', 'shvv', 'shuudee', 'shvvdee', 'dee', 'de', 'daa', 'doo', 'shde', 'shd', 'sd', 'ee', 'aa', 'oo', 'baina', 'bna', 'bn']);
+/**
+ * Үг бүр нь тийм / үгүй гэсэн хариу (parseAskAnswer) эсвэл сул үг, дор хаяж нэг нь хариу: «Тиймээ шүү дээ», «Тиймээ шуу дээ»,
+ * «Тиймээ шүүдээ», «Тиймээ л дээ», «Заа шүү дээ», «Тиймээ тиймээ», «Tiimee shuu dee» — нэр БИШ (2026-12-20: нэр болж хадгалагддаг
+ * байв; «Тийм шүү дээ» зөвхөн NOT_NAME-ийн «тийм»-ээр хасагддаг байв). Хариу биш үг нэг ч байвал («Тиймээ Бат») хуучнаар. Нэр
+ * агуулаагүй тул нууцлалын маскаас хасагдах нь аюулгүй. «Нэр мөн үү» асуултын хариуг (parseAskAnswer) ӨӨРЧЛӨХГҮЙ
+ * @param {string[]} words
+ */
+const answerOnly = (words) => {
+  const plain = words.map((w) => foldAnswer(w).replace(/\s+/g, ''));
+  return plain.some((w) => !ANSWER_PARTICLES.has(w) && parseAskAnswer(w) !== null)
+    && plain.every((w) => ANSWER_PARTICLES.has(w) || parseAskAnswer(w) !== null);
+};
+
 export function parseName(text) {
   const s = nameCore(text);
   if (s.length < 2 || s.length > 60) return null;
@@ -248,7 +270,7 @@ export function parseName(text) {
   if (words.length > 4 || !words.some((w) => w.replace(/[.-]/g, '').length >= 2)) return null;
   if (words.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[.-]/g, '')))) return null;
   // «Мөн», «Угуй», «Бишээ», «Ок», «Bish» — тийм / үгүй гэсэн хариу нэр БИШ (ямар ч алхамд)
-  if (parseAskAnswer(s)) return null;
+  if (parseAskAnswer(s) || answerOnly(words)) return null;
   if (detectRiskSignals(s).length) return null;
   return s;
 }
