@@ -68,6 +68,7 @@ const benignHandoff = (f, aiIntent) => f.route === 'handoff' && Array.isArray(f.
 export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарна уу, эсвэл «цаг авъя» гэж бичнэ үү.';
 /** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
 export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
+export const SITE_RESUME_HINT = 'Чатаар цаг баталгаажаагүй. Сайтаар цаг сонгох бол доорх «Захиалга руу буцах» товчийг дарна уу.';
 /** Messenger-ийн quick reply-ийн дээд тоо (meta-send.js SEND_LIMITS; flow.js MSG_LIMITS.quickReplies) */
 const QUICK_REPLY_MAX = 13;
 /** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
@@ -537,7 +538,7 @@ export function createAgent(deps) {
       // бол «Захиалга руу буцах». «цаг захиалах» сэдэв энд орохгүй: тэнд урсгал эхэлж ЧАДААГҮЙ тул сайтын холбоос хэвээр.
       // AI-ийн хариу өөрөө «доорх холбоосоор» гэж дурдсан бол (prompt-ийн 6-р дүрэм: «систем холбоос нэмнэ») холбоосыг хэвээр үлдээнэ
       const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
-        ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
+        ? (flow.active ? (flow.site ? SITE_RESUME_HINT : CHAT_RESUME_HINT) : CHAT_BOOK_HINT) : '';
       const fields = fs
         // quickReplies — AI-ийн санал болгосон шошго БИШ, илгээгдэх алхмын товчнууд (flowDraft-тай ижил: ноорог = явсан мессеж)
         ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }

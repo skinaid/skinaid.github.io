@@ -997,3 +997,15 @@ test('хугацаа: энэ горимын төлөв 30 мин идэвхгү�
   assert.equal(s.thread().booking.step, 'cat');
   assert.equal(s.availReqs().length, 0);
 });
+
+test('site flow price reply states chat did not confirm a time', async () => {
+  const s = setup();
+  await say(s, 'Цаг авъя');
+  assert.equal(s.thread().booking.site, true);
+  s.claude = () => claudeOk({ intent: 'price', source_ids: [`service:${CATALOG.services[0].id}`], reply: 'Арьсны үзлэгийн үнэ 50,000₮.' });
+  const price = await say(s, 'Үнэ хэд вэ?');
+  assert.match(price.text, /Чатаар цаг баталгаажаагүй/);
+  assert.deepEqual(price.quickReplies, [{ ...F.RESUME_QR }, { ...HUMAN_QUICK_REPLY }]);
+  assert.equal(s.thread().booking.site, true);
+  assert.equal(s.records().length, 0);
+});

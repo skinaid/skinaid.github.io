@@ -401,6 +401,7 @@ export function createPipeline(deps) {
         const payHeld = bookingActive(th.booking, now()) && th.booking.step === 'pay';
         flow = payHeld ? null : {
           active: siteActive,
+        site: true,
           step: siteActive ? String(th.booking.step) : null,
           holdLive: false,
           start: (ubServiceId) => booking.siteStart({ thread: th, ubServiceId, deadline }),
