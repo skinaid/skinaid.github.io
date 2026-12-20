@@ -19,7 +19,8 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const STORE = 'abcd1234efgh5678';
-const HOST = `${STORE}.public.blob.vercel-storage.com`;
+// Нийтийн хаягийн хост = манай сан (сайтын шалгуурт тогтмол). STORE нь зөвхөн токен / store-id-ийн зохиомол утга.
+const HOST = '5zpkqq2ikwuk26te.public.blob.vercel-storage.com';
 // Зохиомол read-write token — хэлбэр нь л зөв (нэг мөрөөр бичихгүй: нууц хайгч хэрэгслүүд жинхэнэ гэж андуурахгүй)
 const TOKEN = ['vercel', 'blob', 'rw', STORE, 'x'.repeat(24)].join('_');
 const ENV_TOKEN = { BLOB_READ_WRITE_TOKEN: TOKEN };
@@ -84,7 +85,7 @@ function fakeSdk(over = {}, { pageSize = 1000 } = {}) {
 
 test('тогтмол: HOSTED_VIDEO, VIDEO_OBJECT яг энэ бичлэгээр (сайтын хуулбартай тулгах мөр), хязгаарууд', () => {
   const text = readFileSync(join(ROOT, 'api/_lib/video-store.js'), 'utf8').split('\n');
-  assert.ok(text.includes(String.raw`export const HOSTED_VIDEO = /^https:\/\/[a-z0-9]{4,63}\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;`));
+  assert.ok(text.includes(String.raw`export const HOSTED_VIDEO = /^https:\/\/5zpkqq2ikwuk26te\.public\.blob\.vercel-storage\.com\/video\/[0-9a-f]{32}\.mp4$/;`));
   assert.ok(text.includes(String.raw`export const VIDEO_OBJECT = /^video\/[0-9a-f]{32}\.(mp4|jpg)$/;`));
   assert.deepEqual({ ...VIDEO_LIMITS }, { videoBytes: 41943040, posterBytes: 409600, maxSeconds: 180 });
   assert.ok(Object.isFrozen(VIDEO_LIMITS));
@@ -102,6 +103,7 @@ test('тогтмол: HOSTED_VIDEO, VIDEO_OBJECT яг энэ бичлэгээр 
     `https://${HOST}/video/${ID_A.slice(1)}.mp4`, `https://${HOST}/video/${ID_A.toUpperCase()}.mp4`, `https://${HOST}/other/${ID_A}.mp4`,
     `https://${HOST}.evil.example/video/${ID_A}.mp4`, `https://evil.example/${HOST}/video/${ID_A}.mp4`, `https://${STORE}.blob.vercel-storage.com/video/${ID_A}.mp4`,
     `https://ab.public.blob.vercel-storage.com/video/${ID_A}.mp4`, `https://${HOST}/video/${ID_A}.mp4\n`, ` https://${HOST}/video/${ID_A}.mp4`,
+    `https://${STORE}.public.blob.vercel-storage.com/video/${ID_A}.mp4`, // өөр сан
   ]) assert.ok(!HOSTED_VIDEO.test(bad), bad);
   for (const ok of [`video/${ID_A}.mp4`, `video/${ID_A}.jpg`]) assert.ok(VIDEO_OBJECT.test(ok), ok);
   for (const bad of [`video/${ID_A}.webm`, `video/${ID_A}.jpeg`, `video/${ID_A}.mp4.bak`, `video/x/${ID_A}.mp4`, `/video/${ID_A}.mp4`, `image/${ID_A}.jpg`, `video/${ID_A.slice(1)}.mp4`, `video/${ID_A.toUpperCase()}.mp4`, `video/${ID_A}`]) {

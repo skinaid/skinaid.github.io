@@ -15,20 +15,25 @@
  *   · status — `{ limits }`: хөтөч жижигрүүлэхдээ баримтлах дээд хэмжээ (байт), үргэлжлэх хугацаа (с)
  *   · start  — сервер шинэ id үүсгэж ХОЁР presigned PUT холбоос (mp4 + нүүр зураг) буцаана: `{ id, video: { url,
  *              headers }, poster: { url, headers }, expiresAt (ms) }`. `headers` = хөтөч PUT-тэйгээ хамт илгээх
- *              толгойнууд (Content-Type-аас гадна). Өмнө нь store-ийн объектыг тоолно: MAX_VIDEO_OBJECTS-оос их бол
- *              цэвэрлэгээг (video-sweep.js) НЭГ удаа ажиллуулж дахин тоолно; хэвээр бол 409 `store_full`
+ *              толгойнууд (Content-Type-аас гадна). Өмнө нь тоолно: store-ийн объект + хугацаа нь дуусаагүй зөвшөөрөл
+ *              бүрийн хараахан ирээгүй файл (2 − ирсэн файл; PERMITS_DOC). MAX_VIDEO_OBJECTS-оос их бол цэвэрлэгээг
+ *              (video-sweep.js) НЭГ удаа ажиллуулж дахин тоолно; хэвээр бол 409 `store_full`. Олгох зөвшөөрлөө
+ *              холбоосоос ӨМНӨ бүртгэнэ (уншсан хувилбар хэвээр бол л — зэрэг хүсэлт бие биенээ дарахгүй)
  *   · verify — id бүрийн ХОЁР файл store-д байгаа эсэх: байвал `{ url, bytes }` (store-ийн буцаасан нийтийн URL — сайтын
  *              зөвшөөрдөг HOSTED_VIDEO хэлбэртэй биш бол 502 `store_url`), аль нэг нь алга бол null
  *   · delete — нийтэлсэн агуулга (`public_content/home` → `values`)-д id нь байгаа бичлэгийг ҮЛДЭЭЖ (`kept`), бусдын хоёр
  *              файлыг устгана (`deleted`). Агуулга уншигдаагүй бол юу ч устгахгүй (503 `content_unavailable`). Баримт
  *              огт байхгүй (нүүр хуудсыг admin-аас хараахан хадгалаагүй) бол холбоосгүй гэж үзнэ — ГЭХДЭЭ зөвхөн
  *              `settings/site` баримт уншигдаж байвал: Firestore-ийн клиент аливаа 404-ийг «баримт алга» (null) болгодог
- *              тул буруу төсөл / сан руу заасан сервер нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгах ёсгүй
- * Store-ийн (Vercel Blob) алдаа = 502 `store_error`.
+ *              тул буруу төсөл / сан руу заасан сервер нийтэлсэн бичлэгийг «холбоосгүй» гэж харж устгах ёсгүй.
+ *              Зөвшөөрлийн бүртгэлд ХҮРЭХГҮЙ: presigned холбоос устгалын дараа ч хугацаандаа хүчинтэй тул зөвшөөрөл
+ *              хугацаагаараа л (31 мин) дуусна — эс бөгөөс start + delete давтаж дээд тоог тойрч болно
+ * Store-ийн (Vercel Blob) болон зөвшөөрлийн бүртгэлийн (Firestore) алдаа = 502 `store_error`.
  */
 import { randomBytes } from 'node:crypto';
 import { AuthError, createTokenVerifier } from './admin-auth.js';
-import { errorKind, HOSTED_VIDEO, VIDEO_ID, VIDEO_LIMITS } from './video-store.js';
+import { setWrite } from './firestore.js';
+import { errorKind, HOSTED_VIDEO, UPLOAD_TTL_MS, VIDEO_ID, VIDEO_LIMITS, VIDEO_PREFIX } from './video-store.js';
 import { CONTENT_DOC, runSweep } from './video-sweep.js';
 
 /** Агуулгын баримт алга үед «энэ бол admin-ий бичдэг сан мөн» гэдгийг нотлох баримт (admin «Тохиргоо» хадгалдаг; deploy-ийн
@@ -44,6 +49,14 @@ export const ADMIN_VIDEO_MAX_IDS = 20;
 export const ADMIN_VIDEO_CONCURRENCY = 10;
 /** Store дахь `video/` объектын дээд тоо (бичлэг бүр 2 объект) — үүнээс их бол шинэ бичлэг эхлүүлэхгүй */
 export const MAX_VIDEO_OBJECTS = 80;
+/** Олгосон upload-ын зөвшөөрлүүд: `{ permits: { <id>: <дуусах хугацаа, ms> } }`. Зөвхөн серверийн баримт (firestore.rules —
+ *  «бусад бүх зам: хориотой»; сервер IAM-аар бичнэ). Хугацаа нь дуусаагүй зөвшөөрлийн хараахан ирээгүй файл бүр (mp4, jpg)
+ *  store-ийн дээд тоонд 1 объект болж тооцогдоно: хулгайлсан admin token-оор олон зөвшөөрөл зэрэг авч санг дүүргэхээс
+ *  сэргийлнэ. Зөвшөөрлийг ЗӨВХӨН хугацаагаар нь хасна (presigned холбоос хугацаандаа хүчинтэй) — бичих бүрд хугацаа нь
+ *  дууссаныг хасна (баримт ~40-өөс олон мөртэй болохгүй). */
+export const PERMITS_DOC = 'video_permits/open';
+/** Зөвшөөрлийн бүртгэлийн хугацаа = presigned холбоосын хугацаа (UPLOAD_TTL_MS) + цагийн зөрүүний нөөц */
+export const PERMIT_MARGIN_MS = 60_000;
 /** Эрхийн алдаа (401 биш 403): нэвтэрсэн ч admin биш */
 const FORBIDDEN = new Set(['not_admin', 'email_not_verified', 'bad_provider']);
 
@@ -64,6 +77,16 @@ export function cleanVideoIds(v) {
   return out;
 }
 
+/** Баримтын `permits` → хугацаа нь дуусаагүй, зөв хэлбэрийн зөвшөөрлүүд `{ id: until }` (I/O-гүй) */
+export function openPermits(data, t) {
+  const out = {};
+  const m = data && data.permits;
+  if (m && typeof m === 'object' && !Array.isArray(m)) {
+    for (const [id, until] of Object.entries(m)) if (VIDEO_ID.test(id) && Number.isSafeInteger(until) && until > t) out[id] = until;
+  }
+  return out;
+}
+
 /** Store-ийн буцаасан URL-ууд яг энэ бичлэгийнх, сайтын зөвшөөрдөг хэлбэртэй эсэх (нүүр зураг = ижил зам, `.jpg`) */
 function hostedPair(id, file) {
   return typeof file.url === 'string' && HOSTED_VIDEO.test(file.url) && file.url.endsWith(`/video/${id}.mp4`)
@@ -74,7 +97,7 @@ function hostedPair(id, file) {
  * @param {{
  *   store: { configured(): boolean, issue(id: string): Promise<any>, head(id: string): Promise<any>, remove(ids: string[]): Promise<void>,
  *     removeObjects(pathnames: string[]): Promise<void>, list(): Promise<{ pathname: string, uploadedAt: number }[]> },
- *   fs: { get(path: string): Promise<any> },
+ *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
  *   verifyIdToken?: (token: unknown) => Promise<unknown>, log?: (m: string) => void, origin?: string,
  *   now?: () => Date, newId?: () => string,
  * }} deps
@@ -88,15 +111,48 @@ export function createAdminVideoHandler(deps) {
   const now = deps.now ?? (() => new Date());
   const newId = deps.newId ?? (() => randomBytes(16).toString('hex'));
 
-  /** start: store дүүрсэн эсэх (дүүрсэн бол цэвэрлэгээ НЭГ удаа) → presigned PUT холбоосууд. Хүсэлтийн биеийг авахгүй. */
+  /** Зөвшөөрлийн бүртгэл → { doc (precondition-д), open: хүчинтэй зөвшөөрлүүд } */
+  async function readPermits(t) {
+    const doc = await fs.get(PERMITS_DOC);
+    return { doc, open: openPermits(doc && doc.data, t) };
+  }
+  /** Бүртгэлийг бүтнээр нь солино — уншсан хувилбар хэвээр бол л (өөр хүсэлт энэ хооронд бичсэн бол isPrecondition алдаа) */
+  function writePermits(doc, open) {
+    return fs.commit([setWrite(PERMITS_DOC, { permits: open }, doc ? { updateTime: doc.updateTime } : { exists: false })]);
+  }
+
+  /** start: store дүүрсэн эсэх (дүүрсэн бол цэвэрлэгээ НЭГ удаа) → зөвшөөрлийг бүртгэнэ → presigned PUT холбоосууд.
+   *  Хүсэлтийн биеийг авахгүй. */
   async function start() {
-    let count = (await store.list()).length;
-    if (count > MAX_VIDEO_OBJECTS) {
+    const t = now().getTime();
+    let objects = await store.list();
+    let permits = await readPermits(t);
+    // Объект + зөвшөөрөл бүрийн хараахан ирээгүй файл (2 − ирсэн файл: ирсэн нь объектод аль хэдийн тоологдсон). Нүүр
+    // зураг түрүүлж ирдэг тул «ирсэн эсэх»-ийг id-аар биш файлын тоогоор — эс бөгөөс нүүр зураг ирмэгц 40 MB-ийн холбоос тоологдохгүй
+    const used = () => {
+      const arrived = new Map();
+      for (const o of objects) {
+        const one = String(o.pathname).slice(VIDEO_PREFIX.length, VIDEO_PREFIX.length + 32);
+        arrived.set(one, (arrived.get(one) || 0) + 1);
+      }
+      return objects.length + Object.keys(permits.open).reduce((n, one) => n + Math.max(0, 2 - (arrived.get(one) || 0)), 0);
+    };
+    if (used() > MAX_VIDEO_OBJECTS) {
       await runSweep({ store, fs, now });
-      count = (await store.list()).length;
+      objects = await store.list();
     }
-    if (count > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
+    if (used() > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
     const id = newId();
+    const until = t + UPLOAD_TTL_MS + PERMIT_MARGIN_MS;
+    try {
+      await writePermits(permits.doc, { ...permits.open, [id]: until });
+    } catch (e) {
+      if (!(e && e.isPrecondition)) throw e;
+      // Өөр зөвшөөрөл яг энэ хооронд бүртгэгдсэн: дахин уншиж, тоолж, НЭГ удаа дахин оролдоно (дахин зөрвөл store_error)
+      permits = await readPermits(t);
+      if (used() > MAX_VIDEO_OBJECTS) return fail(409, 'store_full');
+      await writePermits(permits.doc, { ...permits.open, [id]: until });
+    }
     const links = await store.issue(id);
     return json({
       ok: true,
