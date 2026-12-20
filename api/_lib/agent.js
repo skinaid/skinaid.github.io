@@ -17,7 +17,7 @@ import { ubMonth } from './store.js';
 import { unansweredTail, unansweredUserText } from './social/conversation-logic.js';
 import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
 import { handoffTopic } from './social/handoff-topic.js';
-import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
+import { decideReplyWithCatalog, parseProposal, resolveIntent } from './social/policy.js';
 import { detectRiskSignals, intentDef, isIntent } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
@@ -306,7 +306,9 @@ export function createAgent(deps) {
     }
 
     const { catalog } = k;
-    const decision = decideReply({
+    // Латин каталогийн асуулт («TCA Peel une hed ve»): AI-ийн текстийн ОРОНД каталогаас КОД бүтээсэн загвар (policy.js
+    // decideReplyWithCatalog) — `sent` = шалгагдсан санал; доор ЗӨВХӨН түүний хариуг илгээнэ / хадгална
+    const { decision, proposal: sent, constrained } = decideReplyWithCatalog({
       mode,
       conversationState: thread?.state === 'human' || thread?.state === 'paused' ? thread.state : 'bot',
       userText,
@@ -318,6 +320,8 @@ export function createAgent(deps) {
       knowledgeText: catalog.knowledgeText,
       // Дүн, хувь, хөнгөлөлт — ЗӨВХӨН иш татсан баримтаас (policy.js citedAllowance)
       facts: catalog.facts,
+      // Үйлчилгээ / багцын бүтэцтэй мөр — латин бичвэрийн хил, каталогийн загвар хариу (policy.js scriptCheck, latin-catalog.js)
+      catalogRows: catalog.catalogRows,
     });
     const sendable = decision.route === 'auto_candidate' || decision.route === 'draft';
     const slug = slugForSources(decision.sourceIds, pages);
@@ -331,7 +335,7 @@ export function createAgent(deps) {
     const templateReply = tpl ? tpl.text : null;
     let wouldSend = null;
     if (decision.route === 'auto_candidate') {
-      const body = [proposal.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
+      const body = [sent.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
       wouldSend = composeBotReply(body, { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) });
     } else if (decision.route === 'handoff') {
       wouldSend = templateText(templateReply, thread, live);
@@ -343,7 +347,9 @@ export function createAgent(deps) {
         reasons: decision.reasons,
         lint: decision.lint.map((l) => ({ code: l.code, severity: l.severity, match: String(l.match ?? '').slice(0, 80) })),
         sourceIds: decision.sourceIds,
-        reply: proposal.reply,
+        reply: sent.reply,
+        // Каталогийн загвар хариу явсан бол: тэмдэг + AI-ийн анхны (ИЛГЭЭГДЭЭГҮЙ) текст — admin-д хянахад
+        ...(constrained ? { replySource: 'latin_catalog', aiReply: proposal.reply } : {}),
         templateReply,
         templateKey: tpl ? tpl.key : null,
         wouldSend,

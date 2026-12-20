@@ -440,13 +440,32 @@ const HARMLESS_FOREIGN = new Set([
  * @param {string} [knownText]  мэдлэгийн бүх текст (доторх кирилл биш үгс «танигдсан» болно)
  */
 export function isForeignScript(text, knownText = '') {
-  const foreignWords = (t) => (String(t ?? '').replace(/\[[^\]\n]{0,40}\]/g, ' ').match(/\p{L}{2,}/gu) || [])
-    .filter((w) => !/\p{Script=Cyrillic}/u.test(w)).map((w) => w.toLowerCase());
-  const words = foreignWords(text).filter((w) => !HARMLESS_FOREIGN.has(w));
+  const words = foreignWords(text);
   if (!words.length) return false;
-  const known = new Set(foreignWords(knownText));
+  const known = new Set(nonCyrillicWords(knownText));
   return words.some((w) => !known.has(w));
 }
+
+/** Нууцлалын тэмдгийг («[утас]», «[имэйл]») хассан текст */
+const withoutPlaceholders = (t) => String(t ?? '').replace(/\[[^\]\n]{0,40}\]/g, ' ');
+/** Кирилл үсэггүй үгс (≥ 2 үсэг, жижиг үсгээр; нууцлалын тэмдэг тооцохгүй) — латин, бусад бичиг */
+export const nonCyrillicWords = (text) => (withoutPlaceholders(text).match(/\p{L}{2,}/gu) || [])
+  .filter((w) => !/\p{Script=Cyrillic}/u.test(w)).map((w) => w.toLowerCase());
+/**
+ * Мессежийн кирилл биш, аюулгүй жагсаалтад (HARMLESS_FOREIGN) ороогүй үгс — мэдлэгийн текстээр ЧӨЛӨӨЛӨХГҮЙ. «Автомат» горимын хил
+ * (policy.js scriptCheck): isForeignScript мэдлэгийн НИЙЛҮҮЛСЭН текстийн дурын үгийг «танигдсан» гэдэг тул бүхэлдээ латин /
+ * холимог мессеж мэдлэгт байдаг үгсээс бүтвэл шалгалтыг давдаг байв (хяналт 2026-12-20).
+ * @param {string} text @returns {string[]}
+ */
+export const foreignWords = (text) => nonCyrillicWords(text).filter((w) => !HARMLESS_FOREIGN.has(w));
+/** Кирилл үг (≥ 2 үсэг дараалан, нууцлалын тэмдгээс гадна) байгаа эсэх — кодын эрсдэлийн дохио уншиж чадах хэсэг */
+export const hasCyrillicWord = (text) => /\p{Script=Cyrillic}{2,}/u.test(withoutPlaceholders(text));
+/**
+ * Нэг үгэнд латин БА кирилл үсэг холилдсон эсэх: латин нэрт залгасан нөхцөл («Botoxын»), эсвэл кирилл үгэнд латин үсэг
+ * («хaвдсaн» — латин «a»: кодын кирилл дохио БАРИХГҮЙ). isForeignScript ийм үгийг кирилл гэж үздэг (хяналт 2026-12-20).
+ */
+export const hasMixedScriptWord = (text) => (withoutPlaceholders(text).match(/\p{L}+/gu) || [])
+  .some((w) => /\p{Script=Latin}/u.test(w) && /\p{Script=Cyrillic}/u.test(w));
 
 /** Нууцалсан текст дэх эрсдэлийн дохио (давхардалгүй, тогтмол дараалал) @returns {RiskSignal[]} */
 export function detectRiskSignals(text) {
