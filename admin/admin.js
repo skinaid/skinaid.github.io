@@ -15,7 +15,7 @@ import * as settings from './m-settings.js?v=dfe98e2e';
 import * as home from './m-home.js?v=08f2675a';
 import * as catalog from './m-catalog.js?v=bb8741bb';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=7ed0c0cb';
+import * as messenger from './m-messenger.js?v=25503dbc';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
 import * as desk from './m-desk.js?v=26aee1ef';
