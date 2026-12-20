@@ -631,43 +631,52 @@ export function createBookingEngine(deps) {
      * Идэвхтэй урсгалын дунд ЗӨВХӨН хавсралт (зураг, бичлэг, дуут мессеж, файл) ирсэн. Урсгалыг таслахгүй: «хараахан хэн ч
      * үзээгүй» сануулга + одоогийн алхам; төлбөр хүлээж буй алхамд — төлбөрийн төлөв (гүйлгээний баримт илгээсэн хүн хариу
      * авна; QPay-ээс асууна). Зургийг ХАРАХГҮЙ, агуулгад нь ХАРИУЛАХГҮЙ, ЗАХИАЛГА ҮҮСГЭХГҮЙ — тогтмол текст л.
-     * Нэг урсгалд (төлбөрийн алхамд тусдаа) НЭГ удаа: дараагийн удаад null → дуудагч хуучнаар ажилтанд шилжүүлнэ. Нэг дор
-     * дараалан илгээсэн зургууд (анхных нь мөчөөс MEDIA_BURST_MS дотор) = нэг удаа → 'quiet' (дахин хариулахгүй, шилжүүлэхгүй).
-     * Эхний зургийн хариу урсгалыг ДУУСГАСАН бол («төлөгдөж баталгаажлаа», хугацаа дууссан, цагийн систем унасан) төлөв арилна —
-     * дарааллыг `thread.bkMediaAt` (зөвхөн мөч) үргэлжлүүлнэ: араас нь тэр хугацаанд ирсэн зураг мөн л 'quiet'.
+     * Нэг урсгалд (төлбөрийн алхамд тусдаа) НЭГ удаа: дараагийн удаад null → дуудагч хуучнаар ажилтанд шилжүүлнэ. ЗУРГИЙН
+     * ЦУВАА = сануулга авсан зургаас хойш MEDIA_BURST_MS дотор, ХООРОНД нь үйлчлүүлэгчээс өөр юу ч (бичвэр, товч, стикер)
+     * ирээгүй дараалсан зургууд → 'quiet' (дахин хариулахгүй, шилжүүлэхгүй). Цувааны тэмдэг = `thread.bkMediaAt` (сануулга
+     * авсан зургийн мөч, зөвхөн огноо): урсгал ҮРГЭЛЖИЛЖ буй хариутай НЭГ бичилтээр (зөвхөн илгээгдсэн үед) бичигдэнэ,
+     * `openRun` (pipeline: багцын СҮҮЛИЙН мессеж зураг — сануулгын багцад зургийн дараа стикер ирсэн бол үгүй) үед л;
+     * үйлчлүүлэгчийн өөр мессеж ирмэгц pipeline арилгана (тэр багцын хадгалалттай нэг бичилтээр), хуучирвал мөн.
+     * Эхний зургийн хариу урсгалыг ДУУСГАСАН бол («төлөгдөж баталгаажлаа», хугацаа дууссан, цагийн систем унасан) тэмдэг
+     * бичигдэхгүй: урсгалгүй ярианд дараагийн зураг энд ирэхгүй — ердийн зураг (загвар хариу + ажилтанд). 2026-12-20 (PR 80-ийн
+     * шалгалтын F3, эзэмшигч): өмнө нь тэмдэг урсгалын төлөвт (`mediaAt`) байж, урсгал дууссаны дараа ч 60 с дуугүй байсан тул
+     * алхам солигдсон / урсгал дууссаны дараах зургийг хэн ч уншдаггүй байв. Хуучин төлөвийн `mediaAt`-ийг уншихгүй (ажилтанд).
      * `preflight` (pipeline-ийн closure) — сануулгыг илгээж чадахгүй (зогсоолт, цонх, хуучирсан мессеж, ажилтан яг одоо
      * хариулж байна…) бол юу ч хийхгүй (UB Beauty-г ч дуудахгүй): null → дуудагч хуучнаар ажилтанд шилжүүлнэ. Хугацааны төсөв
      * хүрэлцэхгүй бол мөн null (хойшлуулахгүй: хүлээн авагчгүй нөхөлт юу ч илгээж чадахгүй — хуучин загвар хариу тэр дороо очно).
      * @param {{ psidHash: string, thread: Record<string, any>, event: { id: string, eventTime?: Date }, deadline: number,
-     *   preflight: () => Promise<{ ok: boolean, reason?: string }> }} input
+     *   preflight: () => Promise<{ ok: boolean, reason?: string }>, openRun?: boolean }} input
      * @returns {Promise<null | { type: 'quiet' } | ReturnType<typeof out>>}
      */
-    async media({ psidHash, thread, event, deadline, preflight }) {
+    async media({ psidHash, thread, event, deadline, preflight, openRun = false }) {
       const t = now();
       const state = F.isActive(thread?.booking, t) ? thread.booking : null;
+      // Урсгалгүй (хэзээ ч байгаагүй, эсвэл дууссан — эхний зургийн хариугаар ч): дуудагч хуучнаар ажилтанд шилжүүлнэ
+      if (!state) return null;
       const at = event?.eventTime instanceof Date ? event.eventTime : t;
-      const burst = (first) => (first instanceof Date && Math.abs(at.getTime() - first.getTime()) <= F.MEDIA_BURST_MS ? { type: /** @type {const} */ ('quiet') } : null);
-      if (!state) return burst(thread?.bkMediaAt);
-      if (state.media) return burst(state.mediaAt);
+      const run = thread?.bkMediaAt instanceof Date && !Number.isNaN(thread.bkMediaAt.getTime()) ? thread.bkMediaAt : null;
+      // Энэ урсгалд сануулга аль хэдийн очсон: нээлттэй цувааны зураг л дуугүй, бусад нь хоёр дахь удаа (ажилтанд)
+      if (state.media) return run && Math.abs(at.getTime() - run.getTime()) <= F.MEDIA_BURST_MS ? { type: /** @type {const} */ ('quiet') } : null;
       if (deadline - clock() < FLOW_MIN_MS.step) return null;
       const pf = await preflight();
       if (!pf || pf.ok !== true) return null;
-      const next = { ...state, media: 1, mediaAt: at };
-      /** Хариу урсгалыг дуусгаж төлвийг арилгах бол (зургийн тэмдэг төлөвтэй хамт алга болно) дарааллын мөчийг ярианд үлдээнэ */
-      const stamp = (r) => ('booking' in (r.always ?? {}) ? { ...r, always: { ...r.always, bkMediaAt: at } } : r);
+      const next = { ...state, media: 1 };
+      /** Урсгал ҮРГЭЛЖИЛЖ буй хариунд, багцын сүүлийн мессеж зураг бол л цуваа нээнэ (тэмдэг төлөвтэй НЭГ бичилтээр, зөвхөн
+       *  илгээгдсэн үед); урсгал дууссан, эсвэл зургийн дараа стикер ирсэн бол үгүй — дараагийн зураг хоёр дахь удаа (ажилтанд) */
+      const mark = (r) => (openRun === true && r.onSent?.booking && !('booking' in (r.always ?? {})) ? { ...r, onSent: { ...r.onSent, bkMediaAt: at } } : r);
       try {
-        if (state.step === 'pay') return stamp(F.withNotice(await payCheck(psidHash, state, state.ref, true, { pending: next }), F.mediaPayNotice()));
+        if (state.step === 'pay') return mark(F.withNotice(await payCheck(psidHash, state, state.ref, true, { pending: next }), F.mediaPayNotice()));
         const notice = F.mediaNotice(ctx().clinicPhone);
         const r = await rerender(next, notice);
         // Алхмыг харуулах явцад мэдэгдэл өөрөөр солигдсон (үйлчилгээ одоогоор захиалга авахгүй → ангиллын жагсаалт) —
         // «хараахан хэн ч үзээгүй» сануулга ЗААВАЛ үлдэнэ
-        return stamp(r.text.startsWith(notice) ? r : F.withNotice(r, F.mediaNotice(ctx().clinicPhone, { go: false })));
+        return mark(r.text.startsWith(notice) ? r : F.withNotice(r, F.mediaNotice(ctx().clinicPhone, { go: false })));
       } catch (e) {
         // Цагийн систем унасан ч «хараахан хэн ч үзээгүй» сануулга заавал очно (алдааны мэдэгдлийн өмнө). Зургийн тэмдэг энэ
         // замд ч бичигдэнэ (төлөв хэвээр үлдсэн «түр алдаа»-нд ч) — дараагийн удаад сануулга давтагдахгүй, ажилтанд шилжинэ
         const r = await onError(e, next);
         const moved = 'booking' in (r.onSent ?? {}) || 'booking' in (r.always ?? {});
-        return stamp(F.withNotice(moved ? r : { ...r, onSent: persist(next) }, F.mediaNotice(ctx().clinicPhone, { go: false })));
+        return mark(F.withNotice(moved ? r : { ...r, onSent: persist(next) }, F.mediaNotice(ctx().clinicPhone, { go: false })));
       }
     },
 

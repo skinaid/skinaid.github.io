@@ -418,7 +418,8 @@ export function createStore(fs, opt = {}) {
       };
       if (c.referral) th.referral = { source: c.referral.source ?? null, ref: c.referral.ref ?? null, ad_id: c.referral.ad_id ?? null, at: c.referral.at };
       if (plan.messages.length && !asDate(thread?.oldestExpireAt)) th.oldestExpireAt = exp;
-      // Дуудагчийн нэмэлт талбар (pipeline: танилцуулгын мөрийг сэргээх `lastBotSentAt: null`, `payTextOff`) — ярианы төлөвтэй
+      // Дуудагчийн нэмэлт талбар (pipeline: танилцуулгын мөрийг сэргээх `lastBotSentAt: null`, `payTextOff`, зургийн цувааг хаах
+      // `bkMediaAt: null`) — ярианы төлөвтэй
       // НЭГ бичилтээр: багц дунд тасарч дахин оролдоход төлөв шинэчлэгдсэн мөртөө эдгээр нь алдагдсан байх ёсгүй
       Object.assign(th, fields);
       writes.push(setWrite(threadPath(psidHash), th, { mask: Object.keys(th) }));
