@@ -352,6 +352,39 @@ window.SKINAID_PAGES_STATUS = {
     "massage-3"
    ],
    "sitePrice": "₮49,000-с"
+  },
+  {
+   "slug": "dusal",
+   "h1": "Дусал эмчилгээ",
+   "primary": "дусал эмчилгээ",
+   "week": 9,
+   "weekStart": "2027-01-04",
+   "stage": "planned",
+   "reviewer": null,
+   "reviewerConsent": false,
+   "lastReviewed": null,
+   "url": null,
+   "catalogIds": [
+    "ub-d0937f35",
+    "ub-cbe29cce",
+    "iv-1",
+    "ub-8b8cc6aa",
+    "iv-4",
+    "iv-3",
+    "ub-3a6b7fcb",
+    "ub-da16a3e2"
+   ],
+   "priceIds": [
+    "ub-d0937f35",
+    "ub-cbe29cce",
+    "iv-1",
+    "ub-8b8cc6aa",
+    "iv-4",
+    "iv-3",
+    "ub-3a6b7fcb",
+    "ub-da16a3e2"
+   ],
+   "sitePrice": "₮25,000-с"
   }
  ]
 };
