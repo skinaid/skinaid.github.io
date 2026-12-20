@@ -1,10 +1,12 @@
-// 14 эмчилгээний хуудасны төлөвлөгөө (SEO 3-р үе шат). Нууц мэдээлэлгүй — repo нийтэд нээлттэй.
+// 15 эмчилгээний хуудасны төлөвлөгөө (SEO 3-р үе шат). Нууц мэдээлэлгүй — repo нийтэд нээлттэй.
 // Хуудас бүр нэг гол түлхүүр үгийг (primary) ЭЗЭМШИНЭ; secondary нь зөвхөн тэр хуудсанд (давхардлаас сэргийлнэ).
 // catalogIds — тэр хуудас руу холбогдох үйлчилгээ (нэг үйлчилгээ нэг хуудсанд); alsoIds — үнийн хүснэгтэд харуулах.
 // legacy — хуучин Wix URL (нийтлэгдэхэд 308 redirect, build удирдана). Хуудасны эцсийн өгөгдөл content/pages/<slug>.mjs-д.
 //   2026-11-24: Google-д индексжсэн хаягийг (site:skinaid.mn) catalogIds-ийн эзэмшигч хуудсанд хуваарилав. Аль ч хуудас
-//   эзэмшдэггүй үйлчилгээний хаяг (дусал, chanel/pink/эхэс/япон гиалурон/ASCE, моно утас, Cellbooster Shape, плазма,
+//   эзэмшдэггүй үйлчилгээний хаяг (chanel/pink/эхэс/япон гиалурон/ASCE, моно утас, Cellbooster Shape, плазма,
 //   үү/ургацаг, биеийн массаж) болон бусад /post/ нийтлэл vercel.json-ийн catch-all (307) дээр үлдэнэ.
+//   2026-12-12: дусал эмчилгээг 15 дахь хуудас болгож нэмэв (`dusal`) — Search Console-ийн эхний 13 хоногт дуслын хуучин
+//   хаягууд хайлтад гарсаар байсан ч аль ч хуудас эзэмшдэггүй байв. Хаягууд нь одоо /emchilgee#iv руу (307) бууна.
 // admin → «Эмчилгээний хуудас» цэс энэ жагсаалтыг харуулна. Долоо хоног 1 = 2026-11-09-ний долоо хоног.
 // stage: 'planned' | 'drafting' (ноорог бичиж буй) | 'review' (эмчид Google Doc илгээсэн) | 'approved' (эмч баталсан).
 // ubServiceId — хуудасны «Цаг захиалах» (/?svc=<slug>#contact) онлайн захиалгад (UB Beauty) урьдчилан сонгох үйлчилгээний id
@@ -138,6 +140,20 @@ export const pipeline = [
       '/service-page/rf-массаж',
       '/service-page/rf-нүүр-хүзүүний-массаж',
       '/service-page/cooling-rf-massage',
+    ] },
+  { slug: 'dusal', week: 9, reviewer: null, category: 'iv', h1: 'Дусал эмчилгээ',
+    primary: 'дусал эмчилгээ', secondary: ['сармисны дусал', 'амин хүчил дусал', 'глутатион дусал', 'синделла дусал', 'рингерийн уусмал'],
+    catalogIds: ['ub-d0937f35', 'ub-cbe29cce', 'iv-1', 'ub-8b8cc6aa', 'iv-4', 'iv-3', 'ub-3a6b7fcb', 'ub-da16a3e2'], alsoIds: [], related: ['arisnii-emchiin-uzleg'],
+    bookingOption: 'Дусал эмчилгээ', legacy: [
+      '/service-page/дусал-эмчилгээ',
+      '/service-page/сармисны-дусал-эмчилгээ',
+      '/service-page/амин-хүчил-дусал-тариа',
+      '/service-page/синделла-дусал',
+      '/service-page/bfluid-дусал',
+      '/service-page/plevita-дусал-тариа',
+      '/service-page/l-carnitine-тураах-дусал',
+      '/service-page/рингерийн-уусмал-ringer-s-solution-therapy',
+      '/service-page/харшлын-эсрэг-дусал',
     ] },
 ];
 
