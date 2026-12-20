@@ -3830,6 +3830,50 @@ test('нэрийн / утасны алхмын бичвэр — «Тиймээ»
   }
 });
 
+test('нэрийн алхам (2026-12-20): «Тиймээ шүү дээ», «Заа шүү дээ», «Тиймээ тиймээ» — тийм / үгүй гэсэн хариу + сул үг нэр БИШ (дахин асууна); «Халуунтай байна» — нэр биш, ажилтанд', async () => {
+  // Өмнө нь «Тийм шүү дээ» л (NOT_NAME-ийн «тийм») хасагдаж, «Тиймээ шүү дээ» нэр болж захиалгад бичигддэг байв. Бие даасан аудит
+  // (2026-12-20): гар утасны «шуу» (ү → у), нийлүүлсэн «шүүдээ», «л дээ», латин «shvv» ч; дахин аудит: «шдэ», «de»
+  for (const t of ['Тиймээ шүү дээ', 'Тиймээ шүү', 'Тиймээ дээ', 'Тиймээ ш дээ', 'Тиймээ шд', 'Тийм ээ шүү дээ', 'Заа шүү дээ', 'Заа даа', 'Ок шүү дээ',
+    'Тиймээ тиймээ', 'Заа заа', 'Үгүйээ шүү дээ', 'Тиймээ Шүү Дээ', 'ТИЙМЭЭ ШҮҮ ДЭЭ', 'Tiimee shuu dee', 'Zaa shuu dee',
+    'Тиймээ шуу дээ', 'Заа шуу дээ', 'Тиймээ шүүдээ', 'Тиймээ л дээ', 'Tiimee shuudee', 'Tiimee shvv dee', 'Тиймээ шдэ', 'Tiimee shuu de']) {
+    assert.equal(F.parseName(t), null, t);
+    assert.equal(F.isClearlyName(t), false, `${t}: утасны алхамд нэр гэж авахгүй`);
+  }
+  // Хариу биш үг нэг ч байвал хуучнаар нэр: хариу үгтэй төстэй нэр, хариу + нэр, нэр + сул үг
+  for (const t of ['Заяа', 'Мөнхөө', 'Даваа', 'Заан', 'Шүүдэр', 'Тиймээ Бат', 'Ок Бат', 'Бат шүү дээ', 'Mun Erdene', 'Daa Bold']) assert.notEqual(F.parseName(t), null, t);
+  // Engine: нэрийг дахин асууна — захиалгад нэр бичигдэхгүй, AI-гүй; дараа нь бичсэн нэр л нэр болно
+  for (const t of ['Тиймээ шүү дээ', 'Заа шүү дээ', 'Тиймээ тиймээ', 'Тиймээ шуу дээ']) {
+    const u = setup();
+    await toName(u);
+    const calls = u.claudeCalls.length;
+    assert.ok((await say(u, t)).text.startsWith(F.NOTICE.nameRetry), t);
+    assert.deepEqual([u.thread().state, u.thread().booking.step, u.thread().booking.name ?? null, u.claudeCalls.length, u.ub.posts().length], ['bot', 'name', null, calls, 0], t);
+    assert.match((await say(u, NAME)).text, /• Нэр: Бат Болд\n/, t);
+  }
+  // Халууралтын шинэ кодын дохио нэрийн алхамд (өмнө нь «Халуунтай», «Температуртай», «Халуу оргиод» нэр болдог байв) — эрсдэлийн зам:
+  // бүтэн бичвэр дээрх эрсдэлийн шалгалт нэрийн задлалаас ӨМНӨ; AI «мэнд» гэсэн ч ажилтанд, захиалгагүй; бичвэр нууцлагдахгүй (ажилтан уншина)
+  for (const t of ['Халуунтай байна', 'Температуртай байна', 'Тарьсан газар халуу оргиод байна', 'Халуу оргиод', 'Температуртай']) {
+    const r = setup();
+    await toName(r);
+    r.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+    await say(r, t);
+    assert.deepEqual([r.thread().state, r.thread().booking, lastDraft(r).signals.includes('side_effect'), r.ub.posts().length], ['human', null, true, 0], t);
+    assert.ok(userRows(r).includes(t), `${t}: ажилтан уншина`);
+  }
+  // Хугацаа нь дууссан нэрийн алхам (engaged-ийн 4-р нөхцөл: «байна»-гүй хэсэг нэр шиг тул урсгал руу орно) — урсгалын эрсдэлийн
+  // шалгалт мөн бүтэн бичвэр дээр: «хугацаа дууссан» биш, ажилтанд; бичвэр «[нэр]» болохгүй
+  for (const t of ['Температуртай байна', 'Тарьсан газар халуу оргиод байна']) {
+    const x = setup();
+    await toName(x);
+    x.advance(31 * 60_000);
+    x.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+    const m = await say(x, t);
+    assert.ok(!m.text.startsWith(F.NOTICE.expired), `${t}: ${m.text}`);
+    assert.deepEqual([x.thread().state, x.thread().booking, lastDraft(x).signals.includes('side_effect'), x.ub.posts().length], ['human', null, true, 0], t);
+    assert.ok(userRows(x).includes(t) && !userRows(x).includes('[нэр]'), `${t}: ажилтан уншина`);
+  }
+});
+
 test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болгож авахгүй, дахин асуухгүй — хариуцсан ажилтанд (AI-гүй, захиалгагүй), хадгалалтад «[нэр]»; «нэр мөн үү» асуултад ч, хоёр мессежтэй багцад ч; жинхэнэ нэр хуучнаар; яаралтай шинж хуучнаар AI замаар (103-тай текст)', async () => {
   const GENERIC = allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text;
   const URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;

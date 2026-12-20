@@ -243,6 +243,25 @@ const nameCore = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, 
   .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
   .trim();
 
+/**
+ * Тийм / үгүй гэсэн хариуны хажуугийн сул үг — foldAnswer-ын хэлбэрээр («ү → у», «ө → о», «й → и»: «шүү» = «шуу», «байна» =
+ * «баина»), нийлүүлж бичсэн «шүүдээ», латин галиг ч («shvv» — «ү»-гийн оронд «v») — answerOnly-д
+ */
+const ANSWER_PARTICLES = new Set(['шуу', 'шу', 'ш', 'шуудээ', 'дээ', 'дэ', 'даа', 'доо', 'шдээ', 'шдэ', 'шд', 'ээ', 'аа', 'оо', 'баина', 'бна', 'л',
+  'shuu', 'shu', 'shvv', 'shuudee', 'shvvdee', 'dee', 'de', 'daa', 'doo', 'shde', 'shd', 'sd', 'ee', 'aa', 'oo', 'baina', 'bna', 'bn']);
+/**
+ * Үг бүр нь тийм / үгүй гэсэн хариу (parseAskAnswer) эсвэл сул үг, дор хаяж нэг нь хариу: «Тиймээ шүү дээ», «Тиймээ шуу дээ»,
+ * «Тиймээ шүүдээ», «Тиймээ л дээ», «Заа шүү дээ», «Тиймээ тиймээ», «Tiimee shuu dee» — нэр БИШ (2026-12-20: нэр болж хадгалагддаг
+ * байв; «Тийм шүү дээ» зөвхөн NOT_NAME-ийн «тийм»-ээр хасагддаг байв). Хариу биш үг нэг ч байвал («Тиймээ Бат») хуучнаар. Нэр
+ * агуулаагүй тул нууцлалын маскаас хасагдах нь аюулгүй. «Нэр мөн үү» асуултын хариуг (parseAskAnswer) ӨӨРЧЛӨХГҮЙ
+ * @param {string[]} words
+ */
+const answerOnly = (words) => {
+  const plain = words.map((w) => foldAnswer(w).replace(/\s+/g, ''));
+  return plain.some((w) => !ANSWER_PARTICLES.has(w) && parseAskAnswer(w) !== null)
+    && plain.every((w) => ANSWER_PARTICLES.has(w) || parseAskAnswer(w) !== null);
+};
+
 export function parseName(text) {
   const s = nameCore(text);
   if (s.length < 2 || s.length > 60) return null;
@@ -251,7 +270,7 @@ export function parseName(text) {
   if (words.length > 4 || !words.some((w) => w.replace(/[.-]/g, '').length >= 2)) return null;
   if (words.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[.-]/g, '')))) return null;
   // «Мөн», «Угуй», «Бишээ», «Ок», «Bish» — тийм / үгүй гэсэн хариу нэр БИШ (ямар ч алхамд)
-  if (parseAskAnswer(s)) return null;
+  if (parseAskAnswer(s) || answerOnly(words)) return null;
   if (detectRiskSignals(s).length) return null;
   return s;
 }
