@@ -795,3 +795,14 @@ test('admin «Мэдлэг»: төлөв «AI ашигладаг / AI ашигл
   assert.match(train, /if \(kbHint\) setText\(kbHint, kbFilterHint\(kbFilter\)\);/);
   assert.match(train, /setText\(kbMeta, kbMetaText\(\{ total: all\.length, shown: rows\.length, budget: b,/);
 });
+test('admin: test account confirmation names real booking hold risk', () => {
+  const src = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  const start = src.indexOf('async function changeTestThread(');
+  const end = src.indexOf('async function ', start + 1);
+  assert.ok(start >= 0 && end > start);
+  const fn = src.slice(start, end);
+  const dialog = fn.indexOf('await dialog(');
+  const risk = fn.indexOf('Хэрэв чатаар захиалгын туршилт энэ аккаунтад нээлттэй бол туршилтын захиалга ч UB Beauty-ийн жинхэнэ календарьд үүсэж, цагийг 15 минут барина');
+  const persist = fn.indexOf('await persist(');
+  assert.ok(dialog >= 0 && risk > dialog && persist > risk);
+});
