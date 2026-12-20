@@ -22,7 +22,7 @@
  * Хүргэлт (`delivery`): «Автомат» горимд auto_candidate (AI-ийн хариу) ба handoff (тогтмол текст) = "send", бусад = "none".
  * Энэ нь зөвхөн БОДЛОГЫН зөвшөөрөл — жинхэнэ илгээлтийг ../outbound.js sendGuarded л шийднэ (үзэгчид, зогсоолт, 24 цаг…).
  */
-import { hasBlocking, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions } from '../guardrails.js';
+import { hasBlocking, isTruncatedText, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions } from '../guardrails.js';
 import { detectRiskSignals, intentDef, isForeignScript, isIntent, isStateStatement, SIGNAL_INTENT } from './intents.js';
 
 /** Үүнээс доош итгэлтэй саналыг хүнд шилжүүлнэ */
@@ -113,6 +113,8 @@ export function decideReply(input) {
   // ангилалд дан найдаж шууд хариулахгүй, ажилтанд (2026-12-20, fail-closed; шинж / онош таамаглахгүй — intents.js isStateStatement).
   // Сүүдэрт ноорог хэвээр (eval өөрчлөгдөхгүй)
   if (input.mode === 'auto' && isStateStatement(input.userText)) human.push('state_statement');
+  // Webhook хэт урт мессежийг таслав (guardrails.js TRUNCATED_MARK, 2026-12-20): таслагдсан хэсгийг кодын шалгалт уншаагүй — ажилтанд
+  if (isTruncatedText(input.userText)) human.push('text_truncated');
   if (p.needs_human) human.push('llm_needs_human');
   if (!(Number(p.confidence) >= CONFIDENCE_MIN)) human.push('low_confidence');
   if (!reply) human.push('empty_reply');

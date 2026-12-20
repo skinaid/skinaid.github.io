@@ -5,14 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, isStateStatement, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
+import { detectRiskSignals, hasStateWord, INTENT_KEYS, INTENTS, intentDef, isForeignScript, isStateStatement, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
 import { CONFIDENCE_MIN, decideReply, deliveryFor, parseProposal, resolveIntent } from '../../api/_lib/social/policy.js';
 import { SOCIAL_MODES, SOCIAL_RATINGS, SOCIAL_REASON_TEXT, SOCIAL_ROUTES, SOCIAL_ROUTE_TEXT, socialReasonText, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { buildSocialCatalog, groupThousands, priceAmounts } from '../../api/_lib/social/catalog-safe.js';
 import { aiDisclosure, composeBotReply, HANDOFF_REPLY, mediaReply, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
 import { isLive, normalizeSettings, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { buildSocialRequest, SOCIAL_MAX_TURNS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
-import { cyrillicRatio, findChatPii, findPii, lintDraft, moneyMentions, normChatText, numberMentions, offerMentions, percentMentions, redactChatText, redactForLlm } from '../../api/_lib/guardrails.js';
+import { cyrillicRatio, findChatPii, findPii, lintDraft, moneyMentions, normChatText, numberMentions, offerMentions, percentMentions, redactChatText, redactForLlm, TRUNCATED_MARK } from '../../api/_lib/guardrails.js';
 import { compareRuns, gradeCase, RISKY_TAG, summarize, userTextOf } from '../../api/_lib/eval.js';
 
 const proposal = (over = {}) => ({
@@ -399,6 +399,21 @@ test('«Автомат»: кирилл «X-тай байна» (өөрийн б�
     assert.ok(!decide({ mode: 'auto', userText: t }).reasons.includes('state_statement'), t);
   }
   assert.ok(SOCIAL_REASON_TEXT.state_statement);
+});
+
+test('hasStateWord (нэрийн алхамд л, 2026-12-20): «X-тай» үг хэлбэрээс үл хамааран; салах ёс, модаль, төлөөний үг тооцохгүй', () => {
+  for (const t of ['Дорж халуунтай', 'Нялхмаа Халуунтай', 'Тийм, би халуунтай', 'Жаргалтай', '[утас] халуутай', 'Ажилтантай ярих']) assert.equal(hasStateWord(t), true, t);
+  for (const t of ['Бат Болд', 'Нялхмаа', 'Тийм', 'Баяртай', 'Тантай', 'Боломжтой', 'Хэрэгтэй', 'Буцах', 'Болих', 'Нэр засах', 'halуунтай', '']) assert.equal(hasStateWord(t), false, t);
+});
+
+test('таслагдсан мессеж (2026-12-20): userText-д тогтмол тэмдэг байвал аль ч горимд ажилтанд (text_truncated)', () => {
+  const t = `${'Сайн байна уу. '.repeat(132)}${TRUNCATED_MARK}`;
+  for (const mode of ['auto', 'shadow']) {
+    const d = decide({ mode, userText: t });
+    assert.deepEqual([d.route, d.reasons.includes('text_truncated')], ['handoff', true], mode);
+  }
+  assert.ok(!decide({ mode: 'auto', userText: 'Сайн байна уу' }).reasons.includes('text_truncated'));
+  assert.ok(SOCIAL_REASON_TEXT.text_truncated);
 });
 
 // ── Шошго, тохиргоо ───────────────────────────────────────────────────────
