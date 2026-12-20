@@ -137,6 +137,7 @@ function flowCardHtml(d) {
   const id = esc(d.id);
   // Алхмын дунд зураг / файл ирсэн: бот «хараахан хэн ч үзээгүй» гэж сануулаад захиалгыг үргэлжлүүлсэн — зургийг ажилтан үзнэ
   const media = isMediaFlowDraft(d);
+  const reasons = Array.isArray(d.reasons) ? d.reasons : [];
   return `<article class="ms-card ms-card--flow" data-id="${id}" aria-labelledby="msh-${id}">
     <header class="ms-card__head">
       <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Чатаар цаг захиалга</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}${media ? ' <span class="ms-tone ms-tone--warn">Зураг / файл ирсэн</span>' : ''}</h2>
@@ -145,6 +146,7 @@ function flowCardHtml(d) {
     <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : `<em class="muted">${media ? '(зураг / файл илгээсэн)' : '(товч дарсан)'}</em>`}</p></div>
     ${d.wouldSend ? `<div class="ms-block ms-block--send"><span class="ms-label">${d.sendStatus === 'sent' ? 'Үйлчлүүлэгчид илгээсэн текст' : 'Илгээх байсан текст'}</span><p class="ms-text">${esc(d.wouldSend)}</p></div>` : ''}
     ${sendRow(d)}
+    ${d.route === 'handoff' ? `<p class="ms-banner"><strong>Ажилтны хариу шаардлагатай.</strong> Messenger-ээс эх мессежийг шалгана уу.${reasons.includes('name_not_taken') ? ' Нэр гэж аваагүй бичвэр.' : ''}${reasons.includes('text_truncated') ? ' Мессеж таслагдсан.' : ''}</p>` : ''}
     <p class="ms-why">${media ? 'Захиалгын дунд зураг / файл ирсэн — үйлчлүүлэгчид «хараахан хэн ч үзээгүй» гэж хэлээд захиалгыг үргэлжлүүлсэн. Зургийг Messenger-ийн ирсэн мессежээс үзнэ үү. ' : ''}AI-гүй, урьдчилан бичсэн алхам — үнэлэх шаардлагагүй. Үйлчлүүлэгчийн нэр «[нэр]», утас «[утас]» гэж хадгалагдана.</p>
   </article>`;
 }

@@ -25,7 +25,8 @@
  * Текстэд ISO огноо + цаг («2026-12-02 14:30») бичихгүй — redactForLlm урт дугаар гэж нууна.
  */
 import { randomInt } from 'node:crypto';
-import { detectRiskSignals } from '../social/intents.js';
+import { isTruncatedText } from '../guardrails.js';
+import { detectRiskSignals, hasStateWord } from '../social/intents.js';
 import { HUMAN_QUICK_REPLY, handoffTemplate } from '../social/disclosure.js';
 import { handoffTopic } from '../social/handoff-topic.js';
 
@@ -47,6 +48,15 @@ const HUMAN_QR = HUMAN_QUICK_REPLY;
 const VERBS = new Set(['x', 'b', 'm', 's', 'y', 'o', 't']);
 const PRIVACY_URL = 'https://www.skinaid.mn/privacy#messenger';
 const NAME_MASK = '[нэр]';
+/**
+ * Нэрийн алхамд НЭР ГЭЖ АВААГҮЙ бичвэр (өгүүлбэр — isSentenceLike, «-тай» үг — hasStateWord, таслагдсан — isTruncatedText; engine
+ * түүнийг ажилтанд шилжүүлдэг) — хадгалалтад «[нэр]»-ийн оронд ТОГТМОЛ шошго (2026-12-20, a821453-ийн шалгалт): admin-ий картад
+ * «[нэр]» гэж харагдаад «нэрээ өгөөд захиалга дууссан» мэт уншигддаг байв. Эх бичвэр ХАДГАЛАГДАХГҮЙ хэвээр (нэр агуулж болзошгүй) —
+ * ажилтан Messenger-ээс уншина. Шинж, онош, мэдэгдэл гэсэн утгагүй.
+ */
+export const NOT_NAME_MASK = '[нэр гэж аваагүй бичвэр]';
+/** @param {unknown} text */
+export const isNotNameText = (text) => isSentenceLike(text) || hasStateWord(String(text ?? '')) || isTruncatedText(text);
 const PHONE_MASK = '[утас]';
 
 const A = 'abcdefghijklmnopqrstuvwxyz';
@@ -669,6 +679,32 @@ export function classifyPrivate(text, opt = {}) {
  * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
  */
 export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
+/**
+ * Утасны алхамд ХҮЧИНТЭЙ дугаартай хамт ирсэн, ТАНИГДААГҮЙ үлдэгдэл (2026-12-20, нийлэг шалгалт) — хоосон бол л engine захиалга
+ * үүсгэнэ; үгүй бол захиалгагүй, хариуцсан ажилтанд (FAIL-CLOSED). Өмнө нь энд ЗӨВХӨН хориглосон хэлбэрийг (өгүүлбэр, шинжийн үг —
+ * isPhoneStepSentence) хайдаг байсан тул жагсаалтад ороогүй бичвэр («99112233 халуунтай байна», үсгийн алдаатай, кирилл-латин
+ * холимог үг), нэрийн тэмдэгтэй дурын үг («Миний нэр Хялбар, утас 99112233»), өгсөн нэр + өөр үг («Бат Болд 99112233 маргааш»),
+ * таамагласан өөр нэр («Нэр Дорж Сүрэн 99112233», «99112233 Hurtsbaatar») захиалга үүсгэж, бичвэрийг хэн ч уншдаггүй байв.
+ * Танигдсан = ЗӨВШӨӨРӨГДСӨН жагсаалт (шинж, онош таамаглахгүй — үгийн утгыг тайлбарлахгүй): дугаар өгөх сул үг (PHONE_FILLER,
+ * PHONE_FILLER_LATIN), туслах үг «bn / baina», нэрийг заасан үг («нэр», «гэдэг»), мөнгөний үг, холбогдох / захиалах хэллэг
+ * (CONTACT_PHRASE_RE, LATIN_CONTACT_RE), латин жагсаалтын кирилл хос (талархал, «руу / дээр»), ганц үсэг (эхний үсэг — «Б.Болд»),
+ * захиалгад аль хэдийн ӨГСӨН нэрийн үг (жижиг / том үсгээр ч; галиг — «Bat Bold» ≠ «Бат Болд» — танигдаагүй). Дугаарын хэсэгт
+ * (phoneParts) ороогүй цифр — танигдаагүй. Эможи, цэг таслал — тооцохгүй.
+ * @returns {string[]}  танигдаагүй үгс (жижиг үсгээр)
+ */
+export function phoneStepLeftover(text, knownName = null) {
+  const s = tidy(text);
+  const parts = phoneParts(s);
+  let rest = s;
+  for (let i = parts.length - 1; i >= 0; i--) rest = `${rest.slice(0, parts[i].start)} ${rest.slice(parts[i].end)}`;
+  rest = rest.replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' ');
+  const known = new Set(String(knownName ?? '').normalize('NFKC').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean));
+  return (rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !(/^\p{L}$/u.test(w) || PHONE_STEP_WORDS.has(w) || known.has(w)));
+}
+/** phoneStepLeftover-ийн танигдсан үгс (дугаар өгөх, туслах, нэрийг заасан, мөнгөний үг + латин жагсаалтын кирилл хос) */
+const PHONE_STEP_WORDS = new Set([...PHONE_FILLER, ...PHONE_FILLER_LATIN, ...LATIN_COPULA, ...NAME_WORDS, ...MONEY_WORDS,
+  'баярлалаа', 'баярлаа', 'баярллаа', 'баяртай', 'ок', 'тийм', 'зөв', 'дээ', 'даа', 'юм', 'руу', 'рүү', 'луу', 'лүү', 'дээр',
+  'дугаарт', 'дугаараар', 'дугаарын', 'утсаар', 'утсанд']);
 /** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй яг таараагүй — таасан) талбартай */
 function classify(text, opt = {}) {
   const s = tidy(text);
@@ -748,7 +784,7 @@ export function privateMasks(state, events, now, maskUntil = null) {
     let mask = null;
     if (detectRiskSignals(text).length) {
       if (active || open || late) mask = redactPhoneParts(text);
-    } else if (active && activeNow && st.step === 'name') mask = NAME_MASK;
+    } else if (active && activeNow && st.step === 'name') mask = isNotNameText(text) ? NOT_NAME_MASK : NAME_MASK;
     else {
       const c = active || open || late ? classifyPrivate(text, { knownName: active ? st.name : null, fragments: active && st.step === 'phone' }) : null;
       if (c && (c.kind !== 'name' || active || open)) mask = c.kind === 'mixed' && !c.raw ? null : c.mask;

@@ -248,6 +248,21 @@ export function redactForLlm(text) {
 }
 
 /**
+ * Хэт урт ярианы бичвэрийг таслах (2026-12-20, нийлэг шалгалт): webhook нууцлаад 2000 тэмдэгтээр таслахад таслагдсан хэсэг
+ * (эрсдэлийн үг байж болзошгүй) кодын эрсдэл / хэлбэрийн шалгалтад хүрдэггүй байв — утасны алхамд захиалга ч үүсэж байв. Одоо
+ * таслагдсан бичвэрийн төгсгөлд ТОГТМОЛ тэмдэг: таслагдсан хэсгийг ХАДГАЛАХГҮЙ (урт нь ч биш), зөвхөн тэмдэг — policy.js
+ * (`text_truncated`), engine.js түүнийг хараад ажилтанд. Нийт урт ≤ max. Үйлчлүүлэгч тэмдгийг өөрөө бичвэл ч ажилтанд (fail-closed).
+ */
+export const TRUNCATED_MARK = ' [таслагдсан]';
+/** @param {unknown} text */
+export const isTruncatedText = (text) => String(text ?? '').includes(TRUNCATED_MARK);
+/** @param {string} text @param {number} max */
+export function clipChatText(text, max) {
+  const s = String(text ?? '');
+  return s.length <= max ? s : `${s.slice(0, Math.max(0, max - TRUNCATED_MARK.length))}${TRUNCATED_MARK}`;
+}
+
+/**
  * ЯРИАНЫ бичвэрийг нууна (webhook-ийн мессеж, echo, ботын хадгалах текст, admin-ийн туршилт / eval). ГУРВАН шат, шат бүр
  * өмнөхийн гаралт дээр (шошго цифргүй — дараагийн шат задлахгүй, зөвхөн НЭМЖ нууна):
  *   1) redactForLlm ЭХ бичвэр дээр — өмнө нуудаг байсан бүхэн нуугдсан хэвээр;

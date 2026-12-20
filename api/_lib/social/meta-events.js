@@ -15,7 +15,7 @@
  *     webhook-ийн хүсэлтийн санах ойд (webhook.js → pipeline → booking/engine.js → UB Beauty).
  */
 import { createHash, createHmac } from 'node:crypto';
-import { findPii, redactChatText } from '../guardrails.js';
+import { clipChatText, findPii, redactChatText } from '../guardrails.js';
 import { pickLivePhone } from '../booking/phone.js';
 
 /**
@@ -44,7 +44,8 @@ export function psidHash(pageId, psid, key) {
   return createHmac('sha256', key).update(`${pageId}:${psid}`).digest('hex');
 }
 
-const redact = (text) => redactChatText(str(text)).slice(0, MESSENGER_TEXT_MAX);
+// Нууцлаад таслана; таслагдсан бол төгсгөлд тогтмол тэмдэг (guardrails.js TRUNCATED_MARK) — таслагдсан хэсэг хадгалагдахгүй
+const redact = (text) => clipChatText(redactChatText(str(text)), MESSENGER_TEXT_MAX);
 
 /** mid-гүй event-ийн тогтмол түлхүүр (Meta давтан илгээвэл ижил) */
 function syntheticKey(kind, pageId, psid, ts, extra) {

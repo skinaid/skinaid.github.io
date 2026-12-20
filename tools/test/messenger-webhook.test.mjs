@@ -18,7 +18,7 @@ import {
   unansweredTail,
   unansweredUserText,
 } from '../../api/_lib/social/conversation-logic.js';
-import { redactForLlm } from '../../api/_lib/guardrails.js';
+import { redactForLlm, TRUNCATED_MARK } from '../../api/_lib/guardrails.js';
 import { classifyMetaError, createMetaClient, GRAPH_BASE, GRAPH_VERSION, MetaApiError, SUBSCRIBED_FIELDS } from '../../api/_lib/social/meta-client.js';
 
 const SECRET = "test-app-secret-not-real-0001";
@@ -116,6 +116,20 @@ test("GET verify: subscribe + зөв token → challenge; буруу token/mode,
 });
 
 // ── Задлалт ──────────────────────────────────────────────────────────────
+
+test("хэт урт текст (2026-12-20): нууцлаад 2000 тэмдэгтээр таслахад төгсгөлд тогтмол тэмдэг; таслагдсан хэсэг хадгалагдахгүй; ≤ 2000 хуучнаар; postback гарчиг ч мөн", () => {
+  const RISK = " амьсгал давчдаж байна";
+  const long = "я".repeat(2100) + RISK;
+  const msg = (text, mid = "m_long1") => ({ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, message: { mid, text } });
+  const { events } = parseWebhook(body([msg(long), msg("я".repeat(2000), "m_long2"), msg(`${"я".repeat(1990)} 99112233 ${"я".repeat(50)}`, "m_long3")]));
+  const [a, b, c] = events.map((e) => e.payload.text);
+  assert.equal(a.length, 2000);
+  assert.ok(a.endsWith(TRUNCATED_MARK) && !a.includes("амьсгал"), "таслагдсан + тэмдэг");
+  assert.equal(b, "я".repeat(2000), "яг 2000 — хуучнаар");
+  assert.ok(c.endsWith(TRUNCATED_MARK) && !/\d{4}/.test(c), "хил дээрх дугаар таслахаас ӨМНӨ нууцлагдсан");
+  const pb = parseMessagingItem({ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, postback: { mid: "m_pb1", title: long, payload: "X" } }, PAGE, false);
+  assert.ok(pb.payload.text.length === 2000 && pb.payload.text.endsWith(TRUNCATED_MARK));
+});
 
 test("текст мессеж: утас/имэйл нууцлагдана, PSID payload-д ОРОХГҮЙ, event_key = mid", () => {
   const { events } = parseWebhook(body([fx.text()]));
