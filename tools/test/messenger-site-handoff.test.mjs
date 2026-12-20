@@ -16,7 +16,8 @@ import { createPipeline } from '../../api/_lib/pipeline.js';
 import { createWebhookHandlers } from '../../api/_lib/webhook.js';
 import { createOutbound, DAILY_SEND_MAX, MAX_REPLY_AGE_MS, THREAD_DAILY_SEND_MAX } from '../../api/_lib/outbound.js';
 import { MESSENGER_MODEL } from '../../api/_lib/claude.js';
-import { psidHash } from '../../api/_lib/social/meta-events.js';
+import { PAGE_INBOX_APP_ID, psidHash } from '../../api/_lib/social/meta-events.js';
+import { MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { HUMAN_QUICK_REPLY } from '../../api/_lib/social/disclosure.js';
 import { unansweredUserText } from '../../api/_lib/social/conversation-logic.js';
 import { detectRiskSignals } from '../../api/_lib/social/intents.js';
@@ -69,7 +70,7 @@ function setup({ settings = SITE_ON, ub: ubOpt = {} } = {}) {
   if (settings) fake.seed('messenger_settings/main', settings, encodeFields);
   fake.seed('settings/site', SITE, encodeFields);
   fake.seed('settings/catalog', CATALOG, encodeFields);
-  const s = { claude: null, avail: null, metaSend: null };
+  const s = { claude: null, avail: null, metaSend: null, beforeSend: null, ubHook: null };
   const claudeCalls = [];
   const callClaude = async (req) => { claudeCalls.push(req); return s.claude ? s.claude(req) : claudeOk(); };
   const logs = [];
@@ -82,6 +83,10 @@ function setup({ settings = SITE_ON, ub: ubOpt = {} } = {}) {
   const fetchImpl = async (url, init) => {
     const u = new URL(url);
     ubReqs.push(`${init?.method ?? 'GET'} ${u.pathname.replace(/^\/api\/v1\/web/, '')}${u.search}`);
+    if (s.ubHook) {
+      const r = await s.ubHook(u);
+      if (r) return r;
+    }
     if (s.avail && u.pathname.endsWith('/availability')) {
       const r = await s.avail(u, () => fakeUb.fetchImpl(url, init));
       if (r) return r;
@@ -92,7 +97,9 @@ function setup({ settings = SITE_ON, ub: ubOpt = {} } = {}) {
   const booking = createBookingEngine({ ub, store, now: clock, log });
   const knowledge = createKnowledge(store, { now: () => now });
   const agent = createAgent({ store, knowledge, callClaude, env: ENV, now: clock, log });
-  const outbound = createOutbound({ store, env: ENV, send, now: clock, log });
+  // `beforeSend` — илгээлтийн хамгаалалт (gate / lateGate) ажиллахаас ӨМНӨ: «AI бодож байх хооронд» ирсэн ажилтны echo, өдрийн таг г.м.
+  const outboundRaw = createOutbound({ store, env: ENV, send, now: clock, log });
+  const outbound = { ...outboundRaw, sendGuarded: async (input) => { if (s.beforeSend) await s.beforeSend(input); return outboundRaw.sendGuarded(input); } };
   const pipeline = createPipeline({ store, agent, outbound, booking, ownAppId: APP, now: clock, log, sleep: async () => {} });
   const rt = { store, pipeline };
   const pending = [];
@@ -867,6 +874,115 @@ test('чатын захиалгын нэрийн алхмын хуучин то�
   t.claude = () => claudeOk({ intent: 'other', reply: 'Ойлголоо.' });
   await say(t, NAME);
   assert.ok(t.messages().some((x) => x.role === 'user' && x.text === NAME), 'цонх дууссаны дараа ч нууцалсан (хугацаа сунгасан)');
+});
+
+test('горим солигдсоны дараа чатын захиалгын нэр / утасны алхмын төлөв + энэ горимын төгсгөл / шилжүүлэлт / шинэ урсгал — илгээлт хаагдсан (ажилтан хариулсан — late gate, өдрийн таг) эсвэл Meta алдсан (алдаа, thread_owned): нууцлалын цонх хэвээр, төлөв зөвхөн хүлээгдсэнээр өөрчлөгдөнө', async () => {
+  // Ажилтны echo «AI бодож байх хооронд» ирсэн (pending; хэрэглэгчийн мессежээс 25 с хойш — автомат хариу биш)
+  const staffEcho = (s) => s.store.createEvent({ pageId: PAGE, psid: PSID, kind: 'echo', mid: `m_staff_${++seq}`, eventKey: `m_staff_${seq}`, eventTime: new Date(s.clock().getTime() - 5000), payload: { text: 'Сайн байна уу, ажилтан байна', app_id: PAGE_INBOX_APP_ID } }, HASH);
+  const blocks = {
+    none: () => {},
+    late_staff: (s) => { s.beforeSend = async () => { s.beforeSend = null; await staffEcho(s); }; },
+    day_cap: (s) => { s.beforeSend = async () => { s.beforeSend = null; s.fake.seed(`messenger_usage/${TODAY}`, { day: TODAY, sendClaims: DAILY_SEND_MAX }, encodeFields); }; },
+    meta_error: (s) => { s.metaSend = () => { throw new MetaApiError('unknown', 500, 1, null, 'synthetic'); }; },
+    thread_owned: (s) => { s.metaSend = () => { throw new MetaApiError('thread_owned', 400, 10, 2018300, 'synthetic'); }; },
+  };
+  const AGO = 30_000;
+  // Мессеж AGO-ийн өмнө ирсэн (өмнөх хариулсан мессежээс ХОЙШ — «хуучирсан» биш): ажилтны echo түүнээс 25 с хойш
+  const post1 = async (s, text, qrPayload) => { s.advance(AGO + 5000); await s.post(body([item(s, text, { qr: qrPayload, ts: s.clock().getTime() - AGO })])); };
+  const scenarios = {
+    // Хуучин урсгалын «Болих» → siteEnd (цуцлалт)
+    cancel: { step: 'name', run: (s, tok) => post1(s, 'Болих', `BK:${tok}:x`) },
+    // Хуучин товч + танихгүй бичвэр нэг багцад → siteEnd (ажилтанд, бүгд уншаагүй)
+    mixed: { step: 'phone', run: async (s, tok) => {
+      s.advance(AGO + 5000);
+      const t0 = s.clock().getTime() - AGO;
+      await s.post(body([item(s, UNKNOWN, { ts: t0 }), item(s, 'Буцах', { qr: `BK:${tok}:b`, ts: t0 + 500 })]));
+    } },
+    // Хуучин товч, UB унасан → siteFail (ажилтанд). UB-ийн кэш (5 мин) дууссаны дараа
+    fail: { step: 'name', run: async (s, tok) => {
+      s.advance(6 * 60_000);
+      s.ubHook = async (u) => (u.pathname.endsWith('/services') ? json(500, { error: { code: 'INTERNAL' } }) : null);
+      await post1(s, 'Буцах', `BK:${tok}:b`);
+    } },
+    // Хуучин товч → энэ горимын шинэ урсгал (carryMask): хариу явахгүй бол шинэ төлөв бичигдэхгүй
+    carry: { step: 'name', run: (s, tok) => post1(s, 'Буцах', `BK:${tok}:b`) },
+  };
+  for (const [sname, sc] of Object.entries(scenarios)) {
+    for (const [bname, block] of Object.entries(blocks)) {
+      const label = `${sname}/${bname}`;
+      const s = setup({ settings: TEST_ON });
+      await say(s, 'Цаг захиалмаар байна');
+      await tap(s, '1'); await tap(s, '1'); await tap(s, '12/01 Мя'); await tap(s, '14:00');
+      if (sc.step === 'phone') await say(s, NAME);
+      const legacy = s.thread().booking;
+      assert.equal(legacy.step, sc.step, label);
+      s.settings(SITE_ON);
+      s.claude = () => claudeOk({ intent: 'other', reply: 'Ойлголоо.' });
+      const sendsBefore = s.sends.length;
+      block(s);
+      await sc.run(s, legacy.token);
+      const th = s.thread();
+      const t = s.clock().getTime();
+      // Хүрсэн эсэх — ноорогийн илгээлтийн төлөв (хуурамч Meta алдаа шидэхээсээ өмнө оролдлогыг тэмдэглэдэг)
+      const draft = s.drafts().at(-1);
+      const delivered = bname === 'none';
+      assert.equal(draft.sendStatus === 'sent', delivered, `${label}: илгээлт (${JSON.stringify([draft.route, draft.reasons, draft.sendStatus, draft.sendReason])})`);
+      if (bname === 'late_staff') assert.equal(draft.sendReason, 'human_active', label);
+      if (bname === 'day_cap') assert.equal(draft.sendReason, 'day_cap', label);
+      if (bname === 'meta_error' || bname === 'thread_owned') assert.equal(draft.sendStatus, 'failed', label);
+      if (bname === 'late_staff' || bname === 'day_cap') assert.equal(s.sends.length, sendsBefore, `${label}: Meta руу оролдсон`);
+      // Нууцлалын цонх ҮРГЭЛЖ (илгээлтээс үл хамааран)
+      assert.ok(th.bkMaskUntil instanceof Date && th.bkMaskUntil.getTime() > t, `${label}: нууцлалын цонх алга (${th.bkMaskUntil})`);
+      assert.ok(th.bkMaskUntil.getTime() <= t + F.FLOW_IDLE_MS, label);
+      // Төлөв
+      const human = th.state === 'human';
+      if (sname === 'cancel') {
+        assert.equal(th.booking ?? null, null, `${label}: цуцалсан урсгал (үйлчлүүлэгчийн хүсэлт) — мессеж хүрээгүй ч арилна`);
+        assert.equal(human, bname === 'late_staff' || bname === 'thread_owned', `${label}: ярианы төлөв ${th.state}`);
+      } else if (sname === 'mixed' || sname === 'fail') {
+        assert.equal(th.booking ?? null, null, label);
+        assert.ok(human, `${label}: ажилтанд шилжих ёстой (мэдэгдэл хүрээгүй ч — handing)`);
+      } else {
+        // carry: хариу явсан бол энэ горимын шинэ төлөв; эс бөгөөс шинэ төлөв БИЧИГДЭХГҮЙ — хуучин төлөв хэвээр (ажилтан аваагүй бол)
+        if (delivered) {
+          assert.equal(th.booking.site, true, label);
+        } else if (bname === 'late_staff') {
+          assert.ok(human, label);
+          assert.equal(th.booking ?? null, null, `${label}: ажилтан авсан — cancelFields`);
+        } else {
+          assert.deepEqual(th.booking, legacy, `${label}: хуучин төлөв алдагдсан / өөрчлөгдсөн`);
+          assert.equal(human, bname === 'thread_owned', label);
+        }
+      }
+      // Бичвэр алга болоогүй: хадгалагдсан; хариу хүрээгүй бол «хариулаагүй» хэвээр (ажилтан Page Inbox-оос хариулсан late_staff-д
+      // ажилтны мөр араас нь орсон — тэр ажилтан бүх яриаг харсан)
+      if (sname === 'mixed') assert.ok(s.messages().some((m) => m.role === 'user' && m.text === UNKNOWN), `${label}: бичвэр хадгалагдаагүй`);
+      if (sname === 'mixed' && !delivered && bname !== 'late_staff') {
+        const tail = unansweredUserText(await s.store.recentTurns(HASH, 30), { pastStatus: true });
+        assert.ok(tail.includes(UNKNOWN), `${label}: хариулаагүй сүүл: ${tail}`);
+      }
+      assert.equal(s.ub.posts().length, 0, label);
+      assert.equal(s.records().length, 0, label);
+      assert.ok(!s.sends.slice(sendsBefore).some((m) => (m.buttons ?? []).some((b) => /ub_service=/.test(b.url ?? ''))), label);
+      // Дараа нь (цонхны дотор) бичсэн нэр, дугаар — хадгалалт / AI-д нууцлагдана
+      s.metaSend = null;
+      s.beforeSend = null;
+      s.ubHook = null;
+      s.advance(60_000);
+      await say(s, `Утас ${PHONE}`);
+      await say(s, NAME);
+      const dump = s.dump();
+      assert.ok(!dump.includes(PHONE) && !dump.includes(NAME), `${label}: нэр / дугаар хадгалагдсан`);
+      assert.ok(!JSON.stringify(s.claudeCalls).includes(PHONE) && !JSON.stringify(s.claudeCalls).includes(NAME), `${label}: AI руу явсан`);
+      // Хяналт (шалгалт мэдрэмжтэй эсэх): дугаарыг webhook-ийн ерөнхий шүүлтүүр ҮРГЭЛЖ нуудаг тул нэр л цонхноос хамаарна — урсгалын
+      // төлөвгүй ярианд цонх дууссаны дараа бичсэн нэр хадгалагдана (дээрх нууцлал = цонх)
+      if ((s.thread().booking ?? null) === null) {
+        s.advance(F.FLOW_IDLE_MS);
+        await say(s, NAME);
+        assert.ok(s.messages().some((m) => m.role === 'user' && m.text === NAME), `${label}: цонх дууссан ч нууцалсан (хяналт)`);
+      }
+    }
+  }
 });
 
 test('хугацаа: энэ горимын төлөв 30 мин идэвхгүй бол дуусна (хуучин товч → «хугацаа дууссан» + шинэ урсгал); bkExpireAt-тай', async () => {
