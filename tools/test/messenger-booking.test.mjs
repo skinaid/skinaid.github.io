@@ -2355,6 +2355,32 @@ test('«“…” — таны нэр мөн үү?» асуултад ГАРАА
   assert.match((await say(o, NAME)).text, /• Нэр: Бат Болд\n/);
 });
 
+test('нэрийн алхам (2026-12-20): «Тиймээ шүү дээ», «Заа шүү дээ», «Тиймээ тиймээ» — тийм / үгүй гэсэн хариу + сул үг нэр БИШ (дахин асууна); «Халуунтай байна» — нэр биш, ажилтанд', async () => {
+  // Өмнө нь «Тийм шүү дээ» л (NOT_NAME-ийн «тийм») хасагдаж, «Тиймээ шүү дээ» нэр болж захиалгад бичигддэг байв
+  for (const t of ['Тиймээ шүү дээ', 'Тиймээ шүү', 'Тиймээ дээ', 'Тиймээ ш дээ', 'Тиймээ шд', 'Тийм ээ шүү дээ', 'Заа шүү дээ', 'Заа даа', 'Ок шүү дээ',
+    'Тиймээ тиймээ', 'Заа заа', 'Үгүйээ шүү дээ', 'Тиймээ Шүү Дээ', 'ТИЙМЭЭ ШҮҮ ДЭЭ', 'Tiimee shuu dee', 'Zaa shuu dee']) {
+    assert.equal(F.parseName(t), null, t);
+    assert.equal(F.isClearlyName(t), false, `${t}: утасны алхамд нэр гэж авахгүй`);
+  }
+  // Хариу биш үг нэг ч байвал хуучнаар нэр: хариу үгтэй төстэй нэр, хариу + нэр, нэр + сул үг
+  for (const t of ['Заяа', 'Мөнхөө', 'Даваа', 'Заан', 'Шүүдэр', 'Тиймээ Бат', 'Ок Бат', 'Бат шүү дээ', 'Mun Erdene', 'Daa Bold']) assert.notEqual(F.parseName(t), null, t);
+  // Engine: нэрийг дахин асууна — захиалгад нэр бичигдэхгүй, AI-гүй; дараа нь бичсэн нэр л нэр болно
+  for (const t of ['Тиймээ шүү дээ', 'Заа шүү дээ', 'Тиймээ тиймээ']) {
+    const u = setup();
+    await toName(u);
+    const calls = u.claudeCalls.length;
+    assert.ok((await say(u, t)).text.startsWith(F.NOTICE.nameRetry), t);
+    assert.deepEqual([u.thread().state, u.thread().booking.step, u.thread().booking.name ?? null, u.claudeCalls.length, u.ub.posts().length], ['bot', 'name', null, calls, 0], t);
+    assert.match((await say(u, NAME)).text, /• Нэр: Бат Болд\n/, t);
+  }
+  // «Халуунтай байна» (кодын шинэ халууралтын дохио; өмнө нь нэр «Халуунтай» болдог байв) — эрсдэлийн зам: AI «мэнд» гэсэн ч ажилтанд, захиалгагүй
+  const r = setup();
+  await toName(r);
+  r.claude = () => claudeOk({ intent: 'greeting', reply: 'Сайн байна уу!' });
+  await say(r, 'Халуунтай байна');
+  assert.deepEqual([r.thread().state, r.thread().booking, lastDraft(r).signals.includes('side_effect'), r.ub.posts().length], ['human', null, true, 0]);
+});
+
 test('зураг урсгалын дунд (аудит 2026-12-07): үйлчилгээ захиалга авахгүй болсон үед ч «хэн ч үзээгүй» сануулга үлдэнэ; эхний зургийн хариу урсгалыг дуусгасны дараах дараалсан зураг = мөн л нэг удаа; цаг хадгалах хугацаа дууссаны дараах хоёр дахь зурагт «захиалга хэвээр» гэж амлахгүй', async () => {
   const PAYN = F.mediaPayNotice();
   // Өдрийн алхамд зураг ирэх үед үйлчилгээ үзүүлэх ажилтангүй болсон (UB Beauty-д өөрчилсөн): алхам ангилал руу буцна —

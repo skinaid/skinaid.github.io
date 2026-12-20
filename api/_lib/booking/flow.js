@@ -240,6 +240,21 @@ const nameCore = (text) => String(text ?? '').normalize('NFKC').replace(/\s+/g, 
   .replace(/\s+(?:гэдэг|гэнэ|байна|шүү)$/iu, '')
   .trim();
 
+/** Тийм / үгүй гэсэн хариуны хажуугийн сул үг («шүү дээ», «даа», «ээ», «байна»; латин галиг ч) — answerOnly-д */
+const ANSWER_PARTICLES = new Set(['шүү', 'шү', 'ш', 'дээ', 'даа', 'доо', 'дөө', 'шдээ', 'шд', 'ээ', 'аа', 'оо', 'байна', 'бна',
+  'shuu', 'shu', 'dee', 'daa', 'doo', 'shde', 'shd', 'sd', 'ee', 'aa', 'oo', 'baina', 'bna', 'bn']);
+/**
+ * Үг бүр нь тийм / үгүй гэсэн хариу (parseAskAnswer) эсвэл сул үг, дор хаяж нэг нь хариу: «Тиймээ шүү дээ», «Заа шүү дээ»,
+ * «Тиймээ тиймээ», «Tiimee shuu dee» — нэр БИШ (2026-12-20: нэр болж хадгалагддаг байв; «Тийм шүү дээ» зөвхөн NOT_NAME-ийн
+ * «тийм»-ээр хасагддаг байв). Хариу биш үг нэг ч байвал («Тиймээ Бат») хуучнаар. Нэр агуулаагүй тул нууцлалын маскаас хасагдах нь аюулгүй
+ * @param {string[]} words
+ */
+const answerOnly = (words) => {
+  const plain = words.map((w) => w.toLowerCase().replace(/[.-]/g, ''));
+  return plain.some((w) => !ANSWER_PARTICLES.has(w) && parseAskAnswer(w) !== null)
+    && plain.every((w) => ANSWER_PARTICLES.has(w) || parseAskAnswer(w) !== null);
+};
+
 export function parseName(text) {
   const s = nameCore(text);
   if (s.length < 2 || s.length > 60) return null;
@@ -248,7 +263,7 @@ export function parseName(text) {
   if (words.length > 4 || !words.some((w) => w.replace(/[.-]/g, '').length >= 2)) return null;
   if (words.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[.-]/g, '')))) return null;
   // «Мөн», «Угуй», «Бишээ», «Ок», «Bish» — тийм / үгүй гэсэн хариу нэр БИШ (ямар ч алхамд)
-  if (parseAskAnswer(s)) return null;
+  if (parseAskAnswer(s) || answerOnly(words)) return null;
   if (detectRiskSignals(s).length) return null;
   return s;
 }
