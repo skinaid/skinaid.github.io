@@ -20,7 +20,7 @@
  *     Туслахын нэр (disclosure.js ASSISTANT_NAME) мэдлэгийн блокт — тогтмол блок эмнэлэг, нэрээс хамаарахгүй хэвээр.
  */
 import { createHash } from 'node:crypto';
-import { assertNoForbiddenSources, assertNoPii, findPii } from '../guardrails.js';
+import { assertNoForbiddenSources, assertNoPii, findPii, redactChatText } from '../guardrails.js';
 import { INTENT_KEYS } from './intents.js';
 import { ASSISTANT_NAME } from './disclosure.js';
 
@@ -123,14 +123,16 @@ export const knowledgeRev = (knowledge, examples) => createHash('sha256').update
 const FROM = { user: 'үйлчлүүлэгч', staff: 'ажилтан', automation: 'Meta автомат хариу', bot: 'AI туслах' };
 
 /**
- * Ярианы сүүлийн мөрүүд → prompt. Мөрүүд НУУЦАЛСАН текст байх ёстой (assertNoPii шалгана).
+ * Ярианы сүүлийн мөрүүд → prompt. Мөрүүд НУУЦАЛСАН текст байх ёстой (assertNoPii шалгана). Мөр бүрийг таслаад ДАХИН нууна
+ * (redactChatText, 2026-12-20): таслалт шинэ хил үүсгэж болно («… 50 000 000₮»-ийн ₮ тасарвал «50 000 000» утас болно), хуучин
+ * дүрмээр хадгалсан текстэд AI-ийн хүсэлтийг унагах дугаар үлдсэн байж болно; аль хэдийн нуусан текст өөрчлөгдөхгүй.
  * @param {{ catalog: import('./catalog-safe.js').SocialCatalog, examples?: readonly import('./examples.js').PromptExample[],
  *   turns: readonly { role: string, text: string, attachments?: readonly string[] }[] }} input
  */
 export function buildSocialRequest(input) {
   const turns = input.turns.slice(-SOCIAL_MAX_TURNS).map((t) => {
     const att = (t.attachments ?? []).slice(0, 5);
-    const text = String(t.text ?? '').slice(0, SOCIAL_TURN_CHARS);
+    const text = redactChatText(String(t.text ?? '').slice(0, SOCIAL_TURN_CHARS));
     return {
       from: FROM[t.role] ?? 'AI туслах',
       text: text || (att.length ? `(${att.join(', ')} илгээсэн — агуулгыг харахгүй)` : ''),
