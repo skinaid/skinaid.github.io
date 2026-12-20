@@ -47,7 +47,7 @@ tools/leak-scan.mjs           — pre-push: push хийх commit бүрийн co
 emchilgee/                    — Эмчилгээний хуудсууд ба hub (build үүсгэнэ — гараар бүү засаарай)
 content/site.mjs              — Эмнэлгийн баталгаатай мэдээлэл (NAP, JSON-LD), байнгын хуудсууд, footer
 content/home.json             — Нүүрний hero + «Зөвлөгөө» картуудын СТАТИК хувилбар (= Firestore settings/home-ийн бүтэц)
-content/pipeline.mjs          — 14 эмчилгээний хуудасны төлөвлөгөө (түлхүүр үг, долоо хоног, үйлчилгээ, хуучин URL)
+content/pipeline.mjs          — 15 эмчилгээний хуудасны төлөвлөгөө (түлхүүр үг, долоо хоног, үйлчилгээ, хуучин URL)
 content/pages/*.mjs           — ЗӨВХӨН эмчийн баталсан эмчилгээний хуудас (repo нийтэд нээлттэй!)
 content/doctors.mjs           — Хянагч эмч нар (нэр, цол, нэр гаргах зөвшөөрлийн огноо)
 content/hub.mjs               — /emchilgee жагсаалтын текст
