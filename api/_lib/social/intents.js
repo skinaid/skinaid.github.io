@@ -419,20 +419,37 @@ const PATTERNS = [
 /** «14 настай», «16 настай охин» — 18-аас доош нас дурдсан бол sensitive_group */
 const AGE_RE = /(?<!\d)(\d{1,2})\s*(?:нас|настай|наст)/giu;
 
+/** Латин «баярлалаа»-гийн бичлэгүүд (HARMLESS_FOREIGN, «их баярлалаа» хэлц; latin-catalog.js COURTESY_PHRASES-тэй ижил — тест тулгана) */
+const LATIN_THANKS = ['bayarlalaa', 'bayarllaa', 'bayrlalaa', 'bayrllaa', 'bayarlaa', 'bayrlaa', 'bairlalaa', 'bairllaa', 'barlalaa', 'bayarlala', 'bayrlala'];
 /** Аюулгүй, богино гадаад / галиг үг — мэнд, талархал, зөвшөөрөл («ok», «hi», «sain bn uu», «za», «bayarlalaa») гэхэд
- *  ажилтанд шилжүүлэхгүй. ЗӨВХӨН эрсдэлийн утга авч чадахгүй үг (эмчилгээ, мөнгө, бие, хүсэлтийн үг ЭНД ОРОХГҮЙ). */
+ *  ажилтанд шилжүүлэхгүй. ЗӨВХӨН эрсдэлийн утга авч чадахгүй үг (эмчилгээ, мөнгө, бие, хүсэлтийн үг ЭНД ОРОХГҮЙ).
+ *  2026-12-20 (эзэмшигч: 12-19-нд латин мэнд «Sain bainuu» ерөнхий шилжүүлэлт авсан): мэнд, талархал, салах ёсны түгээмэл бичлэг.
+ *  Цаг, асуулт, хэмжээний утгатай үг ЭНД ОРОХГҮЙ («hezee», «ajillah», «oroin», «ugluu», «ih» — «oroin mend», «ih bayarlalaa»
+ *  ЗӨВХӨН хэлцээрээ, GREETING_PHRASE_RE). latin-catalog.js COURTESY_PHRASES-ийн хэлц бүр энд уншигдана (тест тулгана). */
 const HARMLESS_FOREIGN = new Set([
   'ok', 'okay', 'okey', 'hi', 'hello', 'hey', 'thanks', 'thank', 'you', 'thx', 'tnx', 'ty', 'bye', 'yes', 'no', 'pls',
   'sain', 'sn', 'bn', 'bna', 'baina', 'bnu', 'bnuu', 'uu', 'yy', 'snu', 'sainuu', 'za', 'zaa', 'zaza', 'tiim', 'tim',
-  'bayarlalaa', 'bayarllaa', 'bayrlalaa', 'bayarlaa', 'bayrlaa',
+  ...LATIN_THANKS,
+  'bainuu', 'bainu', 'sainbainuu', 'sainbaina', 'sainbainu', 'sainbnuu', 'sainbnu', 'snbnu', 'snbnuu', 'snuu', 'sainu', 'baitsgaana', 'baitsgaanuu',
+  'mend', 'mendee', 'helo', 'hallo', 'please', 'plz', 'thnx', 'thanx', 'thnks', 'tnks', 'thankyou', 'bayartai',
 ]);
+/**
+ * Олон үгт мэнд / талархал — эхний үг нь дангаараа аюулгүй БИШ (цаг «oroin», «ugluunii»; эрчимжүүлэгч «ih», «mash»): ЗӨВХӨН энэ
+ * хэлцээрээ («Ugluunii mend», «Oroin mendee», «Ih bayarlalaa», «mash ikh bayarlalaaa»). «oroin 7 tsagt», «ih havdsan» — үгүй.
+ */
+const GREETING_PHRASE_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:(?:ugluunii|ugluuni|ogloonii|oglooni|udriin|odriin|oroin)\s+mend(?:ee)?|(?:mash\s+)?(?:ih|ikh)\s+(?:${LATIN_THANKS.join('|')})a*)(?![\p{L}\p{N}])`, 'giu');
+/** Сунжруулсан бичлэг («bayarlalaaa», «zaaa», «okkk»): ижил үсэг 3+ дараалсан цувааг 2, эсвэл 1 болгосон хэлбэрүүд; цуваагүй бол [] */
+const stretchForms = (/** @type {string} */ w) => (/(\p{L})\1\1/u.test(w) ? [w.replace(/(\p{L})\1{2,}/gu, '$1$1'), w.replace(/(\p{L})\1{2,}/gu, '$1')] : []);
+/** Аюулгүй жагсаалтын үг эсвэл түүний сунжруулсан бичлэг (жагсаалтаас гадуурх үгийг ҮЛ тааруулна) */
+const harmlessForeign = (/** @type {string} */ w) => HARMLESS_FOREIGN.has(w) || stretchForms(w).some((f) => HARMLESS_FOREIGN.has(f));
 
 /**
  * Мессежид КОД ТАНИХГҮЙ кирилл биш үг (латин галиг, англи, бусад бичиг) байгаа эсэх. Дээрх эрсдэлийн дохионы бүх загвар
  * кирилл монгол үгээр бичигдсэн тул «nuur havdaad bn», «mungu butsaaj avmaar bn», «нүүр havdsan» зэргийг КОД барьж
  * чадахгүй (аудит 2026-11-26) — «Автомат» горимд ийм мессежид AI шууд хариулахгүй, ажилтанд шилжүүлнэ (policy.js).
  * Дүрэм: кирилл биш үг (≥ 2 үсэг) НЭГ л байвал — дараахаас бусад:
- *   · мэнд/талархал/зөвшөөрлийн аюулгүй үгс (HARMLESS_FOREIGN: «ok», «sain bn uu», «za bayarlalaa»);
+ *   · мэнд/талархал/зөвшөөрлийн аюулгүй үгс (HARMLESS_FOREIGN: «ok», «sain bn uu», «za bayarlalaa», «Sain bainuu»; сунжруулсан
+ *     бичлэг «bayarlalaaa»; олон үгт мэнд «Ugluunii mend», «Ih bayarlalaa» — GREETING_PHRASE_RE);
  *   · эмнэлгийн ӨӨРИЙН мэдлэгт (каталог, FAQ, хуудас — `knownText`) байгаа үг: брэнд, үйлчилгээний нэр («Botox», «HIFU»).
  * Тоон харьцаанд суурилсан таамаг БИШ — холимог бичвэрт ганц эрсдэлтэй латин үг («Сайн уу, havdsan») ч баригдана.
  * Нууцлалын тэмдэг («[утас]», «[имэйл]») үгэнд тоологдохгүй.
@@ -457,7 +474,7 @@ export const nonCyrillicWords = (text) => (withoutPlaceholders(text).match(/\p{L
  * холимог мессеж мэдлэгт байдаг үгсээс бүтвэл шалгалтыг давдаг байв (хяналт 2026-12-20).
  * @param {string} text @returns {string[]}
  */
-export const foreignWords = (text) => nonCyrillicWords(text).filter((w) => !HARMLESS_FOREIGN.has(w));
+export const foreignWords = (text) => nonCyrillicWords(String(text ?? '').replace(GREETING_PHRASE_RE, ' ')).filter((w) => !harmlessForeign(w));
 /** Кирилл үг (≥ 2 үсэг дараалан, нууцлалын тэмдгээс гадна) байгаа эсэх — кодын эрсдэлийн дохио уншиж чадах хэсэг */
 export const hasCyrillicWord = (text) => /\p{Script=Cyrillic}{2,}/u.test(withoutPlaceholders(text));
 /**

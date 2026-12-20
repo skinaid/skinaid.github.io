@@ -86,6 +86,8 @@ const END_WORDS = Object.freeze(['ve', 'be', 'we', 'bol', 'yum', 'ym']);
 const TANAI_WORDS = Object.freeze(['tanai', 'tanaid']);
 /** Нэрт залгасан харьяалахын нөхцөл («TCA Peel-iin une») — нэрийн ШУУД ард, үнийн асуултын өмнө л */
 const GENITIVE_WORDS = Object.freeze(['iin', 'nii', 'yn', 'in']);
+/** «Баярлалаа»-гийн бичлэгүүд (intents.js LATIN_THANKS-тэй ижил — тест тулгана) */
+const THANKS_WORDS = ['bayarlalaa', 'bayarllaa', 'bayrlalaa', 'bayrllaa', 'bayarlaa', 'bayrlaa', 'bairlalaa', 'bairllaa', 'barlalaa', 'bayarlala', 'bayrlala'];
 /**
  * Мэнд, талархал, хүсэлтийн хэлц — мессежийн ЭХЭНД эсвэл ТӨГСГӨЛД л (асуултын дунд биш: «TCA Peel sain baigaa yu» = сайн байгаа
  * юу). Зөвшөөрөл, үгүйсгэл («ok», «za», «tiim», «yes», «no») энд БИШ: өмнөх мессежийн хариу байж болно (утга нь кодод тодорхойгүй).
@@ -93,7 +95,13 @@ const GENITIVE_WORDS = Object.freeze(['iin', 'nii', 'yn', 'in']);
 const COURTESY_PHRASES = Object.freeze([
   'sain baina uu', 'sain bn uu', 'sain bna uu', 'sn bn uu', 'sn bna uu', 'sain uu', 'sn uu', 'sain bnu', 'sain bnuu', 'sn bnu', 'sn bnuu',
   'sainuu', 'snu', 'hi', 'hello', 'hey',
-  'bayarlalaa', 'bayarllaa', 'bayrlalaa', 'bayarlaa', 'bayrlaa', 'thanks', 'thank you', 'thx', 'tnx', 'ty', 'pls', 'please', 'plz',
+  // 2026-12-20 (эзэмшигч: 12-19-нд «Sain bainuu» ерөнхий шилжүүлэлт авсан) — intents.js HARMLESS_FOREIGN / GREETING_PHRASE_RE-тэй нэг
+  // бичлэг: энд байгаа хэлц бүр дангаараа уншигдана, тэнд нэмсэн мэнд / талархал бүр энд ч (тест тулгана)
+  'sain bainuu', 'sain bainu', 'sn bainuu', 'sn bainu', 'sainbainuu', 'sainbaina uu', 'sainbainu', 'sainbnuu', 'sainbnu', 'snbnu', 'snbnuu',
+  'snuu', 'sainu', 'sain baitsgaana uu', 'sain baitsgaanuu', 'mend', 'mendee', 'helo', 'hallo',
+  ...['ugluunii', 'ugluuni', 'ogloonii', 'oglooni', 'udriin', 'odriin', 'oroin'].flatMap((d) => [`${d} mend`, `${d} mendee`]),
+  ...THANKS_WORDS, ...THANKS_WORDS.flatMap((t) => [`ih ${t}`, `ikh ${t}`, `mash ih ${t}`, `mash ikh ${t}`]),
+  'thanks', 'thank you', 'thankyou', 'thx', 'thnx', 'thanx', 'thnks', 'tnx', 'tnks', 'ty', 'pls', 'please', 'plz', 'bayartai',
 ]);
 
 // ── Б зам: холимог мессежийн (кирилл өгүүлбэр + латин нэр) асуултын байрлалын хаалттай дүрэм ─────────────────────────────────────
@@ -166,6 +174,17 @@ const TANAI = new Set(TANAI_WORDS);
 const GENITIVE = new Set(GENITIVE_WORDS);
 const PHRASES = COURTESY_PHRASES.map((p) => p.split(' ')).sort((a, b) => b.length - a.length);
 const COURTESY_WORDS = new Set(PHRASES.flat());
+/** Мэнд / талархлын ЗӨВХӨН үг — асуултын дүрмийн үг биш («uu» = асуух сул үг ч): сунжруулсан бичлэгийг ЗӨВХӨН эдгээр рүү буулгана */
+const COURTESY_ONLY = new Set([...COURTESY_WORDS].filter((w) => ![PRICE, QUANTITY, WHICH, EXIST, YESNO, END, TANAI, GENITIVE].some((set) => set.has(w))));
+/**
+ * Сунжруулсан мэнд / талархал («bayarlalaaa», «sain bainuuu», «heyyy») → жагсаалтын хэлбэр: ижил үсэг 3+ дараалсныг 2, эсвэл 1 болгосон
+ * хэлбэр COURTESY_ONLY-д байвал (intents.js harmlessForeign-тэй ижил дүрэм). Үнэ, асуултын үгийг сунжруулбал танихгүй (ажилтанд).
+ * @param {string} t
+ */
+const courtesyToken = (t) => {
+  if (COURTESY_WORDS.has(t) || !/([a-z])\1\1/.test(t)) return t;
+  return [t.replace(/([a-z])\1{2,}/g, '$1$1'), t.replace(/([a-z])\1{2,}/g, '$1')].find((f) => COURTESY_ONLY.has(f)) ?? t;
+};
 const LATIN_KNOWN = new Set([...PRICE_WORDS, ...QUANTITY_WORDS, ...WHICH_WORDS, ...EXIST_WORDS, ...YESNO_WORDS, ...END_WORDS, ...TANAI_WORDS,
   ...GENITIVE_WORDS, 'ni', ...PHRASES.flat()]);
 const CY_PRICE_SET = new Set(CY_PRICE);
@@ -400,8 +419,9 @@ export function latinCatalogMatch({ text, rows }) {
   // 2–3. Ганц тодорхой үйлчилгээ (цифр нэрэндээ холбогдсон)
   const id = identifyService(tokens, rows, ['service:']);
   if (!id.ok || !id.row) return no(id.why);
-  const pre = tokens.slice(0, id.start);
-  const post = tokens.slice(id.start + id.len);
+  // Нэрээс гадуурх токен: сунжруулсан мэнд / талархлыг жагсаалтын хэлбэрт («bayarlalaaa» → bayarlalaa; бусад үг хэвээр)
+  const pre = tokens.slice(0, id.start).map(courtesyToken);
+  const post = tokens.slice(id.start + id.len).map(courtesyToken);
   const rest = [...pre, ...post];
   // 4. Үлдсэн үг бүр хаалттай жагсаалтаас
   if (rest.some((w) => !LATIN_KNOWN.has(w))) return no('extra_word');
@@ -648,7 +668,7 @@ export function mixedCatalogText({ text, rows }) {
   const latin = tokens.filter((t) => isLatinToken(t) || isDigitToken(t));
   const id = identifyService(latin, rows, ['service:', 'package:']);
   if (!id.ok || !id.row) return no(id.why);
-  if (latin.some((w, i) => (i < id.start || i >= id.start + id.len) && !COURTESY_WORDS.has(w))) return no('extra_word');
+  if (latin.some((w, i) => (i < id.start || i >= id.start + id.len) && !COURTESY_WORDS.has(courtesyToken(w)))) return no('extra_word');
   // Кирилл үг бүр хаалттай жагсаалт эсвэл ТЭР мөрийн нэрийн үг (өөр мөрийн кирилл нэр → ажилтанд)
   const own = new Set(String(id.row.name ?? '').toLowerCase().match(/[а-яёөү]+/g) ?? []);
   const cyr = tokens.filter((t) => /^[а-яёөү]/.test(t));

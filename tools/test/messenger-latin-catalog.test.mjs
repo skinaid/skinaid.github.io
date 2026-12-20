@@ -16,7 +16,7 @@ import { createOutbound } from '../../api/_lib/outbound.js';
 import { MESSENGER_MODEL } from '../../api/_lib/claude.js';
 import { psidHash } from '../../api/_lib/social/meta-events.js';
 import { aiIntro, HANDOFF_REPLY, urgentReply } from '../../api/_lib/social/disclosure.js';
-import { detectRiskSignals, isForeignScript } from '../../api/_lib/social/intents.js';
+import { detectRiskSignals, foreignWords, isForeignScript } from '../../api/_lib/social/intents.js';
 import { decideReply, decideReplyWithCatalog, readableScript, scriptCheck } from '../../api/_lib/social/policy.js';
 import { hasBlocking, lintDraft } from '../../api/_lib/guardrails.js';
 import {
@@ -906,4 +906,101 @@ test('урсгал: сүүдэр горимд юу ч илгээхгүй, заг
   assert.equal(d.route, 'auto_candidate');
   assert.equal(d.replySource ?? null, null);
   assert.ok(d.wouldSend.includes(TCA_AI));
+});
+
+// ── Латин мэнд, талархал (2026-12-20, эзэмшигч: 12-19-нд «Sain bainuu» ерөнхий шилжүүлэлт авсан) ─────────────────────────────────
+
+/** Шинэ мэнд / талархлын бичлэг бүр (дангаараа уншигдана; каталогийн асуултын эхэнд / төгсгөлд загварт саад биш) */
+const NEW_GREETINGS = ['Sain bainuu', 'sain bainu', 'Sn bainuu', 'Sainbainuu', 'Sainbaina uu', 'sainbainu', 'Sainbnuu', 'sainbnu', 'Snbnu', 'snbnuu', 'Snuu', 'Sainu',
+  'Sain baitsgaana uu', 'sain baitsgaanuu', 'Mend', 'Mendee', 'Helo', 'Hallo', 'Ugluunii mend', 'ugluuni mend', 'Ogloonii mendee', 'oglooni mend', 'Udriin mend',
+  'odriin mend', 'Oroin mend', 'Bairlalaa', 'bairllaa', 'Barlalaa', 'Bayrllaa', 'bayarlala', 'bayrlala', 'Ih bayarlalaa', 'ikh bayrlalaa', 'Mash ih bayarlalaa',
+  'mash ikh barlalaa', 'Thnx', 'thanx', 'Thnks', 'tnks', 'Thankyou', 'please', 'Plz', 'Bayartai'];
+const GREETING_AI = { intent: 'greeting', reply: 'Сайн байна уу! Танд юугаар туслах вэ?', source_ids: [] };
+
+test('латин мэнд, талархал (2026-12-20): шинэ бичлэг, сунжруулсан, олон үгт мэнд — уншигдана (AI-ийн мэндийн хариу хуучнаар); асуулт, цаг, шинж, хүсэлттэй бол ажилтанд хэвээр', () => {
+  for (const t of [...NEW_GREETINGS, 'Sain bainuu?', 'SAIN BAINUU', 'Sain bainuu, bayarlalaa', 'Sain bainuu 🙂', 'Bayarlalaaaa', 'Sain bainuuu', 'mash ikh bayarlalaaa', 'Zaaa', 'Okkk',
+    'Heyyy', 'Hiii', 'Thxxx 🙏', 'ugluunii  mend']) {
+    assert.deepEqual(foreignWords(t), [], t);
+    assert.deepEqual(scriptCheck({ userText: t }), { readable: true, why: '' }, t);
+    assert.equal(isForeignScript(t), false, t);
+    assert.equal(decideReply(input(t, GREETING_AI)).route, 'auto_candidate', t);
+  }
+  // Мэнд + асуулт / цаг / шинж / хүсэлт; дангаараа утгатай үг («oroin» = орой, «ih» = их) хэлцгүй бол; сунжруулсан бусад үг → ажилтанд
+  for (const [t, left] of [
+    ['Hezee ajillah ve', ['hezee', 'ajillah', 've']],
+    ['Sain bainuu, hezee ajillah ve', ['hezee', 'ajillah', 've']],
+    ['Sain bainuu une hed ve', ['une', 'hed', 've']],
+    ['Sain bainuu, nuur havdaad bn', ['nuur', 'havdaad']],
+    ['Bayarlalaa, tsag avya', ['tsag', 'avya']],
+    ['Ugluunii mend, jiremsen hun laser hiilgej boloh uu', ['jiremsen', 'hun', 'laser', 'hiilgej', 'boloh']],
+    ['Bayartai, mungu butsaaj avna', ['mungu', 'butsaaj', 'avna']],
+    ['Mend muu bn', ['muu']],
+    ['oroin', ['oroin']],
+    ['oroin 7 tsagt', ['oroin', 'tsagt']],
+    ['ugluunii tsag', ['ugluunii', 'tsag']],
+    ['ih', ['ih']],
+    ['ih havdsan', ['ih', 'havdsan']],
+    ['mash ih ovdoj bn', ['mash', 'ih', 'ovdoj']],
+    ['xugluunii mend', ['xugluunii']],
+    ['havdaaad bna', ['havdaaad']],
+    ['uneee hed ve', ['uneee', 'hed', 've']],
+    ['Okkk tsag avya', ['tsag', 'avya']],
+  ]) {
+    assert.deepEqual(foreignWords(t), left, t);
+    assert.deepEqual(decideReply(input(t, GREETING_AI)).reasons, ['foreign_script'], t);
+  }
+  // Сүүдэрт хуучнаар (бичвэрийн хил «Автомат»-д л)
+  assert.equal(decideReply(input('Sain bainuu, hezee ajillah ve', GREETING_AI, { mode: 'shadow' })).route, 'auto_candidate');
+});
+
+test('латин мэнд: хоёр жагсаалт нэг (intents.js аюулгүй үг ↔ latin-catalog.js загварын мэнд) — загварын хэлц бүр дангаараа уншигдана, шинэ мэнд бүр каталогийн асуултын эхэнд / төгсгөлд загварт саад биш; сунжруулалт зөвхөн мэнд рүү', () => {
+  for (const ph of LATIN_CATALOG_VOCAB.courtesy) assert.deepEqual(foreignWords(ph), [], ph);
+  // «Баярлалаа»-гийн 11 бичлэг хоёр модульд ижил (дангаараа, «их / маш их …» хэлцээр, асуултын төгсгөлд)
+  for (const t of ['bayarlalaa', 'bayarllaa', 'bayrlalaa', 'bayrllaa', 'bayarlaa', 'bayrlaa', 'bairlalaa', 'bairllaa', 'barlalaa', 'bayarlala', 'bayrlala']) {
+    for (const g of [t, `ih ${t}`, `ikh ${t}`, `mash ih ${t}`, `mash ikh ${t}`]) {
+      assert.deepEqual(foreignWords(g), [], g);
+      assert.equal(latinCatalogMatch({ text: `TCA Peel une hed ve ${g}`, rows: ROWS }).ok, true, g);
+    }
+  }
+  for (const g of [...NEW_GREETINGS, 'Sain bainuuu', 'Bayarlalaaaa', 'Ih bayarlalaaa', 'Heyyy']) {
+    for (const text of [`${g}, TCA Peel une hed ve`, `TCA Peel une hed ve, ${g}`]) {
+      const m = latinCatalogMatch({ text, rows: ROWS });
+      assert.deepEqual([m.ok, m.why, m.question], [true, '', 'price'], text);
+    }
+    assert.equal(mixedCatalogText({ text: `${g}, TCA Peel цаг авъя`, rows: ROWS }).ok, true, `урсгалын нөхцөл: ${g}`);
+  }
+  // Сунжруулалт асуултын үгэнд хүрэхгүй; дангаараа утгатай үг хэлцгүй бол мэнд биш; мэнд асуултын дунд биш
+  for (const [text, why] of [['TCA Peel une hed veee', 'extra_word'], ['TCA Peel baigaa uuu', 'extra_word'], ['sain baina uuu TCA Peel une hed ve', 'extra_word'],
+    ['oroin TCA Peel une hed ve', 'question_form'], ['ih TCA Peel une hed ve', 'question_form'], ['TCA Peel bainuu', 'no_question'], ['TCA Peel une hed ve bainuu', 'question_form'],
+    ['TCA Peel une bainuu hed ve', 'question_form']]) {
+    assert.equal(latinCatalogMatch({ text, rows: ROWS }).why, why, text);
+  }
+  assert.equal(mixedCatalogText({ text: 'okkk TCA Peel цаг авъя', rows: ROWS }).why, 'extra_word', 'зөвшөөрлийн үг урсгалын нөхцөлд мэнд биш');
+  // Б зам (холимог асуулт) хуучнаар: нэрээс гадуурх латин үг (мэнд ч) → ажилтанд
+  assert.equal(mixedCatalogMatch({ text: 'Sain bainuu, TCA Peel-ийн үнэ хэд вэ', rows: ROWS }).why, 'extra_word');
+});
+
+test('урсгал: латин мэнд («Sain bainuu», «Ugluunii mend», «Ih bayarlalaaa») → AI-ийн мэндийн хариу явна (өмнө нь ажилтанд); мэнд + асуулт / шинж → ажилтанд; мэнд + каталогийн асуулт → загвар; сүүдэрт илгээхгүй', async () => {
+  for (const text of ['Sain bainuu', 'Ugluunii mend', 'Ih bayarlalaaa', 'Snbnu']) {
+    const s = setup({ ai: GREETING_AI });
+    await s.post(text);
+    assert.equal(s.sends.length, 1, text);
+    assert.ok(s.sends[0].text.includes('Танд юугаар туслах вэ?'), `${text}: ${s.sends[0].text}`);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.reasons, d.replySource ?? null], ['auto_candidate', [], null], text);
+  }
+  await assertHandoff('Sain bainuu, hezee ajillah ve', { ai: GREETING_AI });
+  const r = setup({ ai: GREETING_AI });
+  await r.post('Sain bainuu, nuur havdaad bn');
+  assert.equal(r.sends.length, 1);
+  assert.ok(!r.sends[0].text.includes(GREETING_AI.reply), r.sends[0].text);
+  assert.deepEqual([r.drafts()[0].route, r.drafts()[0].reasons.includes('foreign_script')], ['handoff', true]);
+  const t = setup();
+  await t.post('Sain bainuuu, TCA Peel une hed ve');
+  assert.equal(t.sends.length, 1);
+  assert.ok(t.sends[0].text.includes(TCA) && !t.sends[0].text.includes(TCA_AI), t.sends[0].text);
+  assert.equal(t.drafts()[0].replySource, 'latin_catalog');
+  const sh = setup({ settings: { ...AUTO, mode: 'shadow' }, ai: GREETING_AI });
+  await sh.post('Sain bainuu');
+  assert.deepEqual([sh.sends.length, sh.drafts()[0].route], [0, 'auto_candidate']);
 });
