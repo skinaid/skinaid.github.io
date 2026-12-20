@@ -102,6 +102,8 @@ const labelsFor = (route, intent, reasons) => ({
 });
 /** saveDraft-ийн өмнө: шошго нэмнэ */
 const withLabels = (d) => ({ ...d, labels: labelsFor(d.route, d.intent, d.reasons) });
+/** Урсгалын ноорогт нэмэх шалтгааны код (engine `why`) — зөвшөөрөгдсөн тогтмол утгууд л */
+const FLOW_WHY = new Set(['name_not_taken', 'text_truncated']);
 
 /** Сарын хязгаарт хүрсэн эсэх (ноорог ба admin-ийн туршилт хуваалцана) */
 export const capReached = (usage, settings) => usage.runs >= settings.monthlyRunCap || usage.costMicroUsd >= settings.monthlyCostCapUsd * 1e6;
@@ -408,7 +410,7 @@ export function createAgent(deps) {
      * бичвэр (engine `unread`): хариулсанд тооцогдохгүй, мөр тунгалаг.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
-     *     onSent?: Record<string, any>, maskEventIds?: string[] }, media?: boolean, kind?: 'pay'|null, batchIds?: string[],
+     *     onSent?: Record<string, any>, maskEventIds?: string[], why?: string }, media?: boolean, kind?: 'pay'|null, batchIds?: string[],
      *   unreadIds?: string[] }} input
      */
     async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow, media = false, kind = null, batchIds = [], unreadIds = [] }) {
@@ -426,7 +428,8 @@ export function createAgent(deps) {
           ...base,
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
-          route, intent: 'booking', signals: [], reasons: media ? ['booking_flow', 'media'] : ['booking_flow'], lint: [], sourceIds: [],
+          // `flow.why` — урсгалын ажилтанд шилжүүлсэн шалтгаан (тогтмол код: name_not_taken, text_truncated), бичвэр биш
+          route, intent: 'booking', signals: [], reasons: ['booking_flow', ...(media ? ['media'] : []), ...(FLOW_WHY.has(flow.why) ? [flow.why] : [])], lint: [], sourceIds: [],
           reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: flowQuickTitles(t),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step), ...(media ? { media: true } : {}) },

@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { draftMatches, isFlowDraft } from '../../admin/messenger-lib.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
 import { createFakeUb, DOC, FAKE_UB_BASE, FAKE_UB_KEY, SVC } from './_fake-ub.mjs';
 import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
@@ -3699,7 +3701,10 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
     assert.deepEqual(m.quickReplies ?? [], [], text);
     assert.deepEqual([s.thread().state, s.thread().booking, s.thread().bkMaskUntil instanceof Date, lastDraft(s).route, lastDraft(s).flow, lastDraft(s).sendStatus, s.claudeCalls.length, s.ub.posts().length, closed(s)],
       ['human', null, true, 'handoff', { step: 'end' }, 'sent', 1, 0, true], text);
-    assert.ok(!stored(s).includes(text) && userRows(s).includes('[нэр]'), `${text}: хадгалалтад «[нэр]»`);
+    // (2026-12-20, a821453-ийн шалгалт) хадгалалтад «[нэр]»-ийн оронд тогтмол «[нэр гэж аваагүй бичвэр]» — эх бичвэр хадгалагдахгүй
+    // хэвээр; admin-ий картад «нэрээ өгсөн» мэт уншигдахгүй. Ноорогт тогтмол шалтгааны код
+    assert.ok(!stored(s).includes(text) && userRows(s).at(-1) === F.NOT_NAME_MASK, `${text}: хадгалалтад «${F.NOT_NAME_MASK}»`);
+    assert.deepEqual(lastDraft(s).reasons, ['booking_flow', 'name_not_taken'], text);
     assert.equal(offAt(s).getTime() - (s.clock().getTime() - 1000), 8000, `${text}: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с`);
     // Ботын шилжүүлэлтийн мөр бичвэрт «хариулсан» гэж тооцогдохгүй (хоосон readIds — тунгалаг): ажилтан уншаагүй
     assert.deepEqual([rowsOf(s).at(-1).role, rowsOf(s).at(-1).readIds], ['bot', []], `${text}: readIds`);
@@ -4207,7 +4212,7 @@ test('994304c-ийн шалгалт (2026-12-20, нийлэг): нэрийн а�
   for (const w of ['Дорж Халуунтай', 'Дорж халуунтай', 'Бат Болд Халуунтай']) {
     const x = await run(toName, (v) => [item(v, w)]);
     closed(w, x);
-    assert.equal(userRows(x.v).at(-1), '[нэр]', `${w}: нэрийн алхмын бичвэр хуучнаар «[нэр]» (ажилтан Page Inbox-оос уншина)`);
+    assert.equal(userRows(x.v).at(-1), F.NOT_NAME_MASK, `${w}: нэрийн алхмын бичвэр тогтмол шошгоор (эх бичвэрийг ажилтан Messenger-ээс уншина)`);
   }
   // 4) «нэр мөн үү?» асуултын дараах давталт / хариу: «X-тай» үгтэй → ажилтанд (асуусан үг нэр болохгүй); товчтой ч; багцын хоёр дараалал
   for (const [label, mk] of [
@@ -4321,7 +4326,8 @@ test('хэт урт мессеж (2026-12-20, нийлэг): webhook нууцл�
       assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.ub.posts().length, lastDraft(v).route], ['human', keep, posts, 'handoff'], why);
       if (ctx === 'урсгалгүй') assert.ok(lastDraft(v).reasons.includes('text_truncated'), String(lastDraft(v).reasons));
       const row = userRows(v).at(-1);
-      assert.ok(ctx === 'нэрийн алхам' ? row === '[нэр]' : row.length === 2000 && row.endsWith(TRUNCATED_MARK), `${why}: ${row.slice(-30)}`);
+      assert.ok(ctx === 'нэрийн алхам' ? row === F.NOT_NAME_MASK : row.length === 2000 && row.endsWith(TRUNCATED_MARK), `${why}: ${row.slice(-30)}`);
+      if (ctx !== 'урсгалгүй') assert.ok(lastDraft(v).reasons.includes('text_truncated'), `${why}: ${lastDraft(v).reasons}`);
       assert.ok(!v.dump().includes('амьсгал') && !JSON.stringify(v.claudeCalls).includes('амьсгал'), `${why}: таслагдсан хэсэг хадгалагдсан / AI-д очсон`);
       assertNoLeak(v);
     }
@@ -4394,4 +4400,53 @@ test('төлбөрийн алхам, шинж / хэлбэр / таслагдс�
     assert.equal(v.ub.posts().length, 1, label);
     assertNoLeak(v);
   }
+});
+
+test('a821453-ийн шалгалт (2026-12-20, нийлэг): нэрийн алхамд нэр гэж аваагүй бичвэр — ажилтанд харагдах зам (хадгалсан мөр, ноорог, admin-ий «Ажилтанд шилжсэн» шүүлт, карт): эх бичвэр хадгалагдахгүй, «[нэр]» биш тогтмол шошго + шалтгааны код; ердийн нэр «[нэр]» хэвээр', async () => {
+  const t1 = (v) => v.clock().getTime() - 2000;
+  const t2 = (v) => v.clock().getTime() - 1000;
+  // admin-ий урсгалын карт ноорогийн userText-ийг «Үйлчлүүлэгч» мөрөнд харуулдаг (эх код) — шошго тэнд харагдана
+  const card = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  assert.match(card, /function flowCardHtml\(d\)[\s\S]*?<span class="ms-label">Үйлчлүүлэгч<\/span><p class="ms-text">\$\{d\.userText \? esc\(d\.userText\)/);
+  for (const [label, mk, rows] of [
+    ['«Би халуунтай»', (v) => [item(v, 'Би халуунтай')], [F.NOT_NAME_MASK]],
+    ['«Дорж халуунтай»', (v) => [item(v, 'Дорж халуунтай')], [F.NOT_NAME_MASK]],
+    ['«Нүүр хорсоод байна» (өгүүлбэр)', (v) => [item(v, 'Нүүр хорсоод байна')], [F.NOT_NAME_MASK]],
+    ['«Havdsan bn» (латин өгүүлбэр)', (v) => [item(v, 'Havdsan bn')], [F.NOT_NAME_MASK]],
+    ['багц [нэр, «Би халуунтай»]', (v) => [item(v, NAME, { ts: t1(v) }), item(v, 'Би халуунтай', { ts: t2(v) })], ['[нэр]', F.NOT_NAME_MASK]],
+    ['2000+ тэмдэгт', (v) => [item(v, 'Бат Болд '.repeat(240))], [F.NOT_NAME_MASK]],
+  ]) {
+    const v = setup();
+    await toName(v);
+    v.advance(3000);
+    const raw = mk(v).map((x) => x.message.text);
+    await v.post(body(mk(v).map((x, i) => ({ ...x, message: { ...x.message, mid: `m_staff_${i}_${label.length}` } }))));
+    const d = lastDraft(v);
+    // хадгалсан мөр: тогтмол шошго (эх бичвэр ҮГҮЙ); ноорог: тэр шошго «Үйлчлүүлэгч» мөрөнд, route handoff, тогтмол шалтгааны код
+    assert.deepEqual(userRows(v).slice(-rows.length), rows, label);
+    assert.ok(rows.every((r) => d.userText.includes(r)), `${label}: ${d.userText}`);
+    assert.deepEqual([d.route, d.reasons.slice(0, 1), d.reasons.some((x) => ['name_not_taken', 'text_truncated'].includes(x)), d.flow, d.sendStatus], ['handoff', ['booking_flow'], true, { step: 'end' }, 'sent'], label);
+    assert.ok(d.labels.reasons.length >= 2 && d.labels.reasons.every(Boolean), `${label}: шалтгааны тайлбар`);
+    // admin: «Ажилтанд шилжсэн» шүүлтэд орно, урсгалын карт
+    assert.deepEqual([draftMatches(d, 'handoff'), isFlowDraft(d)], [true, true], label);
+    // нууцлал: эх бичвэр Firestore, лог, AI-д байхгүй (AI дуудагдаагүй); захиалга, мэдэгдэл гэх зүйл үгүй
+    for (const t of raw) if (t !== NAME) assert.ok(!v.dump().includes(t.slice(0, 40)) && !JSON.stringify(v.logs).includes(t.slice(0, 40)), `${label}: эх бичвэр хадгалагдсан`);
+    assert.ok(!v.dump().includes(NAME), `${label}: нэр хадгалагдсан`);
+    assert.deepEqual([v.claudeCalls.length, v.ub.posts().length, v.thread().state], [1, 0, 'human'], label);
+    assertNoLeak(v);
+  }
+  // Ердийн: нэр → «[нэр]», «нэр мөн үү?» гэж асуусан үг → «[нэр]», нэр биш богино үг («Мөн») → «[нэр]» + дахин асууна (шилжүүлэхгүй)
+  const ok = setup();
+  await toName(ok);
+  await say(ok, NAME);
+  assert.deepEqual([userRows(ok).at(-1), lastDraft(ok).reasons, ok.thread().booking.step], ['[нэр]', ['booking_flow'], 'phone']);
+  const ask = setup();
+  await toName(ask);
+  await say(ask, 'Нялхмаа');
+  assert.deepEqual([userRows(ask).at(-1), ask.thread().booking.ask], ['[нэр]', 'Нялхмаа']);
+  const short = setup();
+  await toName(short);
+  const again = await say(short, 'Мөн');
+  assert.ok(again.text.startsWith(F.NOTICE.nameRetry), again.text);
+  assert.deepEqual([userRows(short).at(-1), lastDraft(short).reasons, short.thread().state, short.thread().booking.step], ['[нэр]', ['booking_flow'], 'bot', 'name']);
 });

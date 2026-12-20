@@ -25,7 +25,8 @@
  * Текстэд ISO огноо + цаг («2026-12-02 14:30») бичихгүй — redactForLlm урт дугаар гэж нууна.
  */
 import { randomInt } from 'node:crypto';
-import { detectRiskSignals } from '../social/intents.js';
+import { isTruncatedText } from '../guardrails.js';
+import { detectRiskSignals, hasStateWord } from '../social/intents.js';
 import { HUMAN_QUICK_REPLY, handoffTemplate } from '../social/disclosure.js';
 import { handoffTopic } from '../social/handoff-topic.js';
 
@@ -47,6 +48,15 @@ const HUMAN_QR = HUMAN_QUICK_REPLY;
 const VERBS = new Set(['x', 'b', 'm', 's', 'y', 'o', 't']);
 const PRIVACY_URL = 'https://www.skinaid.mn/privacy#messenger';
 const NAME_MASK = '[нэр]';
+/**
+ * Нэрийн алхамд НЭР ГЭЖ АВААГҮЙ бичвэр (өгүүлбэр — isSentenceLike, «-тай» үг — hasStateWord, таслагдсан — isTruncatedText; engine
+ * түүнийг ажилтанд шилжүүлдэг) — хадгалалтад «[нэр]»-ийн оронд ТОГТМОЛ шошго (2026-12-20, a821453-ийн шалгалт): admin-ий картад
+ * «[нэр]» гэж харагдаад «нэрээ өгөөд захиалга дууссан» мэт уншигддаг байв. Эх бичвэр ХАДГАЛАГДАХГҮЙ хэвээр (нэр агуулж болзошгүй) —
+ * ажилтан Messenger-ээс уншина. Шинж, онош, мэдэгдэл гэсэн утгагүй.
+ */
+export const NOT_NAME_MASK = '[нэр гэж аваагүй бичвэр]';
+/** @param {unknown} text */
+export const isNotNameText = (text) => isSentenceLike(text) || hasStateWord(String(text ?? '')) || isTruncatedText(text);
 const PHONE_MASK = '[утас]';
 
 const A = 'abcdefghijklmnopqrstuvwxyz';
@@ -774,7 +784,7 @@ export function privateMasks(state, events, now, maskUntil = null) {
     let mask = null;
     if (detectRiskSignals(text).length) {
       if (active || open || late) mask = redactPhoneParts(text);
-    } else if (active && activeNow && st.step === 'name') mask = NAME_MASK;
+    } else if (active && activeNow && st.step === 'name') mask = isNotNameText(text) ? NOT_NAME_MASK : NAME_MASK;
     else {
       const c = active || open || late ? classifyPrivate(text, { knownName: active ? st.name : null, fragments: active && st.step === 'phone' }) : null;
       if (c && (c.kind !== 'name' || active || open)) mask = c.kind === 'mixed' && !c.raw ? null : c.mask;

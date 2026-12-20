@@ -67,9 +67,10 @@ export function createBookingEngine(deps) {
   /** Урсгал дуусна — төлөв мессеж хүрсэн эсэхээс үл хамааран арилна */
   const end = (m, extra = {}) => out('end', m, { always: { ...CLEAR }, ...extra });
   /** Хариуцсан ажилтанд (сэдвийн текст); төлбөрийн алхамд захиалга, hold, «Төлбөр шалгах» хэвээр (латин бичвэрийн шилжүүлэлттэй ижил) */
-  const handoffKeepPay = (state, text) => (state?.step === 'pay'
-    ? out('pay', F.withSuffix(F.renderHandoff(text, ctx().clinicPhone), F.holdLive(state, now()) ? F.payKeptNote : F.payLateNote), { handoff: true, unread: true })
-    : end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true, unread: true }));
+  /** `why` — ноорогийн нэмэлт шалтгааны код (agent.js flowDraft; labels.js) — тогтмол код л, бичвэр биш */
+  const handoffKeepPay = (state, text, why = null) => (state?.step === 'pay'
+    ? out('pay', F.withSuffix(F.renderHandoff(text, ctx().clinicPhone), F.holdLive(state, now()) ? F.payKeptNote : F.payLateNote), { handoff: true, unread: true, ...(why ? { why } : {}) })
+    : end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true, unread: true, ...(why ? { why } : {}) }));
   /** Эзэмшигчид харагдах сүүлийн алдаа (код л) — суваг хаалттай, түлхүүр хүчингүй г.м. */
   const alert = (code) => store.patchStatus({ lastBookingError: { code: String(code).slice(0, 40), at: now() } }).catch(() => {});
 
@@ -598,7 +599,7 @@ export function createBookingEngine(deps) {
       const state = F.isActive(input.thread?.booking, now()) ? input.thread.booking : null;
       // 2026-12-20: webhook хэт урт мессежийг таслав (guardrails.js TRUNCATED_MARK) — таслагдсан хэсгийг (эрсдэлийн үг байж болзошгүй)
       // хэн ч шалгаагүй: нэр, утас, захиалга гэж авахгүй, ажилтанд (төлбөрийн алхамд захиалга, hold хэвээр)
-      if (state && [...texts, text].some(isTruncatedText)) return handoffKeepPay(state, texts.join('\n'));
+      if (state && [...texts, text].some(isTruncatedText)) return handoffKeepPay(state, texts.join('\n'), 'text_truncated');
       // Нэрийн алхамд эрсдэлийн язгууртай НЭР байж болзошгүй ганц үг («Нялхмаа», «Өсвөрбаяр») — эрсдэлийн шалгалтаас ӨМНӨ:
       // ажилтанд шилжүүлж урсгалыг таслахын оронд «нэр мөн үү?» гэж асууна (асуулт л — хариулт биш; «Ажилтантай ярих» товчтой).
       // Тэр үг хадгалалтад «[нэр]» болно (`maskEventIds` — pipeline). Багцад өөр мессеж хамт ирсэн бол хуучнаар.
@@ -637,7 +638,7 @@ export function createBookingEngine(deps) {
       // алхмын шилжүүлэлттэй ижил)
       // 2026-12-20 (нийлэг шалгалт): «Би халуунтай» нэр «халуунтай» болж урсгал үргэлжилдэг байв — «X-тай» байдлын мэдэгдлийн хэлбэр
       // (intents.js isStateStatement; шинж таамаглахгүй) ч мөн өгүүлбэр. «-тай»-гаар төгссөн нэр («Жаргалтай») ч ажилтанд — эзэмшигч хянана
-      if (input.thread?.booking?.step === 'name' && (nameShape || batchEvents.some((e) => !e?.code && F.isSentenceLike(e?.text)))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true });
+      if (input.thread?.booking?.step === 'name' && (nameShape || batchEvents.some((e) => !e?.code && F.isSentenceLike(e?.text)))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true, why: 'name_not_taken' });
       // 2026-12-20 (994304c-ийн шалгалт): товч / кодтой мессежийн текст «X-тай» хэлбэртэй (хуучин товч + «[утас] халуунтай») — урсгал
       // товчийг дахин харуулж, бичвэрийг хэн ч уншдаггүй байв (AI-д ч очдоггүй). Meta дээр товчны текст нь ботын гарчиг тул нийлэг;
       // fail-closed: ажилтанд, төлбөрийн алхамд захиалга, hold, «Төлбөр шалгах» хэвээр (латин бичвэрийн шилжүүлэлттэй ижил)

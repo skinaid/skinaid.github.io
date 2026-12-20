@@ -70,6 +70,7 @@ export const SOCIAL_RATING_TEXT = Object.freeze({ good: 'Зөв', edited: 'Ба�
 export const SOCIAL_REASON_TEXT = Object.freeze({
   // Чатаар цаг захиалах: кодын алхам (LLM-гүй) — api/_lib/booking/flow.js
   booking_flow: 'Цаг захиалгын алхам (AI-гүй)',
+  name_not_taken: 'Нэрийн алхамд нэр гэж аваагүй бичвэр (өгүүлбэр / «-тай» үг) — захиалга зогсож ажилтанд; бичвэрийг хадгалаагүй, Messenger-ээс уншина',
   human_active: 'Ажилтан энэ ярианд хариулж байна',
   intent_human: 'Сэдэв нь үргэлж хүнд очдог',
   signal: 'Текстэд эрсдэлийн дохио илэрсэн',
