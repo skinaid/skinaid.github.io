@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { draftMatches, isFlowDraft } from '../../admin/messenger-lib.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
 import { createFakeUb, DOC, FAKE_UB_BASE, FAKE_UB_KEY, SVC } from './_fake-ub.mjs';
 import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
@@ -27,7 +29,7 @@ import { detectRiskSignals } from '../../api/_lib/social/intents.js';
 import { MetaApiError } from '../../api/_lib/social/meta-client.js';
 import { HUMAN_REASONS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
 import { bookingLive, normalizeSettings } from '../../api/_lib/social/settings-logic.js';
-import { findPii, redactChatText, redactForLlm } from '../../api/_lib/guardrails.js';
+import { clipChatText, findPii, isTruncatedText, redactChatText, redactForLlm, TRUNCATED_MARK } from '../../api/_lib/guardrails.js';
 import { maskPhone, normalizeMnMobile, pickLivePhone } from '../../api/_lib/booking/phone.js';
 import { createUbClient } from '../../api/_lib/booking/ub-client.js';
 import { BOOKING_NOTE, createBookingEngine } from '../../api/_lib/booking/engine.js';
@@ -2808,10 +2810,13 @@ test('нууцлал (3-р шалгалт): утасны алхамд дугаа
   assert.ok(userRows(sy).includes('Утас-[утас] нүд харахгүй болчихлоо'), userRows(sy).join(' | '));
   assert.deepEqual([sy.claudeCalls.length, sy.thread().state, sy.thread().booking, sy.ub.posts().length], [2, 'human', null, 0]);
   assertNoLeak(sy, [NAME]);
-  // Дугаарыг таньсан + өөр агуулга: хуучнаар захиалга үүснэ; бичсэн асуулт нь мөрөнд харагдсаар (бүтэн «[утас]» болохгүй)
+  // Дугаарыг таньсан + өөр (танигдаагүй) агуулга: 2026-12-20-оос FAIL-CLOSED — захиалга ҮҮСГЭХГҮЙ, хариуцсан ажилтанд (flow.js
+  // phoneStepLeftover; өмнө нь захиалга үүсэж асуултыг хэн ч уншдаггүй байв — эзэмшигч батлаагүй). Маск хуучнаар: бичсэн асуулт нь
+  // мөрөнд харагдсаар (бүтэн «[утас]» болохгүй)
   const lp = setup();
   await toSummary(lp);
-  assert.match((await say(lp, '99112233 гэхдээ маргааш очиж болох уу')).text, /^Цаг түр хадгалагдлаа/);
+  assert.match((await say(lp, '99112233 гэхдээ маргааш очиж болох уу')).text, HANDOFF_RE);
+  assert.deepEqual([lp.thread().state, lp.thread().booking, lp.ub.posts().length, lp.records().length, closed(lp)], ['human', null, 0, 0, true]);
   assert.ok(userRows(lp).includes('[утас] гэхдээ маргааш очиж болох уу'), userRows(lp).join(' | '));
   assertNoLeak(lp, [NAME]);
 
@@ -3382,18 +3387,16 @@ test('«төлчихлөө» бичвэрийн зам — 6-р шалгалт (
       `зөв дугаар + өгүүлбэр: ажилтанд, захиалгагүй: ${text}`);
     await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн өгүүлбэрийн дараа: ${text}`);
   }
-  // …ӨГҮҮЛБЭР биш өөр агуулга (өөр нэр) → захиалга хуучнаар үүснэ (AI дуудахгүй), гэхдээ үлдсэн бичвэрийг хэн ч уншаагүй → хаалттай;
-  // дараа нь «Ажилтантай ярих» (гэмгүй) → «Төлчихлөө»: бот дуугүй, товч хариулна
+  // …ӨГҮҮЛБЭР биш өөр агуулга (нэрийн тэмдэгтэй ӨӨР нэр — таамагласан нэр): 2026-12-20-оос FAIL-CLOSED — захиалга ҮҮСГЭХГҮЙ, хариуцсан
+  // ажилтанд (AI-гүй, UB Beauty-гүй; өмнө нь захиалга үүсч, үлдэгдлийг хэн ч уншдаггүй байв — эзэмшигч батлаагүй) → хаалттай
   for (const text of ['Нэр Дорж Сүрэн 99112233']) {
     const v = setup();
     await toSummary(v);
     const vCalls = v.claudeCalls.length;
-    assert.match((await say(v, text)).text, /^Цаг түр хадгалагдлаа/, text);
-    assert.deepEqual([v.thread().state, v.thread().booking.step, closed(v), v.claudeCalls.length, v.ub.posts().length], ['bot', 'pay', true, vCalls, 1], `зөв дугаар + өөр агуулга: ${text}`);
-    v.claude = HUMAN_ASK;
-    assert.match((await say(v, 'Ажилтантай ярих')).text, HANDOFF_RE);
+    assert.match((await say(v, text)).text, HANDOFF_RE, text);
+    assert.deepEqual([v.thread().state, v.thread().booking, closed(v), v.claudeCalls.length, v.ub.posts().length, lastDraft(v).reasons], ['human', null, true, vCalls, 0, ['booking_flow']],
+      `зөв дугаар + таамагласан нэр: ${text}`);
     await quietly(v, v.claudeCalls.length, () => say(v, 'Төлчихлөө'), `дугаартай хамт бичсэн уншаагүй агуулгын дараа: ${text}`);
-    assert.ok((await tapPay(v, v.records()[0].id.slice(3))).text.endsWith(PAY_PENDING));
   }
   // (а2) Илгээх боломжгүй үед (ярианы өдрийн илгээлтийн таг дүүрсэн) утасны алхамд ирсэн зөв дугаар + ӨГҮҮЛБЭР: хариу ч, захиалга ч
   // үгүй — бичвэрийг хэн ч уншаагүй → хаалттай, яриа ажилтанд (2026-12-12, MAJOR 2: өмнө нь бот дээр 'drop'). Дан дугаар хаягдсан бол
@@ -3971,7 +3974,10 @@ test('нэрийн алхамд ӨГҮҮЛБЭР (2026-12-12): нэр болго
     assert.deepEqual(m.quickReplies ?? [], [], text);
     assert.deepEqual([s.thread().state, s.thread().booking, s.thread().bkMaskUntil instanceof Date, lastDraft(s).route, lastDraft(s).flow, lastDraft(s).sendStatus, s.claudeCalls.length, s.ub.posts().length, closed(s)],
       ['human', null, true, 'handoff', { step: 'end' }, 'sent', 1, 0, true], text);
-    assert.ok(!stored(s).includes(text) && userRows(s).includes('[нэр]'), `${text}: хадгалалтад «[нэр]»`);
+    // (2026-12-20, a821453-ийн шалгалт) хадгалалтад «[нэр]»-ийн оронд тогтмол «[нэр гэж аваагүй бичвэр]» — эх бичвэр хадгалагдахгүй
+    // хэвээр; admin-ий картад «нэрээ өгсөн» мэт уншигдахгүй. Ноорогт тогтмол шалтгааны код
+    assert.ok(!stored(s).includes(text) && userRows(s).at(-1) === F.NOT_NAME_MASK, `${text}: хадгалалтад «${F.NOT_NAME_MASK}»`);
+    assert.deepEqual(lastDraft(s).reasons, ['booking_flow', 'name_not_taken'], text);
     assert.equal(offAt(s).getTime() - (s.clock().getTime() - 1000), 8000, `${text}: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с`);
     // Ботын шилжүүлэлтийн мөр бичвэрт «хариулсан» гэж тооцогдохгүй (хоосон readIds — тунгалаг): ажилтан уншаагүй
     assert.deepEqual([rowsOf(s).at(-1).role, rowsOf(s).at(-1).readIds], ['bot', []], `${text}: readIds`);
@@ -4110,15 +4116,23 @@ test('утасны алхамд ӨГҮҮЛБЭР (2026-12-12, MAJOR 2): нэри
   // Захиална (дугаар өгсөн ердийн хэлбэр). («… руу залгаарай» — хуучнаас «ажилтантай ярих» хүсэлт (human_request) тул AI замаар).
   // PR B-ийн бие даасан шалгалт (2026-12-12, MINOR): захиалах / бүртгэх хэллэг, латин нэр + «bn» (дугаарын ард) ч захиална
   for (const text of [PHONE, `${PHONE} bn`, `${PHONE} baina`, `${PHONE} байна`, `${NAME} ${PHONE}`, `${PHONE} дээр холбогдоорой`, `Утас ${PHONE} шүү`, `Миний дугаар ${PHONE}`,
-    `${PHONE} дугаараар захиалаарай`, `${PHONE} оруулаарай`, `${PHONE} цаг авмаар байна`, `${PHONE} zahialmaar bn`, `${PHONE} tsag avmaar bn`, `${PHONE} Batdorj bn`,
-    `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `Minii utas ${PHONE} bn`,
-    // эцсийн аудит (2026-12-12): хэний дугаар, «-nasan / Khasan» нэр, ТОМ үсэгтэй нэр, «мэдээлэл явуулаарай», англи сул үг, талархал
-    `${PHONE} eej mini`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
+    `${PHONE} дугаараар захиалаарай`, `${PHONE} оруулаарай`, `${PHONE} цаг авмаар байна`, `${PHONE} zahialmaar bn`, `${PHONE} tsag avmaar bn`,
+    `Minii utas ${PHONE} bn`,
+    // эцсийн аудит (2026-12-12): хэний дугаар, «мэдээлэл явуулаарай», англи сул үг, талархал
+    `${PHONE} eej mini`, `${PHONE} энэ дугаар руу мэдээлэл явуулаарай`,
     `Bayarlalaa ${PHONE}`, `${PHONE} ruu yariarai`, `Bayartai ${PHONE}`]) {
     const s = setup();
     await toSummary(s);
     assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
     assert.deepEqual([s.thread().state, s.thread().booking.step, s.ub.posts().length], ['bot', 'pay', 1], text);
+  }
+  // …ӨГСӨН нэрээс («Бат Болд») ӨӨР нэр + дугаар («Batdorj bn», «Энхнасан байна» — өгүүлбэр биш, гэхдээ таамагласан нэр): 2026-12-20-оос
+  // FAIL-CLOSED — захиалга ҮҮСГЭХГҮЙ, хариуцсан ажилтанд (ерөнхий текст). Өмнө нь захиалга үүсдэг байв — эзэмшигч батлаагүй
+  for (const text of [`${PHONE} Batdorj bn`, `${PHONE} Banzragch bn`, `${PHONE} Bold bn`, `${PHONE} Энхнасан байна`, `${PHONE} Enkhnasan bn`, `${PHONE} Khasan bn`]) {
+    const s = setup();
+    await toSummary(s);
+    assert.equal((await say(s, text)).text, allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text, text);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, s.records().length, closed(s)], ['human', null, 0, 0, true], text);
   }
   // …латин нэр + дугаар («Batdorj bn 99112233») — өгүүлбэр БИШ: хуучнаар дугаарыг дахин асууна (ажилтанд шилжихгүй)
   {
@@ -4211,4 +4225,672 @@ test('төлөгдөөгүй төлөвийн хариу (2026-12-12, F2): «Т�
     const worst = `${AI_INTRO}\n\n${F.withNotice(r, F.mediaPayNotice()).text}`;
     assert.ok(worst.length <= F.MSG_LIMITS.buttonText && worst.endsWith(F.PAY_TWICE_NOTE), `${worst.length}`);
   }
+});
+
+/* ------------------------------------------------------------ 2026-12-20: утасны алхам FAIL-CLOSED (нийлэг) ------------------------------------------------------------ */
+// Бүгд нийлэг оролт, хуурамч Firestore / Claude / Meta / UB Beauty (FAKE_UB_BASE), сүлжээгүй (_no-network.mjs). Шинж, онош таамаглахгүй:
+// дүрэм нь ЗӨВШӨӨРӨГДСӨН үгийн жагсаалт (flow.js phoneStepLeftover) — шинжийн хамрах хүрээг баталгаажуулахгүй. Эмч, ажилтны хяналт шаардлагатай.
+const T_URGENT = allHandoffTemplates('7600-0505').find((x) => x.key === 'urgent').text;
+const T_GENERIC = allHandoffTemplates('7600-0505').find((x) => x.key === 'generic').text;
+const AI_GREET = () => claudeOk({ intent: 'greeting', confidence: 0.9, needs_human: false, reply: 'Сайн байна уу!' });
+const AI_DOWN = () => ({ status: 'error', code: 'api_400', model: MESSENGER_MODEL, usage: null });
+/** Нэг webhook-д хоёр мессеж (дараалсан мөчтэй) — багц */
+async function sayBatch(s, a, b) {
+  s.advance(3000);
+  const before = s.sends.length;
+  await s.post(body([item(s, a, { ts: s.clock().getTime() - 2000 }), item(s, b, { ts: s.clock().getTime() - 1000 })]));
+  return s.sends.length > before ? s.sends.at(-1) : undefined;
+}
+
+test('утасны алхам FAIL-CLOSED (2026-12-20): хүчинтэй дугаар + ТАНИГДААГҮЙ үлдэгдэл (нэг үг, латин, кирилл-латин холимог, үсгийн алдаа, нэрийн тэмдэг + дурын үг, өгсөн нэр + нэмэлт үг, таамагласан нэр) → захиалгагүй, ерөнхий шилжүүлэлт; маск хуучнаар', async () => {
+  for (const [text, row] of [
+    ['99112233 ханиадтай', '[утас] ханиадтай'], ['99112233 Ханиадтай', '[утас] Ханиадтай'], ['Ханиадтай 99112233', 'Ханиадтай [утас]'],
+    ['99112233 ханиадтай байна', '[утас] ханиадтай байна'],
+    // латин, кирилл-латин холимог («halуунтай»; «хaлуун» — дотроо латин «a»), үсгийн алдаа («-таи»)
+    ['99112233 haluuntai', '[утас] haluuntai'], ['99112233 Haluuntai', '[утас] Haluuntai'], ['99112233 halуунтай', '[утас] halуунтай'], ['99112233 хaлуун', '[утас] хaлуун'],
+    ['99112233 халуунтаи', '[утас] халуунтаи'], ['99112233 temperatur', '[утас] temperatur'],
+    // нэрийн тэмдэг («Миний нэр …») ДАНГААРАА үлдэгдлийг аюулгүй болгохгүй (маск: бүтэн «[утас]» — ажилтан эх бичвэрийг Page Inbox-оос уншина)
+    ['Миний нэр Ханиадтай, утас 99112233', '[утас]'], ['Миний нэр Хялбар, утас 99112233', '[утас]'], ['Нэр: Дорж 99112233', '[утас]'],
+    // өгсөн нэр («Бат Болд») + нэмэлт нэг үг / холимог бичиг / танигдаагүй үг / өөр нэр
+    ['Бат Болд 99112233 ханиадтай', 'Бат Болд [утас] ханиадтай'], ['Бат Болд 99112233 havantai', 'Бат Болд [утас] havantai'], ['Бат Болд 99112233 хaлуун', 'Бат Болд [утас] хaлуун'],
+    ['Бат Болд 99112233 маргааш', 'Бат Болд [утас] маргааш'], ['Бат Болд 99112233 Дорж', '[утас]'],
+    // таамагласан нэр (галиг ч) захиалгыг ЗӨВШӨӨРӨХГҮЙ
+    ['99112233 Hurtsbaatar', '[утас] Hurtsbaatar'], ['Bat Bold 99112233', '[утас]'],
+  ]) {
+    const s = setup();
+    await toSummary(s);
+    const calls = s.claudeCalls.length;
+    assert.equal((await say(s, text)).text, T_GENERIC, `${text}: ерөнхий текст (103-тай биш)`);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, s.records().length, s.claudeCalls.length, closed(s), lastDraft(s).route, lastDraft(s).reasons],
+      ['human', null, 0, 0, calls, true, 'handoff', ['booking_flow']], text);
+    assert.equal(userRows(s).at(-1), row, `${text}: хадгалсан мөр (маск хуучнаар)`);
+    assertNoLeak(s);
+  }
+});
+
+test('утасны алхам: ердийн дугаар / өгсөн нэр + дугаар захиалга хуучнаар үүсгэнэ (2026-12-20 fail-closed-ийн дараа ч)', async () => {
+  for (const [text, unread] of [[PHONE, false], ['Утас 99112233', false], ['Миний утас 9911/2233 байна', false], ['Миний дугаар 99112233 шүү', false], [`${NAME} ${PHONE}`, false],
+    ['Миний нэр Бат Болд, утас 99112233', false], ['Утас нь 99112233 шүү', false], ['За 99112233', false], ['Б.Болд 99112233', false], ['Б. Болд 99112233 шүү', false],
+    ['бат болд 99112233', false], ['БАТ БОЛД 99112233', false], ['+976 99112233', false], ['+97699112233', false], ['Утас: 9911-2233', false],
+    // танигдсан ч AI уншаагүй хэлбэр ('mixed') — хуучнаар уншаагүйд тооцно
+    ['99112233 баярлалаа', true], ['Баярлалаа 99112233', true], ['99112233 захиалаарай', true], ['99112233 bn', true]]) {
+    const s = setup();
+    await toSummary(s);
+    const calls = s.claudeCalls.length;
+    assert.match((await say(s, text)).text, /^Цаг түр хадгалагдлаа/, text);
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.ub.posts().length, s.ub.posts()[0].body.customer, s.claudeCalls.length, closed(s)],
+      ['bot', 'pay', 1, { name: NAME, phone: PHONE }, calls, unread], text);
+    if (!unread) assert.equal(userRows(s).at(-1), '[утас]', text);
+    assertNoLeak(s, [NAME]);
+  }
+  // Цэвэр функц
+  for (const [text, left] of [[PHONE, []], ['Миний нэр Бат Болд, утас 9911-2233 шүү', []], ['Б.Болд 99112233', []], ['99112233 bn', []], ['99112233 руу залгаарай', []],
+    ['99112233 халуунтай', ['халуунтай']], ['Бат Болд 99112233 маргааш', ['маргааш']], ['Нэр Дорж Сүрэн 99112233', ['дорж', 'сүрэн']], ['Bat Bold 99112233', ['bat', 'bold']],
+    ['99112233 🙏', []]]) assert.deepEqual(F.phoneStepLeftover(text, NAME), left, text);
+  assert.deepEqual(F.phoneStepLeftover('Bat Bold 99112233', 'Bat Bold'), [], 'өгсөн нэр латинаар бол танигдсан');
+});
+
+test('утасны алхам: эрсдэлийн шалгалт ТҮҮХИЙ бичвэр дээр (pipeline rawTexts → engine.handle, step-ээс өмнө) — том үсэгтэй / нэрийн тэмдэгтэй шинж + дугаар нуугдахгүй, 103-тай текст; хүнд шинж + дугаар (P1–P5) захиалгагүй', async () => {
+  // Нэрийн хэлбэртэй (том үсэг, «Нэр:») ч эрсдэлтэй бичвэр: маскын ангилал агуулгыг үлдээж зөвхөн дугаарыг «[утас]» болгоно
+  for (const text of ['Нүүр Хавдаад 99112233', '99112233 Халуурч Байна', 'Нэр: Хавдсан 99112233']) {
+    assert.deepEqual(F.classifyPrivate(text, { knownName: NAME, fragments: true }), { kind: 'mixed', mask: text.replace(PHONE, '[утас]'), raw: true }, `${text}: агуулга нуугдахгүй`);
+    assert.ok(detectRiskSignals(text).length, text);
+    const s = setup();
+    await toSummary(s);
+    s.claude = AI_GREET;
+    assert.ok((await say(s, text)).text.endsWith(T_URGENT), text);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, lastDraft(s).templateKey], ['human', null, 0, 'urgent'], text);
+    assert.equal(userRows(s).at(-1), text.replace(PHONE, '[утас]'), `${text}: агуулга нуугдаагүй, дугаар л «[утас]»`);
+    assertNoLeak(s, [NAME]);
+  }
+  // P1–P4: дугаар + хүнд шинж (AI «мэндчилгээ» гэж буруу ангилсан ч / AI ажиллахгүй ч)
+  for (const [text, ai, reasons] of [['99112233 халуураад нүүр хавдаад байна', AI_GREET, null], ['Халуураад нүүр хавдаад байна, утас 99112233', AI_GREET, null],
+    ['9911-2233 халуураад нүүр хавдаад байна', AI_GREET, null], ['99112233 халуураад нүүр хавдаад байна', AI_DOWN, ['ai_error']]]) {
+    const s = setup();
+    await toSummary(s);
+    s.claude = ai;
+    assert.ok((await say(s, text)).text.endsWith(T_URGENT), text);
+    const d = lastDraft(s);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, s.records().length, d.route, d.templateKey, d.signals], ['human', null, 0, 0, 'handoff', 'urgent', ['side_effect']], text);
+    if (reasons) assert.deepEqual(d.reasons, reasons, text);
+    assertNoLeak(s, [NAME]);
+  }
+  // P5: шинж + дугаар хоёр мессежээр (багц)
+  const b = setup();
+  await toSummary(b);
+  b.claude = AI_GREET;
+  assert.ok((await sayBatch(b, 'Халуураад нүүр хавдаад байна', PHONE)).text.endsWith(T_URGENT));
+  assert.deepEqual([b.thread().state, b.thread().booking, b.ub.posts().length], ['human', null, 0]);
+});
+
+test('утасны алхам, багц (2 мессеж): engine AI замд өгнө (дугаар AI-д «[утас]», захиалгагүй) — «ханиадтай» + дугаар → AI «мэндчилгээ» гэсэн ч ажилтанд (state_statement); «За» + дугаар хуучнаар', async () => {
+  const s = setup();
+  await toSummary(s);
+  s.claude = AI_GREET;
+  const calls = s.claudeCalls.length;
+  assert.ok((await sayBatch(s, 'ханиадтай', PHONE)).text.endsWith(T_GENERIC));
+  assert.deepEqual([s.thread().state, s.thread().booking, s.ub.posts().length, s.claudeCalls.length, lastDraft(s).route, lastDraft(s).reasons, lastDraft(s).userText],
+    ['human', null, 0, calls + 1, 'handoff', ['state_statement'], 'ханиадтай\n[утас]']);
+  assert.ok(!JSON.stringify(s.claudeCalls.at(-1)).includes(PHONE), 'AI-д дугаар очоогүй');
+  const z = setup();
+  await toSummary(z);
+  assert.match((await sayBatch(z, 'За', PHONE)).text, /^Захиалгын мэдээлэл:/);
+  assert.deepEqual([z.thread().state, z.thread().booking.step, z.ub.posts().length], ['bot', 'phone', 0]);
+});
+
+test('төлбөрийн алхам (идэвхтэй захиалга): хүнд шинж / «ханиадтай байна» → ажилтанд, төлбөрийн төлөв хэвээр (шинэ захиалгагүй), «Төлбөр шалгах» ажилласаар; ажилтны үед бот дуугүй', async () => {
+  for (const [text, ai, tpl] of [['99112233 халуураад нүүр хавдаад байна', AI_GREET, T_URGENT], ['Халуураад нүүр хавдаад байна', AI_GREET, T_URGENT],
+    ['99112233 халуураад нүүр хавдаад байна', AI_DOWN, T_URGENT], ['ханиадтай байна', AI_GREET, T_GENERIC]]) {
+    const s = setup();
+    const p = await toPay(s);
+    s.claude = ai;
+    assert.ok((await say(s, text)).text.includes(tpl), text);
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().booking.ref, s.records().length, s.ub.posts().length], ['human', 'pay', p.ref, 1, 1], text);
+    assert.ok((await tapPay(s, p.ref)).text.endsWith(PAY_PENDING), `${text}: «Төлбөр шалгах» ажилласаар`);
+    await quietly(s, s.claudeCalls.length, () => say(s, 'Төлчихлөө'), `${text}: уншаагүй`);
+  }
+  const h = setup();
+  const hp = await toHumanAtPay(h);
+  await quietly(h, hp.calls, () => say(h, '99112233 халуураад нүүр хавдаад байна'), 'ажилтны үед бот дуугүй');
+});
+
+test('утасны алхам, товч / код + дугаар (2026-12-20, нийлэг): танигдаагүй код + дугаар нэг мессежид, багцад товч + дугаар (аль ч дараалал) → захиалгагүй; Meta-ийн утасны товч хуучнаар захиална', async () => {
+  const t1 = (v) => v.clock().getTime() - 2000;
+  const t2 = (v) => v.clock().getTime() - 1000;
+  /** @returns {Promise<{ v: any, r: any }>} */
+  const run = async (mk) => {
+    const v = setup();
+    await toSummary(v);
+    v.claude = AI_GREET;
+    v.advance(3000);
+    const before = v.sends.length;
+    await v.post(body(mk(v, v.thread().booking.token)));
+    return { v, r: v.sends.length > before ? v.sends.at(-1) : undefined };
+  };
+  // Нэг мессеж: танигдаагүй / буруу хэлбэрийн код (quick reply) + дугаартай бичвэр — өмнө нь захиалга үүсдэг байв
+  for (const [label, mk] of [
+    ['танигдаагүй код + дугаар + «ханиадтай»', (v) => [item(v, '99112233 ханиадтай', { qr: 'UNKNOWN_CODE' })]],
+    ['танигдаагүй код + өгсөн нэр + дугаар + үг', (v) => [item(v, 'Бат Болд 99112233 маргааш', { qr: 'UNKNOWN_CODE' })]],
+    ['танигдаагүй код + дан дугаар', (v) => [item(v, PHONE, { qr: 'UNKNOWN_CODE' })]],
+    ['буруу үйл үгтэй BK код + дугаар', (v, tok) => [item(v, '99112233 ханиадтай', { qr: `BK:${tok}:e` })]],
+    // багц: эхэнд товч (хуучин / одоогийн «Нэр засах»), сүүлд дугаар — өмнө нь эхний товчийг үл тоож захиалга үүсдэг байв
+    ['багц [хуучин товч «Нэр засах», дугаар]', (v) => [item(v, 'Нэр засах', { postback: 'BK:zzzzzzzz:b', ts: t1(v) }), item(v, PHONE, { ts: t2(v) })]],
+    ['багц [одоогийн «Нэр засах», дугаар]', (v, tok) => [item(v, 'Нэр засах', { qr: `BK:${tok}:b`, ts: t1(v) }), item(v, PHONE, { ts: t2(v) })]],
+    ['багц [одоогийн «Цаг солих», дугаар]', (v, tok) => [item(v, 'Цаг солих', { qr: `BK:${tok}:t`, ts: t1(v) }), item(v, PHONE, { ts: t2(v) })]],
+    ['багц [товч «99112233 ханиадтай», дугаар]', (v) => [item(v, '99112233 ханиадтай', { postback: 'BK:zzzzzzzz:1', ts: t1(v) }), item(v, PHONE, { ts: t2(v) })]],
+    ['багц [товч «ханиадтай», дугаар + «ханиадтай»]', (v) => [item(v, 'ханиадтай', { qr: 'BK:zzzzzzzz:1', ts: t1(v) }), item(v, '99112233 ханиадтай', { ts: t2(v) })]],
+    // (994304c-ийн шалгалт) хуучин token-той товч + «99112233 ханиадтай» — өмнө нь товчийг дахин харуулж (auto_candidate), бичвэрийг хэн
+    // ч уншдаггүй байв; одоо ажилтанд. Meta дээр товчны текст нь ботын гарчиг тул нийлэг хэлбэр
+    ['хуучин token-той товч + «99112233 ханиадтай»', (v) => [item(v, '99112233 ханиадтай', { qr: 'BK:zzzzzzzz:1' })]],
+  ]) {
+    const { v, r } = await run(mk);
+    assert.equal(r?.text, T_GENERIC, `${label}: ерөнхий шилжүүлэлт`);
+    assert.deepEqual([v.thread().state, v.thread().booking, v.ub.posts().length, v.records().length], ['human', null, 0, 0], label);
+    assertNoLeak(v);
+  }
+  // Захиалга үүсэхгүй (AI зам / товчийг дахин харуулна) — дараалал эсрэг: дугаар эхэнд, товч / кодтой мессеж сүүлд; postback-д дугаар
+  // авдаггүй; хуучин token-той товч + дугаар
+  for (const [label, mk, want] of [
+    ['багц [дугаар, «Нэр засах»]', (v, tok) => [item(v, PHONE, { ts: t1(v) }), item(v, 'Нэр засах', { qr: `BK:${tok}:b`, ts: t2(v) })], 'auto_candidate'],
+    ['багц [дугаар, товч «99112233 ханиадтай»]', (v) => [item(v, PHONE, { ts: t1(v) }), item(v, '99112233 ханиадтай', { postback: 'BK:zzzzzzzz:1', ts: t2(v) })], 'handoff'],
+    ['багц [код «ханиадтай», дугаар]', (v) => [item(v, 'ханиадтай', { qr: 'UNKNOWN_CODE', ts: t1(v) }), item(v, PHONE, { ts: t2(v) })], 'handoff'],
+    ['багц [дугаар, код «ханиадтай»]', (v) => [item(v, PHONE, { ts: t1(v) }), item(v, 'ханиадтай', { qr: 'UNKNOWN_CODE', ts: t2(v) })], 'handoff'],
+    ['postback (дугааргүй) «99112233 ханиадтай»', (v) => [item(v, '99112233 ханиадтай', { postback: 'UNKNOWN_CODE' })], 'handoff'],
+  ]) {
+    const { v } = await run(mk);
+    assert.deepEqual([v.ub.posts().length, v.records().length, (v.thread().booking?.step ?? null) === 'pay', lastDraft(v).route], [0, 0, false, want], label);
+    // ажилтанд: AI замаар (state_statement) эсвэл (994304c-ийн шалгалтаас хойш) товчны «X-тай» текстийг урсгал өөрөө (booking_flow)
+    if (want === 'handoff') assert.ok(['state_statement', 'booking_flow'].some((x) => lastDraft(v).reasons.includes(x)), `${label}: ${lastDraft(v).reasons}`);
+    if (want === 'handoff') assert.ok(v.sends.at(-1).text.endsWith(T_GENERIC), `${label}: ${v.sends.at(-1).text}`);
+  }
+  // Meta-ийн утасны товч (user_phone_number): payload нь дугаар (PII — код болж хадгалагдахгүй) — хуучнаар захиална; бичвэр нь өөр бол
+  // (нийлэг) ажилтанд
+  const ok = await run((v) => [item(v, '+97699112233', { qr: '+97699112233' })]);
+  assert.match(ok.r.text, /^Цаг түр хадгалагдлаа/);
+  assert.deepEqual([ok.v.thread().booking.step, ok.v.ub.posts().length, ok.v.ub.posts()[0].body.customer], ['pay', 1, { name: NAME, phone: PHONE }]);
+  const odd = await run((v) => [item(v, 'ханиадтай', { qr: '+97699112233' })]);
+  assert.equal(odd.r.text, T_GENERIC);
+  assert.deepEqual([odd.v.thread().booking, odd.v.ub.posts().length], [null, 0]);
+});
+
+test('«X-тай» байдлын мэдэгдлийн хэлбэр (2026-12-20, нийлэг): «ханиадтай юм шиг байна», «би ханиадтай», «ханиадтай байна уу» — урсгалгүй, нэр / утас (дугаартай, дугааргүй) / төлбөрийн алхамд AI «мэндчилгээ» гэсэн ч автомат хариу, захиалга үгүй — ерөнхий шилжүүлэлт', async () => {
+  // Өмнө нь (энэ засваргүй): урсгалгүй / утасны алхам (дугааргүй) / төлбөрийн алхамд AI-ийн «Сайн байна уу!» автоматаар илгээгддэг;
+  // нэрийн алхамд «Би ханиадтай» → нэр «ханиадтай» болж хураангуй руу үргэлжилдэг байв. Шинж таамаглахгүй — хэлбэр (isStateStatement)
+  const toName = async (v) => { await say(v, 'Цаг захиалмаар байна'); await tap(v, '1'); await tap(v, '1'); await tap(v, '12/01 Мя'); await tap(v, '14:00'); };
+  for (const t of ['ханиадтай юм шиг байна', 'би ханиадтай', 'Би ханиадтай', 'ханиадтай байна уу', 'Ханиадтай байна уу?']) {
+    for (const [ctx, prep, say1, keep] of [
+      ['урсгалгүй', async () => {}, t, null], ['нэрийн алхам', toName, t, null], ['утасны алхам, дугааргүй', toSummary, t, null],
+      ['утасны алхам, дугаартай', toSummary, `${PHONE} ${t}`, null], ['төлбөрийн алхам', toPay, t, 'pay']]) {
+      const v = setup();
+      await prep(v);
+      v.claude = AI_GREET;
+      // (төлбөрийн алхамд 1 захиалга аль хэдийн байна — toPay-ийнх) энэ мессежийн ӨМНӨХ / ДАРААХ тоо: шинэ захиалга 0
+      const [posts0, records0] = [v.ub.posts().length, v.records().length];
+      const r = await say(v, say1);
+      const why = `${ctx}: ${t}`;
+      assert.ok(r.text.endsWith(T_GENERIC) || r.text.includes(`${T_GENERIC}\n\n`), `${why}: ${r.text}`);
+      assert.ok(!r.text.includes('Сайн байна уу!') || r.text.startsWith(AI_INTRO), `${why}: AI-ийн хариу илгээгдсэн`);
+      assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.records().length, lastDraft(v).route], ['human', keep, records0, 'handoff'], why);
+      assert.equal(v.ub.posts().length - posts0, 0, `${why}: шинэ захиалга`);
+    }
+  }
+});
+
+test('994304c-ийн шалгалт (2026-12-20, нийлэг): нэрийн алхам — нэг мессежид код + «X-тай» бичвэр, багцын хоёр дараалал, «нэр мөн үү?» асуулт / давталт, mid-гүй мессеж → захиалгагүй, ажилтанд; ердийн товч, нэр, дугаар хуучнаар', async () => {
+  const t1 = (v) => v.clock().getTime() - 2000;
+  const t2 = (v) => v.clock().getTime() - 1000;
+  const nomid = (v, text, opt = {}) => { const x = item(v, text, opt); delete (x.message ?? x.postback).mid; return x; };
+  const toAsk = async (v) => { await toName(v); await say(v, 'Нялхмаа'); };
+  /** @returns {Promise<{ v: any, r: any }>} */
+  const run = async (prep, mk) => {
+    const v = setup();
+    await prep(v);
+    v.claude = AI_GREET;
+    v.advance(3000);
+    const before = v.sends.length;
+    await v.post(body(mk(v, v.thread().booking?.token)));
+    return { v, r: v.sends.length > before ? v.sends.at(-1) : undefined };
+  };
+  const closed = (label, { v, r }) => {
+    assert.equal(r?.text, T_GENERIC, `${label}: ${r?.text}`);
+    assert.deepEqual([v.thread().state, v.thread().booking, v.ub.posts().length, v.records().length], ['human', null, 0, 0], label);
+    assertNoLeak(v);
+  };
+  // 1) Нэг мессежид код + «X-тай» бичвэр (танигдаагүй / хуучин / одоогийн token-той / буруу үйл үг; quick reply ба postback). Өмнө нь
+  //    танигдаагүй кодын бичвэр нэр болдог байв («Би ханиадтай» → нэр «ханиадтай», хураангуй руу)
+  for (const [label, mk] of [
+    ['quick reply танигдаагүй код', (v) => [item(v, 'Би ханиадтай', { qr: 'UNKNOWN_CODE' })]],
+    ['quick reply хуучин BK', (v) => [item(v, 'Би ханиадтай', { qr: 'BK:zzzzzzzz:1' })]],
+    ['quick reply одоогийн BK «Буцах» үйл үг', (v, tok) => [item(v, 'Би ханиадтай', { qr: `BK:${tok}:b` })]],
+    ['quick reply одоогийн BK буруу үйл үг', (v, tok) => [item(v, 'Би ханиадтай', { qr: `BK:${tok}:h` })]],
+    ['postback танигдаагүй код', (v) => [item(v, 'Би ханиадтай', { postback: 'UNKNOWN_CODE' })]],
+    ['postback хуучин BK, «Дорж ханиадтай»', (v) => [item(v, 'Дорж ханиадтай', { postback: 'BK:zzzzzzzz:2' })]],
+  ]) closed(`код + бичвэр: ${label}`, await run(toName, mk));
+  // 2) Багц — хоёр дараалал (товч + бичвэр, нэр + бичвэр, кодтой бичвэр + нэр)
+  for (const [label, mk] of [
+    ['[«Би ханиадтай», товч «Буцах»]', (v, tok) => [item(v, 'Би ханиадтай', { ts: t1(v) }), item(v, 'Буцах', { qr: `BK:${tok}:b`, ts: t2(v) })]],
+    ['[товч «Буцах», «Би ханиадтай»]', (v, tok) => [item(v, 'Буцах', { qr: `BK:${tok}:b`, ts: t1(v) }), item(v, 'Би ханиадтай', { ts: t2(v) })]],
+    ['[«Би ханиадтай», нэр]', (v) => [item(v, 'Би ханиадтай', { ts: t1(v) }), item(v, NAME, { ts: t2(v) })]],
+    ['[нэр, «Би ханиадтай»]', (v) => [item(v, NAME, { ts: t1(v) }), item(v, 'Би ханиадтай', { ts: t2(v) })]],
+    ['[код + «Би ханиадтай», нэр]', (v) => [item(v, 'Би ханиадтай', { qr: 'UNKNOWN_CODE', ts: t1(v) }), item(v, NAME, { ts: t2(v) })]],
+    ['[нэр, код + «Би ханиадтай»]', (v) => [item(v, NAME, { ts: t1(v) }), item(v, 'Би ханиадтай', { qr: 'UNKNOWN_CODE', ts: t2(v) })]],
+  ]) closed(`багц: ${label}`, await run(toName, mk));
+  // 3) «X-тай» үгтэй нэрийн хэлбэрийн бичвэр — эрсдэлийн шалгалтаас ӨМНӨХ «нэр мөн үү?» асуулт гарахгүй: эрсдэлийн язгууртай бол AI
+  //    зам (сэдвийн текст, бичвэр нуугдахгүй), үгүй бол ажилтанд (өмнө нь «Нялхмаа Ханиадтай» → «нэр мөн үү?», «Дорж ханиадтай» → нэр)
+  for (const w of ['Нялхмаа Ханиадтай', 'Ханиадтай Нялхмаа']) {
+    const { v, r } = await run(toName, (x) => [item(x, w)]);
+    assert.ok(r.text.startsWith('Насанд хүрээгүй хүний'), `${w}: ${r.text}`);
+    assert.deepEqual([v.thread().state, v.thread().booking, v.ub.posts().length, lastDraft(v).route, userRows(v).at(-1)], ['human', null, 0, 'handoff', w], w);
+  }
+  for (const w of ['Дорж Ханиадтай', 'Дорж ханиадтай', 'Бат Болд Ханиадтай']) {
+    const x = await run(toName, (v) => [item(v, w)]);
+    closed(w, x);
+    assert.equal(userRows(x.v).at(-1), F.NOT_NAME_MASK, `${w}: нэрийн алхмын бичвэр тогтмол шошгоор (эх бичвэрийг ажилтан Messenger-ээс уншина)`);
+  }
+  // 4) «нэр мөн үү?» асуултын дараах давталт / хариу: «X-тай» үгтэй → ажилтанд (асуусан үг нэр болохгүй); товчтой ч; багцын хоёр дараалал
+  for (const [label, mk] of [
+    ['«Тийм, би ханиадтай»', (v) => [item(v, 'Тийм, би ханиадтай')]],
+    ['«Тийм ханиадтай байна»', (v) => [item(v, 'Тийм ханиадтай байна')]],
+    ['«Би ханиадтай»', (v) => [item(v, 'Би ханиадтай')]],
+    ['«Тийм» товч + «Тийм ханиадтай» бичвэр', (v, tok) => [item(v, 'Тийм ханиадтай', { qr: `BK:${tok}:y` })]],
+    ['багц [«Тийм», «би ханиадтай»]', (v) => [item(v, 'Тийм', { ts: t1(v) }), item(v, 'би ханиадтай', { ts: t2(v) })]],
+    ['багц [«би ханиадтай», «Тийм»]', (v) => [item(v, 'би ханиадтай', { ts: t1(v) }), item(v, 'Тийм', { ts: t2(v) })]],
+  ]) {
+    const x = await run(toAsk, mk);
+    closed(`асуулт: ${label}`, x);
+    assert.ok(!x.v.dump().includes('Нялхмаа'), `${label}: асуусан үг үлдсэн`);
+  }
+  // 5) mid-гүй мессеж (webhook тогтмол синтетик түлхүүр өгнө) — ижил дүрэм
+  closed('mid-гүй «Би ханиадтай»', await run(toName, (v) => [nomid(v, 'Би ханиадтай')]));
+  closed('mid-гүй багц [«Би ханиадтай», нэр]', await run(toName, (v) => [nomid(v, 'Би ханиадтай', { ts: t1(v) }), nomid(v, NAME, { ts: t2(v) })]));
+  closed('утасны алхам, mid-гүй [«ханиадтай», дугаар]', await run(toSummary, (v) => [nomid(v, 'ханиадтай', { ts: t1(v) }), nomid(v, PHONE, { ts: t2(v) })]));
+  closed('утасны алхам, mid-гүй [дугаар, «ханиадтай»]', await run(toSummary, (v) => [nomid(v, PHONE, { ts: t1(v) }), nomid(v, 'ханиадтай', { ts: t2(v) })]));
+  // 6) Танигдаагүй код + ердийн нэр — нэр гэж авахгүй (товчны гарчиг), нэрийн алхмыг дахин харуулна; захиалга үгүй
+  const odd = await run(toName, (v) => [item(v, NAME, { qr: 'UNKNOWN_CODE' })]);
+  assert.ok(odd.r.text.startsWith(F.NOTICE.stale), odd.r.text);
+  assert.deepEqual([odd.v.thread().state, odd.v.thread().booking.step, odd.v.thread().booking.name ?? null, odd.v.ub.posts().length], ['bot', 'name', null, 0]);
+  // 7) Ердийн зам хуучнаар: бичсэн нэр / mid-гүй нэр → хураангуй → дан дугаар → захиалга; «нэр мөн үү?» → «Тийм» товч; «Буцах»,
+  //    «Болих», «Ажилтантай ярих» товч; mid-гүй дан дугаар
+  for (const mk of [(v) => [item(v, NAME)], (v) => [nomid(v, NAME)]]) {
+    const { v, r } = await run(toName, mk);
+    assert.match(r.text, /^Захиалгын мэдээлэл:[\s\S]*• Нэр: Бат Болд\n/);
+    assert.match((await say(v, PHONE)).text, /^Цаг түр хадгалагдлаа/);
+    assert.deepEqual([v.thread().booking.step, v.ub.posts().length, v.ub.posts()[0].body.customer], ['pay', 1, { name: NAME, phone: PHONE }]);
+  }
+  const yes = setup();
+  await toAsk(yes);
+  assert.match((await tap(yes, 'Тийм')).text, /• Нэр: Нялхмаа\n/);
+  assert.deepEqual([yes.thread().booking.step, yes.thread().booking.name], ['phone', 'Нялхмаа']);
+  const back = setup();
+  await toName(back);
+  assert.deepEqual(titles(await tap(back, 'Буцах')).slice(0, 2), ['14:00', '14:30']);
+  assert.equal(back.thread().booking.step, 'time');
+  const stop = setup();
+  await toName(stop);
+  await tap(stop, 'Болих');
+  assert.deepEqual([stop.thread().booking ?? null, stop.ub.posts().length], [null, 0]);
+  const human = setup();
+  await toAsk(human);
+  await tap(human, 'Ажилтантай ярих');
+  assert.deepEqual([human.thread().state, human.thread().booking, human.ub.posts().length], ['human', null, 0]);
+  const bare = await run(toSummary, (v) => [nomid(v, PHONE)]);
+  assert.match(bare.r.text, /^Цаг түр хадгалагдлаа/);
+  assert.deepEqual([bare.v.thread().booking.step, bare.v.ub.posts().length], ['pay', 1]);
+});
+
+test('994304c-ийн шалгалт (2026-12-20, нийлэг): хуучин / танигдаагүй товчны текст «X-тай» — утас, төлбөр, бусад алхамд ажилтанд (дугаар «[утас]»), төлбөр хэвээр; ердийн хуучин товч хуучнаар', async () => {
+  const run = async (prep, mk) => {
+    const v = setup();
+    await prep(v);
+    v.claude = AI_GREET;
+    v.advance(3000);
+    const before = v.sends.length;
+    await v.post(body(mk(v)));
+    return { v, r: v.sends.length > before ? v.sends.at(-1) : undefined };
+  };
+  for (const [label, mk, row] of [
+    ['quick reply «99112233 ханиадтай»', (v) => [item(v, '99112233 ханиадтай', { qr: 'BK:zzzzzzzz:1' })], '[утас] ханиадтай'],
+    ['quick reply «99112233 халуутай» (үсгийн алдаа, «-тай» хэвээр)', (v) => [item(v, '99112233 халуутай', { qr: 'BK:zzzzzzzz:1' })], '[утас] халуутай'],
+    ['quick reply «ханиадтай»', (v) => [item(v, 'ханиадтай', { qr: 'BK:zzzzzzzz:1' })], 'ханиадтай'],
+    ['postback «99112233 ханиадтай»', (v) => [item(v, '99112233 ханиадтай', { postback: 'BK:zzzzzzzz:1' })], '[утас] ханиадтай'],
+    ['танигдаагүй код «Би ханиадтай юм шиг байна»', (v) => [item(v, 'Би ханиадтай юм шиг байна', { qr: 'UNKNOWN_CODE' })], 'Би ханиадтай юм шиг байна'],
+  ]) {
+    const { v, r } = await run(toSummary, mk);
+    assert.equal(r?.text, T_GENERIC, `${label}: ${r?.text}`);
+    assert.deepEqual([v.thread().state, v.thread().booking, v.ub.posts().length, userRows(v).at(-1)], ['human', null, 0, row], label);
+    assertNoLeak(v);
+  }
+  // Төлбөрийн алхам: ажилтанд + «Захиалга тань хэвээр…», захиалга / hold / «Төлбөр шалгах» хэвээр
+  const pay = setup();
+  await toPay(pay);
+  pay.claude = AI_GREET;
+  const payCalls0 = pay.ub.calls.length;
+  const m = await say(pay, 'ханиадтай', { qr: 'BK:zzzzzzzz:1' });
+  assert.equal(m.text, `${T_GENERIC}\n\n${F.payKeptNote}`);
+  // toPay-ийн 1 захиалга хэвээр (тоо 1 = хуучин захиалга); энэ мессежээр UB Beauty руу ямар ч дуудлага (шинэ захиалга) явахгүй
+  assert.deepEqual([pay.thread().state, pay.thread().booking.step, pay.ub.posts().length, pay.records().length, pay.ub.calls.length - payCalls0], ['human', 'pay', 1, 1, 0]);
+  // Ердийн хуучин товч (ботын гарчиг) — алхмыг шинэ token-оор дахин харуулна (хуучнаар)
+  const stale = await run(toSummary, (v) => [item(v, '14:00', { qr: 'BK:zzzzzzzz:1' })]);
+  assert.ok(stale.r.text.startsWith(F.NOTICE.stale), stale.r.text);
+  assert.deepEqual([stale.v.thread().state, stale.v.thread().booking.step, stale.v.ub.posts().length], ['bot', 'phone', 0]);
+});
+
+test('хэт урт мессеж (2026-12-20, нийлэг): webhook нууцлаад 2000 тэмдэгтээр таслахад таслагдсан хэсэгт эрсдэлийн үг — урсгалгүй / нэр / утас / төлбөрийн алхамд ажилтанд, захиалгагүй; таслагдсан хэсэг хадгалагдахгүй; ≤ 2000 хуучнаар', async () => {
+  // Өмнө нь (энэ засваргүй): урсгалгүй, төлбөрийн алхамд AI-ийн хариу автоматаар; нэрийн алхамд нэрийг дахин асууна; утасны алхамд
+  // «99112233 за за … [2000-аас хойш] Нүүр хавдаад амьсгал давчдаж байна» → ЗАХИАЛГА үүсдэг байв
+  const RISK = ' Нүүр хавдаад амьсгал давчдаж байна';
+  assert.equal(clipChatText('я'.repeat(2100), 2000).length, 2000);
+  assert.ok(clipChatText('я'.repeat(2100), 2000).endsWith(TRUNCATED_MARK) && isTruncatedText(clipChatText('я'.repeat(2001), 2000)));
+  assert.equal(clipChatText('я'.repeat(2000), 2000), 'я'.repeat(2000));
+  for (const [ctx, prep, long, keep] of [
+    ['урсгалгүй', async () => {}, 'Сайн байна уу. '.repeat(140), null],
+    ['нэрийн алхам', toName, 'Бат Болд '.repeat(240), null],
+    ['утасны алхам', toSummary, `${PHONE} ${'за '.repeat(700)}`, null],
+    ['төлбөрийн алхам', toPay, 'Сайн байна уу. '.repeat(140), 'pay'],
+  ]) {
+    for (const tail of ['', RISK]) {
+      const v = setup();
+      await prep(v);
+      v.claude = AI_GREET;
+      const posts = v.ub.posts().length;
+      const r = await say(v, long + tail);
+      const why = `${ctx}${tail ? ' + эрсдэл' : ''}`;
+      assert.ok(keep ? r.text === `${T_GENERIC}\n\n${F.payKeptNote}` : r.text.endsWith(T_GENERIC), `${why}: ${r.text.slice(0, 80)}`);
+      assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.ub.posts().length, lastDraft(v).route], ['human', keep, posts, 'handoff'], why);
+      if (ctx === 'урсгалгүй') assert.ok(lastDraft(v).reasons.includes('text_truncated'), String(lastDraft(v).reasons));
+      const row = userRows(v).at(-1);
+      assert.ok(ctx === 'нэрийн алхам' ? row === F.NOT_NAME_MASK : row.length === 2000 && row.endsWith(TRUNCATED_MARK), `${why}: ${row.slice(-30)}`);
+      if (ctx !== 'урсгалгүй') assert.ok(lastDraft(v).reasons.includes('text_truncated'), `${why}: ${lastDraft(v).reasons}`);
+      assert.ok(!v.dump().includes('амьсгал') && !JSON.stringify(v.claudeCalls).includes('амьсгал'), `${why}: таслагдсан хэсэг хадгалагдсан / AI-д очсон`);
+      assertNoLeak(v);
+    }
+  }
+  // Яг 2000 тэмдэгт — таслалтгүй, хуучнаар (AI-ийн хариу)
+  const exact = setup();
+  exact.claude = AI_GREET;
+  const t2000 = `${'Сайн байна уу. '.repeat(133)}Сайн.`;
+  assert.equal(t2000.length, 2000);
+  const ok = await say(exact, t2000);
+  assert.ok(ok.text.includes('Сайн байна уу!'), ok.text.slice(0, 60));
+  assert.deepEqual([lastDraft(exact).route, userRows(exact).at(-1)], ['auto_candidate', t2000]);
+});
+
+test('төлбөрийн алхам, шинж / хэлбэр / таслагдсан бичвэр (2026-12-20, нийлэг): ХУУЧИН захиалга, hold, төлбөрийн төлөв хэвээр — энэ мессежээр UB Beauty руу дуудлага 0 (шинэ захиалга 0); «Төлбөр шалгах» хариу хяналтынхтай ижил (зөвхөн шилжүүлсний дараах AI танилцуулгын мөр нэмэгдэнэ — 8f8060a-ийн эрсдэл / латин шилжүүлэлттэй ижил); төлсний дараа ижил', async () => {
+  // Хяналт: ижил захиалга, шинж бичээгүй — «Төлбөр шалгах» (төлөөгүй), дараа нь төлсөн
+  const control = setup();
+  const { ref: cref, id: cid } = await toPay(control);
+  const cUnpaid = await tapPay(control, cref);
+  assert.equal(cUnpaid.text, PAY_PENDING);
+  control.ub.pay(cid);
+  const cPaid = await tapPay(control, cref);
+  assert.match(cPaid.text, /^Төлбөр төлөгдөж, таны цаг баталгаажлаа/);
+  const ubView = (v) => JSON.stringify([...v.ub.bookings.values()].map((b) => [b.id, b.status, b.payment?.paid ?? null, b.payment?.holdUntil ?? null, b.phone, b.start]));
+  const isPayPath = (c) => /^\/bookings\/[0-9a-f-]{36}(?:\/payment\/check)?$/.test(c.path);
+  // `note` — хариуны төгсгөлд «Захиалга тань хэвээр…» (F.payKeptNote): урсгал өөрөө шилжүүлсэн (товч, таслагдсан, латин) — тийм; кирилл
+  // чөлөөт бичвэр AI замаар (policy) шилжсэн — үгүй (8f8060a-д кодын эрсдэлийн дохиотой кирилл бичвэрт ч ийм). Аль алинд нь захиалга хэвээр
+  for (const [label, sendIt, tpl, note] of [
+    ['«ханиадтай байна»', (v) => say(v, 'ханиадтай байна'), T_GENERIC, false],
+    ['«би ханиадтай»', (v) => say(v, 'би ханиадтай'), T_GENERIC, false],
+    ['«ханиадтай байна уу»', (v) => say(v, 'ханиадтай байна уу'), T_GENERIC, false],
+    ['«ханиадтай юм шиг байна»', (v) => say(v, 'ханиадтай юм шиг байна'), T_GENERIC, false],
+    ['дугаар + «ханиадтай»', (v) => say(v, `${PHONE} ханиадтай`), T_GENERIC, false],
+    ['хуучин товч + «ханиадтай»', (v) => say(v, 'ханиадтай', { qr: 'BK:zzzzzzzz:1' }), T_GENERIC, true],
+    ['2000+ тэмдэгт, таслагдсан хэсэгт эрсдэл', (v) => say(v, `${'Сайн байна уу. '.repeat(140)} Нүүр хавдаад амьсгал давчдаж байна`), T_GENERIC, true],
+    // жишиг (8f8060a-д ч ажилтанд шилждэг байсан): кодын эрсдэлийн дохио (AI зам), латин бичвэр (урсгал)
+    ['эрсдэл «Нүүр хавдаад байна» (жишиг)', (v) => say(v, 'Нүүр хавдаад байна'), T_URGENT, false],
+    ['латин «nuur havdaad bn» (жишиг)', (v) => say(v, 'nuur havdaad bn'), T_URGENT, true],
+  ]) {
+    const v = setup();
+    const { ref, id } = await toPay(v);
+    v.claude = AI_GREET;
+    const [calls0, ub0, rec0, bk0] = [v.ub.calls.length, ubView(v), JSON.stringify(v.records()), JSON.stringify(v.thread().booking)];
+    const r = await sendIt(v);
+    // Ажилтанд + «Захиалга тань хэвээр…»; энэ мессежээр UB Beauty руу ЯМАР Ч дуудлага явахгүй (POST /bookings — шинэ захиалга — 0)
+    assert.equal(r.text, note ? `${tpl}\n\n${F.payKeptNote}` : tpl, `${label}: ${r.text.slice(0, 60)}`);
+    assert.deepEqual(v.ub.calls.slice(calls0).map((c) => `${c.method} ${c.path}`), [], `${label}: UB Beauty-гийн дуудлага`);
+    assert.equal(v.ub.posts().length, 1, `${label}: toPay-ийн НЭГ захиалга л`);
+    // Хуучин захиалга, hold, төлбөрийн төлөв — UB Beauty, бүртгэл, ярианы төлөвт хэвээр
+    assert.deepEqual([ubView(v), JSON.stringify(v.records()), JSON.stringify(v.thread().booking)], [ub0, rec0, bk0], `${label}: захиалга / hold өөрчлөгдсөн`);
+    assert.equal(v.thread().state, 'human', label);
+    // «Төлчихлөө» бичвэр — ажилтан уншаагүй: бот дуугүй, UB дуудлагагүй (хуучнаар)
+    const quiet0 = [v.sends.length, v.ub.calls.length];
+    await say(v, 'Төлчихлөө');
+    assert.deepEqual([v.sends.length, v.ub.calls.length], quiet0, `${label}: «Төлчихлөө»`);
+    // «Төлбөр шалгах» (төлөөгүй): хяналтын текст + товч; шилжүүлгийн дараах анхны ботын мессеж тул танилцуулгын мөр (toHuman →
+    // lastBotSentAt null — 8f8060a-ийн эрсдэл / латин шилжүүлэлтийн дараа ч ижил). Зөвхөн тухайн захиалгын төлөв шалгах дуудлага
+    const calls1 = v.ub.calls.length;
+    const unpaid = await tapPay(v, ref);
+    assert.equal(unpaid.text, `${AI_INTRO}\n\n${cUnpaid.text}`, `${label}: ${unpaid.text.slice(0, 80)}`);
+    assert.deepEqual(unpaid.quickReplies, cUnpaid.quickReplies, `${label}: товч`);
+    assert.ok(v.ub.calls.length > calls1 && v.ub.calls.slice(calls1).every(isPayPath), `${label}: ${v.ub.calls.slice(calls1).map((c) => c.path)}`);
+    assert.equal(v.ub.posts().length, 1, `${label}: шалгалтаар шинэ захиалга`);
+    // Төлсний дараа — текст хяналттай яг ижил (баталгаажсан); ажилтанд шилжсэн ярианд «Ажилтантай ярих» товчгүй (8f8060a-ийн эрсдэл /
+    // латин шилжүүлэлтийн дараа ч ижил — яриа аль хэдийн ажилтных)
+    v.ub.pay(id);
+    const paid = await tapPay(v, ref);
+    assert.deepEqual(cPaid.quickReplies.map((q) => q.payload), ['HUMAN']);
+    assert.deepEqual([paid.text, paid.quickReplies], [cPaid.text, []], `${label}: төлсний дараа`);
+    assert.equal(v.ub.posts().length, 1, label);
+    assertNoLeak(v);
+  }
+});
+
+test('a821453-ийн шалгалт (2026-12-20, нийлэг): нэрийн алхамд нэр гэж аваагүй бичвэр — ажилтанд харагдах зам (хадгалсан мөр, ноорог, admin-ий «Ажилтанд шилжсэн» шүүлт, карт): эх бичвэр хадгалагдахгүй, «[нэр]» биш тогтмол шошго + шалтгааны код; ердийн нэр «[нэр]» хэвээр', async () => {
+  const t1 = (v) => v.clock().getTime() - 2000;
+  const t2 = (v) => v.clock().getTime() - 1000;
+  // admin-ий урсгалын карт ноорогийн userText-ийг «Үйлчлүүлэгч» мөрөнд харуулдаг (эх код) — шошго тэнд харагдана
+  const card = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  assert.match(card, /function flowCardHtml\(d\)[\s\S]*?<span class="ms-label">Үйлчлүүлэгч<\/span><p class="ms-text">\$\{d\.userText \? esc\(d\.userText\)/);
+  for (const [label, mk, rows] of [
+    ['«Би ханиадтай»', (v) => [item(v, 'Би ханиадтай')], [F.NOT_NAME_MASK]],
+    ['«Дорж ханиадтай»', (v) => [item(v, 'Дорж ханиадтай')], [F.NOT_NAME_MASK]],
+    ['«Нүүр хорсоод байна» (өгүүлбэр)', (v) => [item(v, 'Нүүр хорсоод байна')], [F.NOT_NAME_MASK]],
+    ['«Havdsan bn» (латин өгүүлбэр)', (v) => [item(v, 'Havdsan bn')], [F.NOT_NAME_MASK]],
+    ['багц [нэр, «Би ханиадтай»]', (v) => [item(v, NAME, { ts: t1(v) }), item(v, 'Би ханиадтай', { ts: t2(v) })], ['[нэр]', F.NOT_NAME_MASK]],
+    ['2000+ тэмдэгт', (v) => [item(v, 'Бат Болд '.repeat(240))], [F.NOT_NAME_MASK]],
+  ]) {
+    const v = setup();
+    await toName(v);
+    v.advance(3000);
+    const raw = mk(v).map((x) => x.message.text);
+    await v.post(body(mk(v).map((x, i) => ({ ...x, message: { ...x.message, mid: `m_staff_${i}_${label.length}` } }))));
+    const d = lastDraft(v);
+    // хадгалсан мөр: тогтмол шошго (эх бичвэр ҮГҮЙ); ноорог: тэр шошго «Үйлчлүүлэгч» мөрөнд, route handoff, тогтмол шалтгааны код
+    assert.deepEqual(userRows(v).slice(-rows.length), rows, label);
+    assert.ok(rows.every((r) => d.userText.includes(r)), `${label}: ${d.userText}`);
+    assert.deepEqual([d.route, d.reasons.slice(0, 1), d.reasons.some((x) => ['name_not_taken', 'text_truncated'].includes(x)), d.flow, d.sendStatus], ['handoff', ['booking_flow'], true, { step: 'end' }, 'sent'], label);
+    assert.ok(d.labels.reasons.length >= 2 && d.labels.reasons.every(Boolean), `${label}: шалтгааны тайлбар`);
+    // admin: «Ажилтанд шилжсэн» шүүлтэд орно, урсгалын карт
+    assert.deepEqual([draftMatches(d, 'handoff'), isFlowDraft(d)], [true, true], label);
+    // нууцлал: эх бичвэр Firestore, лог, AI-д байхгүй (AI дуудагдаагүй); захиалга, мэдэгдэл гэх зүйл үгүй
+    for (const t of raw) if (t !== NAME) assert.ok(!v.dump().includes(t.slice(0, 40)) && !JSON.stringify(v.logs).includes(t.slice(0, 40)), `${label}: эх бичвэр хадгалагдсан`);
+    assert.ok(!v.dump().includes(NAME), `${label}: нэр хадгалагдсан`);
+    assert.deepEqual([v.claudeCalls.length, v.ub.posts().length, v.thread().state], [1, 0, 'human'], label);
+    assertNoLeak(v);
+  }
+  // Ердийн: нэр → «[нэр]», «нэр мөн үү?» гэж асуусан үг → «[нэр]», нэр биш богино үг («Мөн») → «[нэр]» + дахин асууна (шилжүүлэхгүй)
+  const ok = setup();
+  await toName(ok);
+  await say(ok, NAME);
+  assert.deepEqual([userRows(ok).at(-1), lastDraft(ok).reasons, ok.thread().booking.step], ['[нэр]', ['booking_flow'], 'phone']);
+  const ask = setup();
+  await toName(ask);
+  await say(ask, 'Нялхмаа');
+  assert.deepEqual([userRows(ask).at(-1), ask.thread().booking.ask], ['[нэр]', 'Нялхмаа']);
+  const short = setup();
+  await toName(short);
+  const again = await say(short, 'Мөн');
+  assert.ok(again.text.startsWith(F.NOTICE.nameRetry), again.text);
+  assert.deepEqual([userRows(short).at(-1), lastDraft(short).reasons, short.thread().state, short.thread().booking.step], ['[нэр]', ['booking_flow'], 'bot', 'name']);
+});
+test('delayed name-step event keeps handoff context in the flow card', async () => {
+  const v = setup();
+  await toName(v);
+  const eventTs = v.clock().getTime() + 60_000;
+  v.advance(45 * 60_000);
+  const sendsBefore = v.sends.length;
+  const raw = 'Дорж ханиадтай';
+  await v.post(body([item(v, raw, { ts: eventTs })]));
+  const d = lastDraft(v);
+  assert.equal(d.route, 'handoff');
+  assert.ok(d.reasons.includes('name_not_taken'));
+  assert.equal(d.userText, '[нэр]');
+  assert.deepEqual([d.sendStatus, d.sendReason, v.sends.length, v.thread().state, v.ub.posts().length], ['skipped', 'stale', sendsBefore, 'human', 0]);
+  assert.ok(!v.dump().includes(raw));
+  const src = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  const start = src.indexOf('function flowCardHtml(d) {');
+  const end = src.indexOf('function cardHtml(d) {', start);
+  assert.ok(start >= 0 && end > start);
+  const { runInNewContext } = await import('node:vm');
+  const render = runInNewContext('(' + src.slice(start, end).trim() + ')', {
+    esc: s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    fmtDate: () => 'date', FLOW_STEP_TEXT: { end: 'end' },
+    isMediaFlowDraft: () => false, sendRow: () => '<span>send-status</span>'
+  });
+  assert.equal(isFlowDraft(d), true);
+  assert.equal(d.flow.step, "end");
+  const html = render(d);
+  assert.match(html, /Ажилтны хариу шаардлагатай/);
+  assert.match(html, /Нэр гэж аваагүй бичвэр/);
+  assert.match(html, /Messenger-ээс эх мессежийг шалгана уу/);
+  assert.doesNotMatch(html, /Дорж ханиадтай/);
+});
+
+test('нэгтгэл PR 90 × PR 89 (2026-12-20): халууралтын хэлбэр («халуунтай») одоо кодын эрсдэлийн дохио — «X-тай» хэлбэрийн дүрмээс ӨМНӨ: урсгалгүй, нэр / утас / төлбөрийн алхамд яаралтай текст, шинэ захиалгагүй; нэрийн алхамд бичвэр нуугдахгүй (12-12-ны дүрэм)', async () => {
+  // PR 89-ийн «X-тай» хэлбэрийн тестүүд жишээгээ «халуунтай» → «ханиадтай» болгосон: салбарын (5fd43d5) «халуунтай»-тай ангилагчийн
+  // бүх тэмдэг ижил (isStateStatement, hasStateWord, isSentenceLike, parseName, isNotNameText, isUnreadable, classifyPrivate), эрсдэлийн
+  // дохиогүй — хэлбэрийн дүрэм хуучин замаараа шалгагдана. Энд анхны жишээнүүд PR 90-ийн замаар: engine `pass()` → AI зам, бодлогын
+  // эрсдэлийн дохио → яаралтай загвар (AI-ийн «Сайн байна уу!» хэзээ ч илгээгдэхгүй)
+  const fever = async (label, prep, send, keep = null) => {
+    const v = setup();
+    await prep(v);
+    v.claude = AI_GREET;
+    const [posts0, records0] = [v.ub.posts().length, v.records().length];
+    const r = await send(v);
+    assert.ok(r.text.includes(T_URGENT) && !r.text.includes(T_GENERIC), `${label}: ${r.text.slice(0, 90)}`);
+    assert.ok(!r.text.includes('Сайн байна уу!') || r.text.startsWith(AI_INTRO), `${label}: AI-ийн хариу илгээгдсэн`);
+    assert.deepEqual([v.thread().state, v.thread().booking?.step ?? null, v.ub.posts().length - posts0, v.records().length - records0, lastDraft(v).route],
+      ['human', keep, 0, 0, 'handoff'], label);
+    assert.ok(lastDraft(v).signals.includes('side_effect'), `${label}: ${lastDraft(v).signals}`);
+    return v;
+  };
+  const noFlow = async () => {};
+  for (const t of ['халуунтай байна', 'Би халуунтай', 'халуунтай юм шиг байна']) await fever(`урсгалгүй: ${t}`, noFlow, (v) => say(v, t));
+  // Нэрийн алхам: эрсдэлийн дохиотой бичвэр хадгалалтад НУУГДАХГҮЙ — main-ий 12-12-ны дүрэм (AI замын эрсдэлийн шалгалт, дараагийн багцын
+  // эрсдэлийн цонх хадгалсан текстийг уншдаг); 994304c-ийн тестийн «Нялхмаа Ханиадтай»-тай ижил. Эрсдэлтэй бичвэр дэх нэрийг нуухгүй —
+  // эзэмшигчийн шийдвэр 2026-12-20 («Хэвээр үлдээ»)
+  for (const t of ['Би халуунтай', 'Дорж халуунтай']) {
+    const v = await fever(`нэрийн алхам: ${t}`, toName, (x) => say(x, t));
+    assert.equal(userRows(v).at(-1), t, `нэрийн алхам: ${t}: хадгалсан мөр`);
+    assertNoLeak(v);
+  }
+  // Утасны алхам: дугаар «[утас]» (redactPhoneParts), эрсдэлийн үг үлдэнэ; товч / кодтой ч, багцад ч
+  for (const [label, send, rows] of [
+    ['«99112233 халуунтай»', (v) => say(v, '99112233 халуунтай'), ['[утас] халуунтай']],
+    ['«Халуунтай 99112233»', (v) => say(v, 'Халуунтай 99112233'), ['Халуунтай [утас]']],
+    ['танигдаагүй код + «99112233 халуунтай»', (v) => say(v, '99112233 халуунтай', { qr: 'UNKNOWN_CODE' }), ['[утас] халуунтай']],
+    ['хуучин token-той товч + «99112233 халуунтай»', (v) => say(v, '99112233 халуунтай', { qr: 'BK:zzzzzzzz:1' }), ['[утас] халуунтай']],
+    ['багц [«халуунтай», дугаар]', (v) => sayBatch(v, 'халуунтай', PHONE), ['халуунтай', '[утас]']],
+  ]) {
+    const v = await fever(`утасны алхам: ${label}`, toSummary, send);
+    assert.deepEqual(userRows(v).slice(-rows.length), rows, `утасны алхам: ${label}: хадгалсан мөр`);
+    assert.ok(!JSON.stringify(v.claudeCalls).includes(PHONE), `утасны алхам: ${label}: AI-д дугаар очсон`);
+    assertNoLeak(v);
+  }
+  // Төлбөрийн алхам: хуучин захиалга, hold, төлбөрийн төлөв хэвээр; «Төлбөр шалгах» ажилласаар
+  const s = setup();
+  const p = await toPay(s);
+  s.claude = AI_GREET;
+  const r = await say(s, 'халуунтай байна');
+  assert.ok(r.text.includes(T_URGENT), r.text.slice(0, 90));
+  assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().booking.ref, s.records().length, s.ub.posts().length], ['human', 'pay', p.ref, 1, 1]);
+  assert.ok((await tapPay(s, p.ref)).text.endsWith(PAY_PENDING), '«Төлбөр шалгах»');
+  assertNoLeak(s);
+});
+
+test('урсгал (латин, 2026-12-20): холимог «цаг захиалах» хүсэлт → ЗӨВХӨН урсгалын (кодын) алхам, AI-ийн текст хэзээ ч биш; урсгал эхлэхгүй (UB унасан, унтраалттай, шинж, өөр иш…) → ажилтанд; холимог үнийн асуулт → каталогийн загвар + чат доторх товч; идэвхтэй урсгалд латин бичвэрийг урсгал өөрөө барина; бүхэлдээ кирилл хуучнаар', async () => {
+  const LT = { id: 'ub-bbbbbbbb', c: 'laser', n: 'Laser Toning', d: 'Пигментийн лазер', t: '60 мин', p: '₮15,000', ub: [SVC.laser] };
+  const catalog = { services: [...CATALOG.services, LT], packages: [] };
+  const AI_TEXT = 'Laser Toning-д цаг захиалъя. Өвдөлтгүй, нэг удаад л арилна.';
+  const ai = (over = {}) => () => claudeOk({ source_ids: ['service:ub-bbbbbbbb'], reply: AI_TEXT, ...over });
+  const noAi = (label, m) => assert.ok(m && !m.text.includes('Өвдөлтгүй') && !m.text.includes(AI_TEXT), `${label}: ${m?.text}`);
+
+  // 1. Урсгал эхэлнэ: иш татсан ГАНЦ үйлчилгээний баталгаажуулалт — AI-ийн текст биш; ноорогт AI-ийн текст хянах зорилгоор л
+  for (const text of ['Laser Toning-д цаг авъя', 'Laser Toning цаг захиалъя', 'Сайн байна уу, Laser Toning хийлгэмээр байна']) {
+    const s = setup({ catalog });
+    s.claude = ai();
+    const m = await say(s, text);
+    noAi(text, m);
+    assert.ok(m.text.endsWith('“Лазер эмчилгээ” үйлчилгээнд цаг захиалах уу?'), `${text}: ${m.text}`);
+    assert.deepEqual(titles(m).slice(0, 3), ['Тийм', 'Өөр үйлчилгээ', 'Болих'], text);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.flowStart, d.scriptFlow, d.reasons, d.reply, d.wouldSend.includes(AI_TEXT)], ['auto_candidate', true, true, ['booking_flow'], AI_TEXT, false], text);
+    assert.equal(s.thread().state, 'bot', text);
+    assert.match((await tap(s, 'Тийм')).text, /аль өдөр ирэх вэ\?$/, text);
+    assert.equal(s.thread().booking.svc.id, SVC.laser, text);
+  }
+
+  // 2. Урсгал эхэлж чадахгүй / нөхцөл биелэхгүй → ажилтанд (AI-ийн текст, сайтын холбоос биш)
+  const expectStaff = async (label, text, over = {}, opt = {}) => {
+    const r = setup({ catalog, ...opt });
+    r.claude = ai(over);
+    if (opt.ubDown) r.ub.failNext({ match: (m, p) => p === '/clinic', status: 503, body: { error: { code: 'MIGRATION_PENDING' } } });
+    const h = await say(r, text);
+    noAi(label, h);
+    assert.ok(HANDOFF_RE.test(h.text) && !/https?:/.test(h.text), `${label}: ${h.text}`);
+    assert.deepEqual([r.thread().state, r.thread().booking ?? null, r.drafts()[0].route, r.drafts()[0].scriptFlow ?? null], ['human', null, 'handoff', null], label);
+    assert.ok(r.drafts()[0].reasons.includes('foreign_script'), label);
+    return r;
+  };
+  await expectStaff('UB унасан', 'Laser Toning-д цаг авъя', {}, { ubDown: true });
+  for (const [label, text, over, opt] of [
+    ['чатаар захиалах унтраалттай', 'Laser Toning-д цаг авъя', {}, { settings: { ...AUTO, chatBooking: 'off' } }],
+    ['шинж + захиалга', 'Laser Toning хийлгээд халуунтай байна, цаг авъя', {}],
+    ['үгүйсгэл / цуцлалт', 'Laser Toning цаг цуцлах', {}],
+    ['хоёр үйлчилгээ', 'Laser Toning, Арьсны үзлэг цаг авъя', {}],
+    ['хэсэгчилсэн нэр', 'Toning цаг авъя', { source_ids: [] }],
+    ['AI өөр үйлчилгээ иш татсан', 'Laser Toning-д цаг авъя', { source_ids: ['service:ub-aaaaaaaa'] }],
+    ['AI үнэ гэж ангилсан', 'Laser Toning-д цаг авъя', { intent: 'price' }],
+    ['AI эргэлзсэн', 'Laser Toning-д цаг авъя', { needs_human: true, human_reason: 'other', confidence: 0.5 }],
+    ['бүхэлдээ латин', 'Laser Toning tsag avya', {}],
+  ]) {
+    const r = await expectStaff(label, text, over, opt);
+    assert.equal(r.ub.posts().length, 0, label);
+  }
+  // Сүүдэр / туршилтын акаунт биш: илгээхгүй, UB дуудлага 0
+  for (const [label, settings] of [['сүүдэр', { ...AUTO, mode: 'shadow' }], ['туршилтын акаунт биш', { ...AUTO, testThreads: ['e'.repeat(64)] }]]) {
+    const o = setup({ catalog, settings });
+    o.claude = ai();
+    assert.equal(await say(o, 'Laser Toning-д цаг авъя'), undefined, label);
+    assert.deepEqual([o.ub.calls.length, o.thread().booking ?? null], [0, null], label);
+  }
+
+  // 3. Холимог үнийн асуулт (урсгалгүй үед): каталогийн загвар (AI-ийн нэмэлт текст биш) + чат доторх «Цаг захиалах» товч
+  const q = setup({ catalog });
+  q.claude = ai({ intent: 'price', reply: `Laser Toning-ийн үнэ ₮15,000. ${AI_TEXT}` });
+  const pm = await say(q, 'Laser Toning-ийн үнэ хэд вэ');
+  noAi('үнэ', pm);
+  assert.ok(pm.text.endsWith(`Манайд «Laser Toning» үйлчилгээний үнэ ₮15,000.\n\n${CHAT_BOOK_HINT}`), pm.text);
+  assert.deepEqual(pm.quickReplies, [{ ...F.BOOK_QR }, { ...HUMAN_QUICK_REPLY }]);
+  assert.equal(q.drafts()[0].replySource, 'latin_catalog');
+  // Идэвхтэй урсгалд латин үсэгтэй бичвэрийг захиалгын урсгал өөрөө (AI-гүй) барина — одоогийн алхмыг дахин асууна (хуучнаар,
+  // «урсгал: хуучин товч … латин бичвэр»): AI дуудагдахгүй, AI-ийн текст явахгүй, алхам хэвээр
+  const a = setup({ catalog });
+  await say(a, 'Цаг захиалмаар байна');
+  await tap(a, '1');
+  const step = a.thread().booking.step;
+  const calls = a.claudeCalls.length;
+  a.claude = ai({ intent: 'price', reply: `Laser Toning-ийн үнэ ₮15,000. ${AI_TEXT}` });
+  for (const text of ['Laser Toning-ийн үнэ хэд вэ', 'Laser Toning-д цаг авъя']) {
+    const am = await say(a, text);
+    noAi(text, am);
+    assert.match(am.text, /^Доорх товчноос сонгоно уу\./, text);
+    assert.deepEqual([a.claudeCalls.length, a.thread().state, a.thread().booking.step], [calls, 'bot', step], text);
+  }
+
+  // 4. Бүхэлдээ кирилл «цаг захиалах» хуучнаар (AI bookingReply → урсгал)
+  const c = setup({ catalog });
+  c.claude = ai({ source_ids: ['service:ub-aaaaaaaa'], reply: 'Мэдээж, цаг захиалахад тусалъя.' });
+  assert.ok((await say(c, 'Үзлэгт цаг авъя')).text.endsWith('“Арьсны үзлэг, оношлогоо” үйлчилгээнд цаг захиалах уу?'));
+  assert.equal(c.drafts()[0].scriptFlow ?? null, null);
 });

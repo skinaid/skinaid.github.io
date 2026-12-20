@@ -17,7 +17,7 @@ import { ubMonth } from './store.js';
 import { unansweredTail, unansweredUserText } from './social/conversation-logic.js';
 import { composeBotReply, contactLine, handoffMessage, handoffTemplate, HUMAN_QUICK_REPLY, needsDisclosure } from './social/disclosure.js';
 import { handoffTopic } from './social/handoff-topic.js';
-import { decideReply, parseProposal, resolveIntent } from './social/policy.js';
+import { decideReplyWithCatalog, parseProposal, resolveIntent } from './social/policy.js';
 import { detectRiskSignals, intentDef, isIntent } from './social/intents.js';
 import { buildSocialRequest, SOCIAL_PROMPT_VERSION } from './social/prompt.js';
 import { socialIntentText, socialReasonText, socialRouteText } from './social/labels.js';
@@ -68,6 +68,7 @@ const benignHandoff = (f, aiIntent) => f.route === 'handoff' && Array.isArray(f.
 export const CHAT_BOOK_HINT = 'Цаг захиалах бол доорх «Цаг захиалах» товчийг дарна уу, эсвэл «цаг авъя» гэж бичнэ үү.';
 /** Захиалгын урсгал идэвхтэй үеийн үнэ/үйлчилгээний хариуны доор (товч: RESUME_QR) */
 export const CHAT_RESUME_HINT = 'Захиалгаа үргэлжлүүлэх бол доорх «Захиалга руу буцах» товчийг дарна уу.';
+export const SITE_RESUME_HINT = 'Чатаар цаг баталгаажаагүй. Сайтаар цаг сонгох бол доорх «Захиалга руу буцах» товчийг дарна уу.';
 /** Messenger-ийн quick reply-ийн дээд тоо (meta-send.js SEND_LIMITS; flow.js MSG_LIMITS.quickReplies) */
 const QUICK_REPLY_MAX = 13;
 /** Товчтой загварын текстийн дээд урт (meta-send.js SEND_LIMITS.buttonText) */
@@ -102,6 +103,8 @@ const labelsFor = (route, intent, reasons) => ({
 });
 /** saveDraft-ийн өмнө: шошго нэмнэ */
 const withLabels = (d) => ({ ...d, labels: labelsFor(d.route, d.intent, d.reasons) });
+/** Урсгалын ноорогт нэмэх шалтгааны код (engine `why`) — зөвшөөрөгдсөн тогтмол утгууд л */
+const FLOW_WHY = new Set(['name_not_taken', 'text_truncated']);
 
 /** Сарын хязгаарт хүрсэн эсэх (ноорог ба admin-ийн туршилт хуваалцана) */
 export const capReached = (usage, settings) => usage.runs >= settings.monthlyRunCap || usage.costMicroUsd >= settings.monthlyCostCapUsd * 1e6;
@@ -257,8 +260,10 @@ export function createAgent(deps) {
     return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure && !plain ? withHumanQuick(flow) : flow).quickReplies ?? [] };
   };
   /** `kind` — илгээх төрлийг дуудагч заасан (ажилтных ярианд: 'pay' — буцаан олголтын мэдэгдэл ч ярианы төлвийг хөндөхгүй) */
+  // «Сул өдөр → сайт»-ын алхам (engine site* — `sendKind: 'site'`) өөрийн хаалттай төрлөөр (outbound.js siteHandoffLive) — чатын
+  // захиалгын 'booking' болж хэзээ ч явахгүй (тэр нь энэ горимд 'booking_off')
   const flowSend = (flow, t, kind = null) => ({
-    kind: kind ?? (flow.handoff ? 'handoff' : 'booking'), text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
+    kind: kind ?? (flow.handoff ? 'handoff' : flow.sendKind === 'site' ? 'site' : 'booking'), text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
     quickReplies: t.quickReplies, ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
   });
   /** Ноорогт бичих товчны гарчгууд = ИЛГЭЭГДЭХ товчнууд (утасны товч гарчиггүй — Meta өөрөө тавина) */
@@ -306,7 +311,10 @@ export function createAgent(deps) {
     }
 
     const { catalog } = k;
-    const decision = decideReply({
+    // Латин үсэгтэй каталогийн асуулт («TCA Peel une hed ve», «TCA Peel-ийн үнэ хэд вэ»): AI-ийн текстийн ОРОНД каталогаас КОД бүтээсэн
+    // загвар (policy.js decideReplyWithCatalog) — `sent` = шалгагдсан санал; доор ЗӨВХӨН түүний хариуг илгээнэ / хадгална.
+    // `flowOnly` — холимог «цаг захиалах» хүсэлт: шийдвэр ажилтанд хэвээр, replyDraft ЗӨВХӨН захиалгын урсгалын алхмаар орлуулж болно
+    const { decision, proposal: sent, constrained, flowOnly } = decideReplyWithCatalog({
       mode,
       conversationState: thread?.state === 'human' || thread?.state === 'paused' ? thread.state : 'bot',
       userText,
@@ -318,6 +326,8 @@ export function createAgent(deps) {
       knowledgeText: catalog.knowledgeText,
       // Дүн, хувь, хөнгөлөлт — ЗӨВХӨН иш татсан баримтаас (policy.js citedAllowance)
       facts: catalog.facts,
+      // Үйлчилгээ / багцын бүтэцтэй мөр — латин бичвэрийн хил, каталогийн загвар хариу (policy.js scriptCheck, latin-catalog.js)
+      catalogRows: catalog.catalogRows,
     });
     const sendable = decision.route === 'auto_candidate' || decision.route === 'draft';
     const slug = slugForSources(decision.sourceIds, pages);
@@ -331,7 +341,7 @@ export function createAgent(deps) {
     const templateReply = tpl ? tpl.text : null;
     let wouldSend = null;
     if (decision.route === 'auto_candidate') {
-      const body = [proposal.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
+      const body = [sent.reply, contact, link ? `Цаг захиалах: ${link}` : ''].filter(Boolean).join('\n\n');
       wouldSend = composeBotReply(body, { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) });
     } else if (decision.route === 'handoff') {
       wouldSend = templateText(templateReply, thread, live);
@@ -343,7 +353,9 @@ export function createAgent(deps) {
         reasons: decision.reasons,
         lint: decision.lint.map((l) => ({ code: l.code, severity: l.severity, match: String(l.match ?? '').slice(0, 80) })),
         sourceIds: decision.sourceIds,
-        reply: proposal.reply,
+        reply: sent.reply,
+        // Каталогийн загвар хариу явсан бол: тэмдэг + AI-ийн анхны (ИЛГЭЭГДЭЭГҮЙ) текст — admin-д хянахад
+        ...(constrained ? { replySource: 'latin_catalog', aiReply: proposal.reply } : {}),
         templateReply,
         templateKey: tpl ? tpl.key : null,
         wouldSend,
@@ -357,7 +369,7 @@ export function createAgent(deps) {
         model: result.model,
         promptVersion: SOCIAL_PROMPT_VERSION,
     };
-    return { status: 'ok', run, fields, benign: benignHandoff(fields, proposal.intent) };
+    return { status: 'ok', run, fields, benign: benignHandoff(fields, proposal.intent), ...(flowOnly ? { flowOnly: true } : {}) };
   }
 
   return {
@@ -408,7 +420,7 @@ export function createAgent(deps) {
      * бичвэр (engine `unread`): хариулсанд тооцогдохгүй, мөр тунгалаг.
      * @param {{ psidHash: string, replyToEventId: string, eventStatus?: Record<string, string>, thread?: Record<string, any>|null,
      *   flow: { step: string, text: string, storeText?: string, quickReplies?: object[], buttons?: object[], handoff?: boolean,
-     *     onSent?: Record<string, any>, maskEventIds?: string[] }, media?: boolean, kind?: 'pay'|null, batchIds?: string[],
+     *     onSent?: Record<string, any>, maskEventIds?: string[], why?: string }, media?: boolean, kind?: 'pay'|null, batchIds?: string[],
      *   unreadIds?: string[] }} input
      */
     async flowDraft({ psidHash, replyToEventId, eventStatus, thread = null, flow, media = false, kind = null, batchIds = [], unreadIds = [] }) {
@@ -426,7 +438,8 @@ export function createAgent(deps) {
           ...base,
           // Нэрээ бичсэн мөр: ноорогт ч нэр үлдэхгүй (pipeline мессежийн мөрийг аль хэдийн нууцалсан — давхар хамгаалалт)
           ...(flow.maskEventIds?.length ? { userText: '[нэр]', context: base.context.map((c, i, a) => (i === a.length - 1 && c.role === 'user' ? { ...c, text: '[нэр]' } : c)) } : {}),
-          route, intent: 'booking', signals: [], reasons: media ? ['booking_flow', 'media'] : ['booking_flow'], lint: [], sourceIds: [],
+          // `flow.why` — урсгалын ажилтанд шилжүүлсэн шалтгаан (тогтмол код: name_not_taken, text_truncated), бичвэр биш
+          route, intent: 'booking', signals: [], reasons: ['booking_flow', ...(media ? ['media'] : []), ...(FLOW_WHY.has(flow.why) ? [flow.why] : [])], lint: [], sourceIds: [],
           reply: '', templateReply: null, templateKey: null, wouldSend: t.stored, link: null, contact: null,
           quickReplies: flowQuickTitles(t),
           confidence: null, aiReason: '', model: null, promptVersion: FLOW_PROMPT_VERSION, flow: { step: String(flow.step), ...(media ? { media: true } : {}) },
@@ -503,6 +516,11 @@ export function createAgent(deps) {
       // хуучнаар: AI-ийн хариу + сайтын холбоос.
       const asked = Boolean(String(base.userText).trim());
       const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
+      // Холимог «цаг захиалах» хүсэлт («TCA Peel-д цаг авъя» — policy.js decideReplyWithCatalog `flowOnly`): шийдвэр = ажилтанд
+      // (`foreign_script`); ЗӨВХӨН урсгалын (кодын) алхам эхэлж / үргэлжилбэл түүнийг илгээнэ — AI-ийн текст, сайтын холбоос, заавар
+      // хэзээ ч биш (bookingReply-гийн hint / товч энд хамаарахгүй). Урсгал эхэлж чадахгүй бол ажилтанд хэвээр. «Сул өдөр → сайт» горимд
+      // энэ нь тэр горимын урсгалын өөрийн «site» алхам (кодын өдрийн холбоостой — flowSend 'site', outbound siteHandoffLive).
+      const scriptFlow = Boolean(flow) && live && g.status === 'ok' && g.flowOnly === true && g.fields.route === 'handoff';
       // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF-ийн тайлбар) — урсгал өөрөө харуулна.
       // Урсгал эхэлж / үргэлжилж чадахгүй бол хуучнаар ажилтанд.
       const soft = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
@@ -516,13 +534,14 @@ export function createAgent(deps) {
         ? (isPaymentTalk(base.userText) && g.fields.humanReason !== 'risk') || (flow.holdLive === false && availOnly)
         : availOnly);
       let fs = null;
-      if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
+      if ((bookingReply || softBooking || scriptFlow) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
         if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
         if (fs && softBooking) {
           // Шинээр эхэлсэн: асуултын хариу болж уншигдах танилцуулга + буруу таарсан үеийн гарц. Идэвхтэй урсгал: алхмыг
           // чимээгүй давтахгүй — ажилтанд хүрэх замыг нэрлэнэ (төлөгдсөн / дууссан төлбөрийн хариунд хэрэггүй: товчгүй, «Ажилтантай ярих»-тай)
-          if (!flow.active) fs = withSuffix(withNotice(fs, NOTICE.available), NOTICE.existingHelp);
+          // («Сул өдөр → сайт»-ын алхамд «шууд захиалах» гэж хэлэхгүй — чатаар цаг барихгүй)
+          if (!flow.active) fs = withSuffix(withNotice(fs, fs.sendKind === 'site' ? NOTICE.siteAvailable : NOTICE.available), NOTICE.existingHelp);
           else if (fs.buttons || flow.step !== 'pay') fs = withSuffix(fs, NOTICE.askStaff);
           // «Ажилтантай ярих» товч — танилцуулгын мөргүй мессежид ч (танилцуулгатайд flowTexts нэмдэг; давхардахгүй)
           fs = withHumanQuick(fs);
@@ -534,10 +553,11 @@ export function createAgent(deps) {
       // бол «Захиалга руу буцах». «цаг захиалах» сэдэв энд орохгүй: тэнд урсгал эхэлж ЧАДААГҮЙ тул сайтын холбоос хэвээр.
       // AI-ийн хариу өөрөө «доорх холбоосоор» гэж дурдсан бол (prompt-ийн 6-р дүрэм: «систем холбоос нэмнэ») холбоосыг хэвээр үлдээнэ
       const hint = !fs && bookingReply && Boolean(g.fields.link) && g.fields.intent !== 'booking' && !/холбоос|линк/iu.test(String(g.fields.reply))
-        ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
+        ? (flow.active ? (flow.site ? SITE_RESUME_HINT : CHAT_RESUME_HINT) : CHAT_BOOK_HINT) : '';
       const fields = fs
         // quickReplies — AI-ийн санал болгосон шошго БИШ, илгээгдэх алхмын товчнууд (flowDraft-тай ижил: ноорог = явсан мессеж)
-        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true,
+          ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : scriptFlow ? { reasons: ['booking_flow'], scriptFlow: true } : {}) }
         : hint
           ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
           : g.fields;

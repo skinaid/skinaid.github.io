@@ -12,10 +12,10 @@
 import { collection, query, orderBy, limit, startAfter, getDocs, doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, setStatus } from './core.js?v=2c361933';
 import { dialog, snack, announce, registerForm, refreshDirty, showErrors, clearErrors, clearFieldError, captureFocus, autoGrow } from './ui.js?v=0c4177b0';
-import { MODES, AUDIENCES, CHAT_BOOKINGS, FLOW_STEP_TEXT, isFlowDraft, isMediaFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, filterText, liveForAll, routeBadgeText, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=f4a157f7';
-import * as training from './m-messenger-train.js?v=6ddb0230';
-import * as overview from './m-messenger-overview.js?v=2e332dc7';
-import { api } from './messenger-api.js?v=527d2e67';
+import { MODES, AUDIENCES, CHAT_BOOKINGS, isChatBookingOn, activeChatBooking, confirmSettingsSave, FLOW_STEP_TEXT, isFlowDraft, isMediaFlowDraft, TEST_THREADS_MAX, ROUTE_TONE, RATINGS, ratingLabel, ROLE_TEXT, CONFIG_ITEMS, normalizeSettings, parseCaps, auditId, ubMonth, FILTERS, filterText, liveForAll, routeBadgeText, draftMatches, usd, exampleIdForDraft, autoStopText, autoStopBanner, lastErrorText, isThreadId, shortThread, isLiveThread, toggleTestThread, sendBadge, sendReasonText, metaTokenText, metaTokenCode, sendBlocker, settingsDoc } from './messenger-lib.js?v=165d04de';
+import * as training from './m-messenger-train.js?v=592f2017';
+import * as overview from './m-messenger-overview.js?v=bfe8ed36';
+import { api } from './messenger-api.js?v=45dc6699';
 
 const PAGE = 30;
 const CAP_TEXT = { runs: '100,000', usd: '1000' };
@@ -137,6 +137,7 @@ function flowCardHtml(d) {
   const id = esc(d.id);
   // Алхмын дунд зураг / файл ирсэн: бот «хараахан хэн ч үзээгүй» гэж сануулаад захиалгыг үргэлжлүүлсэн — зургийг ажилтан үзнэ
   const media = isMediaFlowDraft(d);
+  const reasons = Array.isArray(d.reasons) ? d.reasons : [];
   return `<article class="ms-card ms-card--flow" data-id="${id}" aria-labelledby="msh-${id}">
     <header class="ms-card__head">
       <h2 id="msh-${id}" class="ms-card__title" tabindex="-1"><span class="ms-tone ms-tone--info">Чатаар цаг захиалга</span> ${esc(FLOW_STEP_TEXT[d.flow.step] || '')}${media ? ' <span class="ms-tone ms-tone--warn">Зураг / файл ирсэн</span>' : ''}</h2>
@@ -145,6 +146,7 @@ function flowCardHtml(d) {
     <div class="ms-block"><span class="ms-label">Үйлчлүүлэгч</span><p class="ms-text">${d.userText ? esc(d.userText) : `<em class="muted">${media ? '(зураг / файл илгээсэн)' : '(товч дарсан)'}</em>`}</p></div>
     ${d.wouldSend ? `<div class="ms-block ms-block--send"><span class="ms-label">${d.sendStatus === 'sent' ? 'Үйлчлүүлэгчид илгээсэн текст' : 'Илгээх байсан текст'}</span><p class="ms-text">${esc(d.wouldSend)}</p></div>` : ''}
     ${sendRow(d)}
+    ${d.route === 'handoff' ? `<p class="ms-banner"><strong>Ажилтны хариу шаардлагатай.</strong> Messenger-ээс эх мессежийг шалгана уу.${reasons.includes('name_not_taken') ? ' Нэр гэж аваагүй бичвэр.' : ''}${reasons.includes('text_truncated') ? ' Мессеж таслагдсан.' : ''}</p>` : ''}
     <p class="ms-why">${media ? 'Захиалгын дунд зураг / файл ирсэн — үйлчлүүлэгчид «хараахан хэн ч үзээгүй» гэж хэлээд захиалгыг үргэлжлүүлсэн. Зургийг Messenger-ийн ирсэн мессежээс үзнэ үү. ' : ''}AI-гүй, урьдчилан бичсэн алхам — үнэлэх шаардлагагүй. Үйлчлүүлэгчийн нэр «[нэр]», утас «[утас]» гэж хадгалагдана.</p>
   </article>`;
 }
@@ -379,7 +381,7 @@ const readForm = () => {
     mode,
     audience: mode === 'auto' ? picked : (saved ? saved.autoAudience : 'test'),
     // Чатаар цаг захиалах — мөн «Автомат» сонгосон үед л харагдана; нуугдсан үед хадгалсан утга
-    booking: mode === 'auto' ? (book === 'test' || book === 'all' ? book : 'off') : (saved ? saved.chatBooking : 'off'),
+    booking: mode === 'auto' ? (isChatBookingOn(book) ? book : 'off') : (saved ? saved.chatBooking : 'off'),
     killSwitch: $('#ms-kill').checked,
     runs: $('#ms-runs').value,
     usd: $('#ms-usd').value,
@@ -405,6 +407,7 @@ function syncAudience() {
   const bmsg = !auto || v.booking === 'off' ? ''
     : !ubKey ? 'Серверт UB Beauty-ийн нууц түлхүүр (UBBEAUTY_SECRET_KEY) тохируулаагүй — асаасан ч AI чатаар захиалахгүй, сайтын холбоосыг л өгнө. «Серверийн төлөв» хэсгийг үзнэ үү.'
       : v.booking === 'test' && !n ? 'Туршилтын акаунт алга — хадгалсан ч хэнд ч чатаар захиалга хийхгүй.'
+        : v.booking === 'site_test' && !n ? 'Туршилтын акаунт алга — хадгалсан ч хэнд ч сул өдөр харуулахгүй.'
         : v.booking === 'all' && v.audience !== 'all' ? 'AI одоогоор зөвхөн туршилтын акаунтад шууд хариулдаг тул чатаар захиалга ч тэдэнд л ажиллана.'
           : '';
   bookWarn.textContent = bmsg;
@@ -638,7 +641,7 @@ async function changeTestThread(threadId, from) {
   if (!next) { snack(`Туршилтын акаунт ${TEST_THREADS_MAX}-аас ихгүй байна. Эхлээд «Тохиргоо» табаас нэгийг хасна уу.`, { error: true }); return; }
   if (adding && !(await dialog({
     title: 'Туршилтын акаунт болгох уу?',
-    body: ['Энэ яриа ТАНЫ ӨӨРИЙН эсвэл ажилтны акаунт мөн үү? Жинхэнэ үйлчлүүлэгчийн яриаг бүү сонгоорой.', '«Автомат» горим «Зөвхөн туршилтын акаунт»-аар асаалттай үед AI энэ ярианд шууд хариулна.'],
+    body: ['Энэ яриа ТАНЫ ӨӨРИЙН эсвэл ажилтны акаунт мөн үү? Жинхэнэ үйлчлүүлэгчийн яриаг бүү сонгоорой.', '«Автомат» горим «Зөвхөн туршилтын акаунт»-аар асаалттай үед AI энэ ярианд шууд хариулна.', 'Хэрэв чатаар захиалгын туршилт энэ аккаунтад нээлттэй бол туршилтын захиалга ч UB Beauty-ийн жинхэнэ календарьд үүсэж, цагийг 15 минут барина (төлөөгүй бол чөлөөлөгдөнө).'],
     confirm: 'Туршилтын акаунт болгох', cancel: 'Болих', safe: true,
   }))) return;
   if (!session.user || saving || !ready || !saved) return;
@@ -696,46 +699,53 @@ async function save() {
   const next = { mode: v.mode, killSwitch: v.killSwitch, monthlyRunCap: caps.runs, monthlyCostCapUsd: caps.usd, autoAudience: v.audience, testThreads: saved ? [...saved.testThreads] : [], chatBooking: v.booking };
   // «Автомат» асаах, эсвэл бүх үйлчлүүлэгчид нээх — үйлчлүүлэгч рүү жинхэнэ мессеж явна: баталгаажуулна
   // «Асаалттай» = горим «Автомат» БА яаралтай зогсоолтгүй: зогсоолтыг унтрааж дахин асаах нь ч мөн адил баталгаажна
-  const wasAuto = Boolean(saved && saved.mode === 'auto' && !saved.killSwitch);
-  const wasAll = wasAuto && saved.autoAudience === 'all';
   const willAuto = next.mode === 'auto' && !next.killSwitch;
   // Цонх нээлттэй байх хооронд тохиргоо өөрчлөгдвөл (систем автоматаар зогсоосон г.м.) хуучин утгаар ДАРЖ хадгалахгүй
   const auditBefore = savedAuditId;
   const blocked = willAuto ? sendBlocker(lastState) : '';
   const blockedNote = blocked ? `Анхаар: сервер одоогоор илгээж чадахгүй — ${blocked}. Засах хүртэл AI ноорог л бичнэ.` : '';
-  if (willAuto && next.autoAudience === 'all' && !wasAll) {
-    if (!(await dialog({
-      title: 'БҮХ үйлчлүүлэгчид шууд хариулах уу?',
-      body: ['Хадгалмагц AI пэйж рүү бичсэн хүн бүрд зөвшөөрсөн сэдвээр шууд хариулж эхэлнэ.', blockedNote],
-      list: ['Туршилтын акаунтаар шалгаж, хариу зөв байсан', 'Meta Business Suite-ийн автомат хариуг (Instant reply, Away message, FAQ) унтраасан', 'Ажилтнууд «хариуцсан ажилтанд шилжүүллээ» гэсэн яриаг Meta Inbox-оос хариулахаа мэдэж байгаа'],
-      confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
-    }))) return;
-  } else if (willAuto && !wasAuto) {
-    const n = next.testThreads.length;
-    if (!(await dialog({
-      title: '«Автомат» горимыг асаах уу?',
-      body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. «Асуултууд» табын картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
-        'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «хариуцсан ажилтанд шилжүүллээ» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
-      confirm: '«Автомат» асаах', cancel: 'Болих', safe: true,
-    }))) return;
-  }
-  // Чатаар цаг захиалахыг асаах / өргөтгөх — жинхэнэ захиалга UB Beauty-ийн календарьт үүснэ: баталгаажуулна
-  const wasBook = saved && saved.mode === 'auto' && !saved.killSwitch ? saved.chatBooking : 'off';
-  const willBook = willAuto ? next.chatBooking : 'off';
-  if (willBook === 'all' && wasBook !== 'all') {
-    if (!(await dialog({
-      title: 'Чатаар цаг захиалахыг AI шууд хариулдаг бүх хүнд нээх үү?',
-      body: ['Хадгалмагц AI үйлчлүүлэгчийн хүсэлтээр цагийг Messenger дотор захиалж, QPay-ийн урьдчилгааны холбоос илгээнэ. Захиалга бүр UB Beauty-ийн календарьт шууд үүснэ.'],
-      list: ['Туршилтын акаунтаар бүтэн захиалга хийж, UB Beauty-д зөв харагдсан', 'UB Beauty → Вэб суваг: горим, QPay, үйлчлүүлэгчид SMS илгээх тохиргоог шалгасан', 'Ресепшн «Messenger AI туслахаар захиалсан» тэмдэглэлтэй захиалгыг мэддэг болсон'],
-      confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
-    }))) return;
-  } else if (willBook === 'test' && wasBook === 'off') {
-    if (!(await dialog({
-      title: 'Чатаар цаг захиалахыг туршилтын акаунтад асаах уу?',
-      body: ['AI туршилтын акаунтын хүсэлтээр цагийг Messenger дотор захиална. Анхаар: туршилтын захиалга ч UB Beauty-ийн ЖИНХЭНЭ календарьт үүсэж, цагийг 15 минут барина (төлөөгүй бол өөрөө чөлөөлөгдөнө).', 'Утасны дугаарыг манай тал хадгалахгүй — зөвхөн захиалга үүсгэх мөчид UB Beauty руу дамжуулна.'],
-      confirm: 'Асаах', cancel: 'Болих', safe: true,
-    }))) return;
-  }
+  // «Автомат» асаах / бүх үйлчлүүлэгчид нээх — үйлчлүүлэгч рүү жинхэнэ мессеж явна; чатаар цаг захиалахыг асаах / өргөтгөх — жинхэнэ
+  // захиалга UB Beauty-ийн календарьт үүснэ ('site_test'-ээс 'test' / 'all' руу ч мөн): аль цонхыг асуухыг messenger-lib.js
+  // settingsConfirms шийднэ; дарааллаар асууж, нэг нь «Болих» бол ХАДГАЛАХГҮЙ (confirmSettingsSave)
+  const wasBook = activeChatBooking(saved);
+  const confirmSpec = (key) => {
+    switch (key) {
+      case 'audience_all': return {
+        title: 'БҮХ үйлчлүүлэгчид шууд хариулах уу?',
+        body: ['Хадгалмагц AI пэйж рүү бичсэн хүн бүрд зөвшөөрсөн сэдвээр шууд хариулж эхэлнэ.', blockedNote],
+        list: ['Туршилтын акаунтаар шалгаж, хариу зөв байсан', 'Meta Business Suite-ийн автомат хариуг (Instant reply, Away message, FAQ) унтраасан', 'Ажилтнууд «хариуцсан ажилтанд шилжүүллээ» гэсэн яриаг Meta Inbox-оос хариулахаа мэдэж байгаа'],
+        confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
+      };
+      case 'auto_on': {
+        const n = next.testThreads.length;
+        return {
+          title: '«Автомат» горимыг асаах уу?',
+          body: [n ? `AI туршилтын ${n} акаунтад Messenger-ээр шууд хариулж эхэлнэ. Бусад үйлчлүүлэгчид юу ч илгээхгүй.` : 'Туршилтын акаунт алга тул AI одоохондоо хэнд ч илгээхгүй. «Асуултууд» табын картаас «Туршилтын акаунт болгох»-ыг дарсны дараа тэр акаунтад шууд хариулна.',
+            'Эмнэлгийн асуулт, гаж нөлөө, гомдол, мөнгө, зураг/видеод AI хариулахгүй — «хариуцсан ажилтанд шилжүүллээ» гэж мэдэгдээд тэр ярианд чимээгүй болно.', blockedNote],
+          confirm: '«Автомат» асаах', cancel: 'Болих', safe: true,
+        };
+      }
+      case 'booking_all': return {
+        title: 'Чатаар цаг захиалахыг AI шууд хариулдаг бүх хүнд нээх үү?',
+        body: ['Хадгалмагц AI үйлчлүүлэгчийн хүсэлтээр цагийг Messenger дотор захиалж, QPay-ийн урьдчилгааны холбоос илгээнэ. Захиалга бүр UB Beauty-ийн календарьт шууд үүснэ.'],
+        list: ['Туршилтын акаунтаар бүтэн захиалга хийж, UB Beauty-д зөв харагдсан', 'UB Beauty → Вэб суваг: горим, QPay, үйлчлүүлэгчид SMS илгээх тохиргоог шалгасан', 'Ресепшн «Messenger AI туслахаар захиалсан» тэмдэглэлтэй захиалгыг мэддэг болсон'],
+        confirm: 'Бүгдэд нээх', cancel: 'Болих', danger: true,
+      };
+      case 'booking_site': return {
+        title: '«Сул өдөр → сайт» туршилтыг асаах уу?',
+        body: ['Туршилтын акаунтын «цаг авъя» хүсэлтэд AI үйлчилгээг асууж, одоогоор сул цагтай харагдаж буй өдрүүдийг SkinAid-ийн сайтын холбоосоор илгээнэ. Чатад цаг барихгүй, төлбөр авахгүй — үйлчлүүлэгч сайтаар өөрөө захиална.',
+          ...(wasBook === 'test' || wasBook === 'all' ? ['Чатаар өмнө нь эхэлсэн захиалгын «Төлбөр шалгах» товчинд AI хариулахаа болино («Унтраалттай» үеийнх шиг) — ажилтан шалгана.'] : [])],
+        confirm: 'Асаах', cancel: 'Болих', safe: true,
+      };
+      case 'booking_test': return {
+        title: 'Чатаар цаг захиалахыг туршилтын акаунтад асаах уу?',
+        body: ['AI туршилтын акаунтын хүсэлтээр цагийг Messenger дотор захиална. Анхаар: туршилтын захиалга ч UB Beauty-ийн ЖИНХЭНЭ календарьт үүсэж, цагийг 15 минут барина (төлөөгүй бол өөрөө чөлөөлөгдөнө).', 'Утасны дугаарыг манай тал хадгалахгүй — зөвхөн захиалга үүсгэх мөчид UB Beauty руу дамжуулна.'],
+        confirm: 'Асаах', cancel: 'Болих', safe: true,
+      };
+      default: return null;
+    }
+  };
+  if (!(await confirmSettingsSave(saved, next, (key) => { const spec = confirmSpec(key); return spec ? dialog(spec) : false; }))) return;
   if (!session.user || saving || !ready) return;
   if (savedAuditId !== auditBefore) {
     // Баталгаажуулах хооронд өөр газраас хадгалагдсан (автомат зогсолт) — шинэ утгыг харуулаад дахин шийдүүлнэ

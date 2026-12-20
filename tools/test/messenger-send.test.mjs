@@ -346,7 +346,8 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   const r2 = await edge.outbound.sendGuarded(guarded(edge, { thread: { state: 'bot', lastUserAt: new Date(T0 - SEND_WINDOW_MS + 1000), sendDay: today, sendDayCount: THREAD_DAILY_SEND_MAX - 1 } }));
   assert.equal(r2.sent, true);
   assert.equal(r2.threadFields.sendDayCount, THREAD_DAILY_SEND_MAX);
-  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay']);
+  // 'site' — «сул өдөр → сайт»-ын алхам (siteHandoffLive-аар тусдаа хаалттай; messenger-site-handoff.test.mjs)
+  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay', 'site']);
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
 });
 
@@ -878,6 +879,53 @@ test('шилжүүлгийн текст сэдвээр: AI «гаж нөлөө»
   const ok = setup();
   await ok.post(body([msg('m_ok', 'Сайн байна уу')]));
   assert.deepEqual([ok.drafts()[0].route, ok.drafts()[0].templateKey], ['auto_candidate', null]);
+});
+
+test('шилжүүлгийн текст: процедур дурдаагүй яаралтай шинж (нийлэг: халуурах + нүүр хавдах) → webhook → AI → яаралтай текст, процедур таамаглахгүй (2026-12-20)', async () => {
+  for (const ai of ['side_effect', 'medical']) {
+    const s = setup({ claude: () => claudeOk({ intent: ai, needs_human: true, confidence: 0.9, reply: 'Ажилтан холбогдоно.' }) });
+    await s.post(body([msg('m_fever', 'Халуураад нүүр хавдаад байна')]));
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.intent, d.signals, d.templateKey, d.templateReply], ['handoff', 'side_effect', ['side_effect'], 'urgent', urgentReply('7600-0505')], ai);
+    assert.equal(s.sends.length, 1, ai);
+    assert.equal(s.sends[0].text, handoffMessage(urgentReply('7600-0505'), { clinicName: 'SkinAid', withDisclosure: true }), ai);
+    assert.ok(!/процедур/iu.test(s.sends[0].text), s.sends[0].text);
+    assert.equal(s.thread().state, 'human', ai);
+  }
+});
+
+test('«Автомат»: «ханиадтай байна», «… юм шиг байна», «би ханиадтай», «… байна уу» (дугааргүй, кодын эрсдэлийн дохиогүй) → webhook → AI буруу ангилсан ч («мэндчилгээ / талархал / цаг захиалах») AI-ийн хариу ИЛГЭЭГДЭХГҮЙ, ерөнхий шилжүүлэлт (103-тай биш); сүүдэрт хуучнаар; ердийн өгүүлбэр хуучнаар (2026-12-20)', async () => {
+  // Өмнө нь (8f8060a): эдгээр нь auto_candidate → AI-ийн хариу автоматаар илгээгддэг байв (нийлэг шалгалт). Шинж, онош таамаглахгүй —
+  // хэлбэрийн дүрэм (intents.js isStateStatement); шинжийн хамрах хүрээг баталгаажуулахгүй
+  const AIS = {
+    greeting: () => claudeOk({ intent: 'greeting', confidence: 0.9, needs_human: false, reply: 'Сайн байна уу! Танд юугаар туслах вэ?' }),
+    thanks: () => claudeOk({ intent: 'thanks', confidence: 0.9, needs_human: false, reply: 'Баярлалаа!' }),
+    booking: () => claudeOk({ intent: 'booking', confidence: 0.9, needs_human: false, reply: 'Цаг захиалахад тусалъя.' }),
+  };
+  for (const text of ['ханиадтай байна', 'Би ханиадтай байна', 'ханиадтай', 'Ханиадтай байна', 'ханиадтай юм шиг байна', 'би ханиадтай', 'ханиадтай байна уу']) {
+    for (const [k, claude] of Object.entries(AIS)) {
+      const s = setup({ claude });
+      await s.post(body([msg(`m_st_${k}`, text)]));
+      const [d] = s.drafts();
+      assert.deepEqual([d.route, d.reasons, d.signals, d.templateKey, d.templateReply], ['handoff', ['state_statement'], [], 'generic', HANDOFF_REPLY], `${text} / ${k}`);
+      assert.equal(s.sends.length, 1, `${text} / ${k}`);
+      assert.equal(s.sends[0].text, handoffMessage(HANDOFF_REPLY, { clinicName: 'SkinAid', withDisclosure: true }), `${text} / ${k}`);
+      assert.ok(!s.sends[0].text.includes('103') && !s.sends[0].text.includes('Танд юугаар') && !s.sends[0].text.includes('Цаг захиалахад'), `${text} / ${k}: AI-ийн хариу / яаралтай текст илгээгдсэн`);
+      assert.equal(s.thread().state, 'human', `${text} / ${k}`);
+    }
+  }
+  // Сүүдэрт: чиглэл, eval өөрчлөгдөхгүй (ноорог л, илгээлтгүй)
+  const sh = setup({ settings: { ...AUTO, mode: 'shadow' }, claude: AIS.greeting });
+  await sh.post(body([msg('m_st_sh', 'ханиадтай байна')]));
+  assert.deepEqual([sh.drafts()[0].route, sh.drafts()[0].reasons, sh.sends.length], ['auto_candidate', [], 0]);
+  // Ердийн өгүүлбэр (модаль «хэрэгтэй / боломжтой», урт асуулт) — хуучнаар AI-ийн хариу. «Маргааш 10 цагт ханиадтай байна уу» мэт
+  // урт асуулт — МЭДЭЖ ҮЛДЭЭСЭН ХЯЗГААР: дүрэмд орохгүй, AI-ийн ангиллаас хамаарна (эмч / ажилтны хяналтад)
+  for (const text of ['Цаг авах хэрэгтэй байна', 'Маргааш цаг авах боломжтой байна уу', 'Маргааш 10 цагт завтай байна уу']) {
+    const s = setup({ claude: AIS.booking });
+    await s.post(body([msg('m_st_ok', text)]));
+    assert.deepEqual([s.drafts()[0].route, s.drafts()[0].reasons, s.sends.length], ['auto_candidate', [], 1], text);
+    assert.ok(s.sends[0].text.includes('Цаг захиалахад тусалъя.'), text);
+  }
 });
 
 test('урсгал: зураг → зургийн загвар хариу + human; зөвхөн стикер (👍) → хариу үгүй, яриа bot хэвээр', async () => {

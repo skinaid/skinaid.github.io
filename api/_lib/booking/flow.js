@@ -28,7 +28,8 @@
  * Текстэд ISO огноо + цаг («2026-12-02 14:30») бичихгүй — redactForLlm урт дугаар гэж нууна.
  */
 import { randomInt } from 'node:crypto';
-import { detectRiskSignals } from '../social/intents.js';
+import { isTruncatedText } from '../guardrails.js';
+import { detectRiskSignals, hasStateWord } from '../social/intents.js';
 import { HUMAN_QUICK_REPLY, handoffTemplate } from '../social/disclosure.js';
 import { handoffTopic } from '../social/handoff-topic.js';
 
@@ -50,6 +51,15 @@ const HUMAN_QR = HUMAN_QUICK_REPLY;
 const VERBS = new Set(['x', 'b', 'm', 's', 'y', 'o', 't']);
 const PRIVACY_URL = 'https://www.skinaid.mn/privacy#messenger';
 const NAME_MASK = '[нэр]';
+/**
+ * Нэрийн алхамд НЭР ГЭЖ АВААГҮЙ бичвэр (өгүүлбэр — isSentenceLike, «-тай» үг — hasStateWord, таслагдсан — isTruncatedText; engine
+ * түүнийг ажилтанд шилжүүлдэг) — хадгалалтад «[нэр]»-ийн оронд ТОГТМОЛ шошго (2026-12-20, a821453-ийн шалгалт): admin-ий картад
+ * «[нэр]» гэж харагдаад «нэрээ өгөөд захиалга дууссан» мэт уншигддаг байв. Эх бичвэр ХАДГАЛАГДАХГҮЙ хэвээр (нэр агуулж болзошгүй) —
+ * ажилтан Messenger-ээс уншина. Шинж, онош, мэдэгдэл гэсэн утгагүй.
+ */
+export const NOT_NAME_MASK = '[нэр гэж аваагүй бичвэр]';
+/** @param {unknown} text */
+export const isNotNameText = (text) => isSentenceLike(text) || hasStateWord(String(text ?? '')) || isTruncatedText(text);
 const PHONE_MASK = '[утас]';
 
 const A = 'abcdefghijklmnopqrstuvwxyz';
@@ -691,6 +701,32 @@ export function classifyPrivate(text, opt = {}) {
  * engine түүнийг «хэн ч уншаагүй» гэж тэмдэглэнэ. Өгсөн нэрээ давтсан («Бат Болд», «Миний нэр Бат Болд») бол танигдсан оролт.
  */
 export const isNameGuess = (text, knownName = null) => classify(text, { knownName, fragments: true })?.guess === true;
+/**
+ * Утасны алхамд ХҮЧИНТЭЙ дугаартай хамт ирсэн, ТАНИГДААГҮЙ үлдэгдэл (2026-12-20, нийлэг шалгалт) — хоосон бол л engine захиалга
+ * үүсгэнэ; үгүй бол захиалгагүй, хариуцсан ажилтанд (FAIL-CLOSED). Өмнө нь энд ЗӨВХӨН хориглосон хэлбэрийг (өгүүлбэр, шинжийн үг —
+ * isPhoneStepSentence) хайдаг байсан тул жагсаалтад ороогүй бичвэр («99112233 халуунтай байна», үсгийн алдаатай, кирилл-латин
+ * холимог үг), нэрийн тэмдэгтэй дурын үг («Миний нэр Хялбар, утас 99112233»), өгсөн нэр + өөр үг («Бат Болд 99112233 маргааш»),
+ * таамагласан өөр нэр («Нэр Дорж Сүрэн 99112233», «99112233 Hurtsbaatar») захиалга үүсгэж, бичвэрийг хэн ч уншдаггүй байв.
+ * Танигдсан = ЗӨВШӨӨРӨГДСӨН жагсаалт (шинж, онош таамаглахгүй — үгийн утгыг тайлбарлахгүй): дугаар өгөх сул үг (PHONE_FILLER,
+ * PHONE_FILLER_LATIN), туслах үг «bn / baina», нэрийг заасан үг («нэр», «гэдэг»), мөнгөний үг, холбогдох / захиалах хэллэг
+ * (CONTACT_PHRASE_RE, LATIN_CONTACT_RE), латин жагсаалтын кирилл хос (талархал, «руу / дээр»), ганц үсэг (эхний үсэг — «Б.Болд»),
+ * захиалгад аль хэдийн ӨГСӨН нэрийн үг (жижиг / том үсгээр ч; галиг — «Bat Bold» ≠ «Бат Болд» — танигдаагүй). Дугаарын хэсэгт
+ * (phoneParts) ороогүй цифр — танигдаагүй. Эможи, цэг таслал — тооцохгүй.
+ * @returns {string[]}  танигдаагүй үгс (жижиг үсгээр)
+ */
+export function phoneStepLeftover(text, knownName = null) {
+  const s = tidy(text);
+  const parts = phoneParts(s);
+  let rest = s;
+  for (let i = parts.length - 1; i >= 0; i--) rest = `${rest.slice(0, parts[i].start)} ${rest.slice(parts[i].end)}`;
+  rest = rest.replace(CONTACT_PHRASE_RE, ' ').replace(LATIN_CONTACT_RE, ' ');
+  const known = new Set(String(knownName ?? '').normalize('NFKC').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean));
+  return (rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !(/^\p{L}$/u.test(w) || PHONE_STEP_WORDS.has(w) || known.has(w)));
+}
+/** phoneStepLeftover-ийн танигдсан үгс (дугаар өгөх, туслах, нэрийг заасан, мөнгөний үг + латин жагсаалтын кирилл хос) */
+const PHONE_STEP_WORDS = new Set([...PHONE_FILLER, ...PHONE_FILLER_LATIN, ...LATIN_COPULA, ...NAME_WORDS, ...MONEY_WORDS,
+  'баярлалаа', 'баярлаа', 'баярллаа', 'баяртай', 'ок', 'тийм', 'зөв', 'дээ', 'даа', 'юм', 'руу', 'рүү', 'луу', 'лүү', 'дээр',
+  'дугаарт', 'дугаараар', 'дугаарын', 'утсаар', 'утсанд']);
 /** classifyPrivate-ийн цөм — нэмэлт `guess` (нэр гэж авсан хэсэг өгсөн нэртэй яг таараагүй — таасан) талбартай */
 function classify(text, opt = {}) {
   const s = tidy(text);
@@ -770,7 +806,7 @@ export function privateMasks(state, events, now, maskUntil = null) {
     let mask = null;
     if (detectRiskSignals(text).length) {
       if (active || open || late) mask = redactPhoneParts(text);
-    } else if (active && activeNow && st.step === 'name') mask = NAME_MASK;
+    } else if (active && activeNow && st.step === 'name') mask = isNotNameText(text) ? NOT_NAME_MASK : NAME_MASK;
     else {
       const c = active || open || late ? classifyPrivate(text, { knownName: active ? st.name : null, fragments: active && st.step === 'phone' }) : null;
       if (c && (c.kind !== 'name' || active || open)) mask = c.kind === 'mixed' && !c.raw ? null : c.mask;
@@ -1055,6 +1091,70 @@ export function renderDays(state, dates, { canPickStaff = false, hasMore = false
   ]);
 }
 
+/* ---------- «Сул өдөр → сайт» (chatBooking 'site_test' — engine.js site*) ---------- */
+
+/** Нэг мессежид харуулах өдрийн тоо (Messenger-ийн товчтой загвар ≤ 3 товч) */
+export const SITE_DAY_MAX = 3;
+/**
+ * Энэ горимын урсгалын төлөв (`site: true` БА алхам SITE_STEPS-ийн нэг — ангилал → үйлчилгээ → [баталгаажуулах] → өдрийн холбоос).
+ * Нэр, утас, цаг, төлбөрийн алхам ХЭЗЭЭ Ч үгүй. Тэмдэгтэй ч өөр алхамтай төлөв (горим солигдож чатын захиалга үргэлжилсэн — ялангуяа
+ * төлбөр хүлээж буй) энэ горимын төлөв БИШ: түүнийг хөндөхгүй.
+ */
+export const SITE_STEPS = Object.freeze(['cat', 'svc', 'confirmSvc', 'day']);
+export const isSiteState = (state) => Boolean(state && typeof state === 'object' && state.site === true && SITE_STEPS.includes(state.step));
+
+/**
+ * Сул өдрүүдийг САЙТЫН холбоос (web_url) болгож харуулна — чатад цаг барихгүй, захиалга үүсгэхгүй, төлбөр авахгүй. Текст нь
+ * баталгаа ӨГӨХГҮЙ: «одоогоор сул цагтай харагдаж буй» өдөр, цагийг сайт дахин шалгана, цаг баригдаагүй гэдгийг хэлнэ.
+ * Холбоосгүй (сул өдөр олдоогүй) бол сул өдөр ТААХГҮЙ — дараагийн өдрүүд / буцах / ажилтантай ярих.
+ * @param {{ day: string, url: string }[]} links  (≤ SITE_DAY_MAX; state.options-той ижил дараалал)
+ */
+export function renderSiteDays(state, links, { hasMore = false } = {}) {
+  const shown = (Array.isArray(links) ? links : []).slice(0, SITE_DAY_MAX);
+  const svc = clean(state.svc?.name);
+  const controls = [...(hasMore ? [verb(state, 'm', 'Дараагийн өдрүүд')] : []), verb(state, 'b', 'Буцах'), HUMAN_QR];
+  if (!shown.length) return msg(`“${svc}” — ойрын өдрүүдэд онлайнаар захиалах сул цаг олдсонгүй. Асуух зүйл байвал «Ажилтантай ярих»-ыг дарна уу.`, controls);
+  // Баталгаа биш гэдэг нь ЭХЭНДЭЭ (өмнө нь залгасан мэдэгдэлтэй хамт ≤ 640-д таслагдсан ч алга болохгүй)
+  const text = `“${svc}” — одоогоор сул цагтай харагдаж буй өдрүүд (чатаар цаг баригдаагүй). Өдрөө сонговол SkinAid-ийн сайт нээгдэж сул цагийг дахин шалгана — цагаа тэндээс сонгоод захиалгаа баталгаажуулна.`;
+  return msg(text, controls, { buttons: shown.map((l) => ({ type: 'web_url', title: title(dayLabel(l.day)), url: l.url })) });
+}
+/**
+ * Сул цагийн хариуны ШИНЭЛЭГ БАЙДАЛ («Сул өдөр → сайт» — engine.js showSiteDays, хатуу шалгалтын дараа).
+ * UB Beauty-ийн гэрээ (src/lib/availability.ts getAvailability + slots.ts computeSlots): хариу гаргах мөч t₀-д цаг бүр
+ * t₀ + min_notice_min ≤ эхлэх ≤ t₀ + horizon_days × 24 ц — мэдэгдэх хугацаа, хамгийн хол хугацааг UB ӨӨРӨӨ шийднэ (энд кэшлэсэн
+ * тохиргоогоор дахин шүүхгүй; огнооны мужийг хатуу шалгалт — өдөр бүр асуусан from..to дотор — хянана). Энд:
+ *   · эхлэх ≤ одоо (эхэлсэн / яг эхэлж буй) цаг БАЙВАЛ → null: шинэ хариунд ийм цаг байх ёсгүй — хариу хуучирсан эсвэл цаг зөрсөн.
+ *     Хүлцэл БАЙХГҮЙ (эхэлсэн цагийг хэзээ ч «сул» гэж харуулахгүй) — дуудагч бүхэлд нь итгэхгүй, ажилтанд;
+ *   · эхлэх ≤ одоо + `leadMs` (5 мин) цаг → тоолохгүй: шалгалт → илгээлт → үйлчлүүлэгч дарах хооронд өнгөрч болзошгүй цагаар өдрийг
+ *     «сул» гэж санал болгохгүй (UB-ийн шийдвэрийг үгүйсгэхгүй — зөвхөн танилцуулгад тооцохгүй).
+ * Сайт өдрийг нээхдээ сул цагийг ДАХИН татна (assets/js/booking.js) — энэ шүүлт баталгаа биш.
+ * @param {{ date: string, slots: { start: string }[] }[]} days
+ * @param {{ now: Date, leadMs?: number }} o
+ * @returns {{ date: string, slots: any[] }[] | null}
+ */
+export const SLOT_LEAD_MS = 5 * 60_000;
+export function freshDays(days, { now, leadMs = SLOT_LEAD_MS }) {
+  const t0 = now.getTime();
+  const out = [];
+  for (const d of Array.isArray(days) ? days : []) {
+    const slots = [];
+    for (const s of Array.isArray(d?.slots) ? d.slots : []) {
+      const t = Date.parse(String(s?.start ?? ''));
+      if (!Number.isFinite(t) || t <= t0) return null;
+      if (t > t0 + leadMs) slots.push(s);
+    }
+    out.push({ ...d, slots });
+  }
+  return out;
+}
+
+/** «Сул өдөр → сайт»: сул өдрийг найдвартай шалгаж чадсангүй (UB алдаа, дутуу / эргэлзээтэй хариу, мэргэжилтэнгүй) — сул өдөр
+ *  ТААХГҮЙ, хариуцсан ажилтанд шилжүүлнэ (дуудагч `handoff: true`) */
+export const renderSiteFail = (clinicPhone = '') => msg(`Сул өдрийг одоогоор шалгаж чадсангүй.\n\n${handoffTemplate('generic', clinicPhone)}`, []);
+/** «Сул өдөр → сайт»: олон мессежтэй багцад товч / сонголтоос гадна бичвэр, хавсралт ирсэн (эрсдэлийн дохиогүй) — эргэлзээтэй тул
+ *  урсгал ахихгүй, бүх мессежийг хариуцсан ажилтан уншина (дуудагч `handoff: true`, мөрүүдийг «хариулсан» гэж тэмдэглэхгүй) */
+export const renderSiteHandoff = (clinicPhone = '') => msg(handoffTemplate('generic', clinicPhone), []);
+
 /** @param {{ name: string|null, title?: string|null }[]} staff  (≤ STAFF_MAX) @param {string} roleLower  «эмч», «гоо засалч», «мэргэжилтэн» */
 export function renderStaff(state, staff, roleLower = 'мэргэжилтэн') {
   const labels = [`Сул цагтай аль ч ${roleLower}`, ...staff.slice(0, STAFF_MAX).map((d) => [clean(d.name, 40), clean(d.title, 30)].filter(Boolean).join(' — '))];
@@ -1174,6 +1274,10 @@ export const NOTICE = Object.freeze({
   nameRetry: 'Нэрээ үсгээр бичнэ үү (жишээ нь: Бат Болд). Асуух зүйл байвал «Ажилтантай ярих» гэж бичнэ үү.',
   // «сул цаг байна уу» гэх мэт асуултад урсгал эхлэхэд (agent.js softBooking) — асуултын хариу болж уншигдана
   available: 'Сул цагийг эндээс харж, шууд захиалах боломжтой.',
+  // «Сул өдөр → сайт» горимд (available-ийн оронд — чатаар захиалахгүй, баталгаа өгөхгүй)
+  siteAvailable: 'Сул өдрүүдийг эндээс харж, захиалгаа SkinAid-ийн сайтаар хийх боломжтой.',
+  // «Сул өдөр → сайт»: нэг багцад хоёр ӨӨР товч ирсэн — аль нэгийг нь чимээгүй сонгохгүй, алхмыг дахин асууна
+  siteConflict: 'Хоёр өөр сонголт зэрэг ирлээ. Аль нэгийг нь дахин сонгоно уу.',
   // Буруу таарсан үеийн гарц (шүүлтүүр хэзээ ч бүрэн биш): шинээр эхэлсэн мессежийн төгсгөлд
   existingHelp: 'Авсан цагаа өөрчлөх, цуцлах бол «Ажилтантай ярих» гэж бичнэ үү.',
   // Идэвхтэй урсгалын алхмыг дахин харуулахад (AI хүн хэрэгтэй гэсэн асуултыг чимээгүй залгихгүй)

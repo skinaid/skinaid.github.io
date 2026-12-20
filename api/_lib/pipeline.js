@@ -56,7 +56,7 @@ import { MAX_ATTEMPTS, ubDay } from './store.js';
 import { AUTOMATION_TEMPLATE_MIN_CONVERSATIONS, ECHO_WAIT_MS, STRICT_AUTOMATION_ECHO_MS, echoFingerprint, planBatch } from './social/conversation-logic.js';
 import { detectRiskSignals } from './social/intents.js';
 import { isLive } from './social/settings-logic.js';
-import { MEDIA_BURST_MS, cancelFields, holdLive as bookingHoldLive, isActive as bookingActive, isPayTalkOnly, privateMasks } from './booking/flow.js';
+import { MEDIA_BURST_MS, cancelFields, holdLive as bookingHoldLive, isActive as bookingActive, isPayTalkOnly, isSiteState, privateMasks } from './booking/flow.js';
 
 export const ROUNDS_MAX = 6;
 /** Claude-ийг дуудахад шаардлагатай үлдэгдэл хугацаа (Claude timeout 25 с + Firestore) */
@@ -327,6 +327,10 @@ export function createPipeline(deps) {
       // --- Чатаар цаг захиалах: Claude-ийн тоо, хугацааны шалгалтаас ӨМНӨ (алхам хурдан, LLM-гүй) ---
       const replyTo = events.find((e) => e.id === plan.action.replyToEventId) ?? null;
       const bookingOn = Boolean(booking) && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true && booking.enabled(settings, psidHash);
+      // «Сул өдөр → сайт» (chatBooking 'site_test' — settings-logic.js siteHandoffLive): чатын захиалгатай хэзээ ч зэрэг биш
+      // (bookingLive энэ горимд үргэлж худал). Ижил урьдчилсан нөхцөл; илгээлт бүр outbound-ийн БҮХ хаалтаар ('site' төрөл)
+      const siteOn = !bookingOn && typeof booking?.siteEnabled === 'function' && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true
+        && booking.siteEnabled(settings, psidHash);
       /** Агентад өгөх hook — ЭНЭ дуудлагын closure (агент engine-ийг эзэмшихгүй; admin-ийн туршилтад хэзээ ч очихгүй) */
       let flow = null;
       if (bookingOn) {
@@ -383,6 +387,39 @@ export function createPipeline(deps) {
           resume: () => booking.resume({ psidHash, thread: th, deadline }),
         };
       }
+      if (siteOn) {
+        // Чатад захиалга үүсгэхгүй, төлбөр авахгүй: ангилал → үйлчилгээ → сул өдрүүд (сайтын холбоос). Чатын захиалгын төлөв —
+        // ялангуяа төлбөр хүлээж буй — энд хөндөгдөхгүй (engine site*; «унтраалттай» үеийнх шиг ердийн AI зам)
+        if (booking.siteEngaged(nextThread, replyTo, now())) {
+          const fr = await booking.siteHandle({ psidHash, thread: nextThread, event: replyTo, deadline, batch: { texts: rawTexts, codes: users.map(codeOf) } });
+          if (fr.type === 'defer') {
+            actions.push('deadline');
+            return { release: { ...base }, stop: true };
+          }
+          if (fr.type === 'reply') {
+            // `unreadAll` — эргэлзээтэй олон мессежтэй багц ажилтанд: аль ч мөрийг «хариулсан» гэж тэмдэглэхгүй (бүгд ажилтанд харагдана)
+            const unreadIds = fr.unreadAll === true ? [...(plan.answerIds ?? [])] : fr.unread === true ? [replyTo.id] : [];
+            const r = await agent.flowDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, flow: fr, batchIds: plan.answerIds, unreadIds });
+            actions.push(`site_${fr.unreadAll === true ? 'ambiguous' : fr.step}`);
+            return { release: { ...base, ...fr.always, ...(await deliver({ ...ctx, r, unreadAt: fr.unread === true || fr.unreadAll === true ? causeAt(replyTo) : null })) } };
+          }
+          // 'pass' — ердийн AI зам
+          Object.assign(base, fr.always);
+        }
+        const th = { ...nextThread, ...base };
+        const siteActive = bookingActive(th.booking, now()) && isSiteState(th.booking);
+        // Чатын захиалгын төлбөр хүлээж буй (горим солигдохоос өмнө эхэлсэн) ярианд hook ӨГӨХГҮЙ — «унтраалттай» үеийнхтэй яг ижил AI
+        // хариу (энэ горимын урсгал тэнд эхлэхгүй тул «Цаг захиалах» товч / «товчийг дарна уу» заавар мухардана)
+        const payHeld = bookingActive(th.booking, now()) && th.booking.step === 'pay';
+        flow = payHeld ? null : {
+          active: siteActive,
+        site: true,
+          step: siteActive ? String(th.booking.step) : null,
+          holdLive: false,
+          start: (ubServiceId) => booking.siteStart({ thread: th, ubServiceId, deadline }),
+          resume: () => booking.siteResume({ thread: th, deadline }),
+        };
+      }
 
       const today = ubDay(now());
       const count = thread.agentDay === today ? Number(thread.agentDayCount) || 0 : 0;
@@ -437,12 +474,17 @@ export function createPipeline(deps) {
       const flowState = bookingActive(nextThread.booking, now()) ? nextThread.booking : null;
       const inFlow = Boolean(booking) && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true && !stickerOnly
         && booking.enabled(settings, psidHash) && Boolean(flowState);
+      // «Сул өдөр → сайт»-ын урсгалын дундуур (ЗӨВХӨН энэ горимын ИДЭВХТЭЙ төлөв) — ижил дүрэм (F3 ч: урсгал дууссан бол дараагийн
+      // зураг ердийн зураг — ажилтанд), илгээх төрөл 'site'
+      const siteFlow = !inFlow && typeof booking?.siteEnabled === 'function' && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true
+        && !stickerOnly && booking.siteEnabled(settings, psidHash) && Boolean(flowState) && isSiteState(flowState);
       /** Ажилтанд шилжүүлэх загвар хариуны доор нэмэх мөр (захиалга чимээгүй алга болохгүй) */
       let note = null;
-      if (inFlow) {
-        const fr = await booking.media({
+      if (inFlow || siteFlow) {
+        const kind = inFlow ? 'booking' : 'site';
+        const fr = await booking[inFlow ? 'media' : 'siteMedia']({
           psidHash, thread: nextThread, event: replyTo, deadline, openRun: fileOnly(users.at(-1)),
-          preflight: () => outbound.preflight({ psidHash, recipient, kind: 'booking', thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
+          preflight: () => outbound.preflight({ psidHash, recipient, kind, thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
         });
         if (fr?.type === 'quiet') {
           // Зургийн цуваа (хооронд өөр мессежгүй, 60 с дотор) — эхнийхэд нь аль хэдийн хариулсан: дахин хариулахгүй, шилжүүлэхгүй
@@ -462,7 +504,9 @@ export function createPipeline(deps) {
         }
         // Хоёр дахь удаа (эсвэл сануулгыг илгээх боломжгүй / хугацаа бага): хуучнаар ажилтанд + захиалгын тухай нэг мөр.
         // Цаг хадгалах хугацаа (hold) дууссан бол «захиалга хэвээр» гэж амлахгүй — төлөвийг товчоор шалгуулна
-        note = flowState.step !== 'pay' ? 'unfinished' : bookingHoldLive(flowState, now()) ? 'pay' : 'pay_late';
+        // («Сул өдөр → сайт»: зөвхөн энэ горимын төлөвт — чатын захиалгын хуучин төлөвийн тухай мөр нэмэхгүй)
+        const noteState = inFlow || isSiteState(flowState) ? flowState : null;
+        note = !noteState ? null : noteState.step !== 'pay' ? 'unfinished' : bookingHoldLive(noteState, now()) ? 'pay' : 'pay_late';
       }
       const r = await agent.mediaDraft({ psidHash, replyToEventId: plan.action.replyToEventId, eventStatus: plan.eventStatus, thread: nextThread, live, stickerOnly, note, batchIds: plan.answerIds });
       actions.push('media');

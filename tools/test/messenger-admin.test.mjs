@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as A from '../../admin/messenger-lib.js';
 import { SEND_REASON_TEXT, SEND_STATUSES, SOCIAL_AUDIENCE_TEXT, SOCIAL_AUDIENCES, SOCIAL_MODE_TEXT, SOCIAL_MODES, SOCIAL_RATING_TEXT, SOCIAL_RATINGS, SOCIAL_ROUTES, TEST_THREADS_MAX, CHAT_BOOKING_MODES } from '../../api/_lib/social/labels.js';
-import { bookingLive, isLive, normalizeSettings as serverNormalize, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
+import { bookingLive, isLive, normalizeSettings as serverNormalize, parseSocialCaps, siteHandoffLive, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { SEND_KINDS } from '../../api/_lib/outbound.js';
 import { configStatus } from '../../api/_lib/config.js';
 import { ubMonth as serverMonth } from '../../api/_lib/store.js';
@@ -458,6 +458,125 @@ test('admin (чатаар цаг захиалах): сонголт = серве�
   assert.match(ui, /input\[name="ms-book"\]/);
 });
 
+test('admin (баталгаажуулах цонх, хяналт 2026-12-20): жинхэнэ захиалга руу өргөсөх шилжилт бүр цонхтой (site_test → test / all ч); хуучин нөхцөл бүр хэвээр; «Болих» → хадгалахгүй', async () => {
+  const H = 'c'.repeat(64);
+  const U = 'd'.repeat(64);
+  const raw = (mode, chatBooking, autoAudience = 'test', killSwitch = false) => ({ mode, killSwitch, autoAudience, testThreads: [H], chatBooking });
+  const st = (...a) => A.normalizeSettings(raw(...a));
+  // m-messenger.js save()-ийн `next` хэлбэр (маягтын утга)
+  const nx = (s) => ({ mode: s.mode, killSwitch: s.killSwitch, monthlyRunCap: s.monthlyRunCap, monthlyCostCapUsd: s.monthlyCostCapUsd, autoAudience: s.autoAudience, testThreads: [...s.testThreads], chatBooking: s.chatBooking });
+  const C = (a, b) => A.settingsConfirms(a, nx(b));
+  // Хяналтын олдвор: 'site_test' (жинхэнэ захиалгагүй) → 'test' урьд нь цонхгүй байсан (нөхцөл нь wasBook === 'off')
+  assert.deepEqual(C(st('auto', 'site_test'), st('auto', 'test')), ['booking_test']);
+  assert.deepEqual(C(st('auto', 'site_test', 'all'), st('auto', 'test', 'all')), ['booking_test']);
+  assert.deepEqual(C(st('auto', 'site_test'), st('auto', 'all')), ['booking_all']);
+  assert.deepEqual(C(st('auto', 'site_test', 'all'), st('auto', 'all', 'all')), ['booking_all']);
+  assert.deepEqual(C(st('auto', 'site_test'), st('auto', 'all', 'all')), ['audience_all', 'booking_all']);
+  assert.deepEqual(C(st('shadow', 'site_test'), st('auto', 'test')), ['auto_on', 'booking_test']);
+  assert.deepEqual(C(st('auto', 'site_test', 'test', true), st('auto', 'test')), ['auto_on', 'booking_test']);
+  // 'all' горимд үзэгчид бүгд болох = жинхэнэ захиалга бүгдэд (урьд нь зөвхөн «бүгдэд хариулах» цонх)
+  assert.deepEqual(C(st('auto', 'all'), st('auto', 'all', 'all')), ['audience_all', 'booking_all']);
+  // Хуучин цонхнууд
+  assert.deepEqual(C(st('auto', 'off'), st('auto', 'test')), ['booking_test']);
+  assert.deepEqual(C(st('auto', 'off'), st('auto', 'all')), ['booking_all']);
+  assert.deepEqual(C(st('auto', 'test'), st('auto', 'all')), ['booking_all']);
+  for (const from of ['off', 'test', 'all']) assert.deepEqual(C(st('auto', from), st('auto', 'site_test')), ['booking_site'], from);
+  // Нарийсах / өөрчлөгдөхгүй / AI шууд хариулахгүй → захиалгын цонхгүй
+  for (const [a, b] of [[st('auto', 'all'), st('auto', 'test')], [st('auto', 'all', 'all'), st('auto', 'test', 'all')], [st('auto', 'all', 'all'), st('auto', 'all')],
+    [st('auto', 'test'), st('auto', 'test')], [st('auto', 'site_test'), st('auto', 'site_test')], [st('auto', 'test'), st('auto', 'off')], [st('auto', 'site_test'), st('auto', 'off')],
+    [st('auto', 'all'), st('auto', 'off')], [st('auto', 'site_test'), st('shadow', 'test')], [st('auto', 'site_test'), st('auto', 'all', 'test', true)], [st('auto', 'test', 'all'), st('auto', 'test', 'all')]]) {
+    assert.deepEqual(C(a, b).filter((k) => k.startsWith('booking_')), [], `${JSON.stringify(a)} → ${JSON.stringify(b)}`);
+  }
+
+  // Бүх хослол (горим × зогсоолт × үзэгчид × захиалга, хадгалаагүй ч): хуучин нөхцөл бүр хэвээр (шинэ нь зөвхөн НЭМНЭ, хоёр
+  // тодорхой тохиолдолд); жинхэнэ захиалгын хүрээ өргөсөх бүрд захиалгын цонх; хүрээ = серверийн bookingLive / siteHandoffLive
+  const oldRule = (saved, next) => {
+    const out = [];
+    const wasAuto = Boolean(saved && saved.mode === 'auto' && !saved.killSwitch);
+    const wasAll = wasAuto && saved.autoAudience === 'all';
+    const willAuto = next.mode === 'auto' && !next.killSwitch;
+    if (willAuto && next.autoAudience === 'all' && !wasAll) out.push('audience_all');
+    else if (willAuto && !wasAuto) out.push('auto_on');
+    const wasBook = saved && saved.mode === 'auto' && !saved.killSwitch ? saved.chatBooking : 'off';
+    const willBook = willAuto ? next.chatBooking : 'off';
+    if (willBook === 'all' && wasBook !== 'all') out.push('booking_all');
+    else if (willBook === 'site_test' && wasBook !== 'site_test') out.push('booking_site');
+    else if (willBook === 'test' && wasBook === 'off') out.push('booking_test');
+    return out;
+  };
+  const raws = [];
+  for (const mode of ['off', 'shadow', 'auto']) for (const kill of [false, true]) for (const aud of ['test', 'all']) for (const b of ['off', 'test', 'all', 'site_test']) raws.push(raw(mode, b, aud, kill));
+  let extras = 0;
+  for (const r of raws) {
+    const s = A.normalizeSettings(r);
+    const srv = serverNormalize(r);
+    const reach = A.realBookingReach(s);
+    assert.equal(reach, bookingLive(srv, U) ? 2 : bookingLive(srv, H) ? 1 : 0, JSON.stringify(r));
+    if (reach < 2) assert.equal(bookingLive(srv, U), false);
+    assert.equal(A.activeChatBooking(s) === 'site_test', siteHandoffLive(srv, H), JSON.stringify(r));
+    assert.equal(siteHandoffLive(srv, U), false);
+  }
+  for (const a of [null, ...raws.map((r) => A.normalizeSettings(r))]) {
+    for (const r of raws) {
+      const b = nx(A.normalizeSettings(r));
+      const got = A.settingsConfirms(a, b);
+      const old = oldRule(a, b);
+      const label = `${JSON.stringify(a)} → ${JSON.stringify(b)}: ${got} / ${old}`;
+      for (const k of old) assert.ok(got.includes(k), `хуучин цонх алга — ${label}`);
+      assert.deepEqual(got.filter((k) => old.includes(k)), old, label);
+      for (const k of got.filter((x) => !old.includes(x))) {
+        extras++;
+        const wasB = A.activeChatBooking(a);
+        const willB = A.activeChatBooking(b);
+        assert.ok((k === 'booking_test' && wasB === 'site_test' && willB === 'test')
+          || (k === 'booking_all' && wasB === 'all' && willB === 'all' && A.realBookingReach(b) > A.realBookingReach(a)), `шинэ цонх — ${label}`);
+      }
+      assert.ok(got.filter((k) => k.startsWith('booking_')).length <= 1, label);
+      assert.ok(got.filter((k) => k === 'audience_all' || k === 'auto_on').length <= 1, label);
+      for (const k of got) assert.ok(A.SETTINGS_CONFIRM_KEYS.includes(k), label);
+      const wr = A.realBookingReach(a);
+      const nr = A.realBookingReach(b);
+      if (nr > wr) assert.ok(got.includes('booking_all') || got.includes('booking_test'), `өргөссөн ч цонхгүй — ${label}`);
+      if (nr === 2 && wr < 2) assert.ok(got.includes('booking_all'), label);
+      if (A.activeChatBooking(b) === 'site_test' && A.activeChatBooking(a) !== 'site_test') assert.ok(got.includes('booking_site'), label);
+      if (nr <= wr && !(A.activeChatBooking(b) === 'site_test' && A.activeChatBooking(a) !== 'site_test')) assert.ok(!got.some((k) => k.startsWith('booking_')) || (got.includes('booking_all') && A.activeChatBooking(a) !== 'all'), label);
+    }
+  }
+  assert.ok(extras > 0);
+
+  // «Болих» / «Асаах»: дарааллаар асууна, нэг нь «Болих» → дараагийнхыг асуухгүй, хадгалахгүй
+  const run = async (a, b, answers) => {
+    const asked = [];
+    const ok = await A.confirmSettingsSave(a, b, async (k) => { asked.push(k); return answers.shift(); });
+    return { ok, asked };
+  };
+  assert.deepEqual(await run(st('auto', 'site_test'), nx(st('auto', 'test')), [false]), { ok: false, asked: ['booking_test'] });
+  assert.deepEqual(await run(st('auto', 'site_test'), nx(st('auto', 'test')), [true]), { ok: true, asked: ['booking_test'] });
+  assert.deepEqual(await run(st('auto', 'site_test'), nx(st('auto', 'all')), [false]), { ok: false, asked: ['booking_all'] });
+  assert.deepEqual(await run(st('auto', 'site_test'), nx(st('auto', 'all')), [true]), { ok: true, asked: ['booking_all'] });
+  assert.deepEqual(await run(st('shadow', 'site_test'), nx(st('auto', 'all', 'all')), [false, true]), { ok: false, asked: ['audience_all'] });
+  assert.deepEqual(await run(st('shadow', 'site_test'), nx(st('auto', 'all', 'all')), [true, false]), { ok: false, asked: ['audience_all', 'booking_all'] });
+  assert.deepEqual(await run(st('shadow', 'site_test'), nx(st('auto', 'all', 'all')), [true, true]), { ok: true, asked: ['audience_all', 'booking_all'] });
+  assert.deepEqual(await run(st('auto', 'all'), nx(st('auto', 'test')), []), { ok: true, asked: [] });
+  // true-ээс бусад хариу = «Болих» (ui.js dialog зөвхөн true / false буцаана)
+  for (const v of [undefined, null, 'ok', 1, {}]) assert.deepEqual(await run(st('auto', 'site_test'), nx(st('auto', 'test')), [v]), { ok: false, asked: ['booking_test'] }, String(v));
+  await assert.rejects(A.confirmSettingsSave(st('auto', 'site_test'), nx(st('auto', 'test')), () => { throw new Error('цонх'); }), /цонх/);
+
+  // m-messenger.js: save() бүх цонхыг confirmSettingsSave-ээр асууна (өөр шууд dialog() дуудлагагүй), «Болих» → Firestore-д бичихээс
+  // ӨМНӨ буцна; түлхүүр бүр цонхтой; цонхны текст хэвээр (зөвхөн нөхцөл өөрчлөгдсөн)
+  const ui = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  const from = ui.indexOf('async function save() {');
+  const saveFn = ui.slice(from, ui.indexOf('\n}\n', from));
+  assert.equal((saveFn.match(/\bdialog\(/g) || []).length, 1);
+  assert.match(saveFn, /if \(!\(await confirmSettingsSave\(saved, next, \(key\) => \{ const spec = confirmSpec\(key\); return spec \? dialog\(spec\) : false; \}\)\)\) return;/);
+  assert.ok(saveFn.indexOf('confirmSettingsSave(') > 0 && saveFn.indexOf('confirmSettingsSave(') < saveFn.indexOf('persist(next)'));
+  for (const k of A.SETTINGS_CONFIRM_KEYS) assert.equal((saveFn.match(new RegExp(`case '${k}':`, 'g')) || []).length, 1, k);
+  assert.doesNotMatch(saveFn, /wasBook === 'off'|willBook/);
+  for (const t of ['БҮХ үйлчлүүлэгчид шууд хариулах уу?', '«Автомат» горимыг асаах уу?', 'Чатаар цаг захиалахыг AI шууд хариулдаг бүх хүнд нээх үү?', '«Сул өдөр → сайт» туршилтыг асаах уу?', 'Чатаар цаг захиалахыг туршилтын акаунтад асаах уу?']) {
+    assert.equal(saveFn.split(`title: '${t}'`).length - 1, 1, t);
+  }
+});
+
 test('сургалт (дэд таб, 2026-12-03): 4 дэд таб = 4 хэсэг, id хэвээр; мэдлэгийн шүүлт, хайлт; маягт руу аваачихын өмнө дэд табыг нээнэ', () => {
   const src = (f) => readFileSync(new URL(`../../admin/${f}`, import.meta.url), 'utf8');
   const html = src('index.html');
@@ -675,4 +794,15 @@ test('admin «Мэдлэг»: төлөв «AI ашигладаг / AI ашигл
   const train = read('m-messenger-train.js');
   assert.match(train, /if \(kbHint\) setText\(kbHint, kbFilterHint\(kbFilter\)\);/);
   assert.match(train, /setText\(kbMeta, kbMetaText\(\{ total: all\.length, shown: rows\.length, budget: b,/);
+});
+test('admin: test account confirmation names real booking hold risk', () => {
+  const src = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  const start = src.indexOf('async function changeTestThread(');
+  const end = src.indexOf('async function ', start + 1);
+  assert.ok(start >= 0 && end > start);
+  const fn = src.slice(start, end);
+  const dialog = fn.indexOf('await dialog(');
+  const risk = fn.indexOf('Хэрэв чатаар захиалгын туршилт энэ аккаунтад нээлттэй бол туршилтын захиалга ч UB Beauty-ийн жинхэнэ календарьд үүсэж, цагийг 15 минут барина');
+  const persist = fn.indexOf('await persist(');
+  assert.ok(dialog >= 0 && risk > dialog && persist > risk);
 });

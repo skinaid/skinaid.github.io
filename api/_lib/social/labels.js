@@ -40,8 +40,11 @@ export const TEST_THREADS_MAX = 10;
 /**
  * Чатаар цаг захиалах (messenger_settings/main.chatBooking; firestore.rules, admin/messenger-lib.js-тэй ИЖИЛ). Анхдагч = off.
  * `test` — «Автомат» бүгдэд нээлттэй үед ч захиалга зөвхөн туршилтын акаунтад.
+ * `site_test` — ЧАТАД ЗАХИАЛГА ҮҮСГЭХГҮЙ: зөвхөн туршилтын акаунтад үйлчилгээ → сул өдрүүдийг харуулж, сонгосон өдрийг (үйлчилгээ +
+ *   өдөр л) сайтын захиалгын хэсэг рүү холбоосоор шилжүүлнэ (settings-logic.js siteHandoffLive). `bookingLive` үүнд ҮРГЭЛЖ false —
+ *   чатын захиалга, төлбөрийн алхам, «Төлбөр шалгах»-ын үл хамаарах зам нээгдэхгүй. Бүх хүнд нээх хувилбар зориуд БАЙХГҮЙ.
  */
-export const CHAT_BOOKING_MODES = Object.freeze(['off', 'test', 'all']);
+export const CHAT_BOOKING_MODES = Object.freeze(['off', 'test', 'all', 'site_test']);
 export const socialModeText = (mode) => SOCIAL_MODE_TEXT[mode]?.label ?? String(mode);
 
 /** Код шийдсэн чиглэл */
@@ -70,6 +73,7 @@ export const SOCIAL_RATING_TEXT = Object.freeze({ good: 'Зөв', edited: 'Ба�
 export const SOCIAL_REASON_TEXT = Object.freeze({
   // Чатаар цаг захиалах: кодын алхам (LLM-гүй) — api/_lib/booking/flow.js
   booking_flow: 'Цаг захиалгын алхам (AI-гүй)',
+  name_not_taken: 'Нэрийн алхамд нэр гэж аваагүй бичвэр (өгүүлбэр / «-тай» үг) — захиалга зогсож ажилтанд; бичвэрийг хадгалаагүй, Messenger-ээс уншина',
   human_active: 'Ажилтан энэ ярианд хариулж байна',
   intent_human: 'Сэдэв нь үргэлж хүнд очдог',
   signal: 'Текстэд эрсдэлийн дохио илэрсэн',
@@ -88,6 +92,8 @@ export const SOCIAL_REASON_TEXT = Object.freeze({
   media: 'Зураг, видео, дуу — AI харахгүй',
   cap_reached: 'Сарын хязгаарт хүрсэн — AI ажиллаагүй',
   foreign_script: 'Кирилл биш (латин г.м.), мэдлэгт байхгүй үг орсон — кодын эрсдэлийн шалгалт уншдаггүй тул «Автомат» горимд ажилтанд',
+  state_statement: '«… -тай байна» хэлбэрийн өөрийн байдлын мэдэгдэл — кодын дохиогүй тул «Автомат» горимд ажилтанд',
+  text_truncated: 'Мессеж хэт урт тул таслагдсан — таслагдсан хэсгийг шалгаагүй тул ажилтанд (Page Inbox-оос бүтнээр уншина)',
   ai_error: 'AI алдаа гарсан — ажилтанд шилжүүлсэн',
   thread_cap: 'Энэ ярианд өнөөдрийн AI хариуны хязгаарт хүрсэн',
   refusal: 'AI хариулахаас татгалзсан',
@@ -120,6 +126,7 @@ export const SEND_REASON_TEXT = Object.freeze({
   kill_switch: 'яаралтай зогсоолт асаалттай',
   audience: 'туршилтын акаунт биш',
   booking_off: 'чатаар цаг захиалах унтраалттай',
+  site_off: '«сул өдөр → сайт» унтраалттай / энэ ярианд хамаарахгүй',
   standby: 'яриаг өөр апп (Page Inbox) эзэмшиж байна',
   human_active: 'ажилтан энэ ярианд хариулж байна',
   window: '24 цагийн хариулах хугацаа дууссан',

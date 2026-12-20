@@ -135,7 +135,9 @@ test('архитектур (чатаар цаг захиалах): UB Beauty-и�
     assert.ok(!/internal_price|qr_image|qr_text|deeplinks|\.customer\b|allow_duplicate/.test(src[f]), `${f}: авах / илгээх ёсгүй талбар`);
   }
   // 2026-12-12: handoff-topic.js (шилжүүлгийн текстийн сэдэв) — өөрөө импортгүй цэвэр модуль (нэрийн алхмын өгүүлбэрийн шилжүүлэгт)
-  assert.deepEqual(localImports(FLOW).sort(), ['api/_lib/social/disclosure.js', 'api/_lib/social/handoff-topic.js', 'api/_lib/social/intents.js'], 'flow.js цэвэр (I/O-гүй)');
+  // 2026-12-20: guardrails.js (таслагдсан бичвэрийн тэмдэг — нэрийн алхмын хадгалах шошгонд) — өөрөө импортгүй цэвэр модуль
+  assert.deepEqual(localImports(FLOW).sort(), ['api/_lib/guardrails.js', 'api/_lib/social/disclosure.js', 'api/_lib/social/handoff-topic.js', 'api/_lib/social/intents.js'], 'flow.js цэвэр (I/O-гүй)');
+  assert.deepEqual(localImports('api/_lib/guardrails.js'), [], 'guardrails.js импортгүй');
   assert.deepEqual(localImports('api/_lib/social/handoff-topic.js'), [], 'handoff-topic.js импортгүй');
   assert.deepEqual(localImports(PHONE), ['api/_lib/guardrails.js']);
   // Утас: webhook-ийн санах ой → pipeline → engine → ub-client. Өөр хаана ч (хадгалалт, агент, admin, cron) үгүй

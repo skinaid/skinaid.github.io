@@ -19,11 +19,12 @@
  * асуусан үгийн маск (`maskEventIds`).
  */
 import { cleanStaff, providersFor, roleWords } from '../../../assets/js/booking-staff.js';
-import { bookingUrl } from '../booking-link.js';
+import { bookingDayUrl, bookingUrl } from '../booking-link.js';
 import { CLINIC } from '../clinic-facts.js';
+import { isTruncatedText } from '../guardrails.js';
 import { HUMAN_QUICK_REPLY } from '../social/disclosure.js';
-import { detectRiskSignals } from '../social/intents.js';
-import { bookingLive } from '../social/settings-logic.js';
+import { detectRiskSignals, hasStateWord, isStateStatement } from '../social/intents.js';
+import { bookingLive, siteHandoffLive } from '../social/settings-logic.js';
 import * as F from './flow.js';
 import { maskPhone, normalizeMnMobile } from './phone.js';
 import { idemKey, nextIdemKey, UbError } from './ub-client.js';
@@ -65,6 +66,11 @@ export function createBookingEngine(deps) {
   const reply = (state, m) => out(state.step, m, { onSent: persist(state) });
   /** Урсгал дуусна — төлөв мессеж хүрсэн эсэхээс үл хамааран арилна */
   const end = (m, extra = {}) => out('end', m, { always: { ...CLEAR }, ...extra });
+  /** Хариуцсан ажилтанд (сэдвийн текст); төлбөрийн алхамд захиалга, hold, «Төлбөр шалгах» хэвээр (латин бичвэрийн шилжүүлэлттэй ижил) */
+  /** `why` — ноорогийн нэмэлт шалтгааны код (agent.js flowDraft; labels.js) — тогтмол код л, бичвэр биш */
+  const handoffKeepPay = (state, text, why = null) => (state?.step === 'pay'
+    ? out('pay', F.withSuffix(F.renderHandoff(text, ctx().clinicPhone), F.holdLive(state, now()) ? F.payKeptNote : F.payLateNote), { handoff: true, unread: true, ...(why ? { why } : {}) })
+    : end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true, unread: true, ...(why ? { why } : {}) }));
   /** Эзэмшигчид харагдах сүүлийн алдаа (код л) — суваг хаалттай, түлхүүр хүчингүй г.м. */
   const alert = (code) => store.patchStatus({ lastBookingError: { code: String(code).slice(0, 40), at: now() } }).catch(() => {});
 
@@ -351,7 +357,7 @@ export function createBookingEngine(deps) {
    * хугацаа нь дууссан нэрийн алхамд ирсэн бичвэр): AI руу ч яваагүй, ажилтан ч үзээгүй — эмнэлгийн агуулгатай байж болзошгүй.
    * `handle` үр дүнд `unread: true` болгож дамжуулна (pipeline: «төлчихлөө» бичвэрийн зам хаагдана). Танигдсан оролт (товч, дугаар, сонголтын тоо / нэр, нэр гэж авсан бичвэр, тийм / үгүй) тэмдэглэгдэхгүй.
    */
-  async function step({ psidHash, thread, event, livePhone, deadline, preflight }, note = {}) {
+  async function step({ psidHash, thread, event, livePhone, deadline, preflight, batch }, note = {}) {
     const t = now();
     const state = F.isActive(thread?.booking, t) ? thread.booking : null;
     const code = event?.payload?.quick_reply || event?.payload?.postback || '';
@@ -400,6 +406,9 @@ export function createBookingEngine(deps) {
 
     // Бичсэн оролт: нэр, утас, өдөр/цагийн нэр
     if (!input && text) {
+      // 2026-12-20 (994304c-ийн шалгалт): танигдаагүй код (товч / postback) — текст нь товчны гарчиг, бичсэн нэр биш: нэр, «тийм /
+      // үгүй» гэж авахгүй, нэрийн алхмыг дахин харуулна (өмнө нь «Би халуунтай» + танигдаагүй код → нэр «халуунтай»)
+      if (code && state.step === 'name') return rerender(state, F.NOTICE.stale);
       if (state.step === 'name') {
         // «“…” — таны нэр мөн үү?» асуултад ГАРААР бичсэн хариу («Мөн», «Зөв» / «Биш», «Үгүй») — хариу нь өөрөө нэр БИШ.
         // «Биш»: асуусан бичвэр нэр биш байсан (насны бүлгийн язгууртай — «нялх…», «өсвөр…») → хариуцсан ажилтанд, урсгал дуусна.
@@ -443,8 +452,20 @@ export function createBookingEngine(deps) {
           return end(F.renderHandoff(text, ctx().clinicPhone), { handoff: true });
         }
         if (phone) {
-          // Зөв дугаартай хамт ӨӨР агуулга бичсэн (өгүүлбэр биш — «Нэр Дорж Сүрэн 99112233»; өгүүлбэр бол дээр ажилтанд): захиалга
-          // хуучнаар үүснэ, гэхдээ үлдсэн бичвэрийг AI ч, ажилтан ч уншаагүй (дугаар + туслах үг / өгсөн нэр л бол танигдсан оролт)
+          // 2026-12-20 (FAIL-CLOSED, нийлэг шалгалт — эзэмшигч батлаагүй): зөв дугаартай хамт ТАНИГДААГҮЙ үлдэгдэл (сул үг,
+          // туслах үг, өгсөн нэрийн үгээс бусад — flow.js phoneStepLeftover: «99112233 халуунтай байна», «Миний нэр Хялбар, утас
+          // 99112233», «Бат Болд 99112233 маргааш», таамагласан өөр нэр «Нэр Дорж Сүрэн 99112233») → захиалга ҮҮСГЭХГҮЙ, хариуцсан
+          // ажилтанд (сэдвийн текст — өгүүлбэрийн салаатай ижил). Өмнө нь захиалга үүсэж, үлдэгдлийг хэн ч уншдаггүй байв.
+          // Таамагласан нэр захиалгыг ЗӨВШӨӨРӨХГҮЙ. Хадгалалтын маск (classifyPrivate) өөрчлөгдөөгүй.
+          // Код + дугаар (энд хүрсэн код = танигдаагүй / буруу хэлбэр — танигдсан товч дээр шийдэгдсэн) ч, багцын ӨӨР мессеж (товч —
+          // «Цаг солих» дарсан ч, танигдаагүй үлдэгдэлтэй бичвэр ч) ч мөн: аль утгаар нь гэдэг нь тодорхойгүй — захиалгагүй ажилтанд
+          const others = (batch?.events ?? []).filter((e) => e && e.id !== event?.id);
+          if (code || F.phoneStepLeftover(text, state.name).length
+            || others.some((e) => Boolean(e.code) || F.phoneStepLeftover(e.text ?? '', state.name).length > 0)) {
+            note.unread = true;
+            return end(F.renderHandoff([...others.map((e) => e.text ?? ''), text].join('\n'), ctx().clinicPhone), { handoff: true });
+          }
+          // Үлдэгдэл бүгд танигдсан ч AI уншаагүй хэлбэр («99112233 bn» — 'mixed') — захиалга үүснэ, уншаагүйд тооцно (хуучнаар)
           if (c?.kind === 'mixed' || guess) note.unread = true;
           return book({ psidHash, thread, state, phone, eventId: event.id, deadline, preflight });
         }
@@ -543,6 +564,156 @@ export function createBookingEngine(deps) {
     return rerender(state, F.NOTICE.stale);
   }
 
+  /* ---------- «Сул өдөр → сайт» (chatBooking 'site_test' — settings-logic.js siteHandoffLive) ---------- */
+  // ЧАТАД ЗАХИАЛГА ҮҮСГЭХГҮЙ, ЦАГ БАРИХГҮЙ, ТӨЛБӨР АВАХГҮЙ: эндээс book(), showTimes / showName / showSummary, payCheck руу ХЭЗЭЭ Ч
+  // орохгүй. Үйлчилгээ → сул өдрүүд (хатуу шалгалт) → өдөр бүр сайтын холбоос (үйлчилгээ + өдөр л — booking-link.js bookingDayUrl).
+  // Зөвхөн энэ горимын төлөвтэй (flow.js isSiteState) ажиллана. Чатын захиалгын төлөв — ялангуяа төлбөр хүлээж буй — энд ХӨНДӨГДӨХГҮЙ:
+  // «Унтраалттай» үеийнх шиг ердийн AI замд үлдэнэ (нууцлал — pipeline privateMasks, хугацаа — bkExpireAt хэвээр). Алхмын мессежийн
+  // илгээх төрөл 'site' (outbound.js: siteHandoffLive + бусад бүх хаалт); ажилтанд шилжүүлэх мессеж 'handoff' хэвээр.
+
+  const siteState = (thread, t) => (F.isActive(thread?.booking, t) && F.isSiteState(thread.booking) ? thread.booking : null);
+  /** Идэвхтэй төлбөрийн төлөв (hold + 24 цаг) — энэ горим түүнийг ХЭЗЭЭ Ч дарж бичихгүй, хариулахгүй */
+  const payHeld = (thread, t) => F.isActive(thread?.booking, t) && thread.booking.step === 'pay';
+  const asSite = (r) => (r && r.type === 'reply' && !r.handoff ? { ...r, sendKind: /** @type {const} */ ('site') } : r);
+  /**
+   * Энэ горимын урсгал дуусна. Арилгах нь ЗӨВХӨН энэ горимын төлөв (эсвэл хуучирсан төлөв): чатын захиалгын идэвхтэй төлөв (горим
+   * солигдохоос өмнө эхэлсэн) байвал flow.js cancelFields-ийн дүрмээр — төлбөр хүлээж буй бол ХӨНДӨХГҮЙ, нэр / утасны алхам бол
+   * нууцлалын цонх (bkMaskUntil) үргэлжилнэ
+   */
+  const siteEnd = (old, m, extra = {}) => {
+    const r = end(m, extra);
+    return old && typeof old === 'object' && !F.isSiteState(old) ? { ...r, always: F.cancelFields(old, now()) } : r;
+  };
+  /** Сул өдрийг найдвартай шалгаж чадсангүй (UB алдаа, дутуу / буруу хариу, мэргэжилтэнгүй) → хариуцсан ажилтанд; сул өдөр таахгүй */
+  const siteFail = (old = null) => siteEnd(old, F.renderSiteFail(ctx().clinicPhone), { handoff: true });
+  /** Чатын захиалгын нэр / утасны алхмыг энэ горимын урсгал орлоход нууцлалын цонх үргэлжилнэ (flow.js cancelFields-ийн дүрмээр) */
+  const carryMask = (r, old) => {
+    const until = old && !F.isSiteState(old) ? F.cancelFields(old, now()).bkMaskUntil : null;
+    return until && r?.type === 'reply' ? { ...r, always: { ...r.always, bkMaskUntil: until } } : r;
+  };
+
+  /** Мэргэжилтэн бүрийн сул цагийг ХАТУУ шалгалтаар (ub-client strict) — бүгд амжилттай, зөв хэлбэртэй үед л; аль нэг нь унасан,
+   *  хугацаа хэтэрсэн, буруу бол алдаа (дуудагч ажилтанд шилжүүлнэ): хэсэгчилсэн мэдээллээр сул өдөр ХАРУУЛАХГҮЙ */
+  async function siteMerged(serviceId, targets, from, to) {
+    const res = await Promise.allSettled(targets.map((d) => ub.availability({ serviceId, doctorId: d.id, from, to, strict: true })));
+    const failed = res.find((r) => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    return F.mergeAvailability(res.map((r, i) => ({ doctor: { id: targets[i].id, name: null }, days: /** @type {any} */ (r).value })));
+  }
+  async function showSiteDays(state, notice, old = null) {
+    const sf = await staffFor(state.svc.id);
+    // Холбоос мэргэжилтэн дамжуулахгүй — «аль ч мэргэжилтэн»-ий сул өдөр (сайт өөрөө сонгуулна); хэн ч үгүй бол таахгүй
+    const targets = sf.required ? sf.staff : [{ id: null, name: null }];
+    if (!targets.length) return siteFail(old);
+    const today = F.ubToday(now());
+    const last = F.addDays(today, sf.clinic.horizonDays);
+    let win = state.win && state.win >= today ? state.win : today;
+    let note = notice;
+    if (win > last) {
+      win = today;
+      note ??= F.NOTICE.noMoreDays;
+    }
+    let days = [];
+    let to = win;
+    for (let i = 0; i < 2; i++) {
+      to = F.addDays(win, 13) < last ? F.addDays(win, 13) : last;
+      // Шинэлэг байдал (flow.js freshDays) — хариу ирсний ДАРААХ мөчөөр: эхэлсэн цагтай хариу (хуучирсан / цаг зөрсөн) → ажилтанд;
+      // 5 минутын дотор эхлэх цаг өдрийг санал болгоход тооцогдохгүй. Мэдэгдэх / хамгийн хол хугацааг UB шийднэ
+      const fresh = F.freshDays(await siteMerged(state.svc.id, targets, win, to), { now: now() });
+      if (!fresh) {
+        log('[messenger] «сул өдөр → сайт»: эхэлсэн цагтай хариу (хуучирсан / цаг зөрсөн) — ажилтанд');
+        return siteFail(old);
+      }
+      days = fresh.filter((d) => d.slots.length);
+      if (days.length || to >= last) break;
+      win = F.addDays(to, 1);
+    }
+    const shown = days.slice(0, F.SITE_DAY_MAX).map((d) => d.date);
+    const links = shown.map((day) => ({ day, url: bookingDayUrl(state.svc.id, day) }));
+    if (links.some((l) => !l.url)) return siteFail(old);
+    const s = {
+      ...state, site: true, step: 'day', token: token(), staff: { ...ANY }, win, options: shown, page: 0, date: null, slot: null,
+      next: F.addDays(days.length > shown.length ? shown[shown.length - 1] : to, 1),
+    };
+    return reply(s, F.withNotice(F.renderSiteDays(s, links, { hasMore: days.length > shown.length || to < last }), note));
+  }
+  function siteRerender(state, notice) {
+    switch (state.step) {
+      case 'cat': return showCategories(state, notice);
+      case 'svc': return showServices(state, notice);
+      case 'confirmSvc': return showConfirm(state, notice);
+      case 'day': return showSiteDays(state, notice);
+      default: return siteStartFresh(null, notice, null);
+    }
+  }
+  /** Шинэ урсгал (prepayReady шалгахгүй — чатад төлбөр авахгүй; сайт өөрөө шалгана). AI ганц үйлчилгээ иш татсан бол баталгаажуулна */
+  async function siteStartFresh(ubServiceId, notice, old) {
+    const base = { ...F.newFlow(now(), token(16)), site: true };
+    const svc = ubServiceId ? (await ub.services()).find((x) => x.id === ubServiceId) : null;
+    const r = svc ? showConfirm({ ...base, cat: F.categoryOf(svc), svc: { id: svc.id, name: svc.name, dur: svc.duration } }) : await showCategories(base, notice);
+    return carryMask(r, old);
+  }
+  async function siteError(e, old = null) {
+    if (!(e instanceof UbError)) throw e;
+    if (F.messageForError(e.code).alert) await alert(e.code);
+    return siteFail(old);
+  }
+  async function siteStep({ thread, event }, note = {}) {
+    const t = now();
+    const pass = () => ({ type: /** @type {const} */ ('pass'), always: {} });
+    if (payHeld(thread, t)) return pass();
+    const state = siteState(thread, t);
+    const code = event?.payload?.quick_reply || event?.payload?.postback || '';
+    const text = String(event?.payload?.text ?? '').trim();
+    let input = F.parseCode(code);
+    if (input?.kind === 'pay') return pass();
+    if (!input && text) input = F.parseTyped(text);
+    if (!state) {
+      if (input?.kind === 'verb' && input.verb === 'x') return siteEnd(thread?.booking ?? null, F.renderEnd('cancelled', ctx()));
+      return siteStartFresh(null, input?.kind === 'start' || input?.kind === 'resume' ? undefined : F.NOTICE.expired, thread?.booking ?? null);
+    }
+    if (input?.kind === 'start' || input?.kind === 'resume') return siteRerender(state);
+    if (input && 'token' in input && input.token !== state.token) return siteRerender(state, F.NOTICE.stale);
+    if (input?.kind === 'verb' && input.verb === 'x') return end(F.renderEnd('cancelled', ctx()));
+    if (!input) {
+      // Латин / үсэггүй бичвэр — AI замд foreign_script-ээр урсгал тасарна: алхмыг дахин харуулна (бичвэрийг хэн ч уншаагүй)
+      if (!text || F.isUnreadable(text)) {
+        note.unread = true;
+        return siteRerender(state, F.NOTICE.stale);
+      }
+      return pass();
+    }
+    const opt = input.kind === 'pick' ? state.options?.[input.n - 1] : undefined;
+    const v = input.kind === 'verb' ? input.verb : '';
+    const page = Number(state.page) || 0;
+    switch (state.step) {
+      case 'cat':
+        if (typeof opt === 'string') return showServices({ ...state, cat: opt, page: 0 });
+        if (v === 'm') return showCategories({ ...state, page: page + 1 });
+        if (v === 'b') return showCategories({ ...state, page: Math.max(0, page - 1) });
+        break;
+      case 'svc':
+        if (typeof opt === 'string') {
+          const svc = (await ub.services()).find((x) => x.id === opt);
+          if (!svc) return showServices(state, F.messageForError('SERVICE_UNAVAILABLE').text);
+          return showSiteDays({ ...state, svc: { id: svc.id, name: svc.name, dur: svc.duration }, win: null, page: 0 });
+        }
+        if (v === 'm') return showServices({ ...state, page: page + 1 });
+        if (v === 'b') return page > 0 ? showServices({ ...state, page: page - 1 }) : showCategories({ ...state, page: 0 });
+        break;
+      case 'confirmSvc':
+        if (v === 'y') return showSiteDays({ ...state, win: null });
+        if (v === 'o') return showCategories({ ...state, svc: null, page: 0 });
+        break;
+      case 'day':
+        if (v === 'm') return showSiteDays({ ...state, win: state.next ?? null });
+        if (v === 'b') return showServices({ ...state, page: 0 });
+        break;
+      default:
+    }
+    return siteRerender(state, F.NOTICE.stale);
+  }
+
   return {
     /** Энэ ярианд чатаар цаг захиалж болох эсэх (түлхүүр тохируулсан + тохиргоо зөвшөөрсөн) */
     enabled: (settings, psidHash) => ub.configured() && bookingLive(settings, psidHash),
@@ -576,17 +747,23 @@ export function createBookingEngine(deps) {
       const texts = input.batch?.texts ?? [];
       const codes = input.batch?.codes ?? [];
       const state = F.isActive(input.thread?.booking, now()) ? input.thread.booking : null;
+      // 2026-12-20: webhook хэт урт мессежийг таслав (guardrails.js TRUNCATED_MARK) — таслагдсан хэсгийг (эрсдэлийн үг байж болзошгүй)
+      // хэн ч шалгаагүй: нэр, утас, захиалга гэж авахгүй, ажилтанд (төлбөрийн алхамд захиалга, hold хэвээр)
+      if (state && [...texts, text].some(isTruncatedText)) return handoffKeepPay(state, texts.join('\n'), 'text_truncated');
       // Нэрийн алхамд эрсдэлийн язгууртай НЭР байж болзошгүй ганц үг («Нялхмаа», «Өсвөрбаяр») — эрсдэлийн шалгалтаас ӨМНӨ:
       // ажилтанд шилжүүлж урсгалыг таслахын оронд «нэр мөн үү?» гэж асууна (асуулт л — хариулт биш; «Ажилтантай ярих» товчтой).
       // Тэр үг хадгалалтад «[нэр]» болно (`maskEventIds` — pipeline). Багцад өөр мессеж хамт ирсэн бол хуучнаар.
       const batchEvents = input.batch?.events ?? [{ id: input.event?.id, text, code }];
-      const cand = F.askName(state, batchEvents, now());
+      // 2026-12-20 (994304c-ийн шалгалт): нэрийн алхамд «X-тай» үгтэй бичвэр (товчтой ч — Meta дээр товчны текст нь ботын гарчиг,
+      // энд нийлэг) нэр биш: «нэр мөн үү?» гэж асуухгүй, давталт гэж авахгүй — эрсдэлтэй бол доорх AI зам, үгүй бол ажилтанд
+      const nameShape = input.thread?.booking?.step === 'name' && batchEvents.some((e) => hasStateWord(e?.text ?? ''));
+      const cand = nameShape ? null : F.askName(state, batchEvents, now());
       if (cand) return { ...showNameAsk(state, cand), maskEventIds: [input.event.id] };
       // «“Нялхмаа” — таны нэр мөн үү?» асуултад асуусан үгээ ДАВТАЖ хариулсан ганц бичвэр («Тийм, Нялхмаа», «Нялхмаа мөн», «Нялхмаа
       // биш») — мөн эрсдэлийн шалгалтаас ӨМНӨ: давтсан үг эрсдэлийн язгууртай тул доорх шалгалт хариуг ажилтанд шилжүүлж, нэрийг
       // нууцлалгүй AI руу илгээдэг байв (4-р шалгалт). Үлдэгдэл нь тийм / үгүй, өөр дохиогүй үед л (flow.js parseAskEcho);
       // бичвэр хадгалалтад «[нэр]» болно. Тийм → асуусан үг нэр болно; үгүй → хариуцсан ажилтанд (товчтой ижил)
-      if (state?.step === 'name' && state.ask && batchEvents.length === 1 && !code) {
+      if (state?.step === 'name' && state.ask && batchEvents.length === 1 && !code && !nameShape) {
         const ans = F.parseAskEcho(state.ask, text);
         if (ans) {
           let r;
@@ -609,7 +786,13 @@ export function createBookingEngine(deps) {
       // ажилтан хараахан уншаагүй: «төлчихлөө» бичвэрийн хаалтын мөч = мессеж + 8 с (pipeline causeAt — дараалал алдагдсан автомат
       // хариу шалтгааныг шийдэхгүй; өмнө нь нэрийг дахин асуухад ч ийм байв), боловсруулсан «одоо» биш (утас, төлбөрийн
       // алхмын шилжүүлэлттэй ижил)
-      if (input.thread?.booking?.step === 'name' && batchEvents.some((e) => !e?.code && F.isSentenceLike(e?.text))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true });
+      // 2026-12-20 (нийлэг шалгалт): «Би халуунтай» нэр «халуунтай» болж урсгал үргэлжилдэг байв — «X-тай» байдлын мэдэгдлийн хэлбэр
+      // (intents.js isStateStatement; шинж таамаглахгүй) ч мөн өгүүлбэр. «-тай»-гаар төгссөн нэр («Жаргалтай») ч ажилтанд — эзэмшигч хянана
+      if (input.thread?.booking?.step === 'name' && (nameShape || batchEvents.some((e) => !e?.code && F.isSentenceLike(e?.text)))) return end(F.renderHandoff(texts.join('\n'), ctx().clinicPhone), { handoff: true, unread: true, why: 'name_not_taken' });
+      // 2026-12-20 (994304c-ийн шалгалт): товч / кодтой мессежийн текст «X-тай» хэлбэртэй (хуучин товч + «[утас] халуунтай») — урсгал
+      // товчийг дахин харуулж, бичвэрийг хэн ч уншдаггүй байв (AI-д ч очдоггүй). Meta дээр товчны текст нь ботын гарчиг тул нийлэг;
+      // fail-closed: ажилтанд, төлбөрийн алхамд захиалга, hold, «Төлбөр шалгах» хэвээр (латин бичвэрийн шилжүүлэлттэй ижил)
+      if (state && batchEvents.some((e) => e?.code && isStateStatement(e?.text ?? ''))) return handoffKeepPay(state, texts.join('\n'));
       // Багцад товч биш өөр мессеж хамт ирсэн (асуулт + товч) — асуултыг алгасахгүй: AI хариулна
       if (codes.length > 1 && codes.slice(0, -1).some((c) => !String(c ?? '').startsWith('BK:'))) return pass();
       // Текстгүй, товчгүй мессеж (зураг г.м. багцын сүүлд ирсэн) — урсгалын оролт биш
@@ -739,6 +922,121 @@ export function createBookingEngine(deps) {
       } catch (e) {
         log(`[messenger] захиалгын алхмыг дахин харуулж чадсангүй: ${e instanceof UbError ? e.code : 'error'}`);
         return null;
+      }
+    },
+
+    /* ----- «Сул өдөр → сайт» (chatBooking 'site_test'): чатын захиалгын дээрх замуудаас ТУСДАА ----- */
+
+    /** Энэ ярианд «сул өдөр → сайт» ажиллах эсэх (түлхүүр тохируулсан + siteHandoffLive). bookingLive-тэй хэзээ ч зэрэг үнэн биш */
+    siteEnabled: (settings, psidHash) => ub.configured() && siteHandoffLive(settings, psidHash),
+
+    /**
+     * Мессежийг энэ горимын урсгал авах эсэх: захиалгын товч (`BK:`, «Төлбөр шалгах»-аас бусад), энэ горимын идэвхтэй төлөв, эсвэл
+     * «цаг авъя» гэж бичсэн. Идэвхтэй төлбөрийн төлөвтэй ярианд ХЭЗЭЭ Ч үгүй (тэр төлөв хөндөгдөхгүй — ердийн AI зам).
+     */
+    siteEngaged(thread, event, at = now()) {
+      if (payHeld(thread, at)) return false;
+      const code = event?.payload?.quick_reply || event?.payload?.postback || '';
+      if (typeof code === 'string' && code.startsWith('BK:')) return !code.startsWith('BK:pay:');
+      if (siteState(thread, at)) return true;
+      return !code && F.parseTyped(String(event?.payload?.text ?? '').trim())?.kind === 'start';
+    },
+
+    /**
+     * Нэг мессеж → үр дүн (handle-ийн хэлбэр: reply | pass | defer). Эрсдэлтэй сэдэв, асуулт + товч хамт → AI зам (pass).
+     * @param {{ psidHash: string, thread: Record<string, any>, event: { id: string, payload: Record<string, any> },
+     *   batch?: { texts: string[], codes: (string|null)[] }, deadline: number }} input
+     */
+    async siteHandle(input) {
+      const code = input.event?.payload?.quick_reply || input.event?.payload?.postback || '';
+      const text = String(input.event?.payload?.text ?? '').trim();
+      const pass = () => ({ type: /** @type {const} */ ('pass'), always: {} });
+      if (input.deadline - clock() < FLOW_MIN_MS.step) return { type: /** @type {const} */ ('defer') };
+      if (payHeld(input.thread, now())) return pass();
+      const texts = input.batch?.texts ?? [];
+      const codes = input.batch?.codes ?? [];
+      // Эрсдэлийн дохио (аль ч мессежид) → ердийн AI зам: тэр нь сэдвийн аюулгүй загвараар (яаралтай тусламж г.м.) ажилтанд шилжүүлнэ
+      if (detectRiskSignals(texts.join('\n')).length) return pass();
+      const isBk = (c) => String(c ?? '').startsWith('BK:');
+      if (codes.length > 1) {
+        // Олон мессежтэй багц, дарааллаас үл хамааран (pipeline — мессежийн мөчөөр эрэмбэлсэн):
+        //   · товчноос гадна бичвэр / хавсралт байвал → урсгал АХИХГҮЙ, бүх мессежийг хариуцсан ажилтан уншина (аль нэгийг ч
+        //     «хариулсан» гэж тэмдэглэхгүй — `unreadAll`). Сонголтыг хэрэгжүүлж өмнөх / дараах агуулгыг залгихгүй;
+        //   · хоёр ӨӨР товч → аль нэгийг нь чимээгүй сонгохгүй (өдөр / холбоос ч үгүй): алхмыг дахин асууна;
+        //   · ижил товч давтагдсан (хоёр дарсан) → нэг сонголт.
+        if (codes.some((c) => !isBk(c))) return { ...siteEnd(input.thread?.booking ?? null, F.renderSiteHandoff(ctx().clinicPhone), { handoff: true }), unreadAll: true };
+        if (new Set(codes).size > 1) {
+          try {
+            const state = siteState(input.thread, now());
+            return asSite(state ? await siteRerender(state, F.NOTICE.siteConflict) : await siteStartFresh(null, F.NOTICE.siteConflict, input.thread?.booking ?? null));
+          } catch (e) {
+            return siteError(e, input.thread?.booking ?? null);
+          }
+        }
+      }
+      if (!code && !text) return pass();
+      const note = { unread: false };
+      let r;
+      try {
+        r = await siteStep(input, note);
+      } catch (e) {
+        r = await siteError(e, input.thread?.booking ?? null);
+      }
+      return asSite(note.unread && !code && r?.type === 'reply' && /\p{L}/u.test(text) ? { ...r, unread: true } : r);
+    },
+
+    /** Агентын hook (start-тай ижил): идэвхтэй төлбөрийн төлөвтэй бол null — тэр захиалгыг дарахгүй (AI-ийн хариу + сайтын холбоос) */
+    async siteStart({ thread, ubServiceId = null, deadline }) {
+      try {
+        if (deadline - clock() < FLOW_MIN_MS.afterAgent) return null;
+        if (payHeld(thread, now())) return null;
+        return asSite(await siteStartFresh(ubServiceId, undefined, thread?.booking ?? null));
+      } catch (e) {
+        if (e instanceof UbError && F.messageForError(e.code).alert) await alert(e.code);
+        log(`[messenger] «сул өдөр → сайт» эхлүүлж чадсангүй: ${e instanceof UbError ? e.code : 'error'}`);
+        return null;
+      }
+    },
+
+    /** Агентын hook (resume-тэй ижил): энэ горимын идэвхтэй төлөвийн алхмыг дахин харуулна; болохгүй бол null */
+    async siteResume({ thread, deadline }) {
+      try {
+        if (deadline - clock() < FLOW_MIN_MS.afterAgent) return null;
+        const state = siteState(thread, now());
+        return state ? asSite(await siteRerender(state)) : null;
+      } catch (e) {
+        log(`[messenger] «сул өдөр → сайт»-ын алхмыг дахин харуулж чадсангүй: ${e instanceof UbError ? e.code : 'error'}`);
+        return null;
+      }
+    },
+
+    /**
+     * Энэ горимын урсгалын дунд ЗӨВХӨН хавсралт — media()-тэй ИЖИЛ дүрэм (2026-12-20-ны F3 ч): нэг урсгалд нэг удаа сануулга +
+     * алхам, дараагийн удаад null → дуудагч ажилтанд. Зургийн цуваа (сануулга авсан зургаас ≤ MEDIA_BURST_MS, хооронд нь
+     * үйлчлүүлэгчээс өөр юу ч ирээгүй — `thread.bkMediaAt`, pipeline арилгана) = 'quiet'. Энэ горимын идэвхтэй төлөвгүй бол
+     * (хэзээ ч байгаагүй, дууссан) null — ердийн зураг, ажилтанд. Цувааны тэмдэг урсгал ҮРГЭЛЖИЛЖ буй хариутай нэг бичилтээр,
+     * `openRun` (багцын сүүлийн мессеж зураг) үед л. Зургийг харахгүй, захиалга үүсгэхгүй. Алхмыг харуулж чадахгүй бол ажилтанд.
+     * @param {{ psidHash: string, thread: Record<string, any>, event: { id: string, eventTime?: Date }, deadline: number,
+     *   preflight: () => Promise<{ ok: boolean, reason?: string }>, openRun?: boolean }} input
+     */
+    async siteMedia({ thread, event, deadline, preflight, openRun = false }) {
+      const t = now();
+      const state = siteState(thread, t);
+      if (!state) return null;
+      const at = event?.eventTime instanceof Date ? event.eventTime : t;
+      const run = thread?.bkMediaAt instanceof Date && !Number.isNaN(thread.bkMediaAt.getTime()) ? thread.bkMediaAt : null;
+      if (state.media) return run && Math.abs(at.getTime() - run.getTime()) <= F.MEDIA_BURST_MS ? { type: /** @type {const} */ ('quiet') } : null;
+      if (deadline - clock() < FLOW_MIN_MS.step) return null;
+      const pf = await preflight();
+      if (!pf || pf.ok !== true) return null;
+      const next = { ...state, media: 1 };
+      const mark = (r) => (openRun === true && r.onSent?.booking && !('booking' in (r.always ?? {})) ? { ...r, onSent: { ...r.onSent, bkMediaAt: at } } : r);
+      const notice = F.mediaNotice(ctx().clinicPhone);
+      try {
+        const r = await siteRerender(next, notice);
+        return asSite(mark(r.text.startsWith(notice) ? r : F.withNotice(r, F.mediaNotice(ctx().clinicPhone, { go: false }))));
+      } catch (e) {
+        return mark(F.withNotice(await siteError(e), F.mediaNotice(ctx().clinicPhone, { go: false })));
       }
     },
   };

@@ -196,7 +196,7 @@ service cloud.firestore {
       allow read: if isAdmin();
       // Өөрчлөлт бүр ижил batch-д шинэ audit мөртэй (lastAuditId → messenger_audit, at == request.time).
       // autoAudience, testThreads — «Автомат» горимын үзэгчид; ЗААВАЛ БИШ (байхгүй = 'test', хоосон жагсаалт: хэнд ч илгээхгүй).
-      // chatBooking — чатаар цаг захиалах ('off' | 'test' | 'all'); ЗААВАЛ БИШ (байхгүй = 'off': захиалга хийхгүй).
+      // chatBooking — чатаар цаг захиалах ('off' | 'test' | 'all' | 'site_test' — сул өдөр → сайт, туршилт); ЗААВАЛ БИШ (байхгүй = 'off': захиалга хийхгүй).
       allow create, update: if isAdmin()
         && doc == 'main'
         && incoming().keys().hasOnly(['mode', 'killSwitch', 'monthlyRunCap', 'monthlyCostCapUsd', 'autoAudience', 'testThreads', 'chatBooking', 'lastAuditId', 'updatedAt', 'updatedBy'])
@@ -204,7 +204,7 @@ service cloud.firestore {
         && incoming().mode in ['off', 'shadow', 'auto']
         && incoming().get('autoAudience', 'test') in ['test', 'all']
         && validTestThreads(incoming().get('testThreads', []))
-        && incoming().get('chatBooking', 'off') in ['off', 'test', 'all']
+        && incoming().get('chatBooking', 'off') in ['off', 'test', 'all', 'site_test']
         && incoming().killSwitch is bool
         && incoming().monthlyRunCap is int && incoming().monthlyRunCap >= 0 && incoming().monthlyRunCap <= 100000
         && incoming().monthlyCostCapUsd is number && incoming().monthlyCostCapUsd >= 0 && incoming().monthlyCostCapUsd <= 1000

@@ -150,6 +150,10 @@ function setup(form) {
     seq: 0, pending: null, busy: false, ready: false,
     pay: null,                         // { id, until, poll, check, name, phone, booking } — төлбөр хүлээж буй захиалга
     dupOk: '',                         // давхар захиалгын анхааруулгад «Тийм, дахин захиалах» дарсан `${serviceId}|${phone}`
+    // Messenger-ийн «сул өдөр → сайт» холбоос (applyLink) — ЗӨВХӨН ?ub_service=&day= -тэй ирсэн зочинд (ердийн зочинд үргэлж хоосон):
+    handoff: null,                     // { sid, day } — тэр өдрийн сул цагийг ДАХИН татаж шалгах хүртэл (loadWeek → linkResult)
+    noAutoDay: false,                  // холбоосоор ирсэн: үйлчлүүлэгч өөрөө сонгох хүртэл өөр өдрийг чимээгүй сонгохгүй
+    linkAlert: false,                  // одоогийн мэдэгдэл холбоосынх (үйлчлүүлэгч дараагийн сонголтоо хийхэд арилна)
   };
   const prepayMode = () => S.channel.new_booking_status === 'pending_payment';
   const bookingMode = () => prepayMode() ? 'pending_payment' :
@@ -176,6 +180,48 @@ function setup(form) {
   const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
   const staffById = (id) => (id && (S.doctors.find((d) => sameId(d.id, id)) || S.all.find((d) => sameId(d.id, id)))) || null;
   const docName = (id) => { const d = staffById(id); return d && typeof d.name === 'string' ? d.name.trim() : ''; };
+  // Messenger-ийн холбоосын өдрийг шалгах ХАТУУ дүрэм — api/_lib/booking/ub-client.js strictAvailability + flow.js freshDays-тэй ИЖИЛ
+  // гэрээ (UB Beauty route.ts): таних талбар (service_id, doctor_id — шүүлтгүйд null, timezone), duration_min, асуусан өдөр БҮР,
+  // цаг бүрийн start/end/label нийцсэн, ЭХЭЛСЭН цаггүй (төхөөрөмжийн цаг зөрвөл ч «шалгагдаагүй»). Ердийн хуанлид ХЭРЭГЛЭХГҮЙ.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const INSTANT_RE = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
+  const isYmd = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(dayNum(v) * DAY).toISOString().slice(0, 10) === v;
+  const instantMs = (v) => {
+    const m = typeof v === 'string' && v.length <= 40 ? INSTANT_RE.exec(v) : null;
+    if (!m || !isYmd(m[1])) return null;
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : null;
+  };
+  /** Нэг мэргэжилтний хариу гэрээнд БҮРЭН таарвал `day` өдрийн цагийн тоо; үгүй бол null (эргэлзээтэй = шалгагдаагүй) */
+  function strictDayCount(json, { sid, doctorId, from, to, day, nowMs }) {
+    const idOk = (v, want) => typeof v === 'string' && UUID_RE.test(v) && sameId(v, want);
+    if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+    if (!idOk(json.service_id, sid)) return null;
+    if (!Object.prototype.hasOwnProperty.call(json, 'doctor_id') || (doctorId ? !idOk(json.doctor_id, doctorId) : json.doctor_id !== null)) return null;
+    if (json.timezone !== 'Asia/Ulaanbaatar') return null;
+    const dur = json.duration_min;
+    if (!Number.isInteger(dur) || dur <= 0 || dur > 1440) return null;
+    const n = dayNum(to) - dayNum(from) + 1;
+    if (!Array.isArray(json.days) || n < 1 || json.days.length !== n) return null;
+    let count = null;
+    for (let i = 0; i < n; i++) {
+      const d = json.days[i];
+      if (!d || typeof d !== 'object' || d.date !== addDays(from, i) || !Array.isArray(d.slots)) return null;
+      let prev = -Infinity;
+      for (const x of d.slots) {
+        const t = instantMs(x && x.start);
+        const e = instantMs(x && x.end);
+        if (t === null || e === null || typeof x.label !== 'string' || !/^\d{2}:\d{2}$/.test(x.label)) return null;
+        // эхэлсэн / яг эхэлж буй цаг = хариу хуучирсан эсвэл цаг зөрсөн (UB шинэ хариунд ийм цаг өгдөггүй)
+        if (e - t !== dur * 60000 || t <= prev || t <= nowMs) return null;
+        prev = t;
+        const u = new Date(t + 8 * 3600000).toISOString();   // УБ цаг (UTC+8 тогтмол — ubToday-тэй ижил)
+        if (u.slice(0, 10) !== d.date || u.slice(11, 16) !== x.label) return null;
+      }
+      if (d.date === day) count = d.slots.length;
+    }
+    return count;
+  }
   // Мэргэжилтний жагсаалт энэ үйлчилгээнийх бэлэн эсэх (ажилтангүй эмнэлэгт хэрэггүй)
   const staffReady = () => !S.doctorRequired || (S.staffFor !== '' && S.staffFor === S.serviceId);
   const announce = (t) => { el.status.textContent = t; };
@@ -245,6 +291,60 @@ function setup(form) {
     put('#f-msg', [want, el.note.value.trim()].filter(Boolean).join('\n'));
   }
 
+  /* ---------- Messenger-ийн «сул өдөр → сайт» холбоос (api/_lib/booking-link.js bookingDayUrl) ---------- */
+  // ?ub_service=<uuid>&day=YYYY-MM-DD — ЗӨВХӨН үйлчилгээ + өдөр (хувийн мэдээлэлгүй). Холбоос юу ч барихгүй, баталгаа биш: каталог,
+  // мужтай тулгаж, тэр өдрийн сул цагийг ДАХИН татаж шалгасны дараа л өдрийг сонгоно (цаг сонгохгүй, илгээхгүй). URL-ээс арилгана.
+  const link = (() => {
+    let q;
+    try { q = new URLSearchParams(location.search); } catch (_) { return null; }
+    if (!q.has('ub_service') && !q.has('day')) return null;
+    const l = { sid: q.get('ub_service') || '', day: q.get('day') || '' };
+    try {
+      const u = new URL(location.href);
+      u.searchParams.delete('ub_service'); u.searchParams.delete('day');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch (_) { /* file:// г.м. */ }
+    return l;
+  })();
+  const linkAlert = (html, text) => { showAlert(html); S.linkAlert = true; announce(text); };
+  // Үйлчлүүлэгч өөрөө сонголт хийлээ: холбоосын хүлээгдэж буй шалгалт, «өөр өдөр чимээгүй сонгохгүй» тэмдэг, мэдэгдэл арилна
+  function dropLink() {
+    if (S.linkAlert) clearAlert();
+    S.handoff = null; S.noAutoDay = false; S.linkAlert = false;
+  }
+  function applyLink(l) {
+    const today = ubToday();
+    const s = UUID_RE.test(l.sid) ? S.services.find((x) => sameId(x.id, l.sid)) : null;
+    const dayOk = Boolean(s) && isYmd(l.day) && l.day >= today && l.day <= lastDay();
+    S.noAutoDay = true;
+    S.handoff = dayOk ? { sid: s.id, day: l.day } : null;
+    const pick = s || (S.services.length === 1 ? S.services[0] : null);
+    if (pick) { el.service.value = pick.id; onService({ link: true }); }
+    const msg = !s ? 'Холбоос дахь үйлчилгээ одоогоор онлайнаар захиалагдахгүй байна. Үйлчилгээгээ доороос сонгоно уу.'
+      : !dayOk ? 'Холбоос дахь өдөр хуучирсан эсвэл буруу байна. Доорх хуанлиас сул өдрөө сонгоно уу.' : '';
+    if (msg) linkAlert(esc(msg), msg);
+  }
+  // Холбоосын өдрийн шалгалтын үр дүн (loadWeek): 'ok' → тэр өдрийг сонгоно (цаг СОНГОХГҮЙ); сул цаггүй / шалгагдаагүй → өөр өдөр
+  // чимээгүй сонгохгүй, тодорхой мэдэгдэнэ (шалгагдаагүй бол «Дахин ачаалах» дахин татаж шалгана)
+  function linkResult(h, avail, verified) {
+    S.avail = avail;
+    const n = (avail.get(h.day) || []).length;
+    if (verified === 'ok' && n) {
+      if (S.linkAlert) clearAlert();   // өмнөх «шалгаж чадсангүй» мэдэгдэл («Дахин ачаалах»-ын дараа)
+      S.handoff = null; S.noAutoDay = false; S.linkAlert = false; S.date = h.day;
+      renderCalendar(); renderSlots();
+      announce(`${dateLong(h.day)}: ${n} сул цаг. Цагаа сонгоно уу.`);
+      return;
+    }
+    S.date = '';
+    if (verified === 'full') S.handoff = null;
+    renderCalendar(); renderSlots();
+    const msg = verified === 'full'
+      ? `Messenger-ээс сонгосон өдөр (${dateLong(h.day)}) одоо сул цаггүй болсон байна. Доорх хуанлиас өөр өдөр сонгоно уу.`
+      : `Сонгосон өдрийн (${dateLong(h.day)}) сул цагийг бүрэн шалгаж чадсангүй. «Дахин ачаалах»-ыг дарах эсвэл доорх хуанлиас өдрөө сонгоно уу.`;
+    linkAlert(esc(msg) + (verified === 'full' ? '' : ' <button type="button" class="form__retry" data-ub-reload>Дахин ачаалах</button>'), msg);
+  }
+
   /* ---------- Эхлүүлэх: үйлчилгээ, ажилтан, сувгийн тохиргоо ---------- */
   let booted = false;
   async function boot() {
@@ -280,6 +380,7 @@ function setup(form) {
     S.ready = true;
     announce('');
     if (prepayMode() && (await resumePayment())) return;
+    if (link) { applyLink(link); return; }
     // Эмчилгээний хуудасны «Цаг захиалах» (/?svc=<slug>) → тэр хуудасны үйлчилгээ (build: SKINAID_PAGES.ub, main.js: data-svc)
     const pre = ((window.SKINAID_PAGES || {}).ub || {})[form.dataset.svc || ''];
     if (S.services.length === 1) { el.service.value = S.services[0].id; onService(); }
@@ -375,7 +476,9 @@ function setup(form) {
     return { from: S.week > today ? S.week : today, to: end < last ? end : last };
   }
 
-  async function fetchAvailability(from, to) {
+  // verifyDay — Messenger-ийн холбоосын өдөр (зөвхөн холбоосоор ирсэн зочинд): `verified` = 'ok' (бүх хариу хатуу дүрэмд таарсан, тэр
+  // өдөр сул цагтай) | 'full' (бүрэн, сул цаггүй) | 'unverified' (дутуу / эргэлзээтэй). `avail` ердийнхтэй ИЖИЛ.
+  async function fetchAvailability(from, to, verifyDay = '') {
     const sid = S.serviceId;
     // «Аль нь ч болно» = ЗӨВХӨН энэ үйлчилгээг хийдэг хүмүүс (S.doctors); ажилтангүй эмнэлэг = doctor_id-гүй нэг хүсэлт
     const ids = S.doctor === 'any' ? S.doctors.map((d) => d.id) : [S.doctor];
@@ -409,7 +512,15 @@ function setup(form) {
     });
     const out = new Map();
     byDate.forEach((m, d) => out.set(d, Array.from(m.values()).sort((a, b) => (a.start < b.start ? -1 : 1))));
-    return { avail: out, stale: Boolean(stale), complete: okCount === ids.length };
+    let verified = null;
+    if (verifyDay) {
+      const nowMs = Date.now();
+      const counts = okCount === ids.length
+        ? results.map((r, i) => strictDayCount(r.value, { sid, doctorId: ids[i] || null, from, to, day: verifyDay, nowMs }))
+        : [null];
+      verified = counts.some((c) => c === null) ? 'unverified' : counts.some((c) => c > 0) && (out.get(verifyDay) || []).length ? 'ok' : 'full';
+    }
+    return { avail: out, stale: Boolean(stale), complete: okCount === ids.length, verified };
   }
 
   // Сонгосон 2 долоо хоногийн сул цагийг татна. auto = хоосон бол дараагийн 2 долоо хоног руу автоматаар шилжинэ.
@@ -422,15 +533,18 @@ function setup(form) {
     const today = ubToday();
     const last = lastDay();
     const { from, to } = weekRange(today, last);
+    // Messenger-ийн холбоосын өдөр (applyLink) энэ мужид: сул цагийг ДАХИН татаж хатуу шалгана — өмнө нь өдрийг сонгохгүй
+    const h = S.handoff && sameId(S.handoff.sid, S.serviceId) && S.handoff.day >= from && S.handoff.day <= to ? S.handoff : null;
     S.avail = null; S.slot = null;
     if (!keepDate) S.date = '';
     renderCalendar(); renderSlots(); renderSummary();
     announce('Сул цаг ачаалж байна…');
     let avail = new Map();
     let stale = false;
+    let verified = null;
     if (from <= to) {
       try {
-        ({ avail, stale } = await fetchAvailability(from, to));
+        ({ avail, stale, verified } = await fetchAvailability(from, to, h ? h.day : ''));
       } catch (e) {
         if (seq !== S.seq) return;
         availError(e);
@@ -440,6 +554,7 @@ function setup(form) {
     if (seq !== S.seq) return;   // хэрэглэгч энэ хооронд өөр үйлчилгээ/эмч/долоо хоног сонгосон
     S.staffRetry = '';
     if (stale) S.allStale = true;   // «Аль нь ч болно»-гийн зарим нь татгалзсан — дараагийн жагсаалтыг шинээр
+    if (h && S.handoff === h) { linkResult(h, avail, verified); return; }
     const firstDay = Array.from(avail.keys()).sort().find((d) => avail.get(d).length);
     if (!firstDay && auto && addDays(S.week, RANGE_DAYS) <= last) {
       S.week = addDays(S.week, RANGE_DAYS);
@@ -448,7 +563,8 @@ function setup(form) {
     }
     if (!firstDay && auto) S.week = monday(today);   // хязгаар дотор огт сул цаггүй — эхний долоо хоногийг харуулна
     S.avail = !firstDay && auto ? new Map() : avail;
-    if (!(S.date && (S.avail.get(S.date) || []).length)) S.date = firstDay || '';
+    // Холбоосоор ирсэн (S.noAutoDay): үйлчлүүлэгч өөрөө сонгох хүртэл өөр өдрийг чимээгүй сонгохгүй
+    if (!(S.date && (S.avail.get(S.date) || []).length)) S.date = S.noAutoDay ? '' : (firstDay || '');
     renderCalendar(); renderSlots();
     const n = S.date ? S.avail.get(S.date).length : 0;
     // Ганц хүнтэй үйлчилгээ: сонгох товчгүй тул дэлгэц уншигчид хэн хийхийг хэлнэ (үйлчилгээ сонгоход л)
@@ -478,7 +594,7 @@ function setup(form) {
       const group = el.days.contains(focused) ? el.days : el.slots.contains(focused) ? el.slots : null;
       const previous = S.slot;
       S.avail = avail;
-      if (!S.date || S.date < from) S.date = [...avail.keys()].sort().find(d => avail.get(d).length) || '';
+      if (!S.noAutoDay && (!S.date || S.date < from)) S.date = [...avail.keys()].sort().find(d => avail.get(d).length) || '';
       const updated = (avail.get(S.date) || []).find(s => s.start === previous?.start);
       S.slot = updated || null;
       // «Аль нь ч болно»-д өмнө нь сонгогдсон мэргэжилтнийг боломжтой хэвээр бол хадгална.
@@ -612,7 +728,12 @@ function setup(form) {
     if (!refresh) {
       S.serviceId = el.service.value;
       clearAlert();
-      S.week = monday(ubToday());
+      // Messenger-ийн холбоос (applyLink): тэр өдрийн долоо хоногийг нээнэ — өдрийг СОНГОХГҮЙ (loadWeek дахин шалгасны дараа л).
+      // Үйлчлүүлэгчийн өөрийн сонголт холбоосын төлвийг арилгана
+      const linked = opts.link === true && S.handoff && sameId(S.handoff.sid, S.serviceId) ? S.handoff : null;
+      if (opts.link !== true) dropLink();
+      S.linkAlert = false;
+      S.week = monday(linked ? linked.day : ubToday());
       S.date = '';
     }
     const s = svc();
@@ -654,14 +775,16 @@ function setup(form) {
     }
     renderSummary();
     // refresh: долоо хоног/өдрийг хадгална; анх сонгосон шиг хоосон бол дараагийн 2 долоо хоног руу шилжих эсэх = opts.auto
-    if (refresh) loadWeek(opts.auto === true, true); else loadWeek(true);
+    // Холбоосын өдөр хүлээгдэж байвал дараагийн 2 долоо хоног руу шилжихгүй (тэр өдрийн муж хэвээр)
+    if (refresh) loadWeek(opts.auto === true, true); else loadWeek(!S.handoff);
   }
 
   form.addEventListener('change', (e) => {
     const t = e.target;
     if (t === el.service) { onService(); return; }
-    if (t.name === 'ub-doctor') { S.doctor = t.value; S.picked = t.value !== 'any'; clearAlert(); S.week = monday(ubToday()); loadWeek(true); return; }
+    if (t.name === 'ub-doctor') { S.doctor = t.value; S.picked = t.value !== 'any'; dropLink(); clearAlert(); S.week = monday(ubToday()); loadWeek(true); return; }
     if (t.name === 'ub-day') {
+      dropLink();
       S.date = t.value; S.slot = null;
       renderSlots(); renderSummary();
       announce(`${dateLong(S.date)}: ${(S.avail.get(S.date) || []).length} сул цаг`);
@@ -674,7 +797,7 @@ function setup(form) {
   });
   form.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-ub-week]');
-    if (nav && !nav.disabled) { S.week = addDays(S.week, RANGE_DAYS * Number(nav.dataset.ubWeek)); loadWeek(false); return; }
+    if (nav && !nav.disabled) { dropLink(); S.week = addDays(S.week, RANGE_DAYS * Number(nav.dataset.ubWeek)); loadWeek(false); return; }
     if (e.target.closest('[data-ub-reload]')) { if (staffReady()) loadWeek(S.auto, true); else onService({ refresh: true, auto: true }); return; }
     if (e.target.closest('[data-ub-retry-submit]')) { el.submit.click(); return; }
     const dupGo = e.target.closest('[data-ub-dup-go]');

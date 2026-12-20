@@ -30,9 +30,9 @@ export const isThreadId = (v) => typeof v === 'string' && THREAD_ID_RE.test(v);
  * Firestore-оос уншсан тохиргоо → аюулгүй утга. Баримт байхгүй / буруу = УНТРААЛТТАЙ (fail-closed).
  * @param {Record<string, unknown> | null | undefined} doc
  * `autoAudience`: 'all'-оос бусад бүх утга (байхгүй, буруу) = 'test' (fail-closed). `testThreads`: зөвхөн psidHash (64 hex),
- * давхардалгүй, ≤ TEST_THREADS_MAX. `chatBooking`: 'test' | 'all'-оос бусад бүх утга (байхгүй, буруу) = 'off' (fail-closed).
+ * давхардалгүй, ≤ TEST_THREADS_MAX. `chatBooking`: 'test' | 'all' | 'site_test'-ээс бусад бүх утга (байхгүй, буруу) = 'off' (fail-closed).
  * @returns {{ mode: 'off'|'shadow'|'auto', killSwitch: boolean, monthlyRunCap: number, monthlyCostCapUsd: number,
- *   autoAudience: 'test'|'all', testThreads: string[], chatBooking: 'off'|'test'|'all', active: boolean }}
+ *   autoAudience: 'test'|'all', testThreads: string[], chatBooking: 'off'|'test'|'all'|'site_test', active: boolean }}
  */
 export function normalizeSettings(doc) {
   const d = doc && typeof doc === 'object' ? doc : {};
@@ -69,4 +69,16 @@ export function bookingLive(settings, psidHash) {
   if (!isLive(settings, psidHash)) return false;
   if (settings.chatBooking === 'all') return true;
   return settings.chatBooking === 'test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(psidHash);
+}
+
+/**
+ * Энэ ярианд «СУЛ ӨДӨР → САЙТ» (chatBooking 'site_test') ажиллах эсэх: яриа «амьд» (`isLive` — «Автомат», зогсоолтгүй, үзэгчид
+ * таарсан) БА 'site_test' БА туршилтын акаунт. `bookingLive`-аас ТУСДАА: энэ горимд чатаар захиалга үүсгэх, төлбөр авах зам
+ * хэзээ ч нээгдэхгүй (bookingLive = false), илгээх төрөл ч өөр ('site' — outbound.js). Бусад бүх утга = үгүй (fail-closed).
+ * @param {ReturnType<typeof normalizeSettings>} settings
+ * @param {string} psidHash
+ */
+export function siteHandoffLive(settings, psidHash) {
+  if (!isLive(settings, psidHash)) return false;
+  return settings.chatBooking === 'site_test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(psidHash);
 }

@@ -31,8 +31,10 @@ import { assertNoForbiddenSources, assertNoPii, findPii, moneyMentions, numberMe
  * @typedef {'clinic'|'address'|'hours'|'contact'|'service'|'package'|'page'|'kb'} SocialFactKind
  * @typedef {{ id: string, kind: SocialFactKind, text: string }} SocialFact
  * @typedef {{ id: string, kind: 'kb'|'page'|'voice', reason: 'pii'|'empty'|'limit'|'total_limit'|'hidden' }} ExcludedEntry  — hidden: knowledge.js (нуусан үйлчилгээнд холбосон)
+ * @typedef {{ id: string, name: string, price: string, variants: number }} CatalogNameRow  — үйлчилгээ / багцын бүтэцтэй мөр (баримтын
+ *   ИЖИЛ цэвэрлэсэн нэр, ₮ дүнтэй үнийн текст эсвэл '', хувилбарын тоо) — LLM-д ОЧИХГҮЙ: кодын латин бичвэрийн шалгалтад (policy.js)
  * @typedef {{ clinicName: string, facts: SocialFact[], allowedAmounts: number[], allowedPercents: number[], knownNumbers: number[],
- *   knowledgeText: string, voiceBrief: string, excluded: ExcludedEntry[], truncated: string[] }} SocialCatalog
+ *   knowledgeText: string, voiceBrief: string, excluded: ExcludedEntry[], truncated: string[], catalogRows: CatalogNameRow[] }} SocialCatalog
  */
 
 /** «contact» баримтын суваг → юуг систем нэмэх вэ (утга биш — нэр л) */
@@ -99,6 +101,8 @@ export function buildSocialCatalog(input) {
   }
 
   const seen = new Set();
+  /** @type {CatalogNameRow[]} */
+  const catalogRows = [];
   const services = (input.services || []).filter((s) => s && s.hidden !== true && clean(s.name, 120)).slice(0, CATALOG_LIMITS.services);
   for (const s of services) {
     const id = factId('service', s.id);
@@ -141,6 +145,8 @@ export function buildSocialCatalog(input) {
     }
     if (vars.length) bits.push(`сонголтууд: ${vars.join('; ')}`);
     facts.push({ id, kind: 'service', text: bits.filter(Boolean).join(' — ') });
+    // Хувилбарын тоо — ЭХ мөрийнх (нэргүй хувилбар баримтад орохгүй ч үнэ нь тодорхойгүй хэвээр: fail-closed)
+    catalogRows.push({ id, name: bits[0], price: price && found.length ? price : '', variants: Array.isArray(s.variants) ? s.variants.length : 0 });
   }
 
   const packages = (input.packages || []).filter((p) => p && p.hidden !== true && clean(p.name, 120)).slice(0, CATALOG_LIMITS.packages);
@@ -158,6 +164,7 @@ export function buildSocialCatalog(input) {
       bits.push('үнийг ажилтан хэлнэ');
     }
     facts.push({ id, kind: 'package', text: bits.join(' — ') });
+    catalogRows.push({ id, name: clean(p.name, 120), price: price && found.length ? price : '', variants: 0 });
   }
 
   /** @type {ExcludedEntry[]} */
@@ -231,6 +238,9 @@ export function buildSocialCatalog(input) {
     voiceBrief,
     excluded,
     truncated,
+    // Үйлчилгээ / багцын бүтэцтэй мөр (нэр, үнэ, хувилбарын тоо) — латин мессежийн хил, каталогийн загвар хариу (policy.js,
+    // latin-catalog.js): мэдлэгийн нийлүүлсэн текстийн дурын үгийг «танигдсан нэр» гэж үзэхгүйн тулд (хяналт 2026-12-20)
+    catalogRows,
   };
   // Давхар хамгаалалт: LLM рүү ЯВАХ зүйл л (нэр, баримт, дуу хоолой) PII-гүй, хориотой эх сурвалжийн нэргүй. Тоон массивууд
   // (allowedAmounts, knownNumbers) LLM-д очдоггүй — тэдгээрийг JSON болгоход «60 сая» = 60000000 утас мэт харагдаж бүх ноорогийг

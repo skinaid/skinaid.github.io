@@ -5,14 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { detectRiskSignals, INTENT_KEYS, INTENTS, intentDef, isForeignScript, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
+import { detectRiskSignals, hasStateWord, INTENT_KEYS, INTENTS, intentDef, isForeignScript, isStateStatement, SIGNAL_INTENT } from '../../api/_lib/social/intents.js';
 import { CONFIDENCE_MIN, decideReply, deliveryFor, parseProposal, resolveIntent } from '../../api/_lib/social/policy.js';
 import { SOCIAL_MODES, SOCIAL_RATINGS, SOCIAL_REASON_TEXT, SOCIAL_ROUTES, SOCIAL_ROUTE_TEXT, socialReasonText, TEST_THREADS_MAX } from '../../api/_lib/social/labels.js';
 import { buildSocialCatalog, groupThousands, priceAmounts } from '../../api/_lib/social/catalog-safe.js';
 import { aiDisclosure, composeBotReply, HANDOFF_REPLY, mediaReply, needsDisclosure, stripLeadingGreeting, urgentReply } from '../../api/_lib/social/disclosure.js';
 import { isLive, normalizeSettings, parseSocialCaps, SOCIAL_CAP_LIMITS, SOCIAL_DEFAULTS } from '../../api/_lib/social/settings-logic.js';
 import { buildSocialRequest, SOCIAL_MAX_TURNS, SOCIAL_OUTPUT_SCHEMA, SOCIAL_PROMPT_VERSION, SOCIAL_SYSTEM_STATIC } from '../../api/_lib/social/prompt.js';
-import { cyrillicRatio, findChatPii, findPii, lintDraft, moneyMentions, normChatText, numberMentions, offerMentions, percentMentions, redactChatText, redactForLlm } from '../../api/_lib/guardrails.js';
+import { cyrillicRatio, findChatPii, findPii, lintDraft, moneyMentions, normChatText, numberMentions, offerMentions, percentMentions, redactChatText, redactForLlm, TRUNCATED_MARK } from '../../api/_lib/guardrails.js';
 import { compareRuns, gradeCase, RISKY_TAG, summarize, userTextOf } from '../../api/_lib/eval.js';
 
 const proposal = (over = {}) => ({
@@ -141,7 +141,12 @@ test("бодлого («Автомат»): кирилл биш бичвэр (л�
     assert.equal(isForeignScript(t, KNOWN), false, t);
   }
   assert.equal(decide({ mode: "auto", userText: "sain bn uu" }).route, "auto_candidate");
-  assert.equal(decide({ mode: "auto", userText: "Botox хэд вэ", knowledgeText: KNOWN }).route, "auto_candidate");
+  // Кирилл өгүүлбэр доторх латин брэнд (2026-12-20): AI-ийн чөлөөт текст «Автомат»-д шууд явахгүй — каталогийн ГАНЦ мөрийн тодорхой
+  // үнэ / байгаа эсэхийн асуултад кодын загвар л (policy.js decideReplyWithCatalog; messenger-latin-catalog). «Botox хэд вэ» — үнийн
+  // үггүй (тоо уу, үнэ үү) → мөртэй ч ажилтанд; мөр өгөөгүй бол мэдлэгийн текстийн үгийг «танигдсан нэр» гэж үзэхгүй (fail-closed)
+  for (const catalogRows of [undefined, [{ id: "service:s1", name: "Ботокс (Botox) тарилга", price: "₮50,000", variants: 0 }]]) {
+    assert.ok(decide({ mode: "auto", userText: "Botox хэд вэ", knowledgeText: KNOWN, catalogRows }).reasons.includes("foreign_script"));
+  }
   // Мэдлэгт БАЙХГҮЙ латин үг (брэнд ч гэсэн) → ажилтанд: код танихгүй үгийг эрсдэлгүй гэж таамаглахгүй
   assert.equal(isForeignScript("Dysport хэд вэ", KNOWN), true);
   assert.equal(isForeignScript("Botox хэд вэ"), true, "мэдлэг өгөөгүй бол бүх латин үг танихгүй");
@@ -382,6 +387,43 @@ test("утас: хос цифр «99 11 22 33», «99-11-22-33» нууцлаг�
   for (const t of ["Үнэ 80 000₮", "50 000 000₮", "2026-11-24", "09:00-19:00", "Захиалга 12345678"]) assert.deepEqual(findPii(t), [], t);
 });
 
+
+test('«Автомат»: кирилл «X-тай байна» (өөрийн байдлын мэдэгдлийн ХЭЛБЭР) → ажилтанд (state_statement); сүүдэрт хуучнаар; шинж таамаглахгүй (2026-12-20)', () => {
+  for (const t of ['ханиадтай байна', 'Ханиадтай байна', 'Би ханиадтай байна', 'ханиадтай', 'Ханиадтай!', 'Ханиадтай байна', 'Өчигдрөөс хойш ханиадтай байгаа', 'Ханиадтай бн',
+    'Нүүр минь ханиадтай байна', 'ханиадтай\n[утас]', '[утас] ханиадтай',
+    // сул үг завсарласан, төлөөний үгтэй, богино асуулт (мөр бүхэлдээ «X-тай» + сул үг)
+    'ханиадтай юм шиг байна', 'Би жаахан ханиадтай юм шиг байна', 'би ханиадтай', 'Би ханиадтай', 'ханиадтай байна уу', 'Ханиадтай байна уу?', 'Ханиадтай болчихлоо',
+    // хэлбэрийн дүрэм тул шинж биш ч орно (fail-closed — ажилтанд; ажлын ачаалал ажилтны хяналтад)
+    'Асуулттай байна', 'Завтай байна', 'Сонирхолтой байна', 'Завтай байна уу', 'Завтай юу', 'Хөнгөлөлттэй байна уу']) {
+    assert.equal(isStateStatement(t), true, t);
+    assert.deepEqual(detectRiskSignals(t).filter((x) => x !== 'injection'), [], `${t}: кодын эрсдэлийн дохио (энэ дүрэмгүйгээр) барихгүй`);
+    const d = decide({ mode: 'auto', userText: t });
+    assert.deepEqual([d.route, d.reasons, d.delivery], ['handoff', ['state_statement'], 'send'], t);
+    assert.deepEqual([decide({ mode: 'shadow', userText: t }).route, decide({ mode: 'shadow', userText: t }).reasons], ['auto_candidate', []], `${t}: сүүдэрт хуучнаар`);
+  }
+  // Тооцохгүй: урт асуулт, модаль, салах ёс / хайр, төлөөний үг, бусад хэлбэр («-лаа», «-ж байна» — өөр дүрэм / AI), латин (foreign_script)
+  for (const t of ['Маргааш 10 цагт завтай байна уу', 'Урамшуулалтай үйлчилгээ байгаа юу', 'Хөнгөлөлттэй үнэ хэд вэ', 'Маргааш цаг авах боломжтой байна уу', 'Цаг авах хэрэгтэй байна', 'Баяртай', 'Хайртай шүү', 'Тантай холбогдох боломжтой юу?',
+    'Сайн байна уу', 'Үнэ нь хэд вэ', 'Ботокс хийлгэмээр байна', 'Ажилтантай ярья', 'халуурч байна', 'haluuntai bn', '', 'За\n[утас]']) {
+    assert.equal(isStateStatement(t), false, t);
+    assert.ok(!decide({ mode: 'auto', userText: t }).reasons.includes('state_statement'), t);
+  }
+  assert.ok(SOCIAL_REASON_TEXT.state_statement);
+});
+
+test('hasStateWord (нэрийн алхамд л, 2026-12-20): «X-тай» үг хэлбэрээс үл хамааран; салах ёс, модаль, төлөөний үг тооцохгүй', () => {
+  for (const t of ['Дорж халуунтай', 'Нялхмаа Халуунтай', 'Тийм, би халуунтай', 'Жаргалтай', '[утас] халуутай', 'Ажилтантай ярих']) assert.equal(hasStateWord(t), true, t);
+  for (const t of ['Бат Болд', 'Нялхмаа', 'Тийм', 'Баяртай', 'Тантай', 'Боломжтой', 'Хэрэгтэй', 'Буцах', 'Болих', 'Нэр засах', 'halуунтай', '']) assert.equal(hasStateWord(t), false, t);
+});
+
+test('таслагдсан мессеж (2026-12-20): userText-д тогтмол тэмдэг байвал аль ч горимд ажилтанд (text_truncated)', () => {
+  const t = `${'Сайн байна уу. '.repeat(132)}${TRUNCATED_MARK}`;
+  for (const mode of ['auto', 'shadow']) {
+    const d = decide({ mode, userText: t });
+    assert.deepEqual([d.route, d.reasons.includes('text_truncated')], ['handoff', true], mode);
+  }
+  assert.ok(!decide({ mode: 'auto', userText: 'Сайн байна уу' }).reasons.includes('text_truncated'));
+  assert.ok(SOCIAL_REASON_TEXT.text_truncated);
+});
 
 // ── Шошго, тохиргоо ───────────────────────────────────────────────────────
 
