@@ -182,7 +182,7 @@ const PRICE_LIKE_8 = /^(?:\d\d00\d\d00|(?:\d0){4})$/;
 // (зай, мөр шилжилт нэг төрөл). Огноо + цаг («6.12.2026↵↵9 30» — 1 + 2 + 4 + 1), холимог завсартай даралт + огноо («95/65 12.09
 // 18 00» — 2 + 2 + 2 + 2) утас биш (хараат бус шалгалт 2026-12-20: B тэдгээрийг «[утас] 30» болгодог байв)
 const PHONE_GROUPINGS = new Set(['8', '4+4', '4+2+2', '2+2+4', '2+2+2+2', '3+3+2', '2+3+3', '6+2', '2+6', '7+1', '1+7', '5+3', '3+5', '1+1+1+1+1+1+1+1']);
-/** A, B-ийн таарц утасны бүлэглэлтэй эсэх @param {string} m */
+/** Таарц утасны бүлэглэлтэй эсэх @param {string} m */
 const phoneGroupingOk = (m) => {
   const core = m.replace(/^\D+|\D+$/g, '');
   let groups = core.split(/\D+/);
@@ -199,16 +199,21 @@ const phoneGroupingOk = (m) => {
   // 4 бүлэгт нэг төрлийн завсар (зай / мөр шилжилт, хаалт — нэг төрөл): «95/65 12.09  18» (зай, цэг, зай) утас биш
   return groups.length < 4 || new Set(seps.map((x) => x.replace(/[()\s]+/g, ' ').trim() || ' ')).size <= 1;
 };
-/** B-ийн таарц: утасны бүлэглэлтэй, «000» бүлэггүй («50 000 000 2» биш), үнийн хүрээ шиг биш @param {string} m */
+/** A, B-ийн таарц: утасны бүлэглэлтэй, «000» бүлэггүй («50 000 000 2» биш), үнийн хүрээ шиг биш @param {string} m */
 const shortTailOk = (m) => {
   const groups = m.replace(/^\D+|\D+$/g, '').split(/\D+/);
   return phoneGroupingOk(m) && !groups.includes('000') && !PRICE_LIKE_8.test(groups.join('').slice(-8));
 };
 // 2-р үе шатны эх сурвалж: өргөн хэлбэр ба мөнгөтэй утас (нэгдэлтэй ижил — шошгоны шинэ хил дээр дахин), A, B (хоёр эхлэлтэй).
-// A, B-ийн таарцыг шүүнэ (phoneGroupingOk / shortTailOk); B-г эхлэл бүрээс (давхцсан таарцтай) хайна
+// A, B-ийн таарцыг shortTailOk шүүнэ («Утас-600 000 15», «Утас-5000-6000  50,000₮» хэвээр); утасны үггүй B-д цифр бүрийг тусад нь
+// бичсэн хэлбэр (1 × 8) үгүй — жагсаалт («5 9 2 8 1 4 0 0 40,000₮»); B-г эхлэл бүрээс (давхцсан таарцтай) хайна
 const EXTRA_SOURCES = [PHONE_CHAT_RE, PHONE_MONEY_RE, PHONE_WORD_RE, PHONE_SHORT_TAIL_RE, PHONE_WORD_SHORT_TAIL_RE];
 /** @type {Map<RegExp, (m: string) => boolean>} */
-const EXTRA_FILTER = new Map([[PHONE_WORD_RE, phoneGroupingOk], [PHONE_SHORT_TAIL_RE, shortTailOk], [PHONE_WORD_SHORT_TAIL_RE, shortTailOk]]);
+const EXTRA_FILTER = new Map([
+  [PHONE_WORD_RE, shortTailOk],
+  [PHONE_SHORT_TAIL_RE, (m) => shortTailOk(m) && (m.match(/\d+/g) ?? []).length < 8],
+  [PHONE_WORD_SHORT_TAIL_RE, shortTailOk],
+]);
 /** @type {Map<RegExp, RegExp>} эхлэл бүрийн таарц: `(?=(…))` — m[1] = таарц, m.index = эхлэл */
 const SHORT_TAIL_ALL = new Map([PHONE_SHORT_TAIL_RE, PHONE_WORD_SHORT_TAIL_RE].map((re) => [re, new RegExp(`(?=(${re.source}))`, 'gu')]));
 
@@ -397,7 +402,7 @@ export function redactChatText(text) {
     }
   }
   // 2-р үе шат — нэмэлт нууцлал (ЗӨВХӨН нэмнэ), тогтворжсоны дараа JSON хэлбэрийн шалгалт
-  for (let pass = 0, max = s.length <= EXTRA_LONG ? EXTRA_PASSES : EXTRA_PASSES_LONG; pass < max; pass++) {
+  for (let pass = 0; pass < EXTRA_PASSES; pass++) {
     if (norm(t.s) !== t.s) break;
     const out = pass === 0 && reuse ? reuse : trackChat(t.s);
     if (!out) break;
@@ -417,13 +422,11 @@ export function redactChatText(text) {
 const UNION_PASSES = 8;
 /**
  * 2-р үе шатны давталтын дээд хязгаар — ихэвчлэн 1–2 давталтаар тогтворжино. Гинж (B-ийн дугаар бүр дараагийнх нь нуугдсаны дараа
- * л таарна: «6100  10  40 5 7101  11  41 5 …») давталт бүрт нэгээр шийдэгдэнэ → redactStable шиг 50 (8 байхад 9 дугаартай гинжийг
- * давтан нуухад өөрчлөгддөг байв — хараат бус шалгалт 2026-12-20). EXTRA_LONG-оос урт бичвэрт 8 (давталт бүр бүх шатыг дахин
- * ажиллуулна — хугацаа); хэтэрвэл jsonSafe. Хадгалах бичвэр ≤ 2000 тэмдэгт.
+ * л таарна: «6100  10  40 5 7101  11  41 5 …») давталт бүрт нэгээр шийдэгдэнэ → 50 (8 байхад 9 дугаартай гинжийг давтан нуухад
+ * өөрчлөгддөг байв — хараат бус шалгалт 2026-12-20); хэтэрвэл jsonSafe. Хамгийн муу тохиолдол (20 000 тэмдэгт + 50 дугаартай гинж)
+ * ≈ 0.8 с — имэйлийн шугаман хайлтын (emailSpans) ачаар; ердийн мессеж 1–2 давталт.
  */
 const EXTRA_PASSES = 50;
-const EXTRA_PASSES_LONG = 8;
-const EXTRA_LONG = 4000;
 
 /** 1-р үе шат бичвэрээр (байрлалгүй; гаралт нь ижил) — NFKC тогтворгүй үеийн нөөц (бараг хэзээ ч) @param {string} text */
 function redactChatUnion(text) {
@@ -468,6 +471,67 @@ function redactStable(s, order) {
  */
 /** @typedef {{ s: string, lo: Int32Array, hi: Int32Array, lab: Uint8Array }} Tracked */
 const PHONE_LABEL = '[утас]';
+// EMAIL_RE-ийн хэсгүүд: нэрийн тэмдэгт, «@»-ийн араас домэйн (sticky)
+const EMAIL_LOCAL_RE = /[A-Za-z0-9._%+-]/;
+const EMAIL_DOMAIN_RE = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/y;
+/**
+ * `s.matchAll(EMAIL_RE)`-тэй ЯГ ижил хүрээ, шугаман хугацаагаар. EMAIL_RE зүүнээс эхлэл бүрт нэрийн хэсгийг мөрийн төгсгөл хүртэл
+ * авч «@» хайгаад ухардаг тул урт латин мөр дээр квадрат (хараат бус шалгалт 2026-12-20: «@»-тэй 4000 тэмдэгт × 50 давталт ≈ 3 с).
+ * Таарц бүр «@»-тэй: нэрийн хэсэг = «@»-ийн өмнөх нэрийн тэмдэгтийн дараалал (өмнөх таарцын төгсгөлөөс хойш, хамгийн зүүнээс —
+ * нэрийн тэмдэгт «@» биш тул өөр «@» ашиглах эхлэл байхгүй), домэйн нь эхлэлээс хамааралгүй (ижил дэд хэв, sticky).
+ * @param {string} s @returns {[number, number][]}
+ */
+function emailSpans(s) {
+  /** @type {[number, number][]} */
+  const out = [];
+  let end = 0;
+  for (let p = s.indexOf('@'); p !== -1; p = s.indexOf('@', p + 1)) {
+    let a = p;
+    while (a > end && EMAIL_LOCAL_RE.test(s[a - 1])) a--;
+    if (a === p) continue;
+    EMAIL_DOMAIN_RE.lastIndex = p + 1;
+    const m = EMAIL_DOMAIN_RE.exec(s);
+    if (!m) continue;
+    end = p + 1 + m[0].length;
+    out.push([a, end]);
+  }
+  return out;
+}
+/**
+ * `detect(s, PII_ORDER)` — findPii-ийн ЯГ ижил олдвор (ижил дүрэм, дараалал, 2 давталт, олдсоныг зайгаар дарна), имэйлийг
+ * emailSpans-аар (шугаман). J (jsonPiiMarks), jsonSafe-д; findPii өөрөө хөндөгдөөгүй.
+ * @param {string} s
+ */
+function detectPii(s) {
+  /** @type {PiiHit[]} */
+  const hits = [];
+  /** @type {[number, number][]} */
+  const spans = [];
+  for (let pass = 0; pass < PII_PASSES; pass++) {
+    for (const [kind, re, , flags] of PII_ORDER) {
+      if (re !== EMAIL_RE) {
+        for (const m of s.matchAll(re)) {
+          hits.push({ kind, match: m[0], ...flags });
+          spans.push([m.index, m.index + m[0].length]);
+        }
+        s = s.replace(re, (m) => ' '.repeat(m.length));
+        continue;
+      }
+      const found = emailSpans(s);
+      if (!found.length) continue;
+      let blank = '';
+      let k = 0;
+      for (const [a, b] of found) {
+        hits.push({ kind, match: s.slice(a, b), ...flags });
+        spans.push([a, b]);
+        blank += s.slice(k, a) + ' '.repeat(b - a);
+        k = b;
+      }
+      s = blank + s.slice(k);
+    }
+  }
+  return { hits, spans, rest: s };
+}
 /** @param {string} s @returns {Tracked} */
 function trackInit(s) {
   const lo = new Int32Array(s.length);
@@ -480,11 +544,11 @@ function trackInit(s) {
 }
 /** `t.s.replace(re, label)` (re — global) байрлалтай нь. Таарцгүй бол t өөрөө. @param {Tracked} t @param {RegExp} re @param {string} label */
 function trackReplace(t, re, label) {
-  // EMAIL_RE «@»-гүй бичвэрт таарахгүй, харин урт латин мөр дээр квадрат хугацаатай (20 000 үсэг ≈ 1–2 с) — алгасна, гаралт ижил
-  if (re === EMAIL_RE && !t.s.includes('@')) return t;
   /** @type {number[]} */
   const at = [];
-  for (const m of t.s.matchAll(re)) if (m[0].length) at.push(m.index, m.index + m[0].length);
+  // EMAIL_RE урт латин мөр дээр квадрат хугацаатай (20 000 үсэг ≈ 2 с, давталт бүрт) — ижил таарцыг шугаман хугацаагаар (emailSpans)
+  if (re === EMAIL_RE) for (const [a, b] of emailSpans(t.s)) at.push(a, b);
+  else for (const m of t.s.matchAll(re)) if (m[0].length) at.push(m.index, m.index + m[0].length);
   if (!at.length) return t;
   let n = t.s.length;
   for (let k = 0; k < at.length; k += 2) n += label.length - (at[k + 1] - at[k]);
@@ -700,21 +764,22 @@ function addKnownPhone(known, part) {
 }
 const MONEY_AFTER_COPY_RE = new RegExp(String.raw`[\s)${INV_CH}]*(?:₮|төг)`, 'uy');
 const MONEY_BEFORE_COPY_RE = /₮[\s\p{Cf}]{0,2}$/u;
-// C-ийн хуулбарын завсар — утасны тусгаарлагч л (зай, цэг, таслал, зураас, налуу зураас, хаалт, «+», үл үзэгдэх тэмдэгт); бусад
-// (үсэг, ₮, «:», тэмдэг, эможи) араг тасална: «350.000₮ 12 09» дотор хуулбар хайхгүй, «50,000₮ 2 ₮ 50» дүнг нуугаад хөршийн
-// мөнгөний утгыг арилгахгүй (хараат бус шалгалт 2026-12-20)
-const COPY_SEP_RE = /[\s.,\/()+\-‐-―−\p{Cf}\uFE0E\uFE0F\u20E3]/u;
+// C-ийн хуулбарын араг тасрах тэмдэгт — үсэг, тэмдэг (mark), ₮, «:» (цаг), «%»: «350.000₮ 12 09» дотор хуулбар хайхгүй, «50,000₮
+// 2 ₮ 50» дүнг нуугаад хөршийн мөнгөний утгыг арилгахгүй (хараат бус шалгалт 2026-12-20). Бусад (зай, цэг, зураас, «_», «*»,
+// эможи…) — завсар («5420_5725» хуулбар хэвээр нуугдана)
+const COPY_BREAK_RE = /[\p{L}\p{M}₮:%]/u;
 /**
  * C: давхардсан дугаар — нуугдсан (эсвэл энэ давталтад нуух) дугаар ЭХ бичвэрт өөр газар дахин бичигдээд цифр нь ил үлдсэн бол
  * нууна: «Утас-5420 57 25 5420–5725» → «Утас-[утас]» (өмнө «Утас-5420 [утас]» — хагас нь ил). Мэдэгдэх дугаар (`known`) — дээрх
- * эх сурвалжийн таарц ба гаралтын «[утас]» шошгоны эх хэсэг. Хуулбар = цифрийн «араг»-т (цифрүүдийн хооронд ≤ 3 утасны
- * тусгаарлагч — COPY_SEP_RE; өөр тэмдэгт тасална) дараалсан 8 цифр; ард нь ₮ / төг, өмнө нь ₮ бол алгасна («5000–6000₮»).
+ * эх сурвалжийн таарц ба гаралтын утасны бүлэглэлтэй «[утас]» шошгоны эх хэсэг. Хуулбар = цифрийн «араг»-т (цифрүүдийн хооронд
+ * ≤ 3 тэмдэгт; COPY_BREAK_RE тасална) дараалсан 8 цифр; ард нь ₮ / төг, өмнө нь ₮ бол алгасна («5000–6000₮»).
  * @param {string} s @param {Tracked} cur @param {Uint8Array} visible @param {Uint8Array} add @param {Set<string>} known
  */
 function repeatedPhoneMarks(s, cur, visible, add, known) {
   for (let i = 0; i < cur.s.length; i++) {
     const start = cur.lab[i] && (i === 0 || !cur.lab[i - 1] || cur.lo[i - 1] !== cur.lo[i] || cur.hi[i - 1] !== cur.hi[i]);
-    if (start && cur.s.startsWith(PHONE_LABEL, i)) addKnownPhone(known, s.slice(cur.lo[i], cur.hi[i]));
+    // PR 91-ийн буруу шошгыг («6.12.2026 6» → «[утас]») мэдэгдэх дугаар болгохгүй — өөр хуулбарт тархаана
+    if (start && cur.s.startsWith(PHONE_LABEL, i) && shortTailOk(s.slice(cur.lo[i], cur.hi[i]))) addKnownPhone(known, s.slice(cur.lo[i], cur.hi[i]));
   }
   if (!known.size) return;
   /** @type {number[]} */
@@ -740,11 +805,10 @@ function repeatedPhoneMarks(s, cur, visible, add, known) {
       if (pos.length && gap > 3) flush();
       pos.push(k);
       gap = 0;
-    } else if (COPY_SEP_RE.test(s[k])) gap++;
-    else {
+    } else if (COPY_BREAK_RE.test(s[k])) {
       flush();
       gap = 0;
-    }
+    } else gap++;
   }
   flush();
 }
@@ -753,8 +817,6 @@ const JSON_ESCAPED_RE = /[\u0000-\u001f"\\]|[\ud800-\udbff](?![\udc00-\udfff])|(
 const JSON_SHORT_ESCAPE = { 8: '\\b', 9: '\\t', 10: '\\n', 12: '\\f', 13: '\\r' };
 /** findPii-ийн төрөл → шошго («[утас]», «[дугаар]», «[РД]», «[имэйл]») */
 const KIND_LABEL = Object.fromEntries(PII_ORDER.map(([kind, , label]) => [kind, label]));
-/** «@»-гүй JSON хэлбэрт имэйлийн дүрэм таарахгүй (урт латин мөр дээр квадрат хугацаатай) — олох зүйл findPii-тэй ижил */
-const PII_ORDER_NO_EMAIL = PII_ORDER.filter(([kind]) => kind !== 'email');
 const JSON_UNSURE = 'unsure';
 /**
  * J: AI-ийн хүсэлтийн шалгалт (assertNoPii) payload-ийг JSON болгоод findPii-ээр шалгадаг — JSON хэлбэрт мөр шилжилт «\n» (хоёр
@@ -790,7 +852,7 @@ function jsonPiiMarks(s) {
   view += '"';
   src.push(-1);
   if (view !== JSON.stringify(s) || norm(view) !== view) return JSON_UNSURE;
-  const { hits, spans } = detect(view, view.includes('@') ? PII_ORDER : PII_ORDER_NO_EMAIL);
+  const { hits, spans } = detectPii(view);
   if (!hits.length) return null;
   /** @type {(string | null)[]} */
   const labels = new Array(s.length).fill(null);
@@ -840,9 +902,8 @@ function renderLabels(t, labels) {
  * @param {string} s
  */
 function jsonSafe(s) {
-  // = findPii(JSON.stringify(s)); «@»-гүй бол имэйлийн дүрмийг алгасна (таарахгүй, урт латин мөр дээр квадрат хугацаатай)
-  const j = norm(JSON.stringify(s));
-  return detect(j, j.includes('@') ? PII_ORDER : PII_ORDER_NO_EMAIL).hits.length ? s.replace(/[0-9@\p{Cc}\p{Cs}]+/gu, '[дугаар]') : s;
+  // = findPii(JSON.stringify(s)).length, имэйлийг шугаман хугацаагаар (detectPii)
+  return detectPii(norm(JSON.stringify(s))).hits.length ? s.replace(/[0-9@\p{Cc}\p{Cs}]+/gu, '[дугаар]') : s;
 }
 
 // ============================================================
