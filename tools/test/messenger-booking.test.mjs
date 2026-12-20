@@ -4450,3 +4450,35 @@ test('a821453-ийн шалгалт (2026-12-20, нийлэг): нэрийн а�
   assert.ok(again.text.startsWith(F.NOTICE.nameRetry), again.text);
   assert.deepEqual([userRows(short).at(-1), lastDraft(short).reasons, short.thread().state, short.thread().booking.step], ['[нэр]', ['booking_flow'], 'bot', 'name']);
 });
+test('delayed name-step event keeps handoff context in the flow card', async () => {
+  const v = setup();
+  await toName(v);
+  const eventTs = v.clock().getTime() + 60_000;
+  v.advance(45 * 60_000);
+  const sendsBefore = v.sends.length;
+  const raw = 'Дорж халуунтай';
+  await v.post(body([item(v, raw, { ts: eventTs })]));
+  const d = lastDraft(v);
+  assert.equal(d.route, 'handoff');
+  assert.ok(d.reasons.includes('name_not_taken'));
+  assert.equal(d.userText, '[нэр]');
+  assert.deepEqual([d.sendStatus, d.sendReason, v.sends.length, v.thread().state, v.ub.posts().length], ['skipped', 'stale', sendsBefore, 'human', 0]);
+  assert.ok(!v.dump().includes(raw));
+  const src = readFileSync(new URL('../../admin/m-messenger.js', import.meta.url), 'utf8');
+  const start = src.indexOf('function flowCardHtml(d) {');
+  const end = src.indexOf('function cardHtml(d) {', start);
+  assert.ok(start >= 0 && end > start);
+  const { runInNewContext } = await import('node:vm');
+  const render = runInNewContext('(' + src.slice(start, end).trim() + ')', {
+    esc: s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    fmtDate: () => 'date', FLOW_STEP_TEXT: { end: 'end' },
+    isMediaFlowDraft: () => false, sendRow: () => '<span>send-status</span>'
+  });
+  assert.equal(isFlowDraft(d), true);
+  assert.equal(d.flow.step, "end");
+  const html = render(d);
+  assert.match(html, /Ажилтны хариу шаардлагатай/);
+  assert.match(html, /Нэр гэж аваагүй бичвэр/);
+  assert.match(html, /Messenger-ээс эх мессежийг шалгана уу/);
+  assert.doesNotMatch(html, /Дорж халуунтай/);
+});
