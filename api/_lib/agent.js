@@ -306,9 +306,10 @@ export function createAgent(deps) {
     }
 
     const { catalog } = k;
-    // Латин каталогийн асуулт («TCA Peel une hed ve»): AI-ийн текстийн ОРОНД каталогаас КОД бүтээсэн загвар (policy.js
-    // decideReplyWithCatalog) — `sent` = шалгагдсан санал; доор ЗӨВХӨН түүний хариуг илгээнэ / хадгална
-    const { decision, proposal: sent, constrained } = decideReplyWithCatalog({
+    // Латин үсэгтэй каталогийн асуулт («TCA Peel une hed ve», «TCA Peel-ийн үнэ хэд вэ»): AI-ийн текстийн ОРОНД каталогаас КОД бүтээсэн
+    // загвар (policy.js decideReplyWithCatalog) — `sent` = шалгагдсан санал; доор ЗӨВХӨН түүний хариуг илгээнэ / хадгална.
+    // `flowOnly` — холимог «цаг захиалах» хүсэлт: шийдвэр ажилтанд хэвээр, replyDraft ЗӨВХӨН захиалгын урсгалын алхмаар орлуулж болно
+    const { decision, proposal: sent, constrained, flowOnly } = decideReplyWithCatalog({
       mode,
       conversationState: thread?.state === 'human' || thread?.state === 'paused' ? thread.state : 'bot',
       userText,
@@ -363,7 +364,7 @@ export function createAgent(deps) {
         model: result.model,
         promptVersion: SOCIAL_PROMPT_VERSION,
     };
-    return { status: 'ok', run, fields, benign: benignHandoff(fields, proposal.intent) };
+    return { status: 'ok', run, fields, benign: benignHandoff(fields, proposal.intent), ...(flowOnly ? { flowOnly: true } : {}) };
   }
 
   return {
@@ -509,6 +510,10 @@ export function createAgent(deps) {
       // хуучнаар: AI-ийн хариу + сайтын холбоос.
       const asked = Boolean(String(base.userText).trim());
       const bookingReply = Boolean(flow) && live && g.status === 'ok' && g.fields.route === 'auto_candidate';
+      // Холимог «цаг захиалах» хүсэлт («TCA Peel-д цаг авъя» — policy.js decideReplyWithCatalog `flowOnly`): шийдвэр = ажилтанд
+      // (`foreign_script`); ЗӨВХӨН урсгалын (кодын) алхам эхэлж / үргэлжилбэл түүнийг илгээнэ — AI-ийн текст, сайтын холбоос, заавар
+      // хэзээ ч биш (bookingReply-гийн hint / товч энд хамаарахгүй). Урсгал эхэлж чадахгүй бол ажилтанд хэвээр.
+      const scriptFlow = Boolean(flow) && live && g.status === 'ok' && g.flowOnly === true && g.fields.route === 'handoff';
       // «сул цаг байна уу»: AI сул цагийг мэдэхгүй тул ажилтанд өгөх гэсэн (SOFT_HANDOFF-ийн тайлбар) — урсгал өөрөө харуулна.
       // Урсгал эхэлж / үргэлжилж чадахгүй бол хуучнаар ажилтанд.
       const soft = Boolean(flow) && live && asked && g.status === 'ok' && g.fields.route === 'handoff' && g.fields.intent === 'booking'
@@ -522,7 +527,7 @@ export function createAgent(deps) {
         ? (isPaymentTalk(base.userText) && g.fields.humanReason !== 'risk') || (flow.holdLive === false && availOnly)
         : availOnly);
       let fs = null;
-      if ((bookingReply || softBooking) && g.fields.intent === 'booking' && asked) {
+      if ((bookingReply || softBooking || scriptFlow) && g.fields.intent === 'booking' && asked) {
         fs = flow.active ? await flow.resume() : await flow.start(ubIdFor(g.fields.sourceIds, k.ubIds));
         if (fs && (fs.type !== 'reply' || fs.handoff)) fs = null;
         if (fs && softBooking) {
@@ -543,7 +548,8 @@ export function createAgent(deps) {
         ? (flow.active ? CHAT_RESUME_HINT : CHAT_BOOK_HINT) : '';
       const fields = fs
         // quickReplies — AI-ийн санал болгосон шошго БИШ, илгээгдэх алхмын товчнууд (flowDraft-тай ижил: ноорог = явсан мессеж)
-        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true, ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : {}) }
+        ? { ...g.fields, route: 'auto_candidate', templateReply: null, templateKey: null, wouldSend: ft.stored, link: null, quickReplies: flowQuickTitles(ft), flowStart: true,
+          ...(softBooking ? { reasons: ['booking_flow'], softStart: true } : scriptFlow ? { reasons: ['booking_flow'], scriptFlow: true } : {}) }
         : hint
           ? { ...g.fields, link: null, wouldSend: composeBotReply([g.fields.reply, g.fields.contact, hint].filter(Boolean).join('\n\n'), { clinicName: CLINIC.name, withDisclosure: disclose(thread, live) }) }
           : g.fields;

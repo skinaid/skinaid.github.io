@@ -1,7 +1,7 @@
-// Messenger AI — латин бичвэрийн хил (2026-12-20): latin-catalog.js (А: бүхэлдээ латин → каталогийн загвар хариу; Б: холимог →
-// ГАНЦ мөр + хаалттай жагсаалт + иш тулгалт), policy.js scriptCheck / decideReplyWithCatalog, agent.js (илгээх текст = шалгагдсан
-// санал). СИНТЕТИК өгөгдөл л (жинхэнэ чат, хувийн мэдээлэл БАЙХГҮЙ). Firestore = санах ойн хуурамч сервер, Claude ба Meta = хуурамч
-// дуудлага. Сүлжээгүй.
+// Messenger AI — латин бичвэрийн хил (2026-12-20): latin-catalog.js (А: бүхэлдээ латин, Б: холимог — хоёулаа ЗӨВХӨН каталогийн
+// загвар хариу, AI-ийн чөлөөт текст хэзээ ч биш; холимог «цаг захиалах» → зөвхөн урсгалын алхам — messenger-booking), policy.js
+// scriptCheck / decideReplyWithCatalog, agent.js (илгээх текст = шалгагдсан санал). СИНТЕТИК өгөгдөл л (жинхэнэ чат, хувийн мэдээлэл
+// БАЙХГҮЙ). Firestore = санах ойн хуурамч сервер, Claude ба Meta = хуурамч дуудлага. Сүлжээгүй.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -20,8 +20,8 @@ import { detectRiskSignals, isForeignScript } from '../../api/_lib/social/intent
 import { decideReply, decideReplyWithCatalog, readableScript, scriptCheck } from '../../api/_lib/social/policy.js';
 import { hasBlocking, lintDraft } from '../../api/_lib/guardrails.js';
 import {
-  LATIN_CATALOG_VOCAB, LATIN_MAX_CHARS, latinCatalogAnswer, latinCatalogCandidate, latinCatalogMatch, latinCatalogPrice, latinCatalogReply,
-  latinSignature, latinSoundKey, mixedCatalogSources, mixedCatalogText,
+  catalogMatch, LATIN_CATALOG_VOCAB, LATIN_MAX_CHARS, latinCatalogAnswer, latinCatalogCandidate, latinCatalogMatch, latinCatalogPrice, latinCatalogReply,
+  latinSignature, latinSoundKey, MIXED_MAX_CHARS, mixedBookingFlow, mixedCatalogMatch, mixedCatalogSources, mixedCatalogText,
 } from '../../api/_lib/social/latin-catalog.js';
 
 // ── Синтетик каталог ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -59,6 +59,9 @@ const K = C.knowledgeText;
 const TCA = 'Манайд «TCA Peel» үйлчилгээний үнэ ₮120,000.';
 const TCA_EXISTS = 'Тийм, манайд «TCA Peel» үйлчилгээ байгаа.';
 const TCA_AI = 'TCA Peel-ийн үнэ ₮120,000.';
+const TCA_BOTH = 'Тийм, манайд «TCA Peel» үйлчилгээ байгаа, үнэ нь ₮120,000.';
+/** lint (хуучин шалгалт) БАРЬДАГГҮЙ нэмэлт: өөр үйлчилгээ, баталгаагүй эмнэлзүйн зүйл (тест «lint …» шалгана) */
+const CLAIMS = ' Мөн манайд Pink тарилга хийдэг. Өвдөлтгүй, жирэмсэн үед ч хийж болно.';
 
 const prop = (over = {}) => ({ intent: 'price', confidence: 0.9, needs_human: false, reply: TCA_AI, source_ids: ['service:tca'], quick_replies: [], reason: '', ...over });
 /** agent.js-ийн decideReplyWithCatalog-д өгдөг оролттой ижил хэлбэр («Автомат», бот ярьж буй) */
@@ -262,12 +265,16 @@ test('хаалттай жагсаалт: үгүйсгэл, зөвшөөрөл, �
     'haana', 'boloh', 'bolno', 'hiilgesen']) {
     assert.ok(!latin.includes(w), w);
   }
-  const cy = Object.values(v.cyrillic).flat();
+  const mixed = Object.values(v.mixed).flat().flatMap((p) => p.split(' '));
+  const cy = [...Object.values(v.cyrillic).flat(), ...mixed];
   for (const w of cy) assert.match(w, /^[а-яёөү]+$/, w);
   for (const w of ['за', 'тийм', 'үгүй', 'биш', 'халуун', 'халуунтай', 'хавдсан', 'улайсан', 'загатнах', 'өвдөж', 'өвдөлт', 'жирэмсэн', 'хүүхэд', 'буцаах', 'мөнгө',
-    'гомдол', 'ажилтан', 'эмч', 'болох', 'болно', 'хийлгэсэн', 'хийлгээд', 'хийлгэж', 'хэзээ', 'хаана', 'удаа', 'дараа', 'харшил', 'тариулсан']) {
+    'гомдол', 'ажилтан', 'эмч', 'болох', 'болно', 'хийлгэсэн', 'хийлгээд', 'хийлгэж', 'хэзээ', 'хаана', 'удаа', 'дараа', 'харшил', 'тариулсан', 'байхгүй', 'хийдэггүй',
+    'үнэгүй', 'хямд']) {
     assert.ok(!cy.includes(w), w);
   }
+  // Б замын загварын дүрэмд захиалга, мэдээлэл, хүслийн үг ОРОХГҮЙ (тэдгээр нь урсгалын жагсаалтад л — хариу биш, алхам)
+  for (const w of ['цаг', 'авъя', 'захиалъя', 'хийлгэмээр', 'хийлгэх', 'мэдээлэл', 'тухай', 'хаяг', 'үнэтэй юу']) assert.ok(!mixed.includes(w), w);
   for (const w of [...latin, ...cy]) assert.deepEqual(detectRiskSignals(w).filter((s) => s !== 'injection'), [], w);
 });
 
@@ -301,9 +308,133 @@ test('latinCatalogAnswer: асуултын төрөл ↔ AI / кодын сэд
   }
 });
 
-// ── Б зам: холимог мессеж ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── Б зам: холимог мессеж — загвар хариу л ────────────────────────────────────────────────────────────────────────────────────
 
-test('Б зам: кирилл өгүүлбэр + ГАНЦ мөрийн бүтэн латин нэр, хаалттай жагсаалт — энгийн аюулгүй асуулт хэвээр', () => {
+test('Б зам: холимог асуулт (кирилл өгүүлбэр + ГАНЦ мөрийн бүтэн латин нэр) — асуултын байрлалаар загвар (үнэ / байгаа / хоёулаа)', () => {
+  for (const [text, question, reply] of [
+    ['TCA Peel-ийн үнэ хэд вэ', 'price', TCA],
+    ['TCA Peelийн үнэ хэд вэ', 'price', TCA],
+    ['tca peel үнэ нь хэд вэ?', 'price', TCA],
+    ['TCA Peel үнэ', 'price', TCA],
+    ['TCA Peel төлбөр хэд вэ', 'price', TCA],
+    ['TCA Peel хэдэн төгрөг вэ', 'price', TCA],
+    ['TCA Peel ямар үнэтэй вэ', 'price', TCA],
+    ['TCA Peel хэр үнэтэй вэ', 'price', TCA],
+    ['TCA Peel үнэ нь ямар вэ', 'price', TCA],
+    ['TCA Peel эмчилгээний үнэ хэд вэ', 'price', TCA],
+    ['Сайн байна уу? TCA Peel үнэ нь хэд вэ? Баярлалаа', 'price', TCA],
+    ['Сайн байна уу\nTCA Peel-ийн үнэ хэд вэ', 'price', TCA],
+    ['Танайд TCA Peel байгаа юу', 'exists', TCA_EXISTS],
+    ['TCA Peel танайд байгаа юу', 'exists', TCA_EXISTS],
+    ['TCA Peel хийдэг үү', 'exists', TCA_EXISTS],
+    ['TCA Peel хийдэг юм уу', 'exists', TCA_EXISTS],
+    ['TCA Peel байна уу', 'exists', TCA_EXISTS],
+    ['TCA Peel бий юу', 'exists', TCA_EXISTS],
+    ['TCA Peel эмчилгээ байгаа юу', 'exists', TCA_EXISTS],
+    ['TCA Peel байгаа юу? Үнэ нь хэд вэ?', 'both', TCA_BOTH],
+    ['TCA Peel-ийн үнэ хэд вэ, байгаа юу', 'both', TCA_BOTH],
+    ['Pink тарилгын үнэ хэд вэ', 'price', 'Манайд «Pink тарилга» үйлчилгээний үнэ ₮250,000.'],
+    ['Pink тарилга үнэ хэд вэ', 'price', 'Манайд «Pink тарилга» үйлчилгээний үнэ ₮250,000.'],
+    ['Glutathione 1200 дусал үнэ хэд вэ', 'price', 'Манайд «Glutathione 1200 дусал» үйлчилгээний үнэ ₮462,000.'],
+    ['Glutathione 1200-ийн үнэ хэд вэ', 'price', 'Манайд «Glutathione 1200 дусал» үйлчилгээний үнэ ₮462,000.'],
+    ['Diode лазер Bikini үнэ хэд вэ', 'price', 'Манайд «Diode лазер - Bikini» үйлчилгээний үнэ ₮150,000.'],
+    ['Botox 1 тун үнэ хэд вэ', 'price', 'Манайд «Botox 1 тун» үйлчилгээний үнэ ₮35,000.'],
+    ['Mono Thread байгаа юу', 'exists', 'Тийм, манайд «Mono Thread» үйлчилгээ байгаа.'],
+  ]) {
+    const c = latinCatalogCandidate({ text, rows: ROWS });
+    assert.equal(c.ok, true, `${text}: ${c.why}`);
+    assert.equal(c.question, question, text);
+    assert.equal(c.reply, reply, text);
+    assert.deepEqual(catalogMatch({ text, rows: ROWS }), mixedCatalogMatch({ text, rows: ROWS }), text);
+    for (const bad of ['100%', 'өвдөлтгүй', 'арилна', 'ширхэг', '40 мин', 'Гэрэлтүүлэх']) assert.ok(!c.reply.includes(bad), `${text}: ${bad}`);
+  }
+  assert.equal(latinCatalogCandidate({ text: 'Botox-ын үнэ хэд вэ', rows: CB.catalogRows }).reply, 'Манайд «Ботокс (Botox) тарилга» үйлчилгээний үнэ ₮350,000.');
+  // Бүтэцтэй талбар (А замтай ижил): хувилбартай мөрийн үнэ, «-с» үнэ, дүнгүй, нуусан, багц → ажилтанд
+  for (const [text, why] of [['Mono Thread үнэ хэд вэ', 'variants'], ['Cellbooster Glow үнэ хэд вэ', 'price_format'], ['VIVACE Needle RF үнэ хэд вэ', 'no_price'],
+    ['Juvelook Pro үнэ хэд вэ', 'no_service'], ['Glow багц үнэ хэд вэ', 'family']]) {
+    assert.equal(latinCatalogCandidate({ text, rows: ROWS }).why, why, text);
+  }
+  assert.equal(latinCatalogCandidate({ text: 'Glow багц үнэ хэд вэ', rows: [{ id: 'package:glow', name: 'Glow багц', price: '₮500,000', variants: 0 }] }).why, 'not_service', 'багцын үнэ → ажилтанд');
+});
+
+test('Б зам: «хэд» дангаараа, хэсэгчилсэн нэр, хоёр үйлчилгээ, нэрээс гадуурх латин үг, үгүйсгэл, шинж, захиалга / мэдээлэл, нөхцөл, байрлал → ажилтанд (шалтгаантай)', () => {
+  for (const [text, why] of [
+    ['TCA Peel хэд вэ', 'ambiguous_question'],
+    ['TCA Peel хэдэн вэ', 'ambiguous_question'],
+    ['Pink тарилга хэд вэ', 'ambiguous_question'],
+    ['TCA Peel үйлчилгээ хэд вэ', 'ambiguous_question'],
+    ['TCA Peel хэр вэ', 'ambiguous_question'],
+    ['TCA Peel ямар вэ', 'ambiguous_question'],
+    ['TCA Peel байгаа юу, хэд вэ', 'ambiguous_question'],
+    ['TCA Peel хэд хийлгэх вэ', 'extra_word'],
+    ['TCA Peel үнэ хэд хийлгэх вэ', 'extra_word'],
+    ['TCA Peel хэдэн удаа хийлгэх вэ', 'extra_word'],
+    ['TCA Peel хийдэггүй юу', 'extra_word'],
+    ['TCA Peel байхгүй юу', 'extra_word'],
+    ['TCA Peel хийлгэж болох уу', 'extra_word'],
+    ['TCA Peel хийдэг үү, жирэмсэн үед', 'extra_word'],
+    ['TCA Peel-ийн дараа халуунтай байна', 'extra_word'],
+    ['TCA Peel цаг авъя', 'extra_word'],
+    ['TCA Peel-ийн тухай мэдээлэл өгөөч', 'extra_word'],
+    ['TCA Peel тарилга', 'extra_word'],
+    ['TCA Peel ботокс үнэ хэд вэ', 'extra_word'],
+    ['TCA Peel Пинк үнэ хэд вэ', 'extra_word'],
+    ['тарилга Pink үнэ хэд вэ', 'extra_word'],
+    ['Pink тарилга тарилга үнэ хэд вэ', 'extra_word'],
+    ['Glutathione 1200 дуслын үнэ хэд вэ', 'extra_word'],
+    ['TCA Pink үнэ хэд вэ', 'extra_word'],
+    ['ok TCA Peel үнэ хэд вэ', 'extra_word'],
+    ['hi TCA Peel үнэ хэд вэ', 'extra_word'],
+    ['TCA Peel үнэ хэд вэ no', 'extra_word'],
+    ['TCA Peel swelling үнэ хэд вэ', 'extra_word'],
+    ['TCA Peel үнэтэй юу', 'question_form'],
+    ['TCA Peel байна', 'question_form'],
+    ['Үнэ нь хэд вэ TCA Peel', 'question_form'],
+    ['TCA Peel-ийн байгаа юу', 'question_form'],
+    ['Pink тарилгын байгаа юу', 'question_form'],
+    ['TCA Peel-ийг хийдэг үү', 'question_form'],
+    ['TCA Peel-тэй юу', 'question_form'],
+    ['Diode-ийн лазер Bikini үнэ', 'question_form'],
+    ['TCA Peel-ийн эмчилгээний үнэ', 'question_form'],
+    ['TCA Peel байгаа юу байгаа юу', 'question_form'],
+    ['TCA Peel үнэ хэд вэ үнэ хэд вэ', 'question_form'],
+    ['TCA Peel уу', 'no_question'],
+    ['Сайн байна уу TCA Peel', 'no_question'],
+    ['Peel үнэ хэд вэ', 'no_service'],
+    ['TCA үнэ хэд вэ', 'no_service'],
+    ['Punk үнэ хэд вэ', 'no_service'],
+    ['ТСА Peel үнэ хэд вэ', 'no_service'],
+    ['Pink, Chanel үнэ хэд вэ', 'multiple_services'],
+    ['Pink болон Chanel тарилга үнэ хэд вэ', 'multiple_services'],
+    ['TCA Peel, AHA Peel хоёрын үнэ', 'multiple_services'],
+    ['TCA Peel үнэ хэд вэ, Pink тарилга ч', 'multiple_services'],
+    ['Glutathione үнэ хэд вэ', 'qualifier'],
+    ['Glutathione 1200 дусал 2 үнэ хэд вэ', 'qualifier'],
+    ['Botox үнэ хэд вэ', 'qualifier'],
+    ['TCA Peel 2 удаа үнэ хэд вэ', 'qualifier'],
+    ['Diode үнэ хэд вэ', 'family'],
+    ['TCA Peel хaвдсaн', 'mixed_word'],
+    ['okей TCA Peel үнэ', 'mixed_word'],
+    ['TCA Peel 🙂 үнэ хэд вэ', 'characters'],
+    ['TCA Peel үнэ хэд вэ [утас]', 'characters'],
+    ['TCA\u200b Peel үнэ хэд вэ', 'characters'],
+    ['\ufeffTCA Peel үнэ хэд вэ', 'characters'],
+    ['TCA Peel үнэ хэд вэ\u00a0', 'characters'],
+    ['TCA Peel үнэ хэд вэ\u202e', 'characters'],
+    ['TCA Peel үнэ хэд вэ ї', 'characters'],
+  ]) {
+    assert.equal(mixedCatalogMatch({ text, rows: ROWS }).why, why, JSON.stringify(text));
+    assert.equal(latinCatalogCandidate({ text, rows: ROWS }).ok, false, JSON.stringify(text));
+  }
+  assert.equal(mixedCatalogMatch({ text: 'TCA Peel үнэ хэд вэ' }).why, 'no_services', 'мөр өгөөгүй → fail-closed');
+  assert.equal(mixedCatalogMatch({ text: `TCA Peel үнэ хэд вэ ${'а'.repeat(MIXED_MAX_CHARS)}`, rows: ROWS }).why, 'length');
+  assert.equal(mixedCatalogMatch({ text: 'Botox халуунтай байна', rows: CB.catalogRows }).why, 'extra_word', 'нэр бүтэн таарсан ч «халуунтай»');
+  assert.equal(mixedCatalogMatch({ text: 'Botox хэд вэ', rows: CB.catalogRows }).why, 'ambiguous_question', 'бүтэн нэртэй ч үнийн үггүй');
+});
+
+// ── Цаг захиалах урсгал (холимог): mixedCatalogText — урсгалын алхмын нөхцөл (хариу биш) ─────────────────────────────────────────
+
+test('урсгалын нөхцөл (mixedCatalogText): кирилл өгүүлбэр + ГАНЦ мөрийн бүтэн латин нэр, хаалттай жагсаалт (байрлалгүй)', () => {
   for (const [text, serviceId] of [
     ['TCA Peel хэд вэ', 'service:tca'],
     ['TCA Peel-ийн үнэ хэд вэ', 'service:tca'],
@@ -321,7 +452,7 @@ test('Б зам: кирилл өгүүлбэр + ГАНЦ мөрийн бүтэ�
   }
 });
 
-test('Б зам: хэсэгчилсэн нэр, хоёр үйлчилгээ, мөр хооронд үг холих, өөр мөрийн кирилл нэр, тодорхойгүй сэдэв → ажилтанд (шалтгаантай)', () => {
+test('урсгалын нөхцөл (mixedCatalogText): хэсэгчилсэн нэр, хоёр үйлчилгээ, мөр хооронд үг холих, өөр мөрийн кирилл нэр, тодорхойгүй сэдэв → үгүй (шалтгаантай)', () => {
   for (const [text, why] of [
     ['Peel хэд вэ', 'no_service'],
     ['TCA хэд вэ', 'no_service'],
@@ -383,7 +514,8 @@ test('Б зам, хуучинтай харьцуулалт: нэр таарса�
     const d = decideReply(input(text, p, {}, cat));
     assert.equal(d.route, 'handoff', text);
     assert.deepEqual(d.reasons, ['foreign_script'], text);
-    assert.equal(decideReplyWithCatalog(input(text, p, {}, cat)).constrained, false, text);
+    const w = decideReplyWithCatalog(input(text, p, {}, cat));
+    assert.deepEqual([w.constrained, w.flowOnly, w.decision.route], [false, false, 'handoff'], text);
   }
 });
 
@@ -400,39 +532,52 @@ test('хил: бүхэлдээ латин, мэдлэгт байдаг үгсэ�
   }
 });
 
-test('хил хэвээр: бүхэлдээ кирилл, латин мэнд, кирилл + ганц мөрийн нэр — уншигдана (мөрийн id-тай / id-гүй)', () => {
+test('хил: бүхэлдээ кирилл, латин мэнд / зөвшөөрөл — уншигдана (хуучнаар); кирилл + латин нэр — AI-ийн текст ХЭЗЭЭ Ч биш, загвар л', () => {
   for (const text of ['Үзлэг хэд вэ', 'Сайн байна уу', 'sain bn uu', 'Sain baina uu', 'ok', 'Ok thanks', 'za bayarlalaa', '12345', 'Миний утас [утас]', '👍', '']) {
-    assert.deepEqual(scriptCheck({ userText: text, knowledgeText: K, catalogRows: ROWS }), { readable: true, serviceId: null, why: '' }, text);
+    assert.deepEqual(scriptCheck({ userText: text }), { readable: true, why: '' }, text);
   }
-  for (const text of ['TCA Peel хэд вэ', 'TCA Peel-ийн үнэ хэд вэ', 'TCA Peelийн үнэ хэд вэ', 'Сайн байна уу, TCA Peel байгаа юу', 'TCA Peel хэр үнэтэй вэ']) {
-    assert.deepEqual(scriptCheck({ userText: text, knowledgeText: K, catalogRows: ROWS }), { readable: true, serviceId: 'service:tca', why: '' }, text);
-    assert.equal(decideReply(input(text)).route, 'auto_candidate', text);
+  for (const text of ['TCA Peel хэд вэ', 'TCA Peel-ийн үнэ хэд вэ', 'TCA Peelийн үнэ хэд вэ', 'Сайн байна уу, TCA Peel байгаа юу', 'www.skinaid.mn-ээс үзлээ', 'Нүүр хaвдсaн']) {
+    assert.deepEqual(scriptCheck({ userText: text }), { readable: false, why: 'mixed' }, text);
+  }
+  assert.deepEqual(scriptCheck({ userText: 'TCA Peel une hed ve' }), { readable: false, why: 'latin' });
+  // Холимог мессеж: AI-ийн өөрийн (зөв, иштэй) хариу ч «Автомат»-д шууд явахгүй — decideReplyWithCatalog загвараар л
+  for (const [text, reply] of [['TCA Peel-ийн үнэ хэд вэ', TCA], ['TCA Peel хэр үнэтэй вэ', TCA], ['Танайд TCA Peel байгаа юу', TCA_EXISTS]]) {
+    const p = reply === TCA ? {} : { intent: 'service_info', reply: 'Тийм, TCA Peel хийдэг.' };
+    assert.deepEqual(decideReply(input(text, p)).reasons, ['foreign_script'], text);
+    const w = decideReplyWithCatalog(input(text, p));
+    assert.deepEqual([w.constrained, w.decision.route, w.proposal.reply], [true, 'auto_candidate', reply], text);
   }
   assert.equal(decideReply(input('sain bn uu', { intent: 'greeting', reply: 'Сайн байна уу! Танд юугаар туслах вэ?', source_ids: [] })).route, 'auto_candidate');
   // Кирилл үгэнд холилдсон латин үсэг (мэнд / брэнд ч үгүй) — кодын дохио уншихгүй → ажилтанд
-  const homoglyph = decideReply(input('Нүүр хaвдсaн', { intent: 'greeting', reply: 'Сайн байна уу!', source_ids: [] }));
-  assert.deepEqual([homoglyph.route, homoglyph.reasons], ['handoff', ['foreign_script']]);
-  assert.equal(scriptCheck({ userText: 'Нүүр хaвдсaн', catalogRows: ROWS }).why, 'mixed_word');
+  const homoglyph = decideReplyWithCatalog(input('Нүүр хaвдсaн', { intent: 'greeting', reply: 'Сайн байна уу!', source_ids: [] }));
+  assert.deepEqual([homoglyph.decision.route, homoglyph.decision.reasons, homoglyph.constrained], ['handoff', ['foreign_script'], false]);
+  assert.equal(mixedCatalogMatch({ text: 'Нүүр хaвдсaн', rows: ROWS }).why, 'mixed_word');
 });
 
-test('Б зам: AI-ийн иш тэр мөр л (+ эмнэлэг / хаяг / цаг / холбоо барих) — өөр үйлчилгээний хүчинтэй иш, үнээр «нэг үйлчилгээ» гэж хариулахгүй', () => {
-  const t = 'TCA Peel хэд вэ';
+test('Б зам: AI-ийн сэдэв, иш асуулттай таарна (тэр мөр + clinic л) — өөр үйлчилгээний хүчинтэй иш, үнээр «нэг үйлчилгээ» гэж хариулахгүй', () => {
+  const t = 'TCA Peel-ийн үнэ хэд вэ';
   const pink = { reply: 'Үнэ нь ₮250,000.', source_ids: ['service:pink'] };
   assert.equal(decideReply(input(t, pink, { mode: 'shadow' })).route, 'auto_candidate', 'хуучин шалгалт (иш, дүн) үүнийг давуулдаг');
-  assert.deepEqual(decideReply(input(t, pink)).reasons, ['foreign_script']);
-  assert.deepEqual(decideReply(input(t, { source_ids: ['service:tca', 'service:pink'] })).reasons, ['foreign_script']);
-  assert.deepEqual(decideReply(input(t, { source_ids: ['service:tca', 'kb:kb_latin'] })).reasons, ['foreign_script']);
-  assert.deepEqual(decideReply(input(t, { source_ids: ['service:tca', 'package:glow'] })).reasons, ['foreign_script']);
-  assert.equal(decideReply(input(t, { source_ids: ['service:tca', 'clinic', 'hours'] })).route, 'auto_candidate');
-  assert.ok(decideReply(input(t, { reply: 'Ажилтан хэлнэ.', source_ids: [] })).reasons.includes('foreign_script'), 'үнийн сэдэвт тэр мөр заавал');
-  assert.ok(decideReply(input(t, { intent: 'service_info', reply: 'Тийм.', source_ids: ['hours'] })).reasons.includes('foreign_script'));
-  assert.deepEqual(mixedCatalogSources({ serviceId: 'service:tca', intent: 'greeting', aiIntent: 'greeting', sourceIds: [] }), { ok: true, why: '' });
-  assert.equal(mixedCatalogSources({ serviceId: null, intent: 'price', aiIntent: 'price', sourceIds: ['service:tca'] }).why, 'no_service');
+  for (const [label, p, text = t] of [
+    ['өөр үйлчилгээ', pink],
+    ['хоёр үйлчилгээ', { source_ids: ['service:tca', 'service:pink'] }],
+    ['мэдлэгийн бичлэг', { source_ids: ['service:tca', 'kb:kb_latin'] }],
+    ['багц', { source_ids: ['service:tca', 'package:glow'] }],
+    ['ажлын цаг (загварт хэрэггүй баримт)', { source_ids: ['service:tca', 'hours'] }],
+    ['иш алга', { reply: 'Ажилтан хэлнэ.', source_ids: [] }],
+    ['үнийн асуултад «мэдээлэл» сэдэв', { intent: 'service_info' }],
+    ['байгаа эсэхийн асуултад үнэ (хоёулаа биш)', { intent: 'price' }, 'Танайд TCA Peel байгаа юу'],
+  ]) {
+    const w = decideReplyWithCatalog(input(text, p));
+    assert.deepEqual([w.constrained, w.decision.route, w.proposal.reply], [false, 'handoff', prop(p).reply], label);
+    assert.ok(w.decision.reasons.includes('foreign_script'), label);
+  }
+  assert.equal(decideReplyWithCatalog(input(t, { source_ids: ['service:tca', 'clinic'] })).constrained, true);
   // Хамрах хүрээнээс гадуур (хуучнаар, тэмдэглэв): бүхэлдээ кирилл мессежид иш тулгалт байхгүй
   assert.equal(decideReply(input('Үзлэг хэд вэ', pink)).route, 'auto_candidate');
 });
 
-test('lint (хуучин шалгалт) нэмсэн өөр үйлчилгээ, баталгаагүй эмнэлзүйн зүйлийг барьдаггүй — тиймээс латин мессежид AI-ийн текст биш загвар', () => {
+test('lint (хуучин шалгалт) нэмсэн өөр үйлчилгээ, баталгаагүй эмнэлзүйн зүйлийг барьдаггүй — тиймээс латин үсэгтэй (бүхэлдээ латин, холимог) мессежид AI-ийн текст биш загвар', () => {
   for (const reply of [
     `${TCA_AI} Мөн манайд гиалуроны тариа хийдэг.`,
     `${TCA_AI} Өвдөлтгүй, нэг удаад л үр дүн гарна.`,
@@ -444,8 +589,12 @@ test('lint (хуучин шалгалт) нэмсэн өөр үйлчилгээ,
     const r = decideReplyWithCatalog(input('TCA Peel une hed ve', { reply }));
     assert.equal(r.constrained, true, reply);
     assert.equal(r.proposal.reply, TCA, reply);
-    // Холимог / кирилл мессеж: AI-ийн хариу хуучнаар (кирилл мессежийн адил — энэ өөрчлөлт хамрахгүй, тэмдэглэв)
-    assert.equal(decideReply(input('TCA Peel хэд вэ', { reply })).route, 'auto_candidate', reply);
+    // Холимог мессеж (origin/main ба 7ac430f-д AI-ийн энэ текст ШУУД явдаг байсан — өвлөгдсөн өртөлт): одоо загвар л
+    assert.deepEqual(decideReply(input('TCA Peel-ийн үнэ хэд вэ', { reply })).reasons, ['foreign_script'], reply);
+    const m = decideReplyWithCatalog(input('TCA Peel-ийн үнэ хэд вэ', { reply }));
+    assert.deepEqual([m.constrained, m.proposal.reply], [true, TCA], reply);
+    // Бүхэлдээ кирилл мессеж: AI-ийн хариу хуучнаар (энэ өөрчлөлт хамрахгүй, тэмдэглэв)
+    assert.equal(decideReplyWithCatalog(input('Үзлэг хэд вэ', { reply })).decision.route, 'auto_candidate', reply);
   }
   assert.equal(hasBlocking(lintDraft(`${TCA_AI} 100% баталгаатай.`, { allowedHosts: ['www.skinaid.mn'] })), true, 'баталгааны үгийг л барина');
 });
@@ -459,7 +608,9 @@ test('decideReplyWithCatalog: зөвхөн foreign_script-ээр ажилтан�
   const ex = decideReplyWithCatalog(input('TCA Peel baigaa yu', { intent: 'service_info', reply: 'Тийм, TCA Peel хийдэг.' }));
   assert.deepEqual([ex.constrained, ex.proposal.reply], [true, TCA_EXISTS]);
   assert.equal(decideReplyWithCatalog(input('TCA Peel baigaa yu')).constrained, false, 'байгаа эсэхийг асуухад AI үнэ гэвэл — сэдэв зөрөв');
-  for (const [label, p, over] of [
+  const mx = decideReplyWithCatalog(input('TCA Peel-ийн үнэ хэд вэ'));
+  assert.deepEqual([mx.constrained, mx.decision.route, mx.proposal.reply, mx.flowOnly], [true, 'auto_candidate', TCA, false]);
+  for (const text of ['TCA Peel une hed ve', 'TCA Peel-ийн үнэ хэд вэ']) for (const [label, p, over] of [
     ['сүүдэр', {}, { mode: 'shadow' }],
     ['AI зохиосон үнэ', { reply: 'TCA Peel ₮99,000.' }],
     ['AI өөр үйлчилгээ иш татсан', { reply: 'Үнэ нь ₮250,000.', source_ids: ['service:pink'] }],
@@ -473,15 +624,52 @@ test('decideReplyWithCatalog: зөвхөн foreign_script-ээр ажилтан�
     ['хоригтой үг загварт', {}, { bannedPhrases: ['үйлчилгээний үнэ'] }],
     ['мөрийн үнэ баримтаас зөрсөн', {}, { catalogRows: ROWS.map((r) => (r.id === 'service:tca' ? { ...r, price: '₮130,000' } : r)) }],
     ['ажилтан ярьж буй', {}, { conversationState: 'human' }],
+    ['мөр өгөөгүй', {}, { catalogRows: undefined }],
   ]) {
-    const r = decideReplyWithCatalog(input('TCA Peel une hed ve', p, over));
-    assert.equal(r.constrained, false, label);
-    assert.equal(r.proposal.reply, prop(p).reply, `${label}: AI-ийн санал өөрчлөгдөөгүй`);
-    if (label !== 'сүүдэр') assert.notEqual(r.decision.route, 'auto_candidate', label);
+    const r = decideReplyWithCatalog(input(text, p, over));
+    assert.equal(r.constrained, false, `${text}: ${label}`);
+    assert.equal(r.flowOnly, false, `${text}: ${label}`);
+    assert.equal(r.proposal.reply, prop(p).reply, `${text} / ${label}: AI-ийн санал өөрчлөгдөөгүй`);
+    if (label !== 'сүүдэр') assert.notEqual(r.decision.route, 'auto_candidate', `${text}: ${label}`);
   }
-  for (const text of ['TCA Peel hed ve', 'TCA Peel heden udaa hiilgeh ve', 'glutathione une hed ve', 'punk une hed ve', 'une hed ve', 'TCA Peel хэд хийлгэх вэ']) {
-    assert.equal(decideReplyWithCatalog(input(text)).constrained, false, text);
+  for (const text of ['TCA Peel hed ve', 'TCA Peel heden udaa hiilgeh ve', 'glutathione une hed ve', 'punk une hed ve', 'une hed ve', 'TCA Peel хэд хийлгэх вэ',
+    'TCA Peel хэд вэ', 'Glutathione үнэ хэд вэ', 'Punk үнэ хэд вэ', 'TCA Peel цаг авъя', 'TCA Peel-ийн тухай мэдээлэл өгөөч']) {
+    const r = decideReplyWithCatalog(input(text));
+    assert.deepEqual([r.constrained, r.flowOnly, r.decision.route], [false, false, 'handoff'], text);
   }
+});
+
+test('decideReplyWithCatalog `flowOnly`: холимог «цаг захиалах» хүсэлт — шийдвэр ажилтанд хэвээр (AI-ийн текст биш), зөвхөн урсгалын алхам орлож болно (agent.js)', () => {
+  const book = { intent: 'booking', reply: 'TCA Peel-д цаг авах бол доорх холбоосоор захиална уу. Өвдөлтгүй.', source_ids: ['service:tca'] };
+  for (const text of ['TCA Peel цаг захиалъя', 'TCA Peel-д цаг авъя', 'Сайн байна уу, TCA Peel хийлгэмээр байна', 'TCA Peel цаг авмаар байна']) {
+    const w = decideReplyWithCatalog(input(text, book));
+    assert.deepEqual([w.flowOnly, w.constrained, w.decision.route, w.decision.reasons], [true, false, 'handoff', ['foreign_script']], text);
+    assert.equal(w.proposal.reply, book.reply, `${text}: санал хэвээр (илгээгдэхгүй — урсгалын алхам эсвэл ажилтанд)`);
+  }
+  assert.equal(decideReplyWithCatalog(input('TCA Peel цаг захиалъя', { ...book, source_ids: [] })).flowOnly, true, 'иш заавал биш (урсгал үйлчилгээгээ асууна)');
+  assert.equal(decideReplyWithCatalog(input('TCA Peel цаг захиалъя', { ...book, source_ids: ['service:tca', 'hours'] })).flowOnly, true);
+  for (const [label, text, p, over] of [
+    ['AI үнэ гэж ангилсан', 'TCA Peel цаг захиалъя', { intent: 'price' }],
+    ['бүхэлдээ латин', 'TCA Peel tsag avya', book],
+    ['шинж + захиалга', 'TCA Peel хийлгээд халуунтай байна, цаг авъя', book],
+    ['хоёр үйлчилгээ', 'TCA Peel, Pink цаг авъя', book],
+    ['хэсэгчилсэн нэр', 'Peel цаг авъя', book],
+    ['AI өөр үйлчилгээ иш татсан', 'TCA Peel цаг захиалъя', { ...book, source_ids: ['service:pink'] }],
+    ['AI мэдлэгийн бичлэг иш татсан', 'TCA Peel цаг захиалъя', { ...book, source_ids: ['service:tca', 'kb:kb_latin'] }],
+    ['AI итгэл бага', 'TCA Peel цаг захиалъя', { ...book, confidence: 0.3 }],
+    ['AI needs_human', 'TCA Peel цаг захиалъя', { ...book, needs_human: true }],
+    ['AI хариу lint-д унасан', 'TCA Peel цаг захиалъя', { ...book, reply: 'TCA Peel 100% баталгаатай.' }],
+    ['кодын дохио', 'TCA Peel цаг авъя, жирэмсэн', book],
+    ['сүүдэр', 'TCA Peel цаг захиалъя', book, { mode: 'shadow' }],
+    ['ажилтан ярьж буй', 'TCA Peel цаг захиалъя', book, { conversationState: 'human' }],
+    ['мөр өгөөгүй', 'TCA Peel цаг захиалъя', book, { catalogRows: undefined }],
+    ['бүхэлдээ кирилл (хамрахгүй — хуучнаар)', 'Цаг захиалъя', book],
+  ]) {
+    assert.equal(decideReplyWithCatalog(input(text, p, over)).flowOnly, false, label);
+  }
+  assert.equal(decideReplyWithCatalog(input('Цаг захиалъя', book)).decision.route, 'auto_candidate', 'бүхэлдээ кирилл хүсэлт хуучнаар (agent.js bookingReply)');
+  assert.equal(mixedBookingFlow({ text: 'TCA Peel цаг захиалъя', rows: ROWS, intent: 'booking', aiIntent: 'price', sourceIds: [] }).why, 'intent');
+  assert.equal(mixedBookingFlow({ text: 'TCA Peel tsag avya', rows: ROWS, intent: 'booking', aiIntent: 'booking', sourceIds: [] }).why, 'latin');
 });
 
 // ── Бүтэн урсгал: webhook → pipeline → агент → sendGuarded (хуурамч Firestore / Claude / Meta) ─────────────────────────────────
@@ -501,7 +689,7 @@ const AUTO = { mode: 'auto', killSwitch: false, monthlyRunCap: 3000, monthlyCost
 const LINK_RE = /Цаг захиалах: https:\/\/www\.skinaid\.mn\/\?utm_source=messenger#contact$/;
 
 /** Бүх давхаргыг хуурамч Firestore + Claude + Meta-оор холбоно; `ai` — AI-ийн саналын (JSON) талбарууд */
-function setup({ settings = AUTO, catalog = CATALOG, ai = {} } = {}) {
+function setup({ settings = AUTO, catalog = CATALOG, ai = {}, thread = null } = {}) {
   const fake = createFakeFirestore();
   const clock = () => new Date(T0);
   const fs = createFirestore({ projectId: 'skinaid-mn', getAccessToken: async () => 'test-access-token', fetchImpl: fake.fetchImpl });
@@ -510,8 +698,13 @@ function setup({ settings = AUTO, catalog = CATALOG, ai = {} } = {}) {
   fake.seed('settings/site', SITE, encodeFields);
   fake.seed('settings/catalog', catalog, encodeFields);
   fake.seed('messenger_kb/kb_latin', KB_LATIN, encodeFields);
+  if (thread) fake.seed(`messenger_threads/${HASH}`, thread, encodeFields);
   const text = JSON.stringify({ intent: 'price', confidence: 0.92, needs_human: false, reply: TCA_AI, source_ids: ['service:tca'], quick_replies: ['Цаг захиалах'], reason: '', ...ai });
-  const callClaude = async () => ({ status: 'ok', text, model: MESSENGER_MODEL, usage: { input_tokens: 120, output_tokens: 60 } });
+  let calls = 0;
+  const callClaude = async () => {
+    calls++;
+    return { status: 'ok', text, model: MESSENGER_MODEL, usage: { input_tokens: 120, output_tokens: 60 } };
+  };
   const logs = [];
   const log = (m) => logs.push(m);
   const sends = [];
@@ -532,7 +725,7 @@ function setup({ settings = AUTO, catalog = CATALOG, ai = {} } = {}) {
     assert.equal(res.status, 200);
   };
   const drafts = () => fake.list('messenger_drafts/').map((p) => fake.read(p));
-  return { post, sends, drafts, logs, fake };
+  return { post, sends, drafts, logs, fake, claudeCalls: () => calls };
 }
 
 /** Ажилтанд шилжүүлсэн (AI-ийн текст илгээгээгүй) эсэх */
@@ -590,29 +783,118 @@ test('урсгал: тодорхойгүй асуулт, тоон тодотго
   await assertHandoff(['TCA Peel une hed ve', 'nuur havdaad bn'], { tail: urgentReply('7600-0505') });
 });
 
-test('урсгал, холимог: нэр таарсан ч шинж / танихгүй үлдэгдэл, хэсэгчилсэн нэр, хоёр үйлчилгээ → ажилтанд; энгийн асуулт AI-ийн хариугаар хэвээр', async () => {
+test('урсгал, холимог: шинж / танихгүй үлдэгдэл, «хэд» дангаараа, хэсэгчилсэн нэр, хоёр үйлчилгээ, AI-ийн зөрүү → ажилтанд; ойлгосон асуулт → загвар (AI-ийн текст биш)', async () => {
   const botoxAi = { reply: 'Ботокс (Botox) тарилгын үнэ ₮350,000.', source_ids: ['service:botox'] };
   for (const text of ['Botox халуунтай байна', 'Botox-ын дараа нүүр халуу оргиод байна', 'Botox хийлгээд халуунтай байна']) {
     assert.deepEqual(detectRiskSignals(text), [], `хуучин дохио барихгүй: ${text}`);
     await assertHandoff(text, { catalog: CATALOG_BOTOX, ai: botoxAi });
   }
-  for (const text of ['TCA Peel хaвдсaн', 'TCA Peel-ийн дараа халуунтай байна', 'Peel хэд вэ', 'TCA Pink хэд вэ', 'Pink, Chanel хэд вэ', 'TCA Peel ботокс хэд вэ',
-    'TCA Peel хэд хийлгэх вэ', 'Glutathione хэд вэ']) {
+  // «Botox хэд вэ» — бүтэн нэртэй ч үнийн үггүй (тоо / давтамж уу, үнэ үү) → ажилтанд; «Botox-ын үнэ хэд вэ» → загвар (доор)
+  await assertHandoff('Botox хэд вэ', { catalog: CATALOG_BOTOX, ai: botoxAi });
+  for (const text of ['TCA Peel хaвдсaн', 'TCA Peel-ийн дараа халуунтай байна', 'TCA Peel хэд вэ', 'Peel үнэ хэд вэ', 'TCA Pink үнэ хэд вэ', 'Pink, Chanel үнэ хэд вэ',
+    'TCA Peel ботокс үнэ хэд вэ', 'TCA Peel хэд хийлгэх вэ', 'Glutathione үнэ хэд вэ', 'TCA Peel хийдэггүй юу', 'TCA Peel-ийн тухай мэдээлэл өгөөч', 'Mono Thread үнэ хэд вэ',
+    'TCA Peel үнэтэй юу', 'ok TCA Peel үнэ хэд вэ']) {
     await assertHandoff(text);
   }
-  await assertHandoff('TCA Peel хэд вэ', { ai: { reply: 'Үнэ нь ₮250,000.', source_ids: ['service:pink'] } });
-  // Энгийн аюулгүй асуулт — AI-ийн хариу (кирилл мессежийн адил), загвар биш
-  const s = setup();
-  await s.post('TCA Peel-ийн үнэ хэд вэ');
-  assert.equal(s.sends.length, 1);
-  assert.ok(s.sends[0].text.includes(TCA_AI), s.sends[0].text);
-  assert.match(s.sends[0].text, LINK_RE);
-  const [d] = s.drafts();
-  assert.equal(d.route, 'auto_candidate');
-  assert.equal(d.replySource ?? null, null);
+  // AI-ийн зөрүү: өөр үйлчилгээ иш татсан, зохиосон үнэ, сэдэв зөрсөн, иш алга
+  await assertHandoff('TCA Peel-ийн үнэ хэд вэ', { ai: { reply: 'Үнэ нь ₮250,000.', source_ids: ['service:pink'] } });
+  await assertHandoff('TCA Peel-ийн үнэ хэд вэ', { ai: { source_ids: ['service:tca', 'service:pink'] } });
+  await assertHandoff('TCA Peel-ийн үнэ хэд вэ', { ai: { reply: 'TCA Peel ₮99,000.' } });
+  await assertHandoff('TCA Peel-ийн үнэ хэд вэ', { ai: { source_ids: [] } });
+  await assertHandoff('Танайд TCA Peel байгаа юу', { ai: { intent: 'price' } });
+  // Ойлгосон асуулт — каталогийн загвар (AI-ийн текст биш) + захиалгын холбоос; ноорогт AI-ийн текст (илгээгээгүй)
+  for (const [text, reply, ai] of [
+    ['TCA Peel-ийн үнэ хэд вэ', TCA, {}],
+    ['Сайн байна уу, TCA Peel хэр үнэтэй вэ?', TCA, {}],
+    ['Танайд TCA Peel байгаа юу', TCA_EXISTS, { intent: 'service_info', reply: 'Тийм, TCA Peel хийдэг.' }],
+    ['TCA Peel байгаа юу? Үнэ нь хэд вэ?', TCA_BOTH, {}],
+  ]) {
+    const s = setup({ ai });
+    await s.post(text);
+    assert.equal(s.sends.length, 1, text);
+    const sent = s.sends[0].text;
+    assert.ok(sent.startsWith(aiIntro('SkinAid')) && sent.includes(reply), `${text}: ${sent}`);
+    assert.ok(!sent.includes(ai.reply ?? TCA_AI), `${text}: AI-ийн текст явсан`);
+    assert.match(sent, LINK_RE);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.replySource, d.aiReply, d.wouldSend, d.sendStatus], ['auto_candidate', 'latin_catalog', ai.reply ?? TCA_AI, sent, 'sent'], text);
+  }
   const b = setup({ catalog: CATALOG_BOTOX, ai: botoxAi });
-  await b.post('Botox хэд вэ');
-  assert.ok(b.sends[0].text.includes(botoxAi.reply), b.sends[0].text);
+  await b.post('Botox-ын үнэ хэд вэ');
+  assert.ok(b.sends[0].text.includes('Манайд «Ботокс (Botox) тарилга» үйлчилгээний үнэ ₮350,000.'), b.sends[0].text);
+  assert.ok(!b.sends[0].text.includes(botoxAi.reply));
+});
+
+test('урсгал: AI-ийн хариунд нэмсэн өөр үйлчилгээ, баталгаагүй эмнэлзүйн зүйл (lint барьдаггүй) — латин / холимог мессежид ХЭЗЭЭ Ч явахгүй; бүхэлдээ кирилл хуучнаар', async () => {
+  const ai = { reply: `${TCA_AI}${CLAIMS}` };
+  for (const text of ['TCA Peel une hed ve', 'TCA Peel-ийн үнэ хэд вэ']) {
+    const s = setup({ ai });
+    await s.post(text);
+    assert.equal(s.sends.length, 1, text);
+    const sent = s.sends[0].text;
+    assert.ok(sent.includes(TCA), sent);
+    for (const bad of ['Pink', 'Өвдөлтгүй', 'жирэмсэн', TCA_AI]) assert.ok(!sent.includes(bad), `${text}: «${bad}» явсан`);
+    const [d] = s.drafts();
+    assert.deepEqual([d.replySource, d.aiReply], ['latin_catalog', ai.reply], 'AI-ийн текст ноорогт хянах зорилгоор л');
+  }
+  // Хамрах хүрээнээс гадуур (хуучнаар — тэмдэглэв): бүхэлдээ кирилл мессежид AI-ийн текст lint-ийн дараа явна
+  const c = setup({ ai });
+  await c.post('Пийлийн үнэ хэд вэ');
+  assert.ok(c.sends[0].text.includes(ai.reply), c.sends[0].text);
+  assert.equal(c.drafts()[0].replySource ?? null, null);
+});
+
+test('урсгал: тодорхой «ажилтантай ярих», кодын эрсдэлийн дохио холимог мессежид — ажилтанд (дохионы шалтгаантай), загвар ч AI-ийн текст ч явахгүй; урсгал эхлэхгүй', async () => {
+  for (const [text, signal, ai] of [
+    ['TCA Peel-ийн талаар ажилтантай ярих', 'human_request', {}],
+    ['TCA Peel үнэ хэд вэ, хүнтэй ярья', 'human_request', {}],
+    ['TCA Peel-ийн үнэ хэд вэ, жирэмсэн', 'sensitive_group', {}],
+    ['TCA Peel цаг авъя, жирэмсэн', 'sensitive_group', { intent: 'booking', reply: 'Мэдээж, цаг захиалъя.' }],
+  ]) {
+    assert.deepEqual(detectRiskSignals(text), [signal], text);
+    const s = setup({ ai });
+    await s.post(text);
+    assert.equal(s.sends.length, 1, text);
+    const sent = s.sends[0].text;
+    assert.ok(!sent.includes(ai.reply ?? TCA_AI) && !sent.includes('Манайд «') && !/https?:/.test(sent), `${text}: ${sent}`);
+    const [d] = s.drafts();
+    assert.deepEqual([d.route, d.replySource ?? null, d.scriptFlow ?? null, d.flowStart ?? null], ['handoff', null, null, null], text);
+    assert.ok(d.reasons.includes(`signal:${signal}`), `${text}: ${d.reasons}`);
+    assert.equal(s.fake.read(`messenger_threads/${HASH}`).state, 'human', text);
+  }
+  // Бүхэлдээ латин «ajiltantai yarih» — кодын дохиогүй ч загварын дүрэмд багтахгүй → ажилтанд (хуучнаар)
+  await assertHandoff('TCA Peel ajiltantai yarih');
+});
+
+test('урсгал: горим — сүүдэр (ноорог л, AI-ийн хариугаар), унтраалт / зогсоолт (AI дуудахгүй), туршилтын акаунт биш (илгээхгүй), бүгдэд (загвар), ажилтан ярьж буй (дуугүй)', async () => {
+  const text = 'TCA Peel-ийн үнэ хэд вэ';
+  for (const t of [text, 'TCA Peel une hed ve']) {
+    const sh = setup({ settings: { ...AUTO, mode: 'shadow' } });
+    await sh.post(t);
+    assert.equal(sh.sends.length, 0, t);
+    const [d] = sh.drafts();
+    assert.deepEqual([d.mode, d.route, d.replySource ?? null], ['shadow', 'auto_candidate', null], t);
+    assert.ok(d.wouldSend.includes(TCA_AI) && !d.wouldSend.includes(TCA), `${t}: сүүдэрт AI-ийн хариу ноорогт (үнэлгээ, eval хуучнаар)`);
+  }
+  for (const [label, settings] of [['унтраалт', { ...AUTO, mode: 'off' }], ['зогсоолт', { ...AUTO, killSwitch: true }]]) {
+    const s = setup({ settings });
+    await s.post(text);
+    assert.deepEqual([s.sends.length, s.claudeCalls()], [0, 0], label);
+  }
+  const na = setup({ settings: { ...AUTO, testThreads: [] } });
+  await na.post(text);
+  assert.equal(na.sends.length, 0, 'туршилтын акаунт биш');
+  const [nd] = na.drafts();
+  assert.equal(nd.replySource, 'latin_catalog');
+  assert.ok(nd.wouldSend.includes(TCA) && !nd.wouldSend.includes(TCA_AI), nd.wouldSend);
+  assert.notEqual(nd.sendStatus, 'sent');
+  const all = setup({ settings: { ...AUTO, autoAudience: 'all', testThreads: [] } });
+  await all.post(text);
+  assert.equal(all.sends.length, 1);
+  assert.ok(all.sends[0].text.includes(TCA) && !all.sends[0].text.includes(TCA_AI), all.sends[0].text);
+  const hu = setup({ thread: { state: 'human', humanSince: new Date(T0 - 2 * 3600_000), lastUserAt: new Date(T0 - 60_000) } });
+  await hu.post(text);
+  assert.deepEqual([hu.sends.length, hu.claudeCalls()], [0, 0], 'ажилтан ярьж буй');
 });
 
 test('урсгал: сүүдэр горимд юу ч илгээхгүй, загвар тавихгүй (үнэлгээ, eval өөрчлөгдөхгүй)', async () => {

@@ -7,12 +7,12 @@
  * LLM-ийн гаралт = САНАЛ. Илгээх, ноорог үлдээх, хүнд шилжүүлэх эсэхийг ЭНД код шийднэ:
  *   1. Ажилтан ярианд хариулж байвал (state human/paused) бот чимээгүй.
  *   2. Сэдэв (LLM эсвэл кодын дохио) эрсдэлтэй → хүнд. Кодын дохио LLM-ийн ангиллыг ДАРНА.
- *   2а. «Автомат» горимд код уншиж чадахгүй бичвэр (латин галиг, англи, бусад бичиг, кирилл үгэнд холилдсон латин үсэг) → хүнд:
- *       кодын дохио (2) зөвхөн кирилл үг таньдаг (scriptCheck). Хуучнаар: бүхэлдээ кирилл, аюулгүй мэнд; кирилл өгүүлбэр + ГАНЦ
- *       каталогийн мөрийн бүтэн латин нэр — кирилл үг бүр хаалттай жагсаалтаас, AI зөвхөн тэр мөрийг иш татсан бол
- *       (latin-catalog.js Б зам). ЦОР ГАНЦ латин үл хамаарал (latin-catalog.js А зам, decideReplyWithCatalog): бүхэлдээ латин,
- *       каталогийн ГАНЦ үйлчилгээг бүтэн нэрээр нь нэрлэсэн, код бүрэн ойлгосон үнэ / байгаа эсэхийн асуулт — хариу нь AI-ийн текст
- *       БИШ, каталогийн нэр + үнээс КОД бүтээсэн загвар. Доорх 3–6-ийн шалгалт AI-ийн хариунд ч, загварт ч хэвээр.
+ *   2а. «Автомат» горимд латин үсэгтэй бичвэр (латин галиг, англи, кирилл өгүүлбэр доторх латин нэр, кирилл үгэнд холилдсон латин
+ *       үсэг, бусад бичиг) → хүнд: кодын дохио (2) зөвхөн кирилл үг таньдаг (scriptCheck). Хуучнаар: бүхэлдээ кирилл, аюулгүй
+ *       мэнд / зөвшөөрөл («ok», «sain bn uu»). ЦОР ГАНЦ үл хамаарал (latin-catalog.js, decideReplyWithCatalog): каталогийн ГАНЦ
+ *       үйлчилгээг бүтэн латин нэрээр нь нэрлэсэн, код бүрэн ойлгосон үнэ / байгаа эсэхийн асуулт (бүхэлдээ латин эсвэл холимог) —
+ *       хариу нь AI-ийн текст БИШ, каталогийн нэр + үнээс КОД бүтээсэн загвар. Холимог «цаг захиалах» хүсэлтэд ЗӨВХӨН захиалгын
+ *       урсгалын алхам (decideReplyWithCatalog `flowOnly`, agent.js). Доорх 3–6-ийн шалгалт AI-ийн хариунд ч, загварт ч хэвээр.
  *   3. AI итгэл бага, хариу хоосон, мэдлэгт байхгүй ₮/% дүн, валютгүй дүн («25,000-аар», «50 мянгаар»), мэдлэгт
  *      байхгүй хөнгөлөлт/үнэгүй/бэлэг/хувь → хүнд (үнэ, санал ЗӨВХӨН мэдлэгээс; SkinAid аудит 2026-11-25).
  *      `facts` өгвөл (агент үргэлж өгнө): дүн, хувь, хөнгөлөлтийн үг ЗӨВХӨН ИШ ТАТСАН (source_ids) баримтаас; үгүйсгэсэн
@@ -27,8 +27,8 @@
  * Энэ нь зөвхөн БОДЛОГЫН зөвшөөрөл — жинхэнэ илгээлтийг ../outbound.js sendGuarded л шийднэ (үзэгчид, зогсоолт, 24 цаг…).
  */
 import { hasBlocking, lintDraft, moneyMentions, numberMentions, offerMentions, percentMentions } from '../guardrails.js';
-import { detectRiskSignals, foreignWords, hasCyrillicWord, hasMixedScriptWord, intentDef, isForeignScript, isIntent, SIGNAL_INTENT } from './intents.js';
-import { latinCatalogAnswer, latinCatalogCandidate, mixedCatalogSources, mixedCatalogText } from './latin-catalog.js';
+import { detectRiskSignals, foreignWords, hasCyrillicWord, hasMixedScriptWord, intentDef, isIntent, SIGNAL_INTENT } from './intents.js';
+import { latinCatalogAnswer, latinCatalogCandidate, mixedBookingFlow } from './latin-catalog.js';
 
 /** Үүнээс доош итгэлтэй саналыг хүнд шилжүүлнэ */
 export const CONFIDENCE_MIN = 0.7;
@@ -48,7 +48,7 @@ export const NO_SOURCE_REPLY_MAX = 400;
  *   catalogRows?: readonly import('./latin-catalog.js').LatinCatalogRow[] }} PolicyInput
  *   knownNumbers — мэдлэгийн текстэд байгаа тоо (үйлчилгээний нэр «Glutathione 1200» г.м.); knowledgeText — мэдлэгийн
  *   бүх текст (хөнгөлөлт/бэлэг гэх үг мэдлэгт байгаа эсэхийг шалгахад); catalogRows — үйлчилгээ / багцын бүтэцтэй мөр
- *   (catalog-safe.js `catalogRows`; байхгүй бол «Автомат» горимд кирилл биш үгтэй мессеж бүр ажилтанд — fail-closed)
+ *   (catalog-safe.js `catalogRows`; байхгүй бол «Автомат» горимд латин үсэгтэй мессеж бүр ажилтанд — fail-closed)
  * @typedef {{ route: import('./labels.js').SocialRoute, delivery: 'none'|'send', intent: import('./intents.js').SocialIntent,
  *   signals: import('./intents.js').RiskSignal[], reasons: string[], lint: import('../guardrails.js').LintIssue[],
  *   sourceIds: string[] }} PolicyDecision
@@ -88,27 +88,18 @@ export function resolveIntent(llmIntent, signals) {
 }
 
 /**
- * Мессежийн бичвэрийг код уншиж чадах эсэх («Автомат» горимын хил, 2а). `readable` = үнэн (хуучнаар — AI-ийн хариу + бусад шалгалт):
- *   · кирилл биш үг огт алга, кирилл үгэнд латин үсэг холилдоогүй — бүхэлдээ кирилл, эсвэл аюулгүй мэнд / талархал («sain bn uu»,
- *     «ok», «hi» — HARMLESS_FOREIGN); `serviceId` = null;
- *   · холимог: кирилл үг бий БӨГӨӨД мессеж latin-catalog.js `mixedCatalogText`-ийн хаалттай дүрэмд багтана — латин токенууд нийлээд
- *     ГАНЦ үйлчилгээ / багцын бүтэн нэр (мөр хооронд үг холихгүй; мэдлэгийн нийлүүлсэн текстийн дурын үг БИШ), кирилл үг бүр
- *     хаалттай жагсаалт эсвэл тэр мөрийн нэрийн үг («Botox халуунтай байна» → худал: кодын дохио «халуунтай»-г барьдаггүй);
- *     хуучин шалгалтыг (isForeignScript) ч давна — энэ хил түүнээс ЗӨВХӨН хатуу. `serviceId` = тэр мөр (decideReply AI-ийн ишийг
- *     түүнтэй тулгана — mixedCatalogSources).
- * `readable` худал бол латин каталогийн үл хамаарал (latin-catalog.js А зам) л — эс бөгөөс `foreign_script` (хяналт 2026-12-20:
- * мэдлэгт байдаг латин үгсээс бүтсэн бүхэлдээ латин / холимог мессеж өмнө нь шалгалтыг бүхэлд нь алгасдаг байв).
- * @param {{ userText: string, knowledgeText?: string, catalogRows?: PolicyInput['catalogRows'] }} input
- * @returns {{ readable: boolean, serviceId: string|null, why: string }}  why — оношлогоо (latin | mixedCatalogText-ийнх | foreign)
+ * Мессежийн бичвэрийг код уншиж чадах эсэх («Автомат» горимын хил, 2а). `readable` = үнэн (хуучнаар — AI-ийн хариу + бусад
+ * шалгалт): кирилл биш үг огт алга (аюулгүй мэнд / зөвшөөрлийн үгээс бусад — «ok», «sain bn uu», intents.js HARMLESS_FOREIGN),
+ * кирилл үгэнд латин үсэг холилдоогүй. Бусад бүх мессеж (бүхэлдээ латин, кирилл өгүүлбэр + латин нэр) — латин каталогийн үл
+ * хамаарал (latin-catalog.js — загвар хариу) л, эс бөгөөс `foreign_script`. Мэдлэгийн НИЙЛҮҮЛСЭН текстийн латин үгийг «танигдсан»
+ * гэж үзэхгүй (хяналт 2026-12-20: тийм үгсээс бүтсэн латин / холимог мессеж өмнө нь шалгалтыг бүхэлд нь алгасдаг байв), холимог
+ * мессежид AI-ийн чөлөөт текст явахгүй (2026-12-20: нэмсэн өөр үйлчилгээ, баталгаагүй зүйлийг lint барьдаггүй).
+ * @param {{ userText: string }} input
+ * @returns {{ readable: boolean, why: string }}  why — оношлогоо: '' | latin (кирилл үггүй) | mixed (кирилл + латин / холимог үг)
  */
-export function scriptCheck({ userText, knowledgeText, catalogRows }) {
-  const foreign = foreignWords(userText);
-  if (!foreign.length && !hasMixedScriptWord(userText)) return { readable: true, serviceId: null, why: '' };
-  if (!hasCyrillicWord(userText)) return { readable: false, serviceId: null, why: 'latin' };
-  const m = mixedCatalogText({ text: userText, rows: catalogRows });
-  if (!m.ok || !m.serviceId) return { readable: false, serviceId: null, why: m.why };
-  if (isForeignScript(userText, knowledgeText)) return { readable: false, serviceId: null, why: 'foreign' };
-  return { readable: true, serviceId: m.serviceId, why: '' };
+export function scriptCheck({ userText }) {
+  if (!foreignWords(userText).length && !hasMixedScriptWord(userText)) return { readable: true, why: '' };
+  return { readable: false, why: hasCyrillicWord(userText) ? 'mixed' : 'latin' };
 }
 /** scriptCheck-ийн `readable` (тест, оношлогоо) @param {Parameters<typeof scriptCheck>[0]} input */
 export const readableScript = (input) => scriptCheck(input).readable;
@@ -138,18 +129,14 @@ export function decideReply(input) {
   if (intentDef(intent).risk === 'human') human.push(`intent_human:${intent}`);
   else if (isIntent(p.intent) && llmDef.risk === 'human') human.push(`intent_human:${llmDef.key}`);
   for (const s of signals) if (s !== 'injection') human.push(`signal:${s}`);
-  // «Автомат» горим: кирилл биш (латин галиг, англи…) мессежид кодын эрсдэлийн дохио ажилладаггүй — AI-ийн ангилалд дан
-  // найдаж шууд хариулахгүй, ажилтанд (аудит 2026-11-26). Сүүдэрт ноорог хэвээр (үнэлгээ, eval өөрчлөгдөхгүй).
-  // Кирилл өгүүлбэр доторх ГАНЦ каталогийн мөрийн бүтэн латин нэр (брэнд) саад биш — кирилл үг бүр хаалттай жагсаалтаас, AI-ийн иш
-  // зөвхөн тэр мөр (scriptCheck, mixedCatalogSources: өөр үйлчилгээний хүчинтэй ишээр «нэг үйлчилгээ» гэж хариулахгүй).
-  // Үл хамаарал (2026-12-20): каталогийн ГАНЦ үйлчилгээний код бүрэн ойлгосон латин асуулт + хариу = каталогаас КОД бүтээсэн
-  // загвар (latin-catalog.js; загварыг decideReplyWithCatalog тавина) — бусад шалгалт (доор) хэвээр; нөхцөл нэг л биелэхгүй бол ажилтанд.
-  if (input.mode === 'auto') {
-    const script = scriptCheck(input);
-    const ok = script.readable
-      ? !script.serviceId || mixedCatalogSources({ serviceId: script.serviceId, intent, aiIntent: p.intent, sourceIds }).ok
-      : latinCatalogAnswer({ text: input.userText, rows: input.catalogRows, intent, aiIntent: p.intent, signals, reply, sourceIds }).ok;
-    if (!ok) human.push('foreign_script');
+  // «Автомат» горим: латин үсэгтэй (латин галиг, англи, кирилл өгүүлбэр + латин нэр…) мессежид кодын эрсдэлийн дохио бүрэн
+  // ажилладаггүй — AI-ийн ангилалд дан найдаж шууд хариулахгүй, ажилтанд (аудит 2026-11-26). Сүүдэрт ноорог хэвээр (үнэлгээ, eval
+  // өөрчлөгдөхгүй). Үл хамаарал (2026-12-20): каталогийн ГАНЦ үйлчилгээний код бүрэн ойлгосон үнэ / байгаа эсэхийн асуулт (бүхэлдээ
+  // латин эсвэл холимог) + хариу = каталогаас КОД бүтээсэн загвар (latin-catalog.js; загварыг decideReplyWithCatalog тавина) — AI-ийн
+  // чөлөөт текст хэзээ ч биш; бусад шалгалт (доор) хэвээр; нөхцөл нэг л биелэхгүй бол ажилтанд.
+  if (input.mode === 'auto' && !scriptCheck(input).readable
+    && !latinCatalogAnswer({ text: input.userText, rows: input.catalogRows, intent, aiIntent: p.intent, signals, reply, sourceIds }).ok) {
+    human.push('foreign_script');
   }
   if (p.needs_human) human.push('llm_needs_human');
   if (!(Number(p.confidence) >= CONFIDENCE_MIN)) human.push('low_confidence');
@@ -180,25 +167,31 @@ export function decideReply(input) {
 
 /**
  * decideReply + латин каталогийн загвар хариу («Автомат» горим). AI-ийн хариу ЗӨВХӨН `foreign_script`-ээр ажилтанд очих байсан,
- * мессеж нь каталогийн ГАНЦ үйлчилгээний код бүрэн ойлгосон латин асуулт бол (latin-catalog.js) AI-ийн чөлөөт текстийн ОРОНД
- * каталогийн нэр + үнээс КОД бүтээсэн загварыг шалгана. Нөхцөл:
+ * мессеж нь каталогийн ГАНЦ үйлчилгээний код бүрэн ойлгосон үнэ / байгаа эсэхийн асуулт бол (latin-catalog.js — бүхэлдээ латин
+ * эсвэл холимог) AI-ийн чөлөөт текстийн ОРОНД каталогийн нэр + үнээс КОД бүтээсэн загварыг шалгана. Нөхцөл:
  *   · AI-ийн ӨӨРИЙН хариу foreign_script-ээс бусад БҮХ шалгалтыг давна (сүүдрийн дүрмээр — дохио, итгэл, needs_human, зохиосон
  *     үнэ / хувь / санал, lint, иш, injection): AI эргэлзсэн / буруу бичсэн шинж = эргэлзээ → ажилтанд;
  *   · загвар хариу «Автомат» горимын БҮХ шалгалтыг давна (латин нөхцөл, иш, дүн, lint…).
  * Аль нэг нь биелэхгүй бол анхны шийдвэр (ажилтанд). Буцаах `proposal` = шалгагдсан (илгээгдэх) санал — дуудагч ЗӨВХӨН түүний
  * `reply`-г илгээнэ (agent.js); AI-ийн текст энэ замаар хэзээ ч явахгүй.
- * @param {PolicyInput} input @returns {{ decision: PolicyDecision, proposal: AgentProposal, constrained: boolean }}
+ * `flowOnly` — холимог «цаг захиалах» хүсэлт (latin-catalog.js mixedBookingFlow; AI-ийн өөрийн хариу мөн бусад бүх шалгалтыг давсан):
+ * шийдвэр ажилтанд ХЭВЭЭР; agent.js ЗӨВХӨН чатаар цаг захиалах урсгалын (кодын) алхам эхэлбэл түүнийг илгээнэ, AI-ийн текстийг биш.
+ * @param {PolicyInput} input @returns {{ decision: PolicyDecision, proposal: AgentProposal, constrained: boolean, flowOnly: boolean }}
  */
 export function decideReplyWithCatalog(input) {
   const decision = decideReply(input);
-  const keep = { decision, proposal: input.proposal, constrained: false };
+  const keep = { decision, proposal: input.proposal, constrained: false, flowOnly: false };
   if (input.mode !== 'auto' || decision.route !== 'handoff' || !decision.reasons.includes('foreign_script')) return keep;
-  const c = latinCatalogCandidate({ text: input.userText, rows: input.catalogRows });
-  if (!c.ok) return keep;
   if (decideReply({ ...input, mode: 'shadow' }).route !== 'auto_candidate') return keep;
-  const proposal = { ...input.proposal, reply: c.reply };
-  const constrained = decideReply({ ...input, proposal });
-  return constrained.route === 'auto_candidate' ? { decision: constrained, proposal, constrained: true } : keep;
+  const c = latinCatalogCandidate({ text: input.userText, rows: input.catalogRows });
+  if (c.ok) {
+    const proposal = { ...input.proposal, reply: c.reply };
+    const constrained = decideReply({ ...input, proposal });
+    return constrained.route === 'auto_candidate' ? { decision: constrained, proposal, constrained: true, flowOnly: false } : keep;
+  }
+  const flow = mixedBookingFlow({ text: input.userText, rows: input.catalogRows, intent: decision.intent, aiIntent: input.proposal?.intent,
+    sourceIds: decision.sourceIds });
+  return flow.ok && decision.signals.length === 0 ? { ...keep, flowOnly: true } : keep;
 }
 
 const HUMAN_REASON_SET = new Set(['none', 'no_availability', 'risk', 'other']);
