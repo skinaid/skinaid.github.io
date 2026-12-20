@@ -40,8 +40,11 @@ export const TEST_THREADS_MAX = 10;
 /**
  * Чатаар цаг захиалах (messenger_settings/main.chatBooking; firestore.rules, admin/messenger-lib.js-тэй ИЖИЛ). Анхдагч = off.
  * `test` — «Автомат» бүгдэд нээлттэй үед ч захиалга зөвхөн туршилтын акаунтад.
+ * `site_test` — ЧАТАД ЗАХИАЛГА ҮҮСГЭХГҮЙ: зөвхөн туршилтын акаунтад үйлчилгээ → сул өдрүүдийг харуулж, сонгосон өдрийг (үйлчилгээ +
+ *   өдөр л) сайтын захиалгын хэсэг рүү холбоосоор шилжүүлнэ (settings-logic.js siteHandoffLive). `bookingLive` үүнд ҮРГЭЛЖ false —
+ *   чатын захиалга, төлбөрийн алхам, «Төлбөр шалгах»-ын үл хамаарах зам нээгдэхгүй. Бүх хүнд нээх хувилбар зориуд БАЙХГҮЙ.
  */
-export const CHAT_BOOKING_MODES = Object.freeze(['off', 'test', 'all']);
+export const CHAT_BOOKING_MODES = Object.freeze(['off', 'test', 'all', 'site_test']);
 export const socialModeText = (mode) => SOCIAL_MODE_TEXT[mode]?.label ?? String(mode);
 
 /** Код шийдсэн чиглэл */
@@ -120,6 +123,7 @@ export const SEND_REASON_TEXT = Object.freeze({
   kill_switch: 'яаралтай зогсоолт асаалттай',
   audience: 'туршилтын акаунт биш',
   booking_off: 'чатаар цаг захиалах унтраалттай',
+  site_off: '«сул өдөр → сайт» унтраалттай / энэ ярианд хамаарахгүй',
   standby: 'яриаг өөр апп (Page Inbox) эзэмшиж байна',
   human_active: 'ажилтан энэ ярианд хариулж байна',
   window: '24 цагийн хариулах хугацаа дууссан',

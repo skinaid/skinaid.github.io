@@ -23,6 +23,78 @@ const IDEM_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HM_RE = /^\d{2}:\d{2}$/;
+/* ---------- Хатуу шалгалт (`availability({ strict: true })` — ЗӨВХӨН «Сул өдөр → сайт», engine.js showSiteDays) ---------- */
+// Гэрээ = UB Beauty main 395f7696 (2026-12-18; энэ машин дээрх хуулбараас уншсан, шинээр татаагүй):
+// src/app/api/v1/web/availability/route.ts, src/lib/availability.ts getAvailability, src/lib/slots.ts computeSlots —
+//   { service_id: <илгээсэн id>, doctor_id: <илгээсэн id, жижиг үсгээр> | null (шүүлтгүй хүсэлт), duration_min: <бүхэл>,
+//     timezone: 'Asia/Ulaanbaatar', days: from..to өдөр БҮР (сул цаггүй өдөр ч хоосон slots-тай), өсөх дарааллаар —
+//     [{ date, slots: [{ start: UTC ISO (toISOString), end: start + duration_min, label: УБ «HH:mm» }] }] }
+
+/** Оффсеттэй ISO агшин (Z эсвэл ±HH:MM; гэрээ = toISOString «…Z») — огноо, цаг, оффсет бүр бодит утгатай */
+const INSTANT_RE = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
+const UB_PARTS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ulaanbaatar', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const isCalendarDay = (v) => {
+  if (typeof v !== 'string' || !YMD_RE.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+};
+const nextDay = (ymd) => new Date(Date.parse(`${ymd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+/** @returns {number|null} агшин (мс) — буруу хэлбэр, бодит бус огноо (2026-02-30) бол null */
+const instant = (v) => {
+  const m = typeof v === 'string' && v.length <= 40 ? INSTANT_RE.exec(v) : null;
+  if (!m || !isCalendarDay(m[1])) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+const ubLocal = (t) => {
+  const p = Object.fromEntries(UB_PARTS.formatToParts(t).map(({ type, value }) => [type, value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
+};
+
+/**
+ * Сул цагийн хариуг гэрээгээр ХАТУУ шалгана: аль нэг нь зөрвөл бүхэлд нь UbError('INTERNAL') — дуудагч хариуцсан ажилтанд
+ * шилжүүлнэ (дутуу, тасарсан, эргэлзээтэй хариугаар сул өдөр ХАРУУЛАХГҮЙ). Ердийн (strict-гүй) уншилт хэвээр (буруу мөрийг алгасна).
+ *   · `service_id` = асуусан id; `doctor_id` талбар ЗААВАЛ — асуусан id, мэргэжилтэнгүй (шүүлтгүй) хүсэлтэд ЯГ null;
+ *     `timezone` = 'Asia/Ulaanbaatar'; `duration_min` = эерэг бүхэл тоо (≤ 24 цаг);
+ *   · `days` = from..to өдөр БҮР, яг энэ дарааллаар (дутуу / илүү / давхардсан / холилдсон = тасарсан хариу);
+ *   · цаг бүр: `start`, `end` (оффсеттэй ISO), `label` (HH:MM); end − start = duration_min минут; `start`-ийн Улаанбаатарын өдөр =
+ *     тэр өдөр, цаг = `label`; өдөр доторх цагууд хатуу өсөх дарааллаар.
+ * @returns {{ date: string, slots: { start: string, label: string }[] }[]}  (ердийн уншилттай ижил хэлбэр)
+ */
+function strictAvailability(json, { serviceId, doctorId, from, to }) {
+  const bad = () => new UbError('INTERNAL', 200);
+  const sameId = (v, want) => typeof v === 'string' && UUID_RE.test(v) && v.toLowerCase() === String(want).toLowerCase();
+  if (!obj(json)) throw bad();
+  if (!sameId(json.service_id, serviceId)) throw bad();
+  if (!Object.hasOwn(json, 'doctor_id') || (doctorId ? !sameId(json.doctor_id, doctorId) : json.doctor_id !== null)) throw bad();
+  if (json.timezone !== 'Asia/Ulaanbaatar') throw bad();
+  const dur = json.duration_min;
+  if (!Number.isInteger(dur) || dur <= 0 || dur > 24 * 60) throw bad();
+  if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) throw bad();
+  const want = [];
+  for (let d = from; d <= to; d = nextDay(d)) {
+    want.push(d);
+    if (want.length > 31) throw bad();
+  }
+  if (!Array.isArray(json.days) || json.days.length !== want.length) throw bad();
+  return json.days.map((d, i) => {
+    const o = obj(d);
+    if (!o || o.date !== want[i] || !Array.isArray(o.slots)) throw bad();
+    let prev = -Infinity;
+    const slots = o.slots.map((s) => {
+      const x = obj(s);
+      const t = instant(x?.start);
+      const e = instant(x?.end);
+      if (t === null || e === null || typeof x.label !== 'string' || !HM_RE.test(x.label)) throw bad();
+      if (e - t !== dur * 60_000 || t <= prev) throw bad();
+      prev = t;
+      const local = ubLocal(t);
+      if (local.date !== o.date || local.hm !== x.label) throw bad();
+      return { start: x.start, label: x.label };
+    });
+    return { date: o.date, slots };
+  });
+}
 const CODE_RE = /^[A-Z_]{2,40}$/;
 const PAY_STATUS = new Set(['pending', 'paid', 'expired', 'cancelled', 'refund_required']);
 
@@ -208,12 +280,14 @@ export function createUbClient(deps = {}) {
       });
     },
 
-    /** Нэг ажилтны сул цаг (≤ 14 хоног). Кэшлэхгүй — цаг минут тутам өөрчлөгдөнө. */
-    async availability({ serviceId, doctorId, from, to }) {
+    /** Нэг ажилтны сул цаг (≤ 14 хоног). Кэшлэхгүй — цаг минут тутам өөрчлөгдөнө. `strict` — хатуу шалгалт (strictAvailability;
+     *  зөвхөн «Сул өдөр → сайт»); анхдагч уншилт өмнөхөөрөө (буруу мөрийг чимээгүй алгасна). */
+    async availability({ serviceId, doctorId, from, to, strict = false }) {
       if (!UUID_RE.test(String(serviceId)) || !YMD_RE.test(String(from)) || !YMD_RE.test(String(to ?? from))) throw new UbError('VALIDATION', 0);
       const q = new URLSearchParams({ service_id: String(serviceId).toLowerCase(), from: String(from), to: String(to ?? from) });
       if (doctorId && UUID_RE.test(String(doctorId))) q.set('doctor_id', String(doctorId).toLowerCase());
       const { json } = await call('GET', `/availability?${q}`);
+      if (strict === true) return strictAvailability(json, { serviceId, doctorId: doctorId && UUID_RE.test(String(doctorId)) ? doctorId : null, from: String(from), to: String(to ?? from) });
       const days = [];
       for (const d of Array.isArray(json.days) ? json.days : []) {
         const o = obj(d);

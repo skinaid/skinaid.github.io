@@ -346,7 +346,8 @@ test('sendGuarded: хамгаалалт бүр — аль нэг нөхцөл ү
   const r2 = await edge.outbound.sendGuarded(guarded(edge, { thread: { state: 'bot', lastUserAt: new Date(T0 - SEND_WINDOW_MS + 1000), sendDay: today, sendDayCount: THREAD_DAILY_SEND_MAX - 1 } }));
   assert.equal(r2.sent, true);
   assert.equal(r2.threadFields.sendDayCount, THREAD_DAILY_SEND_MAX);
-  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay']);
+  // 'site' — «сул өдөр → сайт»-ын алхам (siteHandoffLive-аар тусдаа хаалттай; messenger-site-handoff.test.mjs)
+  assert.deepEqual([...SEND_KINDS], ['reply', 'handoff', 'media', 'booking', 'pay', 'site']);
   assert.deepEqual([...SEND_STATUSES], ['sending', 'sent', 'failed', 'skipped']);
 });
 

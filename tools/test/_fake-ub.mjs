@@ -204,7 +204,8 @@ export function createFakeUb(opt = {}) {
       if (st.doctors.length && !did) return fail(422, 'DOCTOR_REQUIRED');
       if (did && !eligible(sid).some((d) => d.id === did)) return fail(422, 'DOCTOR_UNAVAILABLE');
       const days = [];
-      for (let d = from; d <= to; d = addDays(d, 1)) if (d >= today) days.push({ date: d, slots: slotsFor(did, d).map((s) => ({ ...s, end: s.start })) });
+      // Гэрээ (UB Beauty route.ts): end = start + duration_min (хатуу шалгалт — ub-client strictAvailability — тулгана)
+      for (let d = from; d <= to; d = addDays(d, 1)) if (d >= today) days.push({ date: d, slots: slotsFor(did, d).map((s) => ({ ...s, end: new Date(Date.parse(s.start) + svc.duration_min * 60_000).toISOString() })) });
       return json(200, { service_id: sid, doctor_id: did, duration_min: svc.duration_min, timezone: 'Asia/Ulaanbaatar', days });
     }
 

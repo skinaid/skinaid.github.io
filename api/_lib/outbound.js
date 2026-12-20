@@ -24,7 +24,8 @@
  *      хариулсан (echo түгжээ хүлээгээд pending үлдсэн), эсвэл яриаг өөр апп авсан бол → 'human_active' (ажилтны дээгүүр
  *      хариулахгүй). Meta-ийн автомат хариу (≤ 8 с), манай ботын өөрийн echo саад биш.
  *   6. Таг: ярианд УБ өдөрт ≤ THREAD_DAILY_SEND_MAX; нийт өдөрт ≤ DAILY_SEND_MAX (гогцоо, халдлагын таслуур).
- *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media | booking | pay (чатаар цаг захиалах алхам,
+ *   7. Текст хоосон биш, ≤ 2000, `{хувьсагч}`-гүй; төрөл reply | handoff | media | booking | pay | site («сул өдөр → сайт»-ын алхам —
+ *      нэмж `siteHandoffLive`; үгүй бол 'site_off'; чатын захиалгын хаалтаас тусдаа) (чатаар цаг захиалах алхам,
  *      төлбөрийн төлөв — нэмж `bookingLive`: захиалга асаалттай, үзэгчид таарсан; үгүй бол 'booking_off'). Мессежийн ХЭЛБЭР (quick reply ≤ 13,
  *      гарчиг ≤ 20, товчтой загварын текст ≤ 640, ≤ 3 товч — meta-send.js buildMessage) эзэмшихээс ӨМНӨ шалгагдана: буруу
  *      хэлбэр event-ийн ганц хариуг «идэхгүй».
@@ -51,7 +52,7 @@ import { classifyEchoWhy, echoFingerprint } from './social/conversation-logic.js
 import { MetaApiError } from './social/meta-client.js';
 import { metaConfig } from './social/meta-config.js';
 import { buildMessage, createMetaSender } from './social/meta-send.js';
-import { bookingLive, isLive, isThreadId } from './social/settings-logic.js';
+import { bookingLive, isLive, isThreadId, siteHandoffLive } from './social/settings-logic.js';
 
 /** Meta-ийн 24 цагийн цонхноос 30 минутын нөөцтэй */
 export const SEND_WINDOW_MS = 23.5 * 3600_000;
@@ -59,7 +60,7 @@ export const SEND_WINDOW_MS = 23.5 * 3600_000;
 export const THREAD_DAILY_SEND_MAX = 40;
 /** Нийт өдөрт илгээх оролдлогын дээд тоо (таслуур) */
 export const DAILY_SEND_MAX = 500;
-export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media', 'booking', 'pay']);
+export const SEND_KINDS = Object.freeze(['reply', 'handoff', 'media', 'booking', 'pay', 'site']);
 /** Чатаар цаг захиалахын төрлүүд — «Чатаар цаг захиалах» асаалттай, энэ ярианд зөвшөөрөгдсөн үед л */
 const BOOKING_KINDS = new Set(['booking', 'pay']);
 export const SEND_TEXT_MAX = 2000;
@@ -130,6 +131,10 @@ export function createOutbound(deps) {
     if (!isThreadId(input.psidHash) || !isLive(settings, input.psidHash)) return no('audience');
     // Захиалгын алхам: «Чатаар цаг захиалах» асаалттай, энэ ярианд зөвшөөрөгдсөн үед л (Claude/UB бодож байх хооронд унтраасан бол явахгүй)
     if (BOOKING_KINDS.has(input.kind) && !bookingLive(settings, input.psidHash)) return no('booking_off');
+    // «Сул өдөр → сайт»-ын алхам ('site'): ЗӨВХӨН siteHandoffLive (chatBooking 'site_test' + туршилтын акаунт). Чатын захиалгын
+    // (`booking`, `pay`) хаалтаас тусдаа — энэ горим тэдгээрийг нээхгүй; доорх бүх нөхцөл (standby, ажилтных / зогсоолт, цонх, хуучирсан
+    // мессеж, таг, 5б) адилхан үйлчилнэ. Ажилтных ярианд явах үл хамаарах зам зөвхөн `pay`-д — 'site' хэзээ ч үгүй
+    if (input.kind === 'site' && !siteHandoffLive(settings, input.psidHash)) return no('site_off');
 
     if (input.standby === true) return no('standby');
     const thread = input.thread && typeof input.thread === 'object' ? input.thread : {};

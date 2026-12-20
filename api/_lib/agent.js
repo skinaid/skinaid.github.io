@@ -257,8 +257,10 @@ export function createAgent(deps) {
     return { text: compose(flow.text), stored: compose(flow.storeText ?? flow.text), quickReplies: (withDisclosure && !plain ? withHumanQuick(flow) : flow).quickReplies ?? [] };
   };
   /** `kind` — илгээх төрлийг дуудагч заасан (ажилтных ярианд: 'pay' — буцаан олголтын мэдэгдэл ч ярианы төлвийг хөндөхгүй) */
+  // «Сул өдөр → сайт»-ын алхам (engine site* — `sendKind: 'site'`) өөрийн хаалттай төрлөөр (outbound.js siteHandoffLive) — чатын
+  // захиалгын 'booking' болж хэзээ ч явахгүй (тэр нь энэ горимд 'booking_off')
   const flowSend = (flow, t, kind = null) => ({
-    kind: kind ?? (flow.handoff ? 'handoff' : 'booking'), text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
+    kind: kind ?? (flow.handoff ? 'handoff' : flow.sendKind === 'site' ? 'site' : 'booking'), text: t.text, ...(t.stored !== t.text ? { storeText: t.stored } : {}),
     quickReplies: t.quickReplies, ...(flow.buttons ? { buttons: flow.buttons } : {}), onSent: flow.onSent ?? {},
   });
   /** Ноорогт бичих товчны гарчгууд = ИЛГЭЭГДЭХ товчнууд (утасны товч гарчиггүй — Meta өөрөө тавина) */
@@ -522,7 +524,8 @@ export function createAgent(deps) {
         if (fs && softBooking) {
           // Шинээр эхэлсэн: асуултын хариу болж уншигдах танилцуулга + буруу таарсан үеийн гарц. Идэвхтэй урсгал: алхмыг
           // чимээгүй давтахгүй — ажилтанд хүрэх замыг нэрлэнэ (төлөгдсөн / дууссан төлбөрийн хариунд хэрэггүй: товчгүй, «Ажилтантай ярих»-тай)
-          if (!flow.active) fs = withSuffix(withNotice(fs, NOTICE.available), NOTICE.existingHelp);
+          // («Сул өдөр → сайт»-ын алхамд «шууд захиалах» гэж хэлэхгүй — чатаар цаг барихгүй)
+          if (!flow.active) fs = withSuffix(withNotice(fs, fs.sendKind === 'site' ? NOTICE.siteAvailable : NOTICE.available), NOTICE.existingHelp);
           else if (fs.buttons || flow.step !== 'pay') fs = withSuffix(fs, NOTICE.askStaff);
           // «Ажилтантай ярих» товч — танилцуулгын мөргүй мессежид ч (танилцуулгатайд flowTexts нэмдэг; давхардахгүй)
           fs = withHumanQuick(fs);

@@ -103,8 +103,8 @@ export function normalizeSettings(d) {
     // 'all'-оос бусад бүх утга = 'test' (fail-closed); жагсаалт: зөвхөн ярианы id, давхардалгүй, ≤ TEST_THREADS_MAX
     autoAudience: s.autoAudience === 'all' ? 'all' : 'test',
     testThreads: [...new Set((Array.isArray(s.testThreads) ? s.testThreads : []).filter(isThreadId))].slice(0, TEST_THREADS_MAX),
-    // Чатаар цаг захиалах: 'test' | 'all'-оос бусад бүх утга = 'off' (fail-closed) — settings-logic.js-тэй ИЖИЛ
-    chatBooking: s.chatBooking === 'test' || s.chatBooking === 'all' ? s.chatBooking : 'off',
+    // Чатаар цаг захиалах: 'test' | 'all' | 'site_test'-ээс бусад бүх утга = 'off' (fail-closed) — settings-logic.js-тэй ИЖИЛ
+    chatBooking: isChatBookingOn(s.chatBooking) ? s.chatBooking : 'off',
   };
 }
 
@@ -116,7 +116,11 @@ export const CHAT_BOOKINGS = [
   { key: 'off', label: 'Унтраалттай', hint: 'AI цаг захиалахгүй — сайтын «Цаг захиалах» холбоосыг л өгнө.' },
   { key: 'test', label: 'Зөвхөн туршилтын акаунт', hint: 'Туршилтын акаунтад л чатаар цаг захиална. Анхаар: жинхэнэ захиалга UB Beauty-ийн календарьт үүснэ.' },
   { key: 'all', label: 'AI шууд хариулдаг бүх хүн', hint: 'AI шууд хариулдаг үйлчлүүлэгч бүрд чатаар цаг захиалж өгнө (сул цаг, QPay урьдчилгаа — сайттай ижил).' },
+  // «Сул өдөр → сайт» — зөвхөн туршилт (бүх хүнд нээх хувилбаргүй); bookingLive-ээс тусдаа (settings-logic.js siteHandoffLive)
+  { key: 'site_test', label: 'Туршилт: сул өдөр → сайт', hint: 'Зөвхөн туршилтын акаунтад: AI сул цагтай харагдаж буй өдрүүдийг харуулж, үйлчилгээ + өдрийг SkinAid-ийн сайт руу холбоосоор дамжуулна. Чатад цаг барихгүй, төлбөр авахгүй — үйлчлүүлэгч сайтаар өөрөө захиална.' },
 ];
+/** Унтраалттай биш (хадгалагдах) захиалгын горим эсэх */
+export const isChatBookingOn = (v) => v === 'test' || v === 'all' || v === 'site_test';
 /** Захиалгын урсгалын алхам (ноорогийн `flow.step`) → нэр */
 export const FLOW_STEP_TEXT = {
   cat: 'ангилал', svc: 'үйлчилгээ', confirmSvc: 'үйлчилгээ баталгаажуулах', day: 'өдөр', staff: 'мэргэжилтэн', time: 'цаг', name: 'нэр',
@@ -145,6 +149,12 @@ export function isBookingLiveThread(settings, threadId) {
   if (!isLiveThread(settings, threadId)) return false;
   if (settings.chatBooking === 'all') return true;
   return settings.chatBooking === 'test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(threadId);
+}
+
+/** Энэ ярианд «сул өдөр → сайт» ажиллах эсэх — api/_lib/social/settings-logic.js siteHandoffLive-тэй ИЖИЛ (зөвхөн туршилтын акаунт) */
+export function isSiteHandoffThread(settings, threadId) {
+  if (!isLiveThread(settings, threadId)) return false;
+  return settings.chatBooking === 'site_test' && Array.isArray(settings.testThreads) && settings.testThreads.includes(threadId);
 }
 
 /** Бот энэ ярианд ШУУД хариулах эсэх — api/_lib/social/settings-logic.js isLive-тэй ИЖИЛ */
@@ -178,7 +188,7 @@ export function settingsDoc(n) {
   const d = { mode: n.mode, killSwitch: n.killSwitch, monthlyRunCap: n.monthlyRunCap, monthlyCostCapUsd: n.monthlyCostCapUsd };
   if (n.autoAudience === 'all') d.autoAudience = 'all';
   if (n.testThreads.length) d.testThreads = [...n.testThreads];
-  if (n.chatBooking === 'test' || n.chatBooking === 'all') d.chatBooking = n.chatBooking;
+  if (isChatBookingOn(n.chatBooking)) d.chatBooking = n.chatBooking;
   return d;
 }
 
@@ -201,6 +211,7 @@ export const SEND_REASON_TEXT = {
   kill_switch: 'яаралтай зогсоолт асаалттай',
   audience: 'туршилтын акаунт биш',
   booking_off: 'чатаар цаг захиалах унтраалттай',
+  site_off: '«сул өдөр → сайт» унтраалттай / энэ ярианд хамаарахгүй',
   standby: 'яриаг өөр апп (Page Inbox) эзэмшиж байна',
   human_active: 'ажилтан энэ ярианд хариулж байна',
   window: '24 цагийн хариулах хугацаа дууссан',
@@ -222,7 +233,7 @@ export const SEND_REASON_TEXT = {
 };
 export const sendReasonText = (code) => SEND_REASON_TEXT[String(code ?? '')] || String(code ?? '');
 /** Илгээсэн мессежийн төрөл (өдрийн нэгтгэл sent.<төрөл> — api/_lib/outbound.js SEND_KINDS) */
-export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«хариуцсан ажилтанд шилжүүллээ» мэдэгдэл', media: 'зураг/файлын мэдэгдэл', booking: 'цаг захиалгын алхам', pay: 'төлбөрийн төлөвийн хариу (ажилтны ярианд)' };
+export const SEND_KIND_TEXT = { reply: 'AI-ийн хариу', handoff: '«хариуцсан ажилтанд шилжүүллээ» мэдэгдэл', media: 'зураг/файлын мэдэгдэл', booking: 'цаг захиалгын алхам', pay: 'төлбөрийн төлөвийн хариу (ажилтны ярианд)', site: '«сул өдөр → сайт»-ын алхам' };
 
 /**
  * Ноорогийн илгээлтийн төлөв → { tone, text } (картын тэмдэг); илгээх оролдлого хийгээгүй (сүүдэр, хуучин ноорог) = null.
