@@ -1510,7 +1510,8 @@ test('зураг / файл урсгалын дунд: алхам бүрд «х�
     assert.deepEqual(m.quickReplies.at(-1), { ...HUMAN_QUICK_REPLY });
     assert.ok(/хараахан хэн ч үзээгүй/.test(m.text) && /хариу хүлээлгүй эмнэлэг рүү залгах/.test(m.text) && m.text.includes('Эмнэлгийн утас: 7600-0505'), step);
     const th = s.thread();
-    assert.deepEqual([th.state, th.booking.step, th.booking.flowId, th.booking.media, th.booking.mediaAt instanceof Date], ['bot', step, was.flowId, 1, true], step);
+    // Зургийн цувааны тэмдэг (2026-12-20, F3) ярианд — сануулга авсан зургийн мөч; урсгалын төлөвт мөч бичигдэхгүй (тэмдэг л)
+    assert.deepEqual([th.state, th.booking.step, th.booking.flowId, th.booking.media, th.booking.mediaAt ?? null, th.bkMediaAt?.getTime()], ['bot', step, was.flowId, 1, null, s.clock().getTime() - 1000], step);
     assert.notEqual(th.booking.token, was.token, step);
     if (step === 'phone') assert.equal(th.booking.name, NAME);
     const d = lastDraft(s);
@@ -1519,9 +1520,10 @@ test('зураг / файл урсгалын дунд: алхам бүрд «х�
     // Ярианы түүхэнд хавсралтын мөр хэвээр — ажилтан файл ирснийг харна
     assert.ok(s.messages().some((x) => x.role === 'user' && x.kind === 'attachment' && x.attachments?.[0] === types[step]), step);
 
-    // Нэг дор дараалан илгээсэн дараагийн зураг (анхныхаас ≤ 60 с): дахин хариулахгүй, ажилтанд шилжүүлэхгүй, алхам хэвээр
+    // Нэг дор дараалан илгээсэн дараагийн зураг (анхныхаас ≤ 60 с, хооронд өөр юу ч үгүй): дахин хариулахгүй, ажилтанд
+    // шилжүүлэхгүй, алхам хэвээр; цувааны тэмдэг хөдлөхгүй (цуваа сануулга авсан зургаас хэмжигдэнэ)
     assert.equal(await sendFile(s), undefined, step);
-    assert.deepEqual([s.thread().state, s.thread().booking.step, await pendingCount(s), lastDraft(s).id], ['bot', step, 0, d.id], step);
+    assert.deepEqual([s.thread().state, s.thread().booking.step, await pendingCount(s), lastDraft(s).id, s.thread().bkMediaAt?.getTime()], ['bot', step, 0, d.id, th.bkMediaAt.getTime()], step);
 
     // Дараа нь ДАХИН файл (хоёр дахь удаа) → хуучнаар ажилтанд + захиалга дуусаагүй үлдсэнийг хэлнэ; урсгал цуцлагдана
     const h = await sendFile(s, { after: 61_000 });
@@ -2357,7 +2359,7 @@ test('«“…” — таны нэр мөн үү?» асуултад ГАРАА
   assert.match((await say(o, NAME)).text, /• Нэр: Бат Болд\n/);
 });
 
-test('зураг урсгалын дунд (аудит 2026-12-07): үйлчилгээ захиалга авахгүй болсон үед ч «хэн ч үзээгүй» сануулга үлдэнэ; эхний зургийн хариу урсгалыг дуусгасны дараах дараалсан зураг = мөн л нэг удаа; цаг хадгалах хугацаа дууссаны дараах хоёр дахь зурагт «захиалга хэвээр» гэж амлахгүй', async () => {
+test('зураг урсгалын дунд (аудит 2026-12-07): үйлчилгээ захиалга авахгүй болсон үед ч «хэн ч үзээгүй» сануулга үлдэнэ; эхний зургийн хариу урсгалыг дуусгасны дараах зураг = ердийн зураг, ажилтанд (F3, 2026-12-20); цаг хадгалах хугацаа дууссаны дараах хоёр дахь зурагт «захиалга хэвээр» гэж амлахгүй', async () => {
   const PAYN = F.mediaPayNotice();
   // Өдрийн алхамд зураг ирэх үед үйлчилгээ үзүүлэх ажилтангүй болсон (UB Beauty-д өөрчилсөн): алхам ангилал руу буцна —
   // «боломжгүй» мэдэгдлийн ӨМНӨ зургийн сануулга заавал байна («үргэлжлүүлье» гэхгүй)
@@ -2372,29 +2374,36 @@ test('зураг урсгалын дунд (аудит 2026-12-07): үйлчил
   assert.ok(gone.text.startsWith(`${F.mediaNotice('7600-0505', { go: false })}\n\n${F.messageForError('SERVICE_UNAVAILABLE').text}\n\n`), gone.text);
   assert.ok(!gone.text.includes('Захиалгаа үргэлжлүүлье'));
   assert.deepEqual([u.thread().state, u.thread().booking.step, u.thread().booking.media, lastDraft(u).flow, titles(gone).at(-1)], ['bot', 'cat', 1, { step: 'cat', media: true }, 'Ажилтантай ярих']);
+  // Алхмыг БОТ өөрөө (зургийн хариугаар) сольсон — үйлчлүүлэгч юу ч хийгээгүй тул цуваа үргэлжилнэ (тэмдэг бичигдсэн; тестийн төгсгөлд)
+  const uMark = u.thread().bkMediaAt ?? null;
 
-  // Төлсөн хүн баримтын зургаа ХОЁР удаа дараалан илгээсэн: эхнийхэд «баталгаажлаа» (төлөв арилна), хоёр дахьд (≤ 60 с) бот
-  // дуугүй — ажилтанд шилжүүлэхгүй; дараа нь ирсэн зураг ердийн зураг
+  // Төлсөн хүн баримтын зургаа ХОЁР удаа дараалан илгээсэн: эхнийхэд «баталгаажлаа» (төлөв арилна). 2026-12-20 (эзэмшигч, PR 80-ийн
+  // шалгалтын F3): урсгал дууссаны дараах зураг — 60 с дотор ч — ердийн зураг: загвар хариу + ажилтанд, admin-д карт. Өмнө нь энэ
+  // 60 с-д ирсэн зураг (эмнэлгийн зураг ч) дуугүй өнгөрч, хэн ч үздэггүй байв. Урсгалыг дуусгасан хариу цувааны тэмдэг үлдээхгүй
   const p = setup();
   const pp = await toPay(p);
   p.ub.pay(pp.id);
   assert.equal((await sendFile(p)).text, `${PAYN}\n\n${PAY_PAID}`);
-  assert.deepEqual([p.thread().state, p.thread().booking, p.thread().bkMediaAt instanceof Date], ['bot', null, true]);
+  assert.deepEqual([p.thread().state, p.thread().booking], ['bot', null]);
+  const pMark = p.thread().bkMediaAt ?? null;
   const drafts = p.drafts().length;
-  assert.equal(await sendFile(p), undefined);
-  assert.equal(await sendFile(p, { after: 20_000 }), undefined);
-  assert.deepEqual([p.thread().state, await pendingCount(p), p.drafts().length, payChecks(p)], ['bot', 0, drafts, 1]);
-  const later = await sendFile(p, { after: 61_000 });
-  assert.equal(later.text, MEDIA_TPL);
-  assert.deepEqual([p.thread().state, p.thread().bkMediaAt ?? null], ['human', null]);
-  // …hold дууссан («цаг чөлөөлөгдлөө») хариуны дараах дараалсан зураг мөн адил
+  const again = await sendFile(p);
+  assert.ok(again, 'урсгал дууссаны дараах зураг хариугүй өнгөрсөн');
+  assert.equal(again.text, MEDIA_TPL);
+  assert.deepEqual([p.thread().state, await pendingCount(p), p.drafts().length, payChecks(p)], ['human', 0, drafts + 1, 1]);
+  assert.deepEqual([lastDraft(p).route, lastDraft(p).reasons, lastDraft(p).templateKey, lastDraft(p).flow ?? null], ['handoff', ['media'], 'media', null]);
+  assert.equal(pMark, null, 'урсгалыг дуусгасан хариу цувааны тэмдэг үлдээсэн');
+  // …hold дууссан («цаг чөлөөлөгдлөө») хариуны дараах зураг мөн адил — хугацаа нь дуусаад төлсөн хүний баримтыг ажилтан харна
   const x = setup();
   await toPay(x);
   x.advance(16 * 60_000);
   assert.match((await sendFile(x)).text, /цаг чөлөөлөгдлөө/);
-  assert.deepEqual([x.thread().booking, x.thread().bkMediaAt instanceof Date], [null, true]);
-  assert.equal(await sendFile(x), undefined);
-  assert.equal(x.thread().state, 'bot');
+  assert.equal(x.thread().booking, null);
+  const xMark = x.thread().bkMediaAt ?? null;
+  const xa = await sendFile(x);
+  assert.ok(xa, 'hold дууссаны дараах зураг хариугүй өнгөрсөн');
+  assert.equal(xa.text, MEDIA_TPL);
+  assert.deepEqual([x.thread().state, xMark], ['human', null]);
   // Урсгал байгаагүй ярианд (тэмдэггүй) зураг — хуучнаар ажилтанд
   const z = setup();
   z.claude = () => claudeOk({ intent: 'location', source_ids: ['address'], reply: 'Бид Чингэлтэй дүүрэгт байрладаг.' });
@@ -2413,6 +2422,150 @@ test('зураг урсгалын дунд (аудит 2026-12-07): үйлчил
   assert.ok(!late.text.includes('хэвээр'));
   assert.deepEqual([l.thread().state, l.thread().booking.step, payChecks(l), lastDraft(l).route], ['human', 'pay', 1, 'handoff']);
   assert.match((await tapPay(l, lp.ref)).text, /цаг чөлөөлөгдлөө/);
+  assert.ok(uMark instanceof Date, 'ботын хариугаар алхам солигдсон ч цувааны тэмдэг бичигдэнэ');
+});
+
+test('зургийн цуваа (PR 80-ийн шалгалтын F3, эзэмшигч 2026-12-20): сануулгын дараа үйлчлүүлэгч ӨӨР юм илгээсэн бол (нэр, асуулт, алхмын товч, стикер — нэг багцад ч) 60 с дотор ирсэн дараагийн зураг ч хоёр дахь удаа → ажилтанд, admin-д карт; төлбөрийн алхамд «Төлбөр шалгах»-ын дараах зураг → ажилтанд, захиалга хэвээр; хооронд юу ч үгүй дараалсан зургууд = нэг сануулга', async () => {
+  const GO = F.mediaNotice('7600-0505');
+  const toDay = async (s) => { await say(s, 'Цаг захиалмаар байна'); await tap(s, '1'); await tap(s, '1'); };
+  // Сануулгын ДАРАА ирэх «өөр» мессеж: нэр (алхам солигдоно), AI хариулсан асуулт (алхам хэвээр), алхмын товч, стикер
+  const between = {
+    name: { reach: toName, act: (s) => say(s, NAME), step: 'phone' },
+    question: {
+      reach: toDay, step: 'day',
+      act: (s) => { s.claude = () => claudeOk({ intent: 'location', source_ids: ['address'], reply: 'Бид Чингэлтэй дүүрэгт байрладаг.' }); return say(s, 'Та нар хаана байрладаг вэ'); },
+    },
+    button: { reach: toDay, act: (s) => tap(s, '12/01 Мя'), step: 'time' },
+    sticker: { reach: async (s) => { await say(s, 'Цаг захиалмаар байна'); await tap(s, '1'); }, act: (s) => sendFile(s, { sticker: true }), step: 'svc' },
+  };
+  for (const [why, c] of Object.entries(between)) {
+    const s = setup();
+    await c.reach(s);
+    assert.ok((await sendFile(s)).text.startsWith(GO), why);
+    const first = s.clock().getTime() - 1000;
+    const markAtNotice = s.thread().bkMediaAt?.getTime() ?? null;
+    const answer = await c.act(s);
+    if (why === 'question') assert.equal(answer.text, 'Бид Чингэлтэй дүүрэгт байрладаг.');
+    // Урсгал, алхам хэвээр (өөр мессеж зургийн тэмдгийг арилгахгүй — хоёр дахь удааг тоолно)
+    assert.deepEqual([s.thread().state, s.thread().booking.step, s.thread().booking.media], ['bot', c.step, 1], why);
+    const markAfter = s.thread().bkMediaAt ?? null;
+    const calls = s.claudeCalls.length;
+    const drafts = s.drafts().length;
+    // Эхний зургаас 60 с хүрээгүй ч дахин зураг → хоёр дахь удаа: ажилтанд + «захиалга дуусаагүй», admin-д шинэ карт
+    const h = await sendFile(s, { after: 5_000 });
+    assert.ok(s.clock().getTime() - 1000 - first < F.MEDIA_BURST_MS, why);
+    assert.ok(h, `${why}: хоёр дахь зураг хариугүй өнгөрсөн`);
+    assert.equal(h.text, `${MEDIA_TPL}\n\n${F.unfinishedNote(SITE_LINK)}`, why);
+    assert.deepEqual([s.thread().state, s.thread().booking, s.drafts().length], ['human', null, drafts + 1], why);
+    assert.deepEqual([lastDraft(s).route, lastDraft(s).reasons, lastDraft(s).templateKey, lastDraft(s).sendStatus], ['handoff', ['media'], 'media', 'sent'], why);
+    assert.deepEqual([s.claudeCalls.length, s.ub.posts().length, await pendingCount(s)], [calls, 0, 0], why);
+    // Цувааны тэмдэг: сануулга авсан зургийн мөч; үйлчлүүлэгчээс өөр мессеж ирмэгц (тэр багцын бичилттэй нэг дор) арилсан
+    assert.deepEqual([markAtNotice, markAfter], [first, null], `${why}: цувааны тэмдэг`);
+  }
+
+  // Нэг багцад зураг + стикер (цуваа нээлттэй үед): стикер «өөр мессеж» — цуваа дуусна → хоёр дахь удаа
+  const b = setup();
+  await toName(b);
+  assert.ok((await sendFile(b)).text.startsWith(GO));
+  b.advance(3000);
+  const n0 = b.sends.length;
+  await b.post(body([fileItem(b, { ts: b.clock().getTime() - 2000 }), fileItem(b, { sticker: true })]));
+  assert.equal(b.sends.length, n0 + 1, 'зураг + стикерийн багц хариугүй өнгөрсөн');
+  assert.equal(b.sends.at(-1).text, `${MEDIA_TPL}\n\n${F.unfinishedNote(SITE_LINK)}`);
+  assert.deepEqual([b.thread().state, b.thread().booking], ['human', null]);
+
+  // Сануулга авах багц өөрөө [зураг, стикер] (бие даасан шалгалт 2026-12-20): зургийн ДАРАА стикер ирсэн — цуваа нээгдэхгүй →
+  // 60 с дотор дараагийн зураг хоёр дахь удаа. [стикер, зураг] бол сүүлийнх нь зураг — цуваа нээгдэнэ (дараагийн зураг дуугүй)
+  for (const [order, opened] of [['file-sticker', false], ['sticker-file', true]]) {
+    const v = setup();
+    await toName(v);
+    v.advance(3000);
+    const n = v.sends.length;
+    const items = [fileItem(v, { ts: v.clock().getTime() - 2000 }), fileItem(v, { sticker: true })];
+    await v.post(body(order === 'file-sticker' ? items : [{ ...items[1], timestamp: v.clock().getTime() - 2000 }, { ...items[0], timestamp: v.clock().getTime() - 1000 }]));
+    assert.equal(v.sends.length, n + 1, order);
+    assert.ok(v.sends.at(-1).text.startsWith(GO), order);
+    assert.deepEqual([v.thread().state, v.thread().booking.media, v.thread().bkMediaAt instanceof Date], ['bot', 1, opened], order);
+    const next = await sendFile(v, { after: 5_000 });
+    if (opened) assert.deepEqual([next, v.thread().state, v.thread().booking.step], [undefined, 'bot', 'name'], order);
+    else {
+      assert.ok(next, `${order}: дараагийн зураг хариугүй өнгөрсөн`);
+      assert.equal(next.text, `${MEDIA_TPL}\n\n${F.unfinishedNote(SITE_LINK)}`, order);
+      assert.deepEqual([v.thread().state, v.thread().booking], ['human', null], order);
+    }
+  }
+
+  // Цувааны зургууд удаан боловсруулагдсан (түгжээ, дахин оролдлого — серверийн цагаар 60 с өнгөрсөн): мессеж ИЛГЭЭСЭН мөчөөр
+  // цуваанд багтсан бол дуугүй, тэмдэг хэвээр (серверийн цагаар таслахгүй); илгээсэн мөчөөрөө 60 с-ээс хойшх зураг → хоёр дахь удаа
+  const d = setup();
+  await toName(d);
+  assert.ok((await sendFile(d)).text.startsWith(GO));
+  const d0 = d.thread().bkMediaAt.getTime();
+  assert.equal(await sendFile(d, { after: 65_000, ts: d0 + 5_000 }), undefined);
+  assert.equal(await sendFile(d, { after: 1_000, ts: d0 + 6_000 }), undefined);
+  assert.deepEqual([d.thread().state, d.thread().booking.step, d.thread().bkMediaAt?.getTime(), await pendingCount(d)], ['bot', 'name', d0, 0]);
+  const dl = await sendFile(d, { after: 1_000, ts: d0 + 61_000 });
+  assert.ok(dl, 'цуваанаас хойшх зураг хариугүй өнгөрсөн');
+  assert.equal(dl.text, `${MEDIA_TPL}\n\n${F.unfinishedNote(SITE_LINK)}`);
+  assert.deepEqual([d.thread().state, d.thread().booking, d.thread().bkMediaAt ?? null], ['human', null, null]);
+
+  // Эхний зургийн хариу урсгалыг ЦАГИЙН СИСТЕМИЙН АЛДААГААР дуусгасан (UB Beauty суваг хаалттай): тэмдэг үлдэхгүй — 60 с дотор
+  // дараагийн зураг ердийн зураг (загвар хариу + ажилтанд)
+  const e = setup();
+  await toDay(e);
+  e.ub.state.paused = true;
+  const down = await sendFile(e);
+  assert.ok(down.text.startsWith(F.mediaNotice('7600-0505', { go: false })), down.text);
+  assert.deepEqual([e.thread().state, e.thread().booking], ['bot', null]);
+  const eMark = e.thread().bkMediaAt ?? null;
+  e.ub.state.paused = false;
+  const ea = await sendFile(e, { after: 5_000 });
+  assert.ok(ea, 'алдаагаар дууссан урсгалын дараах зураг хариугүй өнгөрсөн');
+  assert.equal(ea.text, MEDIA_TPL);
+  assert.deepEqual([e.thread().state, eMark], ['human', null]);
+
+  // Төлбөрийн алхам: баримтын зураг (хүлээгдэж буй) → «Төлбөр шалгах» товч → 60 с дотор дахин зураг → хоёр дахь удаа: ажилтанд,
+  // захиалга, hold, «Төлбөр шалгах» товч хэвээр («Захиалга тань хэвээр…»)
+  const p = setup();
+  const pp = await toPay(p);
+  assert.equal((await sendFile(p)).text, `${F.mediaPayNotice()}\n\n${PAY_PENDING}`);
+  const payMark = p.thread().bkMediaAt ?? null;
+  assert.equal((await tapPay(p, pp.ref)).text, PAY_PENDING);
+  const payMarkAfter = p.thread().bkMediaAt ?? null;
+  const ph = await sendFile(p, { after: 5_000 });
+  assert.ok(ph, 'төлбөрийн алхамд товчны дараах зураг хариугүй өнгөрсөн');
+  assert.equal(ph.text, `${MEDIA_TPL}\n\n${F.payKeptNote}`);
+  assert.deepEqual([p.thread().state, p.thread().booking.step, p.thread().booking.ref, payChecks(p), p.ub.posts().length], ['human', 'pay', pp.ref, 2, 1]);
+  assert.deepEqual([payMark instanceof Date, payMarkAfter], [true, null], 'төлбөрийн алхмын цувааны тэмдэг');
+
+  // Хооронд юу ч үгүй дараалсан зургууд (тусдаа webhook-оор): нэг л сануулга, бусад нь дуугүй — ноорог, шилжүүлэг үгүй, тэмдэг
+  // хөдлөхгүй; дараа нь нэрээ бичвэл захиалга хэвийн үргэлжилж, цуваа дуусна
+  const q = setup();
+  await toName(q);
+  assert.ok((await sendFile(q)).text.startsWith(GO));
+  const qat = q.thread().bkMediaAt.getTime();
+  const qd = q.drafts().length;
+  assert.equal(await sendFile(q), undefined);
+  assert.equal(await sendFile(q, { after: 20_000 }), undefined);
+  assert.deepEqual([q.thread().state, q.thread().booking.step, q.drafts().length, q.thread().bkMediaAt?.getTime(), await pendingCount(q)], ['bot', 'name', qd, qat, 0]);
+  assert.match((await say(q, NAME)).text, /^Захиалгын мэдээлэл:/);
+  assert.deepEqual([q.thread().booking.step, q.thread().bkMediaAt ?? null], ['phone', null]);
+  // Нэр зөвхөн урсгалын төлөвт (захиалга дуустал — flow.js); ярианы мөр, event, ноорог, Claude-д үгүй
+  assertNoLeak(q);
+  noRaw(q, [NAME], 'цувааны дараах нэрийн алхам');
+
+  // Өмнөх хувилбарын хадгалсан төлөв (мөч нь урсгалын `booking.mediaAt`-д, ярианд тэмдэггүй — шинэчлэлтийн мөчид явж буй урсгал):
+  // хуучин мөчийг уншихгүй — 60 с дотор ч хоёр дахь удаа (ажилтанд). Аюулгүй тал руу, нэг л удаа
+  const o = setup();
+  await toName(o);
+  assert.ok((await sendFile(o)).text.startsWith(GO));
+  const tp = `messenger_threads/${HASH}`;
+  const was = o.fake.read(tp);
+  o.fake.seed(tp, { ...was, bkMediaAt: null, booking: { ...was.booking, mediaAt: was.bkMediaAt } }, encodeFields);
+  const oh = await sendFile(o);
+  assert.ok(oh, 'хуучин төлөвтэй урсгалд зураг хариугүй өнгөрсөн');
+  assert.equal(oh.text, `${MEDIA_TPL}\n\n${F.unfinishedNote(SITE_LINK)}`);
+  assert.deepEqual([o.thread().state, o.thread().booking], ['human', null]);
 });
 
 /** Дугаар шиг үлдэгдэл: 7+ цифр (хооронд нь нэг зай / цэг / зураас байж болно) — үнэ («₮20,000»), цаг («10:15»), огноо («12/01») таарахгүй */

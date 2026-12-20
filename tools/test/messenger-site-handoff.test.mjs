@@ -722,6 +722,29 @@ test('анхдагч / унтраалттай / чатын захиалга / т
   assert.equal(h.availReqs().length, 0);
 });
 
+test('зураг энэ горимд, F3 (нэгтгэл 2026-12-20 — PR 88-ийн дүрэм, media()-тэй ижил): сануулгын дараа өөр мессеж (товч) ирвэл 60 с дотор ч дараагийн зураг ажилтанд; цуваа зөвхөн хооронд юу ч ирээгүй үед', async () => {
+  const s = setup();
+  await toDays(s);
+  s.advance(3000);
+  await s.post(body([fileItem(s)]));
+  assert.ok(s.sends.at(-1).text.startsWith(F.mediaNotice('7600-0505')));
+  assert.ok(s.thread().bkMediaAt instanceof Date, 'цуваа нээгдээгүй');
+  assert.equal(s.thread().booking.mediaAt ?? null, null, 'хуучин mediaAt бичигдэхгүй');
+  // Хооронд товч (урсгал үргэлжилнэ) → цуваа хаагдана
+  assert.equal((await tap(s, 'Дараагийн өдрүүд')).buttons.some((b) => b.type === 'web_url'), true);
+  assert.equal(s.thread().bkMediaAt ?? null, null);
+  assert.deepEqual([s.thread().booking.step, s.thread().booking.media], ['day', 1]);
+  // 60 с дотор дахин зураг → хоёр дахь удаа: ажилтанд, «дуусаагүй» мөр, холбоосгүй
+  s.advance(2000);
+  const before = s.sends.length;
+  await s.post(body([fileItem(s)]));
+  assert.equal(s.sends.length, before + 1, 'хариугүй өнгөрсөн');
+  assert.equal(s.thread().state, 'human');
+  assert.match(s.sends.at(-1).text, /Цаг захиалга тань дуусаагүй үлдлээ/);
+  assert.equal((s.sends.at(-1).buttons ?? []).length, 0);
+  assert.equal(s.ub.posts().length, 0);
+});
+
 test('төлбөр хүлээж буй төлөв (чатын захиалгаар эхэлсэн) энэ горимд ХӨНДӨГДӨХГҮЙ: товч, «цаг авъя», зураг, ажилтанд шилжилт; горимыг буцаахад төлбөрийн хариу хэвээр', async () => {
   const s = setup({ settings: TEST_ON });
   await say(s, 'Цаг захиалмаар байна');

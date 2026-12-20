@@ -34,7 +34,9 @@
  *   · Идэвхтэй урсгалын дунд ЗӨВХӨН хавсралт (зураг, бичлэг, дуут мессеж, файл) ирвэл — ажилтанд шилжүүлэхийн өмнө НЭГ удаа
  *     engine.media(): «хараахан хэн ч үзээгүй» сануулга + одоогийн алхам (төлбөрийн алхамд: төлбөрийн төлөв). Ноорогт
  *     `flow.media` тэмдэг (ажилтан зургийг үзэх ёстойг admin харуулна). Сануулга ИЛГЭЭГДЭЭГҮЙ бол хуучин аюулгүй зам: яриа
- *     ажилтанд. Хоёр дахь удаад хуучнаар ажилтанд (+ захиалгын тухай нэг мөр).
+ *     ажилтанд. Хоёр дахь удаад хуучнаар ажилтанд (+ захиалгын тухай нэг мөр). Хооронд нь өөр юу ч (бичвэр, товч, стикер)
+ *     илгээгээгүй, 60 с дотор дараалсан зургууд = нэг удаа (`thread.bkMediaAt` цуваа; үйлчлүүлэгчийн өөр мессеж хаана). Урсгал
+ *     дууссаны дараах зураг — ердийн зураг (ажилтанд).
  *   · Яриа ажилтных (`human_active`) үед бот дуугүй хэвээр; ганц үл хамаарах зүйл — engine.payStatus(): чатаар авсан
  *     захиалгын ТӨЛБӨРИЙН ТӨЛӨВ («Төлбөр шалгах» товч; ажилтан хараахан хариулаагүй бол «төлчихлөө»). Илгээх төрөл 'pay' —
  *     ярианы төлөв, 12 цагийн тооллыг хөндөхгүй; AI дуудагдахгүй, захиалга үүсэхгүй. «Төлчихлөө» гэсэн БИЧВЭРИЙН зам
@@ -285,16 +287,26 @@ export function createPipeline(deps) {
     const atomic = {};
     if (reintroduce && thread.lastBotSentAt) atomic.lastBotSentAt = null;
     if ((offAt?.getTime() ?? null) !== (offWas?.getTime() ?? null)) atomic.payTextOff = offAt;
+    // Зургийн цуваа (engine.media; `thread.bkMediaAt` = сануулга авсан зургийн мөч): үйлчлүүлэгч ЗУРГААС ӨӨР юм (бичвэр, товч,
+    // стикер) илгээмэгц цуваа дуусна — дараагийн зураг 60 с дотор ч «хоёр дахь удаа» (ажилтанд; PR 80-ийн шалгалтын F3).
+    // Нээлттэй цуваанд нэг багц доторх дарааллыг ялгахгүй: зурагтай хамт ирсэн стикер ч цувааг хаана (аюулгүй тал — ажилтан
+    // харна). Сануулга авах багцад зургийн ДАРАА стикер ирсэн бол цуваа нээгдэхгүй (доорх `openRun`)
+    const fileOnly = (e) => Boolean(e) && e.kind === 'attachment' && (e.payload.attachments ?? []).some((a) => a !== 'sticker');
+    const runEnds = Boolean(asDate(thread.bkMediaAt)) && users.some((e) => !fileOnly(e));
+    if (runEnds) atomic.bkMediaAt = null;
     // Зогсоолтын үед мессежийн мөр БИЧИХГҮЙ (текстгүй тэмдэг л ирдэг — ботын урьдчилан бичсэн мөрийг хоосноор дарахгүй)
     await store.saveBatch(psidHash, paused ? { ...plan, messages: [] } : toSave, thread, atomic);
     // Event баримтын текст (webhook аль хэдийн хадгалсан) — мөн маск; унавал багц дахин оролдогдоно
     for (const m of masks) await store.maskUserMessage(psidHash, m.id, m.mask);
-    const nextThread = { ...thread, ...plan.conversation, ...(reintroduce ? { lastBotSentAt: null } : {}), payTextOff: offAt };
+    const nextThread = { ...thread, ...plan.conversation, ...(reintroduce ? { lastBotSentAt: null } : {}), payTextOff: offAt, ...(runEnds ? { bkMediaAt: null } : {}) };
     const base = {};
     // Нууцлалын цонх (flow.js cancelFields) дууссан бол талбарыг арилгана
     if (asDate(thread.bkMaskUntil) && thread.bkMaskUntil.getTime() <= now().getTime()) base.bkMaskUntil = null;
-    // Дараалсан зургийн мөч (engine.media — эхний зургийн хариу урсгалыг дуусгасны дараах дараалал) хуучирсан бол арилгана
-    if (asDate(thread.bkMediaAt) && now().getTime() - thread.bkMediaAt.getTime() > MEDIA_BURST_MS) base.bkMediaAt = null;
+    // Зургийн цувааны тэмдэг (engine.media) хуучирсан бол арилгана — engine-тэй ИЖИЛ мессежийн мөчөөр (багцын сүүлийн мессеж
+    // тэмдгээс 60 с-ээс хойш илгээгдсэн): удаан боловсруулагдсан (түгжээ, дахин оролдлого) цувааны зургийг серверийн цагаар
+    // таслахгүй. Хэрэглэгчийн мессежгүй багцад (echo л) серверийн цагаар
+    const batchLastAt = asDate(users.at(-1)?.eventTime) ?? now();
+    if (asDate(thread.bkMediaAt) && batchLastAt.getTime() - thread.bkMediaAt.getTime() > MEDIA_BURST_MS) base.bkMediaAt = null;
     // Ажилтан энэ ярианд оролцсон — захиалгын урсгал цуцлагдана (ажилтан үргэлжлүүлнэ); төлбөр хүлээж буй төлөв хэвээр
     if (plan.conversation.state !== 'bot' && thread.booking) Object.assign(base, cancelFields(thread.booking, now()));
     // Энэ багцын ХАРИУЛААГҮЙ хэрэглэгчийн мессежүүд — эрсдэлийн дохионы оролтод заавал орно (дараалал алдагдсан ч);
@@ -458,23 +470,24 @@ export function createPipeline(deps) {
       const replyTo = events.find((e) => e.id === plan.action.replyToEventId) ?? null;
       const stickerOnly = plan.action.stickerOnly === true;
       // --- Чатаар цаг захиалах урсгалын дундуур зөвхөн хавсралт ирсэн: захиалгыг таслахгүй (нэг удаа) ---
+      // Урсгал идэвхтэй үед л. Урсгал дууссан бол (эхний зургийн хариугаар ч) дараагийн зураг ердийн зураг — ажилтанд (F3)
       const flowState = bookingActive(nextThread.booking, now()) ? nextThread.booking : null;
-      // (эсвэл эхний зургийн хариу урсгалыг дөнгөж дуусгасан — араас нь дараалан ирсэн зураг: thread.bkMediaAt)
       const inFlow = Boolean(booking) && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true && !stickerOnly
-        && booking.enabled(settings, psidHash) && (Boolean(flowState) || Boolean(asDate(nextThread.bkMediaAt)));
-      // «Сул өдөр → сайт»-ын урсгалын дундуур (ЗӨВХӨН энэ горимын төлөв) — ижил дүрэм, илгээх төрөл 'site'
+        && booking.enabled(settings, psidHash) && Boolean(flowState);
+      // «Сул өдөр → сайт»-ын урсгалын дундуур (ЗӨВХӨН энэ горимын ИДЭВХТЭЙ төлөв) — ижил дүрэм (F3 ч: урсгал дууссан бол дараагийн
+      // зураг ердийн зураг — ажилтанд), илгээх төрөл 'site'
       const siteFlow = !inFlow && typeof booking?.siteEnabled === 'function' && live && Boolean(recipient) && Boolean(replyTo) && plan.action.standby !== true
-        && !stickerOnly && booking.siteEnabled(settings, psidHash) && ((Boolean(flowState) && isSiteState(flowState)) || Boolean(asDate(nextThread.bkMediaAt)));
+        && !stickerOnly && booking.siteEnabled(settings, psidHash) && Boolean(flowState) && isSiteState(flowState);
       /** Ажилтанд шилжүүлэх загвар хариуны доор нэмэх мөр (захиалга чимээгүй алга болохгүй) */
       let note = null;
       if (inFlow || siteFlow) {
         const kind = inFlow ? 'booking' : 'site';
         const fr = await booking[inFlow ? 'media' : 'siteMedia']({
-          psidHash, thread: nextThread, event: replyTo, deadline,
+          psidHash, thread: nextThread, event: replyTo, deadline, openRun: fileOnly(users.at(-1)),
           preflight: () => outbound.preflight({ psidHash, recipient, kind, thread: nextThread, standby: false, answeredAt: replyTo.eventTime }),
         });
         if (fr?.type === 'quiet') {
-          // Нэг дор дараалан илгээсэн зургууд — эхнийхэд нь аль хэдийн хариулсан: дахин хариулахгүй, шилжүүлэхгүй
+          // Зургийн цуваа (хооронд өөр мессежгүй, 60 с дотор) — эхнийхэд нь аль хэдийн хариулсан: дахин хариулахгүй, шилжүүлэхгүй
           await store.finishEvents(plan.eventStatus);
           actions.push('media_burst');
           return { release: { ...base } };
