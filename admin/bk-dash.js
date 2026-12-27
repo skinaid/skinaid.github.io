@@ -5,7 +5,7 @@
    Өнгө: Онлайн = --purple (#8752ef), Хүсэлт = #d0607e — validate_palette.js-ээр CVD/контраст шалгасан.
    ========================================================================== */
 import { $, esc, msOf } from './core.js?v=2c361933';
-import { ICON } from './ui.js?v=0c4177b0';
+import { ICON } from './ui.js?v=00e79e4b';
 import { dashRows, dashStats, niceScale, weekday, DASH_STATES, DASH_PERIODS, PAY_KINDS } from './bk-dash-lib.js?v=eb1310c1';
 
 const SERIES = [

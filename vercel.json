@@ -14,6 +14,12 @@
     "api/admin-video.js": {
       "maxDuration": 30
     },
+    "api/consult-admin.js": {
+      "maxDuration": 30
+    },
+    "api/consult-google.js": {
+      "maxDuration": 30
+    },
     "api/messenger.js": {
       "maxDuration": 60
     },
