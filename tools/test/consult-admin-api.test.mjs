@@ -99,7 +99,7 @@ const googleCalls = (e, prefix) => e.g.calls.filter((c) => c.url.startsWith(pref
 
 test('хамгаалалт: Origin → Content-Type → token → хэмжээ → JSON → үйлдэл; хариу бүр no-store; token буруу бол юу ч хийхгүй', async () => {
   assert.equal(CONSULT_ADMIN_ORIGIN, ADMIN_ORIGIN, 'Messenger-ийн admin API-тай ижил origin');
-  assert.equal(CONSULT_ADMIN_MAX_BODY, 4096);
+  assert.equal(CONSULT_ADMIN_MAX_BODY, 16_384);
   const e = env();
   const expect = async (o, status, error, body = { action: 'state' }) => {
     const r = await e.post(body, o);
@@ -127,7 +127,7 @@ test('хамгаалалт: Origin → Content-Type → token → хэмжээ �
   ].map((c) => `[consult] admin: нэвтрэлт татгалзсан (${c})`));
   assert.equal(e.ffs.calls.length + e.g.calls.length, 0, 'нэвтрээгүй хүсэлт Firestore, Google-д хүрэхгүй');
   // Хэмжээ, JSON, үйлдэл (зөв token-той)
-  await expect({ raw: JSON.stringify({ action: 'state', pad: 'x'.repeat(5000) }) }, 413, 'too_large');
+  await expect({ raw: JSON.stringify({ action: 'state', pad: 'x'.repeat(17_000) }) }, 413, 'too_large');
   await expect({ raw: '{"action":"state"}', headers: { 'Content-Length': '999999' } }, 413, 'too_large');
   for (const raw of ['', '{', 'null', '[]', '"state"', '7']) await expect({ raw }, 400, 'bad_json');
   for (const body of [{}, { action: 'nope' }, { action: ['state'] }, { action: 'State' }, { action: 'constructor' }, { action: '__proto__' }]) await expect({}, 400, 'bad_request', body);
@@ -168,7 +168,7 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   assert.equal(r.json.sender, 'sales.skinaid@gmail.com');
   assert.equal(r.json.redirectUri, 'https://www.skinaid.mn/api/consult-google');
   assert.deepEqual(r.json.limits, { guests: MAX_TEST_GUESTS, perHour: MAX_TESTS_PER_HOUR });
-  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null });
+  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false });
   assert.deepEqual(r.json.tests, { left: MAX_TESTS_PER_HOUR, recent: [] });
   // Жишээ бичвэр = жинхэнэ урилгын бичвэр (туршилтын тэмдэггүй), жишээ нэртэй
   const slot = testSlot(T0);
@@ -186,7 +186,7 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   c.g.calls.length = 0;
   const s = (await c.post({ action: 'state' })).json;
   assert.deepEqual(s.config, { clientId: true, clientSecret: true, tokenKey: true, serverAuth: true });
-  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null });
+  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false });
   // Google ХУГАЦААТАЙ зөвшөөрөл олгосон (Google Cloud төсөл «Testing» горимд = 7 хоног) → дуусах цаг admin-д харагдана
   const t = env();
   await connect(t, { refreshExpiresIn: 604_799 });

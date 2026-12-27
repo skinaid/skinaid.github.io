@@ -1,5 +1,5 @@
 /**
- * «Онлайн үзлэг» — Google-ийн REST хүсэлтийн нимгэн давхарга (google-oauth.js, calendar.js, mailer.js хуваалцана).
+ * «Онлайн үзлэг» — Google-ийн REST хүсэлтийн нимгэн давхарга (google-oauth.js, calendar.js, meet.js, mailer.js хуваалцана).
  * Гадны сангүй: `fetch`-ийг тарьж өгнө (тест хуурамч Google-тэй, сүлжээгүй ажиллана).
  *
  * Алдаа = `GoogleError`: `kind` (тогтмол ангилал) + `status` (HTTP) + `reason` (Google-ийн богино КОД — invalid_grant,
@@ -23,13 +23,27 @@ export class GoogleError extends Error {
   }
 }
 
+/**
+ * Google хүсэлтийг ТОДОРХОЙ хүлээж аваагүй юу — тэгвэл юу ч үүсээгүй, өөрчлөгдөөгүй, юу ч илгээгдээгүй. Бусад (timeout, network,
+ * 5xx, ойлгомжгүй хариу) = ТОДОРХОЙГҮЙ: хүсэлт биелсэн байж болно, тиймээс эхлээд уншиж шалгана.
+ */
+export const refusedByGoogle = (e) => e instanceof GoogleError
+  && (['not_configured', 'not_connected', 'reconnect'].includes(e.kind) || (e.kind === 'http' && e.status >= 400 && e.status < 500));
+
+/** Алдааны богино код (лог, админ, хадгалалтад): `http_403_quotaExceeded`, `reconnect_invalid_grant`, `timeout` … — мессежгүй */
+export const googleCode = (e) => `${e.kind}${e.status ? `_${e.status}` : ''}${e.reason ? `_${e.reason}` : ''}`;
+
 const CODE = /^[A-Za-z][A-Za-z0-9_.]{1,60}$/;
 
-/** Google-ийн алдааны хариунаас богино код (OAuth: `{ error: 'invalid_grant' }`; API: `{ error: { errors: [{ reason }], status } }`) */
+/**
+ * Google-ийн алдааны хариунаас богино код (OAuth: `{ error: 'invalid_grant' }`; Calendar, Gmail: `{ error: { errors: [{ reason }] } }`;
+ * шинэ API-ууд — Meet: `{ error: { status, details: [{ reason: 'SERVICE_DISABLED' }] } }`)
+ */
 export function reasonOf(json) {
   const e = json && typeof json === 'object' ? json.error : null;
+  const first = (list) => (Array.isArray(list) ? list.map((x) => x && x.reason).find((r) => typeof r === 'string' && r) : '');
   const pick = typeof e === 'string' ? e
-    : e && typeof e === 'object' ? (Array.isArray(e.errors) && e.errors[0] && e.errors[0].reason) || e.status || ''
+    : e && typeof e === 'object' ? first(e.errors) || first(e.details) || e.status || ''
       : '';
   return typeof pick === 'string' && CODE.test(pick) ? pick : '';
 }
@@ -65,7 +79,7 @@ export async function googleFetch(fetchImpl, url, init = {}) {
 }
 
 /**
- * Bearer token-той дуудлага (Calendar, Gmail). 401 = token хүчингүй (жишээ нь өөр instance холболтыг салгаад дахин холбосон,
+ * Bearer token-той дуудлага (Calendar, Meet, Gmail). 401 = token хүчингүй (жишээ нь өөр instance холболтыг салгаад дахин холбосон,
  * энэ instance-ийн санах ойд хуучин token үлдсэн) → ШИНЭ token аваад НЭГ удаа давтана. 401 дээр Google хүсэлтийг гүйцэтгээгүй
  * тул давтахад давхар урилга / захидал явахгүй.
  * @template T
@@ -83,7 +97,7 @@ export async function withToken(getAccessToken, call) {
   }
 }
 
-/** Bearer толгойтой JSON хүсэлт (Calendar, Gmail) */
+/** Bearer толгойтой JSON хүсэлт (Calendar, Meet, Gmail) */
 export function bearerJson(token, body) {
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8';

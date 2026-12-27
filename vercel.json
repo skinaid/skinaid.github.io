@@ -14,6 +14,9 @@
     "api/admin-video.js": {
       "maxDuration": 30
     },
+    "api/consult.js": {
+      "maxDuration": 30
+    },
     "api/consult-admin.js": {
       "maxDuration": 30
     },
@@ -25,12 +28,19 @@
     },
     "api/cron/daily.js": {
       "maxDuration": 60
+    },
+    "api/cron/consult.js": {
+      "maxDuration": 60
     }
   },
   "crons": [
     {
       "path": "/api/cron/daily",
       "schedule": "0 20 * * *"
+    },
+    {
+      "path": "/api/cron/consult",
+      "schedule": "*/5 * * * *"
     }
   ],
   "headers": [

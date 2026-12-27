@@ -27,6 +27,9 @@
 //   Ажиллаж байхад солих: /__mock?staff=<service_id>:<doctor_id,doctor_id>  (хоосон = тохиргоог арилгах;
 //   байхгүй id = «хэн ч захиалга авдаггүй» → /services-ээс хасагдана)
 //   Ажилтан захиалга авахаа больсон (is_bookable = false): /__mock?unbook=<doctor_id>; буцаах: /__mock?rebook=<doctor_id>
+// «Онлайн үзлэг» (жинхэнэ үйлчилгээний id-тай, 2 эмчтэй): серверийн уншилтад sk_ түлхүүр — Origin шаардахгүй, хариунд `customer`.
+//   Ресепшн UB Beauty OS дээр хийдэг өөрчлөлтийг дуурайх: /__mock?cancel=<id> · ?move=<id>:<минутаар> · ?doctor=<id>:<doctor_id>
+//   · ?service=<id>:<service_id> · ?refund=<id> (хожуу төлбөр: буцаалт шаардлагатай) · ?gone=<id> (захиалга олдохгүй)
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 
@@ -47,6 +50,8 @@ const services = [
   { id: '6f1c2a10-0000-4000-8000-000000000007', name: 'AHA 70% Химийн гуужуулалт', category: '02. Батга, сорви', duration_min: 45, price: 120000, price_max: null },
   { id: '6f1c2a10-0000-4000-8000-000000000008', name: 'Үрэвсэлт батганы нэг удаагийн эмчилгээ', category: '02. Батга, сорви', duration_min: 60, price: 90000, price_max: null },
   { id: '6f1c2a10-0000-4000-8000-000000000009', name: 'Карбокситой нүүрний массаж', category: '05. Массаж', duration_min: 60, price: 70000, price_max: null },
+  // Сайт энэ id-аар нь таньдаг (assets/js/consult-rules.js CONSULT_SERVICE_ID)
+  { id: '5f509da3-4d3e-4c5d-adb5-9346156a5756', name: 'Онлайн үзлэг', category: '01. Үзлэг', duration_min: 20, price: 30000, price_max: null },
 ];
 /** API-д гарах хэлбэр — нуусан үнэ null (UB Beauty src/lib/price-visibility.ts `withPublicPrice`) */
 const publicService = ({ hidden, ...s }) => (hidden ? { ...s, price: null, price_max: null, price_hidden: true } : { ...s, price_hidden: false });
@@ -64,6 +69,7 @@ const serviceStaff = new Map([
   ['6f1c2a10-0000-4000-8000-000000000007', [D(1), D(3)]],
   ['6f1c2a10-0000-4000-8000-000000000008', [D(2), D(5)]],
   ['6f1c2a10-0000-4000-8000-000000000009', [D(2)]],
+  ['5f509da3-4d3e-4c5d-adb5-9346156a5756', [D(1), D(3)]],
 ]);
 const off = new Set();       // захиалга авдаггүй болсон ажилтан (/__mock?unbook=)
 const bookable = () => doctors.filter((d) => !off.has(d.id));
@@ -105,11 +111,13 @@ const holdExpired = (b) => b.status === 'pending_payment' && Date.now() - b.crea
 const occupies = (b) => b.status === 'confirmed' || b.status === 'pending_confirmation' || (b.status === 'pending_payment' && !holdExpired(b));
 // QPay-ийн нэхэмжлэлийн хариуг дууриасан payment объект (docs/API-WEB-CHANNEL.md «Төлбөрөөр баталгаажих»)
 const QR_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAHklEQVR4nGP4jwQYGBj+MzAwQBAyG0kOIgRRh2YWAC4dC+gVsY+UAAAAAElFTkSuQmCC';
+const PAY_EMPTY = { provider: 'qpay', hold_expires_at: null, qr_text: null, qr_image: null, short_url: null, deeplinks: [] };
 function paymentView(b) {
   if (!b.pay) return null;
   const expired = holdExpired(b);
   if (expired && b.status === 'pending_payment') { b.status = 'cancelled'; b.pay.status = 'expired'; }
-  const status = b.status === 'confirmed' ? 'paid' : b.pay.status === 'expired' ? 'expired' : b.status === 'cancelled' ? 'cancelled' : 'pending';
+  if (b.pay.status === 'refund_required') return { ...PAY_EMPTY, status: 'refund_required', amount: b.pay.amount };
+  const status = b.status === 'confirmed' ? 'paid' : b.pay.status === 'expired' ? 'expired' : b.pay.status === 'paid' ? 'paid' : b.status === 'cancelled' ? 'cancelled' : 'pending';
   const links = status === 'pending';
   return {
     provider: 'qpay', status, amount: b.pay.amount, hold_expires_at: new Date(b.created + state.holdSec * 1000).toISOString(),
@@ -123,7 +131,14 @@ function paymentView(b) {
     ] : [],
   };
 }
-const bookingView = (b) => ({ ...b.view, status: b.status, created: false, sms_sent: false, payment: paymentView(b) });
+const bookingView = (b, secret = false) => { const payment = paymentView(b); return { ...b.view, status: b.status, created: false, sms_sent: false, payment, ...(secret ? { customer: b.customer } : {}) }; };
+/** Ресепшний өөрчлөлт: ижил захиалгын цаг, эмч, үйлчилгээ солигдоно */
+function reschedule(b, startMs, doctor, service) {
+  const start = new Date(startMs).toISOString();
+  const end = new Date(startMs + service.duration_min * 60000).toISOString();
+  Object.assign(b, { start, end, doctor_id: doctor.id, service_id: service.id });
+  b.view = { ...b.view, start, end, label: label(start), date: new Date(startMs + 8 * 3600000).toISOString().slice(0, 10), doctor: { id: doctor.id, name: doctor.name }, service: { ...b.view.service, id: service.id, name: service.name, duration_min: service.duration_min } };
+}
 
 function slotsFor(service, doctor, date) {
   if (!doctor.days.includes(weekday(date))) return [];
@@ -171,6 +186,17 @@ const server = createServer(async (req, res) => {
     if (q.has('hold_sec')) state.holdSec = Math.max(5, Number(q.get('hold_sec')) || 900);
     if (q.has('pay')) { const b = bookings.find((x) => x.id === q.get('pay')); if (b && b.pay && b.status === 'pending_payment') { b.pay.status = 'paid'; b.status = 'confirmed'; } }
     if (q.has('expire')) { const b = bookings.find((x) => x.id === q.get('expire')); if (b && b.pay) b.created = Date.now() - state.holdSec * 1000 - 1000; }
+    const [bid, arg = ''] = String(q.get('cancel') || q.get('move') || q.get('doctor') || q.get('service') || q.get('refund') || q.get('gone') || '').split(':');
+    const target = bookings.find((x) => x.id === bid);
+    if (target) {
+      const doctorNow = doctors.find((d) => d.id === target.doctor_id), serviceNow = services.find((x) => x.id === target.service_id);
+      if (q.has('cancel')) target.status = 'cancelled';
+      if (q.has('move')) reschedule(target, Date.parse(target.start) + Number(arg) * 60000, doctorNow, serviceNow);
+      if (q.has('doctor')) reschedule(target, Date.parse(target.start), doctors.find((d) => d.id === arg) || doctorNow, serviceNow);
+      if (q.has('service')) reschedule(target, Date.parse(target.start), doctorNow, services.find((x) => x.id === arg) || serviceNow);
+      if (q.has('refund')) { target.status = 'cancelled'; if (target.pay) target.pay.status = 'refund_required'; }
+      if (q.has('gone')) bookings.splice(bookings.indexOf(target), 1);
+    }
     if (q.has('reset')) { bookings.length = 0; idem.clear(); }
     if (q.has('unbook')) off.add(lc(q.get('unbook')));
     if (q.has('rebook')) off.delete(lc(q.get('rebook')));
@@ -185,8 +211,9 @@ const server = createServer(async (req, res) => {
   await new Promise((r) => setTimeout(r, state.delay));
   const key = req.headers['x-api-key'] || '';
   console.log(`${new Date().toISOString().slice(11, 19)} ${req.method} ${req.url}${req.headers['idempotency-key'] ? '  Idempotency-Key=' + req.headers['idempotency-key'] : ''}`);
-  if (!/^pk_/.test(key)) return fail(res, null, 401, 'INVALID_KEY');
-  if (!origin) return fail(res, null, 403, 'ORIGIN_NOT_ALLOWED');
+  const secret = /^sk_/.test(key);
+  if (!secret && !/^pk_/.test(key)) return fail(res, null, 401, 'INVALID_KEY');
+  if (!secret && !origin) return fail(res, null, 403, 'ORIGIN_NOT_ALLOWED');
   if (state.paused) return fail(res, origin, 403, 'CHANNEL_PAUSED');
 
   if (req.method === 'GET' && path === '/clinic') {
@@ -271,7 +298,7 @@ const server = createServer(async (req, res) => {
       doctor: { id: doctor.id, name: state.hideNames ? null : doctor.name }, created: true, sms_sent: false, payment: null,
     };
     const row = {
-      id: booking.id, doctor_id: doctor.id, service_id: service.id, phone, start: booking.start, end: booking.end, status: booking.status, created: Date.now(), view: booking,
+      id: booking.id, doctor_id: doctor.id, service_id: service.id, phone, customer: { name, phone, email: String(b?.customer?.email ?? '') || null }, start: booking.start, end: booking.end, status: booking.status, created: Date.now(), view: booking,
       pay: prepay ? { amount: state.prepayAmount ? Math.min(state.prepayAmount, service.price) : service.price, status: 'pending', checks: 0, phone } : null,
     };
     bookings.push(row);
@@ -293,7 +320,7 @@ const server = createServer(async (req, res) => {
       console.log(`   → төлбөр шалгав: ${b.id.slice(0, 8)} ${b.status}`);
       return send(res, 200, { booking: bookingView(b) }, origin);
     }
-    if (req.method === 'GET') return send(res, 200, { booking: bookingView(b) }, origin);
+    if (req.method === 'GET') return send(res, 200, { booking: bookingView(b, secret) }, origin);
   }
   return fail(res, origin, 404, 'NOT_FOUND');
 });

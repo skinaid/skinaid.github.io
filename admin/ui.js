@@ -195,6 +195,14 @@ export function snack(msg, { action, onAction, error = false, timeout } = {}) {
   sync();
   return { dismiss };
 }
+/** Гарах үед (admin.js teardown): нээлттэй цонхыг «Болих»-оор хааж, цонх, мэдэгдэл, дэлгэц уншигчийн мөрөнд үлдсэн бичвэрийг (үйлчлүүлэгчийн
+ *  нэр, хаягтай байж болно) арилгана — нэвтрэх хуудсан дээр ч, хуудасны кодод ч үлдэхгүй */
+export function clearNotices() {
+  if (dlgDone) dlgDone(false);
+  if (dlg) for (const x of ['#dlgTitle', '#dlgBody']) $(x, dlg).replaceChildren();
+  $$('.snack', ensureHost()).forEach((s) => { s._dismiss(); s.remove(); });
+  for (const kind of Object.keys(liveQ)) { clearTimeout(liveT[kind]); liveQ[kind] = []; $(`[data-live="${kind}"]`, host).textContent = ''; }
+}
 document.addEventListener('keydown', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== 'KeyZ' || !undoable.length || document.querySelector('dialog[open]')) return;
   e.preventDefault();

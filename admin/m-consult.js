@@ -1,22 +1,21 @@
 /* ==========================================================================
-   SKIN AID admin — Модуль: Онлайн үзлэг (1-р шат: Google-ийн холболт, туршилтын урилга / захидал)
-   Сервер: POST /api/consult-admin (api/_lib/consult/admin-api.js) — Firebase ID token-оор. Firestore-д хөтчөөс ХҮРЭХГҮЙ
-   (холболтын мэдээлэл зөвхөн серверийн баримтад). Сайтын захиалгын маягт, үйлчлүүлэгчид харагдах зүйлийг өөрчлөхгүй.
+   SKIN AID admin — Модуль: Онлайн үзлэг. Энэ файл: Google-ийн холболт, туршилтын урилга / захидал, модулийн ачаалалт.
+   Захиалгууд = m-consult-visits.js, тохиргоо = m-consult-settings.js, серверийн дуудлага = consult-api.js.
+   Firestore-д хөтчөөс ХҮРЭХГҮЙ (үйлчлүүлэгчийн мэдээлэл, холболтын эрх зөвхөн серверийн баримтад).
    Дэлгэцэнд гарах бүх утгыг textContent-ээр л тавина (XSS хамгаалалт).
    ========================================================================== */
-import { $, fmtDate, session, setStatus } from './core.js?v=2c361933';
-import { anyDirty, busyText, dialog, snack } from './ui.js?v=00e79e4b';
+import { $, session, setStatus } from './core.js?v=2c361933';
+import { anyDirty, busyText, dialog } from './ui.js?v=c5fa361e';
+import { api, codeErr, copyText, EMAIL_RE, meetLink, refocus, row, say, when } from './consult-api.js?v=0300c666';
 import {
-  barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, NAV_STUCK, resultKind, sendErrMsg,
-  testLabel,
-} from './consult-lib.js?v=21f2ce42';
+  barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, NAV_STUCK, openResult, resultKind,
+  sendErrMsg, testLabel,
+} from './consult-lib.js?v=7ab16a6e';
+import * as settings from './m-consult-settings.js?v=387620ad';
+import * as visits from './m-consult-visits.js?v=1f0cf302';
 
-/** Функцийн дээд хугацаа 30 с */
-const API_TIMEOUT_MS = 35_000;
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
-const MEET_PREFIX = 'https://meet.google.com/';
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 /** Google руу шилжилт энэ хугацаанд эхлээгүй бол (хөтөч зогсоосон г.м.) түгжээг тайлна */
 const NAV_WAIT_MS = 15_000;
 
@@ -27,7 +26,7 @@ const el = {
   mail1: $('#cs-mail1'), mail2: $('#cs-mail2'), mail3: $('#cs-mail3'), mailForm: $('#csMailForm'), mailSend: $('#csMailSend'),
   mailStatus: $('#csMailStatus'), tests: $('#csTests'), testsMeta: $('#csTestsMeta'), previewTitle: $('#csPreviewTitle'),
   previewBody: $('#csPreviewBody'), inviteHint: $('#csInviteHint'), mailHint: $('#csMailHint'), connectHint: $('#csConnectHint'),
-  testsH: $('#csTestsH'),
+  testsH: $('#csTestsH'), openTest: $('#cs-open'), meetConnect: $('#csMeetConnect'), reload: $('#csReload'),
 };
 
 let data = null;      // сүүлд уншсан төлөв (action: state)
@@ -35,31 +34,10 @@ let loaded = false;
 let busy = false;     // нэг удаад нэг үйлдэл
 let gen = 0;          // гарсны дараа ирсэн хариуг үл тооно
 let returned = '';    // Google-ээс буцаж ирсэн код (?google=…) — «ok»-г серверийн төлөв батлах хүртэл харуулахгүй
+let started = false;  // энэ нэвтрэлтэд цэс рүү орсон (захиалга, тохиргоог анх ороход л уншина)
 let leaving = 0;      // Google руу шилжих оролдлогын дугаар (хуучин оролдлогын цаг хэмжигч шинэ үйлдлийг тайлахгүй)
 
-const codeErr = (code, body) => Object.assign(new Error(code), { apiCode: code, body });
-async function api(action, payload = {}) {
-  if (!session.user) throw codeErr('unauthorized');
-  let token;
-  // Сүлжээгүй үед token шинэчлэгдэхгүй — үүнийг «нэвтрэлт дууссан» гэж хэлэхгүй
-  try { token = await session.user.getIdToken(); } catch (e) { throw codeErr(e && e.code === 'auth/network-request-failed' ? 'network' : 'unauthorized'); }
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), API_TIMEOUT_MS);
-  let res;
-  try {
-    res = await fetch('/api/consult-admin', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, ...payload }), cache: 'no-store', signal: ctl.signal });
-  } catch (_) { throw codeErr(ctl.signal.aborted ? 'client_timeout' : 'network'); } finally { clearTimeout(timer); }
-  let j = null;
-  try { j = await res.json(); } catch (_) { j = null; }
-  // JSON биш хариу: 404/405/501 (localhost, GitHub Pages) = функц энэ хаяг дээр алга
-  if (!j || typeof j !== 'object' || (!j.ok && typeof j.error !== 'string')) throw codeErr([404, 405, 501].includes(res.status) ? 'no_server' : 'server_error');
-  if (!res.ok || !j.ok) throw codeErr(j.error, j);
-  return j;
-}
 /* ---------- Зурах ---------- */
-const row = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-/** Серверийн огноо (ISO мөр эсвэл мс) → «2027.01.12 14:00»; буруу утга = '' */
-const when = (v) => { const d = new Date(v); return v && Number.isFinite(d.getTime()) ? fmtDate(d) : ''; };
 const connected = () => gates(data).canSend;
 
 function paintBar() {
@@ -100,12 +78,20 @@ function paintGoogle() {
   el.connectHint.hidden = !gate.connectHint;
   el.disconnect.hidden = !(g && (g.connected || g.broken));
   el.disconnect.disabled = busy;
+  // «Холбоостой хүн шууд орно» боломжид хэрэгтэй гурав дахь зөвшөөрөл: холбогдсон боловч өгөөгүй үед л санал болгоно
+  el.meetConnect.hidden = !(gate.canSend && g.meetScope !== true);
+  el.meetConnect.disabled = busy;
+  el.reload.disabled = busy;
 }
 function paintTests() {
   const t = data && data.tests;
   const gate = gates(data);
   el.inviteSend.disabled = busy || !gate.canSend;
   el.mailSend.disabled = busy || !gate.canSend;
+  // Нэмэлт зөвшөөрөлгүй бол «нээлттэй» туршилт утгагүй — сонголтыг харуулахгүй
+  const canOpen = gate.canSend && data.google.meetScope === true;
+  el.openTest.closest('.ms-check').hidden = !canOpen;
+  if (!canOpen) el.openTest.checked = false;
   for (const hint of [el.inviteHint, el.mailHint]) { hint.textContent = gate.sendHint; hint.hidden = !gate.sendHint; }
   el.testsMeta.textContent = !t ? '' : !t.recent.length ? 'Одоогоор туршилтын урилга илгээгээгүй.' : `Энэ цагт үлдсэн туршилт: ${t.left}. Хүлээн авагчийн хаягийг хадгалдаггүй.`;
   el.tests.replaceChildren(...((t && t.recent) || []).map((r) => {
@@ -115,11 +101,8 @@ function paintTests() {
     const badge = row('span', 'badge', cancelled ? 'Цуцалсан' : testLabel(r.state));
     badge.dataset.ub = cancelled ? 'off' : r.state === 'ready' ? 'ok' : r.state === 'pending' || r.state === 'sending' ? 'wait' : 'err';
     box.append(badge);
-    if (!cancelled && typeof r.meet === 'string' && r.meet.startsWith(MEET_PREFIX)) {
-      const a = row('a', 'btn btn--outline btn--sm', 'Meet нээх');
-      a.href = r.meet; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      box.append(a);
-    }
+    const link = cancelled ? null : meetLink(r.meet);
+    if (link) box.append(link);
     if (!cancelled && (r.state === 'pending' || r.state === 'sending')) {
       const c = row('button', 'btn btn--outline btn--sm', 'Дахин шалгах');
       c.type = 'button'; c.dataset.check = r.id; c.disabled = busy || !connected();
@@ -137,7 +120,7 @@ function paintPreview() {
   el.previewTitle.textContent = (data && data.preview && data.preview.title) || '';
   el.previewBody.textContent = (data && data.preview && data.preview.description) || '';
 }
-function paint() { paintBar(); paintConfig(); paintGoogle(); paintTests(); paintPreview(); }
+function paint() { paintBar(); paintConfig(); paintGoogle(); paintTests(); paintPreview(); settings.setGoogle(data && data.google); }
 function setBusy(on) { busy = on; paintGoogle(); paintTests(); }
 
 /* ---------- Ачаалах ---------- */
@@ -181,31 +164,26 @@ function showReturned() {
   const { ok, warn, text } = googleResult(returned, data && data.google);
   returned = '';
   setStatus(el.googleStatus, text, ok ? 'ok' : warn ? '' : 'err');
-  snack(text, { error: !ok && !warn });
+  say(text, { error: !ok && !warn });
 }
 /** admin.js: энэ цэс рүү ороход (эхний удаа ачаална) */
 export function show() {
   takeGoogleResult();
   if (!loaded) load();
+  if (!started) { started = true; settings.load(); visits.load(); } else visits.refresh();
 }
 export function teardown() {
   gen += 1;
   leaving += 1;
-  data = null; loaded = false; busy = false; returned = '';
+  data = null; loaded = false; busy = false; returned = ''; started = false;
   for (const input of [el.mail1, el.mail2, el.mail3]) { input.value = ''; input.removeAttribute('aria-invalid'); }
   for (const s of [el.googleStatus, el.inviteStatus, el.mailStatus, el.info]) setStatus(s, '', '');
   el.load.hidden = true;
+  visits.teardown();   // тохиргооны маягтыг admin.js resetForms() цэвэрлэнэ
   paint();
 }
 
 /* ---------- Үйлдлүүд ---------- */
-/** Үйлдлийн дараа фокус <body> рүү унасан бол (товч идэвхгүй болох, мөр дахин зурагдах үед) буцааж тавина; өөр газар шилжсэн бол булаахгүй */
-function refocus(target) {
-  const a = document.activeElement;
-  if (a && a !== document.body && a !== document.documentElement) return;
-  const t = typeof target === 'function' ? target() : target;
-  if (t && t.isConnected && !t.disabled && !t.hidden) t.focus({ preventScroll: true });
-}
 /** Жагсаалтын тухайн мөрийн товч (алга болсон бол жагсаалтын гарчиг) */
 const rowButton = (id) => [...el.tests.querySelectorAll('[data-check], [data-cancel]')].find((n) => n.dataset.check === id || n.dataset.cancel === id) || el.testsH;
 const markInvalid = (input, bad) => { if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
@@ -228,18 +206,19 @@ async function run(statusEl, startText, fn, back) {
     const text = typeof done === 'string' ? done : done.text;
     const kind = typeof done === 'string' ? 'ok' : done.kind;
     setStatus(statusEl, text, kind);
-    snack(text, { error: kind === 'err' });
+    say(text, { error: kind === 'err' });
   } catch (e) {
     if (mine !== gen) return;
     const msg = (e && typeof e.text === 'string' && e.text) || errMsg(e);
     setStatus(statusEl, msg, 'err');
-    snack(msg, { error: true });
+    say(msg, { error: true });
   } finally {
     if (mine === gen) { busy = false; await load(); paint(); refocus(back); }
   }
 }
 
-el.connect.addEventListener('click', async () => {
+/** Google-ийн зөвшөөрлийн хуудас руу шилжүүлнэ. meet = гурав дахь (Meet-ийн нэвтрэх дүрэм) зөвшөөрлийг мөн хүснэ */
+async function connect(button, meet) {
   if (busy || !session.user) return;
   // Google руу шилжихэд хуудас солигдоно: хадгалаагүй өөрчлөлт / дуусаагүй ажил байвал хөтөч «Гарах уу?» гэж асууж, «Үлдэх»
   // гэвэл энэ цэс «шилжиж байна» хэвээр түгжигддэг — эхлээд хадгалуулна
@@ -249,7 +228,7 @@ el.connect.addEventListener('click', async () => {
   setBusy(true);
   setStatus(el.googleStatus, 'Google руу шилжиж байна…', '');
   try {
-    const j = await api('google-start');
+    const j = await api('google-start', { meet });
     if (mine !== gen) return;
     if (typeof j.url !== 'string' || !j.url.startsWith(GOOGLE_AUTH_PREFIX)) throw codeErr('server_error');
     location.assign(j.url);   // Google-ийн зөвшөөрлийн дэлгэц → буцаж /admin/?google=…#/consult
@@ -259,16 +238,19 @@ el.connect.addEventListener('click', async () => {
       busy = false;
       setStatus(el.googleStatus, NAV_STUCK, 'err');
       paint();
-      refocus(el.connect);
+      refocus(button);
     }, NAV_WAIT_MS);
   } catch (e) {
     if (mine !== gen) return;
     busy = false;
     setStatus(el.googleStatus, errMsg(e), 'err');
     paint();
-    refocus(el.connect);
+    refocus(button);
   }
-});
+}
+// Нэмэлт зөвшөөрөл өгсөн байсан бол дахин холбоход түүнийг мөн хүснэ — үгүй бол тэр боломж чимээгүй зогсоно
+el.connect.addEventListener('click', () => connect(el.connect, !!(data && data.google && data.google.meetScope === true)));
+el.meetConnect.addEventListener('click', () => connect(el.meetConnect, true));
 el.disconnect.addEventListener('click', async () => {
   if (busy) return;
   if (!(await dialog({ title: 'Google холболтыг салгах уу?', body: 'Салгасны дараа урилга, захидал илгээгдэхгүй — дахин холбох хүртэл. Google талд өгсөн зөвшөөрөл мөн цуцлагдана.', confirm: 'Салгах', cancel: 'Болих', danger: true }))) return;
@@ -289,13 +271,14 @@ el.inviteForm.addEventListener('submit', (e) => {
   run(el.inviteStatus, 'Урилга илгээж байна…', async () => {
     let j;
     try {
-      j = await api('test-invite', { emails });
+      j = await api('test-invite', { emails, open: el.openTest.checked });
     } catch (err) {
       // Хариу ирээгүй / ойлгомжгүй алдаа: урилга явсан байж болзошгүй — «дахин оролд» гэхийн оронд эхлээд шалгуулна
       err.text = sendErrMsg(err, 'invite');
       throw err;
     }
-    return { text: inviteResult(j.test && j.test.state), kind: resultKind(j.test) };
+    const opened = j.open === undefined || j.open === 'ok';
+    return { text: inviteResult(j.test && j.test.state) + openResult(j.open), kind: opened ? resultKind(j.test) : 'err' };
   }, el.inviteSend);
 });
 el.mailForm.addEventListener('submit', (e) => {
@@ -329,9 +312,14 @@ el.tests.addEventListener('click', async (e) => {
 $('#csCopy').addEventListener('click', async () => {
   const text = el.redirect.textContent;
   if (!text) return;
-  try { await navigator.clipboard.writeText(text); snack('Хаягийг хууллаа'); } catch (_) { snack('Хуулж чадсангүй — хаягийг гараар сонгож хуулна уу.', { error: true }); }
+  if (await copyText(text)) say('Хаягийг хууллаа'); else say('Хуулж чадсангүй — хаягийг гараар сонгож хуулна уу.', { error: true });
 });
-$('#csReload').addEventListener('click', () => { if (!busy) { loaded = false; load(); } });
+el.reload.addEventListener('click', async () => {
+  if (busy) return;
+  if (settings.isDirty() && !(await dialog({ title: 'Хадгалаагүй өөрчлөлтийг хаях уу?', body: '«Тохиргоо» хэсэгт хадгалаагүй өөрчлөлт байна. Дахин ачаалбал алга болж, сүүлд хадгалсан утга гарна.', confirm: 'Хаяад ачаалах', cancel: 'Үргэлжлүүлэн засах', danger: true }))) return;
+  loaded = false;
+  load(); settings.load(); visits.load();
+});
 // Google-ийн дэлгэцээс «Буцах» товчоор буцвал хөтөч хуудсыг хадгалсан төлөвөөс нь сэргээдэг — «шилжиж байна» түгжээг тайлна
 window.addEventListener('pageshow', (e) => { if (e.persisted && busy) { leaving += 1; busy = false; setStatus(el.googleStatus, '', ''); paint(); } });
 $('#csRetry').addEventListener('click', () => load());

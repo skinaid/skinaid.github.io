@@ -1,0 +1,81 @@
+/**
+ * «Онлайн үзлэг» — автомат шалгагч (api/cron/consult.js, vercel.json: 5 минут тутам). Хөтчөө хаасан үйлчлүүлэгчийн төлбөр орсныг
+ * мэдэж урилга илгээх, бүтэлгүйтсэн илгээлтийг дахин оролдох, UB Beauty-д цаг шилжсэн / цуцлагдсан / эмч солигдсоныг урилгад тусгах,
+ * хадгалах хугацаа дууссаныг устгах — бүгд runner.js advance()-аар, үзлэг тус бүрийн `nextAt` болсон үед.
+ *
+ * `Authorization: Bearer <CRON_SECRET>` (Vercel автоматаар илгээнэ) байхгүй бол 401. Нэг ажиллагаанд ≤ DUE_LIMIT үзлэг, WORKERS зэрэг,
+ * START_UNTIL_MS-ээс хойш шинийг эхлүүлэхгүй (функцийн хугацаа 60 с) — үлдсэнийг дараагийн ажиллагаа авна (хамгийн удаан
+ * хүлээснээс нь). Нэг үзлэгийн алдаа бусдыг зогсоохгүй. Хариу, бүртгэл = зөвхөн тоо, цаг, код.
+ */
+import { sameText } from './crypto.js';
+import { GoogleError, googleCode } from './google-http.js';
+
+export const DUE_LIMIT = 40;
+export const WORKERS = 4;
+export const START_UNTIL_MS = 30_000;
+/** Алдаа гарсан үзлэгийг энэ хугацаанд дахин авахгүй: байнга алдаа өгдөг нэг баримт бусдын ээлжийг эзлэхгүй */
+export const PARK_MS = 30 * 60_000;
+/**
+ * Google-ийн холболтыг өдөрт нэг удаа шинэ token авч шалгана: тасарсныг дараагийн захиалгаас өмнө админд харуулна. Удаан (6 сар)
+ * ашиглаагүй зөвшөөрлийг Google өөрөө хүчингүй болгодог — энэ шалгалт түүнээс мөн сэргийлнэ.
+ */
+export const GOOGLE_CHECK_MS = 24 * 3_600_000;
+
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const kindOf = (e) => (e && e.name === 'FirestoreError' ? `firestore_${e.status || e.httpStatus}` : String((e && e.name) || 'Error').replace(/[^\w]/g, '').slice(0, 40));
+
+/**
+ * @param {{ store: any, runner: { advance(id: string, opts?: object): Promise<any> }, google: { configured(): boolean, getAccessToken(o?: object): Promise<string> },
+ *   secret: string, ready: () => boolean, now?: () => number, log?: (m: string) => void }} deps
+ */
+export function createConsultCron(deps) {
+  const { store, runner, google, secret } = deps;
+  const now = deps.now ?? Date.now;
+  const log = deps.log ?? ((m) => console.warn(m));
+
+  /** @returns {Promise<{ googleAt: number, google: string }>} */
+  async function checkGoogle(last) {
+    if (!google.configured() || (Number.isSafeInteger(last.googleAt) && now() - last.googleAt < GOOGLE_CHECK_MS)) {
+      return { googleAt: Number.isSafeInteger(last.googleAt) ? last.googleAt : 0, google: typeof last.google === 'string' ? last.google : '' };
+    }
+    try {
+      await google.getAccessToken({ fresh: true });
+      return { googleAt: now(), google: 'ok' };
+    } catch (e) {
+      return { googleAt: now(), google: e instanceof GoogleError ? googleCode(e) : kindOf(e) };
+    }
+  }
+
+  return async function GET(request) {
+    if (!secret || !sameText(request.headers.get('authorization') ?? '', `Bearer ${secret}`)) return json({ ok: false }, 401);
+    if (!deps.ready()) return json({ ok: false, reason: 'not_configured' }, 503);
+    const startedAt = now();
+    const out = { due: 0, done: 0, failed: 0, left: 0 };
+    try {
+      const ids = await store.due(DUE_LIMIT);
+      out.due = ids.length;
+      const queue = [...ids];
+      const work = async () => {
+        while (queue.length && now() - startedAt < START_UNTIL_MS) {
+          const id = queue.shift();
+          try {
+            await runner.advance(id, { startedAt: now() });
+            out.done += 1;
+          } catch (e) {
+            out.failed += 1;
+            log(`[consult] шалгагч: нэг үзлэг амжилтгүй (${kindOf(e)})`);
+            await store.touch(id, now() + PARK_MS).catch(() => {});
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: WORKERS }, work));
+      out.left = queue.length;
+      const g = await checkGoogle(await store.sweepInfo());
+      await store.saveSweep({ at: now(), ...out, ...g });
+      return json({ ok: true, ...out });
+    } catch (e) {
+      log(`[consult] шалгагч: алдаа (${kindOf(e)})`);
+      return json({ ok: false, ...out }, 500);
+    }
+  };
+}
