@@ -10,15 +10,15 @@ import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=0c4177b0';
 import * as contentEditor from './m-content.js?v=1ecba166';
-import * as bookings from './m-bookings.js?v=106027d0';
+import * as bookings from './m-bookings.js?v=548ea79c';
 import * as settings from './m-settings.js?v=dfe98e2e';
 import * as home from './m-home.js?v=08f2675a';
 import * as catalog from './m-catalog.js?v=0a6613d2';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=25b0c018';
 
-import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
-import * as desk from './m-desk.js?v=26aee1ef';
+import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=0dc4f9ac';
+import * as desk from './m-desk.js?v=b9fea6c8';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';

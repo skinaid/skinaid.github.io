@@ -62,8 +62,11 @@ initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }) });
 const passFilter = (b) => filter === 'all' || (filter === 'online' ? isOnline(b) : !isOnline(b) && b.status === filter);
 
 /* ---------- Шүүлтийн chip, хайлт ---------- */
+// data-ic = хажуугийн цэсэн дэх дүрс (nav-icons.js); data-badge = тоо нь цэсэнд шар тэмдгээр гарна (эргэн холбогдох шинэ хүсэлт).
+// Тоо [data-n]-д хаалтгүй бичигдэнэ — хаалтыг CSS нэмнэ (admin.css .chip [data-n]).
+const CHIP_IC = { all: 'list', online: 'globe', new: 'bell-ring', contacted: 'phone-call', confirmed: 'circle-check', cancelled: 'circle-x' };
 chips.innerHTML = [['all', 'Бүгд'], ['online', 'Онлайн'], ...Object.entries(STATUS)].map(([k, v], i) =>
-  `<button class="chip${i === 0 ? ' is-active' : ''}" type="button" data-f="${k}" aria-pressed="${i === 0}" data-status="${k}">${v} <span data-n></span></button>`).join('');
+  `<button class="chip${i === 0 ? ' is-active' : ''}" type="button" data-f="${k}" aria-pressed="${i === 0}" data-status="${k}" data-ic="${CHIP_IC[k] || ''}"${k === 'new' ? ' data-badge' : ''}>${v} <span data-n></span></button>`).join('');
 const setFilter = (f) => {
   filter = f;
   $$('.chip', chips).forEach((c) => { const on = c.dataset.f === f; c.classList.toggle('is-active', on); c.setAttribute('aria-pressed', String(on)); });
@@ -301,7 +304,7 @@ function render() {
   updateTitle({ newCount: n });
   const counts = { all: bookings.length, online: 0 };
   bookings.forEach((b) => { if (isOnline(b)) counts.online++; else counts[b.status] = (counts[b.status] || 0) + 1; });
-  $$('.chip', chips).forEach((c) => { $('[data-n]', c).textContent = counts[c.dataset.f] ? `(${counts[c.dataset.f]})` : ''; });
+  $$('.chip', chips).forEach((c) => { $('[data-n]', c).textContent = counts[c.dataset.f] ? String(counts[c.dataset.f]) : ''; });
   refreshDirty();
 }
 function applyFilter() {
