@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildConsultEvent, CALENDAR_EVENTS_URL, createCalendar, EVENT_ID, INSERT_BUDGET_MS, isEventId, MEET_POLL_MS, MEET_POLL_TIMEOUT_MS, MEET_POLLS, meetOf,
+  buildConsultChange, buildConsultEvent, CALENDAR_EVENTS_URL, createCalendar, EVENT_ID, INSERT_BUDGET_MS, isEventId, MEET_POLL_MS, MEET_POLL_TIMEOUT_MS, MEET_POLLS, meetOf, sigOf,
 } from '../../api/_lib/consult/calendar.js';
 import { bearerJson, GOOGLE_TIMEOUT_MS, GoogleError, googleFetch, reasonOf, withToken } from '../../api/_lib/consult/google-http.js';
 import { createFakeGoogle } from './_fake-google.mjs';
@@ -41,7 +41,7 @@ test('buildConsultEvent: цаг (UTC + УБ бүс), зочид, зочдын э
     description: 'тайлбар',
     start: { dateTime: '2027-01-12T06:00:00.000Z', timeZone: 'Asia/Ulaanbaatar' },
     end: { dateTime: '2027-01-12T06:20:00.000Z', timeZone: 'Asia/Ulaanbaatar' },
-    attendees: [{ email: 'zochin@example.com' }, { email: 'emch@example.org' }],
+    attendees: [{ email: 'zochin@example.com', optional: false }, { email: 'emch@example.org', optional: false }],
     guestsCanInviteOthers: false,
     guestsCanSeeOtherGuests: false,
     guestsCanModify: false,
@@ -50,6 +50,11 @@ test('buildConsultEvent: цаг (UTC + УБ бүс), зочид, зочдын э
     conferenceData: { createRequest: { requestId: 't0123456789abcdef', conferenceSolutionKey: { type: 'hangoutsMeet' } } },
   });
   assert.equal(ev({ kind: undefined }).extendedProperties.private.skinaidConsult, 'visit');
+  // Гарын үсэг (ямар баримтаар үүссэн) далд талбарт; буруу хэлбэртэй бол илгээхгүй
+  assert.deepEqual(ev({ kind: 'visit', sig: 'ab12cd34ef' }).extendedProperties.private, { skinaidConsult: 'visit', skinaidSig: 'ab12cd34ef' });
+  for (const sig of ['', 'XYZ', 'abc', 'a'.repeat(65), 12345678, null]) assert.throws(() => ev({ sig }), TypeError, String(sig));
+  assert.equal(sigOf(ev({ sig: 'ab12cd34ef' })), 'ab12cd34ef');
+  for (const x of [undefined, null, {}, { extendedProperties: {} }, { extendedProperties: { private: { skinaidSig: 'БУРУУ' } } }, { extendedProperties: { private: { skinaidSig: 7 } } }]) assert.equal(sigOf(x), '');
   for (const bad of [{ id: 'Буруу' }, { id: 'abc' }, { id: 'has/slash1' }, { id: 'UPPERCASE1' }, { id: 'wxyz12345' }, { endMs: START }, { startMs: NaN }, { guests: [] }, { guests: 'a@b.mn' }, { guests: ['1@x.mn', '2@x.mn', '3@x.mn', '4@x.mn', '5@x.mn'] }]) {
     assert.throws(() => ev(bad), TypeError, JSON.stringify(bad));
   }
@@ -99,7 +104,7 @@ test('meetOf: холбоос (hangoutLink / entryPoints) → ready; pending / fa
 test('insert: нэг POST (Meet үүсгэх + зочин бүрт Google урилга илгээх), token зөвхөн Authorization толгойд; Meet холбоостой буцна', async () => {
   const e = env();
   const r = await e.calendar.insert(ev());
-  assert.deepEqual(r, { created: true, cancelled: false, id: 't0123456789abcdef', meet: { link: 'https://meet.google.com/abc-0123-xyz', state: 'ready' }, htmlLink: 'https://www.google.com/calendar/event?eid=t0123456789abcdef' });
+  assert.deepEqual(r, { created: true, cancelled: false, id: 't0123456789abcdef', meet: { link: 'https://meet.google.com/abc-0123-xyz', state: 'ready' }, htmlLink: 'https://www.google.com/calendar/event?eid=t0123456789abcdef', sig: '' });
   assert.equal(e.g.calls.length, 1);
   const c = e.g.calls[0];
   assert.equal(c.method, 'POST');
@@ -311,10 +316,11 @@ test('read: одоогийн Meet-ийн байдал; байхгүй → found:
   e.g.opts.meet = 'pending';
   e.g.opts.pendingReads = 99;
   await e.calendar.insert(ev());
-  assert.deepEqual(await e.calendar.read('t0123456789abcdef'), { found: true, cancelled: false, meet: { link: '', state: 'pending' } });
+  const attendees = [{ email: 'zochin@example.com', responseStatus: 'needsAction' }, { email: 'emch@example.org', responseStatus: 'needsAction' }];
+  assert.deepEqual(await e.calendar.read('t0123456789abcdef'), { found: true, cancelled: false, meet: { link: '', state: 'pending' }, sig: '', attendees });
   e.g.opts.pendingReads = 1;
-  assert.deepEqual(await e.calendar.read('t0123456789abcdef'), { found: true, cancelled: false, meet: { link: 'https://meet.google.com/abc-0123-xyz', state: 'ready' } });
-  assert.deepEqual(await e.calendar.read('tffffffffffffffff'), { found: false, cancelled: false, meet: { link: '', state: 'none' } });
+  assert.deepEqual(await e.calendar.read('t0123456789abcdef'), { found: true, cancelled: false, meet: { link: 'https://meet.google.com/abc-0123-xyz', state: 'ready' }, sig: '', attendees });
+  assert.deepEqual(await e.calendar.read('tffffffffffffffff'), { found: false, cancelled: false, meet: { link: '', state: 'none' }, sig: '', attendees: [] });
   await e.calendar.cancel('t0123456789abcdef');
   assert.equal((await e.calendar.read('t0123456789abcdef')).cancelled, true);
   const down = env();
@@ -352,6 +358,83 @@ test('cancel: тэмдэглэлийг устгаж зочдод мэдэгдэ�
   const down = env();
   down.g.failNext.push({ match: () => true, status: 500, body: {} });
   assert.equal(await kindOf(down.calendar.cancel('t0123456789abcdef')), 'http:500');
+});
+
+test('buildConsultChange: үлдэх зочны бичлэг («ирнэ» гэсэн хариу) хэвээр, шинэ зочин нэмэгдэж, хасагдсан нь алга болно; Meet, id-д хүрэхгүй; буруу оролт → TypeError', () => {
+  const v = { title: 'SkinAid — Онлайн үзлэг', description: 'шинэ тайлбар', startMs: START + 3_600_000, endMs: END + 3_600_000, guests: ['zochin@example.com', 'emch.hoyor@example.org'], sig: 'ab12cd34ef' };
+  const now = [
+    { email: SENDER, organizer: true, self: true, responseStatus: 'accepted' },
+    { email: 'Zochin@Example.com', responseStatus: 'accepted', comment: 'ирнэ' },
+    { email: 'emch.neg@example.org', responseStatus: 'declined' },
+    { responseStatus: 'needsAction' }, null,
+  ];
+  const c = buildConsultChange(v, now);
+  assert.deepEqual(c.attendees, [now[0], now[1], { email: 'emch.hoyor@example.org', optional: false }], 'зохион байгуулагч, үлдэх зочин байгаа бичлэгээрээ; хуучин эмч алга');
+  assert.deepEqual(Object.keys(c).sort(), ['attendees', 'description', 'end', 'extendedProperties', 'start', 'summary'], 'Meet (conferenceData), id, зочдын эрх өөрчлөгдөхгүй');
+  assert.deepEqual(c.start, { dateTime: '2027-01-12T07:00:00.000Z', timeZone: 'Asia/Ulaanbaatar' });
+  assert.deepEqual(c.extendedProperties.private, { skinaidConsult: 'visit', skinaidSig: 'ab12cd34ef' });
+  // Зочдын жагсаалт уншигдаагүй бол хүссэн зочид бүгд шинэ
+  for (const none of [undefined, null, [], 'x', {}]) assert.deepEqual(buildConsultChange(v, none).attendees, [{ email: 'zochin@example.com', optional: false }, { email: 'emch.hoyor@example.org', optional: false }]);
+  for (const bad of [{ endMs: START }, { startMs: NaN }, { guests: [] }, { guests: undefined }, { sig: 'XYZ' }]) assert.throws(() => buildConsultChange({ ...v, ...bad }, now), TypeError, JSON.stringify(bad));
+});
+
+test('patch: цаг шилжүүлэх, эмч солих — НЭГ PATCH (мэдэгдэлтэй); хасагдсанд цуцалсан, шинэд урилга, үлдсэнд өөрчлөлт; Meet холбоос хэвээр', async () => {
+  const e = env();
+  const first = await e.calendar.insert(ev({ kind: 'visit', sig: 'aaaaaaaa01' }));
+  const at = await e.calendar.read('t0123456789abcdef');
+  const v = { title: 'SkinAid — Онлайн үзлэг', description: 'тайлбар', startMs: START + 3_600_000, endMs: END + 3_600_000, guests: ['zochin@example.com', 'emch.hoyor@example.org'], sig: 'bbbbbbbb02' };
+  e.g.calls.length = 0;
+  assert.deepEqual(await e.calendar.patch('t0123456789abcdef', buildConsultChange(v, at.attendees)), { meet: first.meet }, 'холбоос солигдохгүй');
+  assert.deepEqual(e.g.calls.map((c) => [c.method, c.url]), [['PATCH', `${CALENDAR_EVENTS_URL}/t0123456789abcdef?sendUpdates=all`]]);
+  assert.match(e.g.calls[0].headers.Authorization, /^Bearer ya29\.test-/);
+  assert.deepEqual(e.g.invitations.slice(1).map((x) => [x.kind, x.to]), [['cancel', ['emch@example.org']], ['invite', ['emch.hoyor@example.org']], ['update', ['zochin@example.com']]]);
+  const after = await e.calendar.read('t0123456789abcdef');
+  assert.equal(after.sig, 'bbbbbbbb02');
+  assert.deepEqual(after.attendees.map((a) => a.email), ['zochin@example.com', 'emch.hoyor@example.org']);
+  assert.equal(e.g.events.size, 1, 'шинэ тэмдэглэл үүсэхгүй');
+});
+
+test('patch: цуцлагдсан / байхгүй тэмдэглэл, Google-ийн татгалзал → алдаа; уншигдаагүй хариу → bad_response (тодорхойгүй); буруу id-д хүсэлт явахгүй', async () => {
+  const change = buildConsultChange({ title: 'т', description: 'т', startMs: START, endMs: END, guests: ['zochin@example.com'], sig: 'ab12cd34ef' }, []);
+  const e = env();
+  assert.equal(await kindOf(e.calendar.patch('tffffffffffffffff', change)), 'http:404:notFound');
+  await e.calendar.insert(ev());
+  await e.calendar.cancel('t0123456789abcdef');
+  assert.equal(await kindOf(e.calendar.patch('t0123456789abcdef', change)), 'http:400:invalid');
+  const n = e.g.calls.length;
+  for (const bad of ['a/b', '../x', '', undefined]) await assert.rejects(e.calendar.patch(bad, change), TypeError, String(bad));
+  assert.equal(e.g.calls.length, n);
+  // «Амжилттай» боловч тэр тэмдэглэл биш / цуцлагдсан / хоосон бие: өөрчлөгдсөн гэж ДҮГНЭХГҮЙ
+  for (const body of [undefined, {}, { id: 'someoneelse01234' }, { id: 't0123456789abcdef', status: 'cancelled' }]) {
+    const odd = env();
+    await odd.calendar.insert(ev());
+    odd.g.failNext.push({ match: (u, init) => init.method === 'PATCH', status: 200, body });
+    assert.equal(await kindOf(odd.calendar.patch('t0123456789abcdef', change)), 'bad_response', JSON.stringify(body));
+  }
+  // Хуучирсан token (401): шинэ token-оор НЭГ удаа давтана — мэдэгдэл давхар явахгүй
+  const old = env();
+  await old.calendar.insert(ev());
+  old.g.failNext.push({ match: (u, init) => init.method === 'PATCH', status: 401, body: {} });
+  const sent = old.g.invitations.length;
+  await old.calendar.patch('t0123456789abcdef', change);
+  assert.deepEqual([old.g.calls.filter((c) => c.method === 'PATCH').length, old.issued.at(-1).fresh, old.g.invitations.length - sent], [2, true, 1]);
+});
+
+test('cancel silent: хадгалах хугацаа дууссан хуучин тэмдэглэлийг хэнд ч захидал явуулалгүй устгана; анхдагч нь мэдэгдэлтэй', async () => {
+  const e = env();
+  await e.calendar.insert(ev());
+  const sent = e.g.invitations.length;
+  assert.deepEqual(await e.calendar.cancel('t0123456789abcdef', { silent: true }), { gone: false, missing: false });
+  assert.equal(e.g.calls.at(-1).url, `${CALENDAR_EVENTS_URL}/t0123456789abcdef?sendUpdates=none`);
+  assert.equal(e.g.invitations.length, sent);
+  assert.equal((await e.calendar.read('t0123456789abcdef')).cancelled, true);
+  // Зөвхөн яг `true` л чимээгүй болгоно (андуурсан утга зочдыг мэдээлэлгүй үлдээхгүй)
+  for (const silent of ['no', 1, undefined, null]) {
+    const x = env();
+    await x.calendar.insert(ev());
+    await x.calendar.cancel('t0123456789abcdef', { silent });
+    assert.match(x.g.calls.at(-1).url, /sendUpdates=all$/, String(silent));
+  }
 });
 
 // ── google-http.js ────────────────────────────────────────────────────────

@@ -8,19 +8,13 @@
  * Хязгаар: энэ зөвшөөрлөөр захидал буцсан (хаяг буруу) эсэхийг систем МЭДЭХГҮЙ — буцсан мэдэгдэл илгээх хаягийн шуудан руу очно.
  */
 import { randomBytes } from 'node:crypto';
+import { cleanEmail } from '../../../assets/js/consult-rules.js';
 import { bearerJson, GoogleError, googleFetch, withToken } from './google-http.js';
 import { oneLine } from './texts.js';
 
 export const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
-/** Энгийн, хатуу хэлбэр: латин нэр хэсэг + домэйн (хашилт, зай, тайлбар, IP хаяггүй) */
-const EMAIL = /^[A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9_%+-])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,24}|xn--[A-Za-z0-9-]{2,59})$/;
-
-/** И-мэйл хаяг → жижиг үсгээр, зөв хэлбэртэй бол; үгүй бол '' */
-export function cleanEmail(v) {
-  if (typeof v !== 'string') return '';
-  const s = v.trim().toLowerCase();
-  return s.length <= 254 && EMAIL.test(s) && !s.includes('..') ? s : '';
-}
+/** Хаягийн дүрэм нэг газарт (сайтын маягт ч ижлийг ашиглана): assets/js/consult-rules.js */
+export { cleanEmail };
 
 /**
  * RFC 2047 «encoded-word»: ASCII биш толгойн утга. Тэмдэгтийн дундуур таслахгүй; үг бүр ≤ 39 байт → толгойн нэртэйгээ

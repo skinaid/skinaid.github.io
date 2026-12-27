@@ -1,0 +1,183 @@
+/* ==========================================================================
+   SKIN AID admin — Онлайн үзлэг → «Тохиргоо»: горим, эмч нарын и-мэйл, 2 мэдэгдэл, хэдэн цагийн өмнө, Meet-ийн нэвтрэх дүрэм.
+   Серверээр уншиж, хадгална (consult-api.js; api/_lib/consult/settings.js утга бүрийг дахин шалгана). `stamp` = уншсан хувилбар:
+   энэ хооронд өөр хүн өөрчилсөн бол сервер хадгалахгүй («conflict») — хэн нэгний засварыг чимээгүй дарахгүй.
+   ========================================================================== */
+import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
+import { attachCounters, captureFocus, clearErrors, clearFieldError, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
+import { api, copyText, EMAIL_RE, row, say, when } from './consult-api.js?v=0300c666';
+import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=7ab16a6e';
+
+const form = $('#csSettingsForm');
+const el = {
+  body: $('#csSetBody'), err: $('#csSetErr'), status: $('#csSetStatus'), save: $('#csSetSave'), load: $('#csSetLoad'), loadMsg: $('#csSetLoadMsg'),
+  ready: $('#csReady'), link: $('#csTestLink'), linkBox: $('#csTestLinkBox'), linkNote: $('#csTestLinkNote'), doctors: $('#csDoctors'), doctorsNote: $('#csDoctorsNote'),
+  hours: $('#cs-notice-h'), refund: $('#cs-refund'), reschedule: $('#cs-reschedule'), openMeet: $('#cs-openmeet'), openNote: $('#csOpenMeetNote'),
+};
+
+let server = null;    // сүүлд уншсан `settings-get`-ийн хариу; null = уншаагүй → хадгалахгүй
+let saved = null;     // маягтын хадгалсан утга
+let saving = false;
+let gen = 0;          // хуучин / гарсны дараах хариуг хаяна
+let google = null;    // m-consult.js-ийн уншсан холболтын төлөв
+
+const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+const modeOf = () => ($('input[name="cs-mode"]:checked', form) || {}).value || 'off';
+const read = () => ({
+  mode: modeOf(),
+  minNoticeH: el.hours.value.trim() === '' ? -1 : Number(el.hours.value),
+  openMeet: el.openMeet.checked,
+  notices: { refund: oneLine(el.refund.value), reschedule: oneLine(el.reschedule.value) },
+  doctors: $$('input[data-doc]', el.doctors).map((i) => ({ id: i.dataset.doc, name: i.dataset.name, email: i.value.trim() })),
+});
+export const isDirty = () => !!server && !!saved && JSON.stringify(read()) !== JSON.stringify(saved);
+const lock = (on) => { el.body.inert = on; form.classList.toggle('is-locked', on); el.save.disabled = on; };
+
+/* ---------- Зурах ---------- */
+function doctorField(d) {
+  const box = row('div', 'field');
+  const id = `cs-doc-${d.id}`;
+  const label = row('label', '', d.name || 'Нэргүй эмч');
+  label.htmlFor = id;
+  if (d.gone) label.append(' ', row('small', '', '(UB Beauty-д онлайн үзлэг авахаа больсон)'));
+  const input = row('input');
+  Object.assign(input, { id, type: 'email', inputMode: 'email', maxLength: 254, autocomplete: 'off', spellcheck: false, placeholder: 'ner@gmail.com', value: d.email || '' });
+  input.setAttribute('autocapitalize', 'none');
+  input.dataset.doc = d.id;
+  input.dataset.name = d.name || '';
+  box.append(label, input);
+  return box;
+}
+/** Хадгалахгүй, зөвхөн харуулах хэсгүүд (маягтын бичиж буй утгаас хамаарна) */
+function paintNotes() {
+  const mode = modeOf();
+  const v = server ? read() : null;
+  const [text, warn] = v ? openMeetNote(v.openMeet, google) : ['', false];
+  el.openNote.textContent = text;
+  el.openNote.classList.toggle('is-err', warn);
+  el.openNote.hidden = !text;
+  const miss = v ? doctorsNote((server.doctors || []).map((d) => ({ ...d, email: (v.doctors.find((x) => x.id === d.id) || d).email }))) : '';
+  el.doctorsNote.textContent = server && server.doctorsError ? 'UB Beauty-ээс эмч нарын жагсаалтыг одоогоор уншиж чадсангүй — өмнө хадгалсан хаягууд л харагдаж байна.' : miss;
+  el.doctorsNote.hidden = !el.doctorsNote.textContent;
+  el.linkBox.hidden = !(server && server.testLink);
+  el.linkNote.textContent = saved && saved.mode === 'test' && mode === 'test' ? 'Энэ холбоосоор орсон хүнд л шинэ маягт харагдана. Захиалга, төлбөр ЖИНХЭНЭ — зөвхөн туршилт хийх хүндээ өгнө үү.'
+    : 'Холбоос зөвхөн «Туршилт» горимыг сонгож ХАДГАЛСНЫ дараа ажиллана.';
+}
+function paint() {
+  el.ready.replaceChildren(...readyRows(server, Date.now(), when).map(({ ok, label, note }) => {
+    const li = row('li', ok ? 'is-ok' : 'is-miss');
+    li.append(row('span', '', ok ? '✓ ' : '— '), `${label} `, row('small', '', `(${note})`));
+    return li;
+  }));
+  el.link.textContent = (server && server.testLink) || '';
+  paintNotes();
+}
+/** Серверийн хариуг маягтад буулгана */
+function accept(j) {
+  server = j;
+  el.doctors.replaceChildren(...(Array.isArray(j.doctors) ? j.doctors : []).map(doctorField));
+  saved = {
+    mode: j.settings.mode, minNoticeH: j.settings.minNoticeH, openMeet: j.settings.openMeet === true,
+    notices: { refund: j.settings.notices.refund, reschedule: j.settings.notices.reschedule },
+    doctors: (j.doctors || []).map((d) => ({ id: d.id, name: d.name || '', email: d.email || '' })),
+  };
+  fill();
+}
+function fill() {
+  for (const r of $$('input[name="cs-mode"]', form)) r.checked = r.value === saved.mode;
+  el.hours.value = String(saved.minNoticeH);
+  el.openMeet.checked = saved.openMeet;
+  el.refund.value = saved.notices.refund;
+  el.reschedule.value = saved.notices.reschedule;
+  for (const i of $$('input[data-doc]', el.doctors)) i.value = (saved.doctors.find((d) => d.id === i.dataset.doc) || {}).email || '';
+  refreshCounters(form);
+  paint();
+}
+const savedText = () => (server.settings.updatedAt ? `Сүүлд хадгалсан: ${fmtDate(new Date(server.settings.updatedAt))}${server.settings.by ? ` · ${server.settings.by}` : ''}` : 'Хараахан хадгалаагүй — анхны утгаараа, унтраалттай байна.');
+
+/** m-consult.js: холболтын төлөв шинэчлэгдэх бүрд */
+export function setGoogle(g) { google = g || null; paintNotes(); }
+
+/* ---------- Унших, хадгалах ---------- */
+export async function load() {
+  if (!session.user || saving) return;
+  const mine = ++gen;
+  const fromRetry = el.load.contains(document.activeElement);
+  lock(true);
+  if (fromRetry) $('#csSettingsH').focus({ preventScroll: true });
+  el.load.hidden = true;
+  setStatus(el.status, 'Ачаалж байна…', '');
+  try {
+    const j = await api('settings-get');
+    if (mine !== gen) return;
+    accept(j);
+    clearErrors(form);
+    lock(false);
+    setStatus(el.status, savedText(), '');
+  } catch (e) {
+    if (mine !== gen) return;
+    server = null; saved = null;
+    setStatus(el.status, '', '');
+    el.loadMsg.textContent = `Тохиргоог уншиж чадсангүй. ${errMsg(e)}`;
+    el.load.hidden = false;
+    paint();
+  }
+  refreshDirty();
+}
+async function save() {
+  if (!session.user || saving) return;
+  if (!server) { say('Тохиргоо ачаалагдаагүй тул хадгалах боломжгүй.', { error: true }); return; }
+  const v = read();
+  const fieldEl = (f) => document.getElementById(settingsField(f)) || null;
+  const errs = settingsErrors(v, server.limits, EMAIL_RE).map((x) => ({ msg: x.msg, el: fieldEl(x.field) }));
+  if (errs.length) { showErrors(el.err, errs, form); setStatus(el.status, '', ''); return; }
+  clearErrors(form);
+  const restore = captureFocus(form);
+  const mine = ++gen;
+  saving = true;
+  lock(true);
+  setStatus(el.status, 'Хадгалж байна…', '');
+  let shown = false;
+  try {
+    const j = await api('settings-save', { settings: v, stamp: server.stamp });
+    if (mine !== gen) return;
+    accept(j);
+    setStatus(el.status, 'Хадгалагдлаа.', 'ok');
+    say('Онлайн үзлэгийн тохиргоо хадгалагдлаа');
+  } catch (e) {
+    if (mine !== gen) return;
+    const at = e && e.body ? fieldEl(e.body.field) : null;
+    const msg = settingsErrMsg(e);
+    if (at) { lock(false); showErrors(el.err, [{ msg, el: at }], form); shown = true; }
+    setStatus(el.status, at ? '' : msg, 'err');
+    say(msg, { error: true });
+  } finally {
+    if (mine === gen) { saving = false; lock(false); refreshDirty(); if (!shown) restore(el.save); }
+  }
+}
+
+attachCounters(form);
+lock(true);
+form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
+form.addEventListener('input', (e) => { clearFieldError(e.target); paintNotes(); refreshDirty(); });
+form.addEventListener('change', () => { paintNotes(); refreshDirty(); });
+$('#csSetRetry').addEventListener('click', load);
+$('#csTestCopy').addEventListener('click', async () => {
+  if (await copyText(el.link.textContent)) say('Туршилтын холбоосыг хууллаа'); else say('Хуулж чадсангүй — холбоосыг гараар сонгож хуулна уу.', { error: true });
+});
+registerForm('consult', {
+  isDirty, save,
+  discard: () => { if (saving || !saved) return false; fill(); clearErrors(form); refreshDirty(); return true; },
+  reset: () => {
+    gen += 1;
+    server = null; saved = null; saving = false; google = null;
+    lock(true);
+    clearErrors(form);
+    form.reset();
+    el.doctors.replaceChildren();
+    el.load.hidden = true;
+    setStatus(el.status, '', '');
+    paint();
+  },
+  anchor: $('#csSetActions'),
+});

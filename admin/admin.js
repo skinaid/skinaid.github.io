@@ -9,18 +9,18 @@
    ========================================================================== */
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=00e79e4b';
-import * as contentEditor from './m-content.js?v=9446ae6a';
-import * as bookings from './m-bookings.js?v=d7df9623';
-import * as settings from './m-settings.js?v=6ac5af85';
-import * as home from './m-home.js?v=8abb3e9e';
-import * as catalog from './m-catalog.js?v=a3cd8e32';
+import { ICON, clearNotices, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=c5fa361e';
+import * as contentEditor from './m-content.js?v=0b4d5173';
+import * as bookings from './m-bookings.js?v=b3e3c16a';
+import * as settings from './m-settings.js?v=ca20a7a2';
+import * as home from './m-home.js?v=0226cd38';
+import * as catalog from './m-catalog.js?v=35abbd22';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=052b49ca';
-import * as consult from './m-consult.js?v=058ac361';
+import * as messenger from './m-messenger.js?v=155f4f45';
+import * as consult from './m-consult.js?v=3f3ca93a';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=c3638063';
-import * as desk from './m-desk.js?v=c2127274';
+import * as desk from './m-desk.js?v=2904fec6';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
@@ -84,6 +84,7 @@ function teardown() {
   messenger.teardown();
   consult.teardown();
   resetForms();   // хадгалах мөр нэвтрэх хуудсан дээр үлдэхгүй, дараагийн нэвтрэлт цэвэр эхэлнэ
+  clearNotices();
   updateTitle({ view: '', newCount: 0 });
 }
 

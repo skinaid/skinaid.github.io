@@ -1,10 +1,10 @@
 /**
  * Admin «Онлайн үзлэг» — POST https://www.skinaid.mn/api/consult-admin (admin/m-consult.js дуудна). api/consult-admin.js
- * жинхэнэ deps-ээр холбоно; тест хуурамч deps тарина. 1-р шат (суурь): Google-ийн холболт ба ТУРШИЛТ — үйлчлүүлэгчийн
- * захиалга, төлбөр, асуумжид огт хүрэхгүй, сайтын захиалгын маягтыг өөрчлөхгүй.
+ * жинхэнэ deps-ээр холбоно; тест хуурамч deps тарина. Энд: нэвтрэлт, Google-ийн холболт, ТУРШИЛТЫН урилга / захидал.
+ * Захиалгууд, модулийн тохиргоо = visits-admin.js (VISIT_ACTIONS — энэ файл нэвтрэлтийг шалгаад л дамжуулна).
  *
  * Хамгаалалт (дарааллаар — admin-video-api.js-тэй ижил): Origin = https://www.skinaid.mn → Content-Type JSON → Firebase ID
- * token (admin-auth.js: гарын үсэг, aud/iss/exp, email_verified, allowlist = firestore.rules) → бие ≤ 4 KB → JSON → үйлдэл.
+ * token (admin-auth.js: гарын үсэг, aud/iss/exp, email_verified, allowlist = firestore.rules) → бие ≤ 16 KB → JSON → үйлдэл.
  * Token шалгахаас ӨМНӨ биеийг уншихгүй. Token, и-мэйл хаяг, холбоос, Google-ийн алдааны мессежийг ХЭЗЭЭ Ч логлохгүй:
  * логийн мөр = тогтмол мессеж + код.
  *
@@ -12,9 +12,11 @@
  *   · state             — Vercel-ийн тохиргоо (boolean), илгээх хаяг, Google-д бүртгэх буцах хаяг, холболтын төлөв, сүүлийн
  *                         туршилтууд, урилгын бичвэрийн жишээ. Юу ч бичихгүй.
  *   · google-start      — зөвшөөрлийн урсгалыг эхлүүлнэ: `{ url }` + хөтчид богино хугацааны cookie (google-oauth.js).
+ *                         `meet: true` — «холбоостой хүн шууд орно» боломжид хэрэгтэй нэмэлт зөвшөөрлийг мөн хүснэ.
  *   · google-disconnect — Google талд зөвшөөрлийг цуцалж, хадгалсан token-ийг устгана.
  *   · test-invite       — admin-ий бичсэн 1–2 хаяг руу «ТУРШИЛТ» гэсэн календарийн урилга (Meet холбоостой). Захиалга,
- *                         төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ.
+ *                         төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ. `open: true` — үүссэн Meet-ийг мөн нээлттэй болгож
+ *                         үзнэ (meet.js); үр дүн `open: 'ok' | <код>`, бүтээгүй ч урилга явсан хэвээр.
  *   · test-check        — ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгын одоогийн байдлыг Google-ээс дахин уншина (Meet холбоос
  *                         хожуу үүссэн, эсвэл илгээлт дундаа тасарсан эсэх). Юу ч илгээхгүй. Бүртгэлийн мөрийн төлөв:
  *                         sending = илгээсэн эсэх тодорхойгүй (хариу ирээгүй) · error = Google татгалзсан / календарьт алга.
@@ -30,14 +32,18 @@ import { AuthError, createTokenVerifier } from '../admin-auth.js';
 import { setWrite } from '../firestore.js';
 import { buildConsultEvent, isEventId } from './calendar.js';
 import { randomHex } from './crypto.js';
-import { GoogleError } from './google-http.js';
+import { GoogleError, googleCode, refusedByGoogle } from './google-http.js';
 import { STATE_COOKIE } from './google-oauth.js';
 import { cleanEmail } from './mailer.js';
 import { CONSULT_MINUTES, formMail, inviteDescription, inviteTitle } from './texts.js';
+import { VISIT_ACTIONS } from './visits-admin.js';
+
+export { refusedByGoogle };
 
 /** admin-api.js → ADMIN_ORIGIN-тэй ижил (tools/test/consult-admin-api.test.mjs тулгана) */
 export const CONSULT_ADMIN_ORIGIN = 'https://www.skinaid.mn';
-export const CONSULT_ADMIN_MAX_BODY = 4096;
+/** Хамгийн том хүсэлт = тохиргоо хадгалах (2 мэдэгдэл + эмч нарын жагсаалт; кирилл үсэг 2 байт) */
+export const CONSULT_ADMIN_MAX_BODY = 16_384;
 export const TESTS_DOC = 'consult_google/tests';
 export const MAX_TEST_GUESTS = 2;
 export const MAX_TESTS_PER_HOUR = 10;
@@ -58,10 +64,6 @@ export const TEST_MAIL_LINK = 'https://www.skinaid.mn/';
 const SAMPLE = { customerName: 'Туршилт Үйлчлүүлэгч', firstName: 'Үйлчлүүлэгч', doctorName: 'Туршилтын эмч' };
 /** Эрхийн алдаа (401 биш 403): нэвтэрсэн ч admin биш */
 const FORBIDDEN = new Set(['not_admin', 'email_not_verified', 'bad_provider']);
-
-/** Google хүсэлтийг ТОДОРХОЙ хүлээж аваагүй юу — тэгвэл юу ч үүсээгүй, юу ч илгээгдээгүй (timeout, network, 5xx = тодорхойгүй) */
-export const refusedByGoogle = (e) => e instanceof GoogleError
-  && (['not_configured', 'not_connected', 'reconnect'].includes(e.kind) || (e.kind === 'http' && e.status >= 400 && e.status < 500));
 
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), {
   status,
@@ -107,9 +109,11 @@ export function readTests(data, nowMs) {
 
 /**
  * @param {{
- *   google: { sender: string, redirectUri: string, configured(): boolean, status(): Promise<any>, start(v: { by: string }): Promise<any>,
+ *   google: { sender: string, redirectUri: string, configured(): boolean, status(): Promise<any>, start(v: { by: string, meet?: boolean }): Promise<any>,
  *     disconnect(): Promise<any> },
  *   calendar: { insert(event: object): Promise<any>, read(id: string): Promise<any>, cancel(id: string): Promise<any> },
+ *   meet: { open(link: string): Promise<any> },
+ *   visits: { handle(body: object, admin: { email: string }, startedAt: number): Promise<{ status: number, body: object }> },
  *   mailer: { send(m: object): Promise<any> },
  *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
  *   status: () => Record<string, boolean>,
@@ -118,7 +122,7 @@ export function readTests(data, nowMs) {
  * }} deps
  */
 export function createConsultAdminHandler(deps) {
-  const { google, calendar, mailer, fs } = deps;
+  const { google, calendar, mailer, fs, meet, visits } = deps;
   const verify = deps.verifyIdToken ?? createTokenVerifier();
   const log = deps.log ?? ((m) => console.warn(m));
   const origin = deps.origin ?? CONSULT_ADMIN_ORIGIN;
@@ -130,8 +134,7 @@ export function createConsultAdminHandler(deps) {
   /** Google / хадгалалтын алдаа → хариу (мессежгүй, код л) */
   function failure(e) {
     if (e instanceof GoogleError) {
-      const code = `${e.kind}${e.status ? `_${e.status}` : ''}${e.reason ? `_${e.reason}` : ''}`;
-      log(`[consult] admin: Google-ийн алдаа (${code})`);
+      log(`[consult] admin: Google-ийн алдаа (${googleCode(e)})`);
       if (e.kind === 'not_configured') return fail(503, 'not_configured');
       if (e.kind === 'not_connected') return fail(409, 'not_connected');
       if (e.kind === 'reconnect') return fail(409, 'reconnect', { reason: e.reason });
@@ -253,8 +256,8 @@ export function createConsultAdminHandler(deps) {
     return json(out);
   }
 
-  async function googleStart(admin) {
-    const s = await google.start({ by: admin.email });
+  async function googleStart(body, admin) {
+    const s = await google.start({ by: admin.email, meet: body.meet === true });
     return json({ ok: true, url: s.url }, 200, { 'Set-Cookie': `${cookieName}=${s.cookie}; Path=/; Max-Age=${s.maxAgeS}; Secure; HttpOnly; SameSite=Lax` });
   }
 
@@ -284,7 +287,20 @@ export function createConsultAdminHandler(deps) {
       throw e;
     }
     await patchEvent(id, { state: sent.meet.state, meet: sent.meet.link });
-    return json({ ok: true, test: { id, at: now(), guests: guests.length, state: sent.meet.state, meet: sent.meet.link, startMs: slot.startMs, endMs: slot.endMs } });
+    const open = body.open === true ? await tryOpen(sent.meet.link) : undefined;
+    return json({ ok: true, open, test: { id, at: now(), guests: guests.length, state: sent.meet.state, meet: sent.meet.link, startMs: slot.startMs, endMs: slot.endMs } });
+  }
+
+  /** Туршилтын Meet-ийг «холбоостой хүн шууд орно» болгож үзнэ → 'ok' эсвэл алдааны код (урилга аль хэдийн явсан — алдаа шидэхгүй) */
+  async function tryOpen(link) {
+    if (!link) return 'no_link';
+    try {
+      await meet.open(link);
+      return 'ok';
+    } catch (e) {
+      if (!(e instanceof GoogleError)) throw e;
+      return googleCode(e);
+    }
   }
 
   /** Хөтчийн өгсөн id → ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгын мөр (дурын id-аар календарийн өөр тэмдэглэлд хүрэхгүй) */
@@ -331,6 +347,7 @@ export function createConsultAdminHandler(deps) {
   }
 
   return async function POST(request) {
+    const startedAt = now();
     if ((request.headers.get('origin') ?? '') !== origin) return fail(403, 'origin');
     if (!/^application\/json\b/i.test(request.headers.get('content-type') ?? '')) return fail(415, 'content_type');
     const m = /^Bearer ([A-Za-z0-9._-]+)$/.exec(request.headers.get('authorization') ?? '');
@@ -364,7 +381,7 @@ export function createConsultAdminHandler(deps) {
         case 'state':
           return await state();
         case 'google-start':
-          return await googleStart(admin);
+          return await googleStart(body, admin);
         case 'google-disconnect': {
           const r = await google.disconnect();
           return json({ ok: true, removed: r.removed, revoked: r.revoked });
@@ -377,8 +394,11 @@ export function createConsultAdminHandler(deps) {
           return await testCancel(body);
         case 'test-mail':
           return await testMail(body);
-        default:
-          return fail(400, 'bad_request');
+        default: {
+          if (!VISIT_ACTIONS.includes(body.action)) return fail(400, 'bad_request');
+          const r = await visits.handle(body, admin, startedAt);
+          return json(r.body, r.status);
+        }
       }
     } catch (e) {
       return failure(e);

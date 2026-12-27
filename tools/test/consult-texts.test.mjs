@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { site } from '../../content/site.mjs';
 import {
   CLINIC_PHONE, CONSULT_MINUTES, CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, CONSULT_TZ, formMail, inviteDescription, inviteTitle, NOTICE_REFUND, NOTICE_RESCHEDULE,
-  oneLine, whenLabels,
+  oneLine, visitMail, whenLabels,
 } from '../../api/_lib/consult/texts.js';
 
 const START = Date.parse('2027-01-12T06:00:00Z');   // УБ 14:00, Мягмар
@@ -79,6 +79,9 @@ test('урилга: гарчиг; тайлбарт нэр, эмч, цаг, Meet-
   assert.ok(tag.split('\n').includes('Үйлчлүүлэгч: Болд a href="https://evil.example" энд дар /a'));
   assert.ok(tag.split('\n').includes('Эмч: img src=x onerror=alert(1) Эмч'));
   assert.equal(tag.split('\n').length, lines.length);
+  // UB Beauty эмчийн нэрийг нуусан (хоосон) бол «Эмч: » гэсэн хоосон мөр гарахгүй
+  const noName = inviteDescription({ customerName: 'Зохиомол Болд', doctorName: '', startMs: START, endMs: END });
+  assert.equal(noName, lines.filter((l) => !l.startsWith('Эмч: ')).join('\n'));
 });
 
 test('«Асуумж бөглөх» захидал: гарчиг, текст, HTML; нэр / эмчийн нэр дэх HTML-ийг саармагжуулна; холбоос зөвхөн https', () => {
@@ -110,4 +113,39 @@ test('«Асуумж бөглөх» захидал: гарчиг, текст, HT
   for (const link of ['http://www.skinaid.mn/', 'javascript:alert(1)', 'https://x.mn/ a', 'https://x.mn/"onclick="x', "https://x.mn/'", 'https://x.mn/<b>', '', undefined]) {
     assert.throws(() => formMail({ firstName: 'А', doctorName: 'Б', startMs: START, endMs: END, link }), TypeError, String(link));
   }
+});
+
+test('урилгын тайлбар: үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр орно (админ сүүлд нь өөрчилсөн ч); асуумжийн мөр зөвхөн асуумж үнэхээр илгээгддэг болсон үед', () => {
+  const base = { customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END };
+  const plain = inviteDescription(base);
+  assert.ok(!/асуумж/i.test(plain) && !plain.includes('ҮЗЛЭГИЙН ӨМНӨ'), 'илгээгээгүй захидлыг амлахгүй');
+  const form = inviteDescription({ ...base, form: true });
+  assert.ok(form.includes('\nҮЗЛЭГИЙН ӨМНӨ\nТанд тусад нь «Асуумж бөглөх» захидал илгээсэн.'));
+  assert.ok(form.indexOf('ХЭРХЭН ОРОХ ВЭ') < form.indexOf('ҮЗЛЭГИЙН ӨМНӨ') && form.indexOf('ҮЗЛЭГИЙН ӨМНӨ') < form.indexOf('ЦАГ ӨӨРЧЛӨХ, ТӨЛБӨР'));
+
+  const notices = { refund: 'Төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана.', reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' };
+  const own = inviteDescription({ ...base, notices }).split('\n');
+  assert.ok(own.includes(`• ${notices.refund}`) && own.includes(`• ${notices.reschedule}`));
+  assert.ok(!own.includes(`• ${NOTICE_REFUND}`) && !own.includes(`• ${NOTICE_RESCHEDULE}`));
+  assert.equal(own.length, plain.split('\n').length);
+  // Хоосон / буруу утга → баталсан анхны бичвэр; шошго, мөр таслалт тайлбарт шинэ мөр, холбоос үүсгэхгүй
+  for (const n of [undefined, null, {}, { refund: '', reschedule: '  ' }]) assert.equal(inviteDescription({ ...base, notices: n }), plain);
+  const evil = inviteDescription({ ...base, notices: { refund: 'А <a href="https://evil.example">энд</a>\nЭмч: Хуурамч', reschedule: notices.reschedule } });
+  assert.ok(!/[<>]/.test(evil));
+  assert.equal(evil.split('\n').filter((l) => l.startsWith('Эмч: ')).length, 1);
+});
+
+test('«Үзлэгийн холбоос» захидал (админ «Дахин илгээх»): цаг, эмч, Meet холбоос; өвчний мэдээлэлгүй; HTML тарилт, буруу холбоос орохгүй', () => {
+  const v = { firstName: 'Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END, link: 'https://meet.google.com/abc-defg-hij' };
+  const m = visitMail(v);
+  assert.equal(m.subject, 'SkinAid: Онлайн үзлэгийн холбоос (01/12 14:00)');
+  assert.ok(m.text.startsWith('Сайн байна уу, Болд?\n'));
+  assert.ok(m.text.includes('Үзлэг: 2027-01-12, Мягмар 14:00–14:20 (Улаанбаатарын цагаар), эмч Зохиомол эмч.'));
+  assert.ok(m.text.includes('\nhttps://meet.google.com/abc-defg-hij\n') && m.text.includes('7600-0505'));
+  assert.ok(m.html.includes('<a href="https://meet.google.com/abc-defg-hij"') && m.html.includes('>Үзлэгт орох</a>'));
+  assert.ok(!/асуумж|ТУРШИЛТ/i.test(m.subject + m.text + m.html), 'асуумжийн захидалтай андуурагдахгүй');
+  assert.ok(visitMail({ ...v, doctorName: '' }).text.includes('Үзлэг: 2027-01-12, Мягмар 14:00–14:20 (Улаанбаатарын цагаар).'), 'эмчийн нэр хоосон');
+  const x = visitMail({ ...v, firstName: '<img src=x onerror=alert(1)>\r\nBcc: z@q.mn', doctorName: '"><script>alert(2)</script>' });
+  assert.ok(!/<img|<script/i.test(x.html) && !/[\r\n]/.test(x.subject));
+  for (const link of ['http://meet.google.com/abc', 'javascript:alert(1)', 'https://x.mn/"onclick="x', '', undefined]) assert.throws(() => visitMail({ ...v, link }), TypeError, String(link));
 });

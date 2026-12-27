@@ -1,8 +1,11 @@
 // Тестийн туслах (тест биш): Google-ийн санах ойн ХУУРАМЧ сервер — `fetch`-ийн оронд тарина. api/_lib/consult/-ийн
-// ашигладаг endpoint-ууд л: OAuth token (код солих, refresh), revoke, Calendar events (insert / get / delete), Gmail send.
+// ашигладаг endpoint-ууд л: OAuth token (код солих, refresh), revoke, Calendar events (insert / get / patch / delete), Gmail send,
+// Meet spaces (унших, нэвтрэх дүрэм солих).
 // Бодит Google-ийн зан төлөвөөс тест хийхэд хэрэгтэйг нь дуурайна:
 //   · revoke нь тухайн ХАЯГИЙН энэ апп-д өгсөн зөвшөөрлийг БҮХЭЛД нь цуцална (тэр хаягийн бүх token хүчингүй болно);
 //   · ижил id-тай тэмдэглэл дахин үүсгэхэд 409; устгасныг дахин устгахад 410;
+//   · тэмдэглэл өөрчлөхөд (patch) зочдын жагсаалт БҮТНЭЭРЭЭ солигдоно: нэмэгдсэнд урилга, хасагдсанд цуцалсан мэдэгдэл, цаг
+//     өөрчлөгдвөл үлдсэнд нь шинэчилсэн мэдэгдэл; Meet холбоос хэвээр;
 //   · зөвшөөрөл (scope) дутуу token-д 403 insufficientPermissions; хүчингүй token-д 401.
 // Хүсэлтийн ХЭЛБЭРИЙГ жинхэнэ Google-ээс ХАТУУ шалгана (манай илгээдэг хэлбэрээс гажвал тест унана): token / revoke = form
 // толгойтой; Calendar / Gmail = JSON толгойтой; тэмдэглэл = зөв id ([a-v0-9]{5,}), эхлэх < дуусах, зөв зочид, Meet хүсэлт бол
@@ -13,6 +16,10 @@ import './_no-network.mjs';
 export const FAKE_CLIENT_ID = '123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com';
 export const FAKE_CLIENT_SECRET = 'fake-client-secret-0123456789';
 const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const MEET = 'https://meet.googleapis.com/v2/spaces';
+export const SCOPES = Object.freeze({
+  calendar: 'https://www.googleapis.com/auth/calendar.events', gmail: 'https://www.googleapis.com/auth/gmail.send', meet: 'https://www.googleapis.com/auth/meetings.space.settings',
+});
 const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64url');
 
 export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAKE_CLIENT_SECRET, redirectUri = 'https://www.skinaid.mn/api/consult-google', now = () => Date.now() } = {}) {
@@ -21,11 +28,13 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
   const refresh = new Map();    // refresh token → { email, scopes }
   const access = new Map();     // access token → { email, scopes, exp }
   const events = new Map();     // id → тэмдэглэл (status: confirmed | cancelled)
+  const spaces = new Map();     // Meet-ийн код → { name, accessType }
   const calls = [];             // { url, method, headers, body }
-  const invitations = [];       // { id, to: [...], kind: 'invite' | 'cancel' }
+  const invitations = [];       // { id, to: [...], kind: 'invite' | 'update' | 'cancel' } — Google-ийн зочдод явуулсан захидал
   const mails = [];             // { to, subject, mime }
   const failNext = [];          // { match(url, init), status, body } | { match, throw }
-  const opts = { meet: 'ready', pendingReads: 1 };   // meet: ready | pending | failure | refused | none
+  // meet: ready | pending | failure | refused | none; meetApi: true | false («Google Meet API» идэвхжүүлээгүй төсөл)
+  const opts = { meet: 'ready', pendingReads: 1, meetApi: true };
 
   const reply = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const apiErr = (status, reason, st) => reply(status, { error: { code: status, message: `fake ${reason} for someone@example.invalid`, status: st, errors: [{ domain: 'global', reason, message: 'fake' }] } });
@@ -36,6 +45,8 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
   /** Тэмдэглэлийн биеийн шалгалт → Google-ийн алдааны код ('' = зөв) */
   const badEvent = (body) => {
     if (typeof body.id !== 'string' || !/^[a-v0-9]{5,1024}$/.test(body.id)) return 'invalid';
+    const priv = body.extendedProperties && body.extendedProperties.private;
+    if (priv && !Object.values(priv).every((v) => typeof v === 'string' && v.length <= 1024)) return 'invalid';
     const at = (x) => (x && typeof x === 'object' && typeof x.dateTime === 'string' ? Date.parse(x.dateTime) : NaN);
     if (Number.isNaN(at(body.start)) || Number.isNaN(at(body.end))) return 'required';
     if (!(at(body.start) < at(body.end))) return 'timeRangeEmpty';
@@ -54,6 +65,8 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
     const t = m && access.get(m[1]);
     return t && t.exp > now() ? t : null;
   };
+  /** Зочны бичлэг: ирсэн хариу (responseStatus) нь хадгалагдана; хаяг жижиг үсгээр */
+  const guest = (a) => ({ responseStatus: 'needsAction', ...a, email: String(a.email).toLowerCase(), optional: a.optional === true ? true : undefined });
   const newAccess = (grant) => {
     const token = `ya29.fake-access-${++seq}`;
     access.set(token, { email: grant.email, scopes: grant.scopes, exp: now() + 3599_000 });
@@ -133,7 +146,7 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
         const withMeet = u.searchParams.get('conferenceDataVersion') === '1' && body.conferenceData;
         const ev = {
           kind: 'calendar#event', status: 'confirmed', htmlLink: `https://www.google.com/calendar/event?eid=${body.id}`, organizer: { email: t.email, self: true },
-          ...body, ...(withMeet ? meetOf(body.id, opts.meet) : { conferenceData: undefined }), reads: 0,
+          ...body, attendees: (body.attendees ?? []).map(guest), ...(withMeet ? meetOf(body.id, opts.meet) : { conferenceData: undefined }), reads: 0,
         };
         events.set(body.id, ev);
         if (u.searchParams.get('sendUpdates') === 'all') invitations.push({ id: body.id, kind: 'invite', from: t.email, to: (body.attendees ?? []).map((a) => a.email) });
@@ -144,6 +157,28 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
         if (!ev) return apiErr(404, 'notFound', 'NOT_FOUND');
         ev.reads += 1;
         if (opts.meet === 'pending' && ev.status === 'confirmed' && ev.reads >= opts.pendingReads) Object.assign(ev, meetOf(id, 'ready'));
+        return reply(200, { ...ev, reads: undefined });
+      }
+      if (method === 'PATCH') {
+        const body = isJson(init) ? parse(init) : null;
+        if (!body) return apiErr(400, 'parseError', 'INVALID_ARGUMENT');
+        if (!ev) return apiErr(404, 'notFound', 'NOT_FOUND');
+        // Хатуу: манай код цуцлагдсан тэмдэглэлийг өөрчлөх, Meet-ийг солих ёсгүй
+        if (ev.status === 'cancelled' || body.conferenceData !== undefined || (body.id !== undefined && body.id !== id)) return apiErr(400, 'invalid', 'INVALID_ARGUMENT');
+        const next = { ...ev, ...body, id, extendedProperties: { private: { ...ev.extendedProperties?.private, ...body.extendedProperties?.private } } };
+        const bad = badEvent({ ...next, conferenceData: undefined });
+        if (bad) return apiErr(400, bad, 'INVALID_ARGUMENT');
+        const before = (ev.attendees ?? []).map((a) => a.email);
+        next.attendees = (next.attendees ?? []).map(guest);
+        const after = next.attendees.map((a) => a.email);
+        const moved = next.start.dateTime !== ev.start.dateTime || next.end.dateTime !== ev.end.dateTime;
+        Object.assign(ev, next);
+        if (u.searchParams.get('sendUpdates') === 'all') {
+          const tell = (kind, to) => { if (to.length) invitations.push({ id, kind, from: t.email, to }); };
+          tell('cancel', before.filter((e) => !after.includes(e)));
+          tell('invite', after.filter((e) => !before.includes(e)));
+          if (moved) tell('update', after.filter((e) => before.includes(e)));
+        }
         return reply(200, { ...ev, reads: undefined });
       }
       if (method === 'DELETE') {
@@ -174,11 +209,38 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
       return reply(200, { id: `msg-${++seq}`, threadId: `thr-${seq}`, labelIds: ['SENT'] });
     }
 
+    if (base.startsWith(`${MEET}/`) && (method === 'GET' || method === 'PATCH')) {
+      const t = bearer(init);
+      const err = (status, st, reason) => reply(status, { error: { code: status, message: 'fake for someone@example.invalid', status: st, details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'googleapis.com' }] } });
+      if (!t) return err(401, 'UNAUTHENTICATED', 'ACCESS_TOKEN_EXPIRED');
+      if (!opts.meetApi) return err(403, 'PERMISSION_DENIED', 'SERVICE_DISABLED');
+      if (!t.scopes.includes(SCOPES.meet)) return err(403, 'PERMISSION_DENIED', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT');
+      const key = base.slice(MEET.length + 1);
+      const code = method === 'GET' ? key : [...spaces].find(([, v]) => v.name === `spaces/${key}`)?.[0];
+      const known = [...events.values()].some((e) => e.hangoutLink === `https://meet.google.com/${code}`);
+      if (!code || !known) return reply(404, { error: { code: 404, message: 'fake', status: 'NOT_FOUND' } });
+      if (!spaces.has(code)) spaces.set(code, { name: `spaces/fake_${code}`, accessType: 'TRUSTED' });
+      const s = spaces.get(code);
+      if (method === 'PATCH') {
+        const body = isJson(init) ? parse(init) : null;
+        const to = body && body.config && body.config.accessType;
+        if (u.searchParams.get('updateMask') !== 'config.accessType' || !['OPEN', 'TRUSTED', 'RESTRICTED'].includes(to)) return reply(400, { error: { code: 400, message: 'fake', status: 'INVALID_ARGUMENT' } });
+        s.accessType = to;
+      }
+      return reply(200, { name: s.name, meetingUri: `https://meet.google.com/${code}`, meetingCode: code, config: { accessType: s.accessType, entryPointAccess: 'ALL' } });
+    }
+
     throw new Error(`fake google: ${method} ${u.origin}${u.pathname}`);
   }
 
   return {
-    fetchImpl, calls, events, invitations, mails, failNext, opts, refresh, access,
+    fetchImpl, calls, events, spaces, invitations, mails, failNext, opts, refresh, access,
+    /** Хүн календариас гараар устгасныг дуурайна (зочдод Google өөрөө мэдэгдэнэ) */
+    dropByHand(id) {
+      const ev = events.get(id);
+      ev.status = 'cancelled';
+      invitations.push({ id, kind: 'cancel', from: ev.organizer.email, to: ev.attendees.map((a) => a.email) });
+    },
     /** Зөвшөөрлийн дэлгэц дээр «Зөвшөөрөх» дарсныг дуурайна → буцах хаягт ирэх `code` */
     issueCode({ email, verified = true, scopes = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.send'], refresh: r, idToken, aud, refreshExpiresIn } = {}) {
       const code = `4/fake-code-${++seq}`;

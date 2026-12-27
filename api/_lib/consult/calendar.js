@@ -4,7 +4,11 @@
  * `events.insert` (conferenceDataVersion=1 → Google Meet холбоосыг Google өөрөө үүсгэнэ; sendUpdates=all → зочин бүрт
  * урилгын захидлыг Google өөрөө илгээнэ). Тэмдэглэлийн `id`-г БИД өгнө: ижил id-аар дахин илгээхэд Google 409 буцаана →
  * байгаа тэмдэглэлийг уншиж буцаана. АНХААР: Google id-ийн давхцлыг ЗААВАЛ илрүүлнэ гэж баталдаггүй (тархсан систем) — 409 бол
- * нэмэлт хамгаалалт л. Үр дүн нь тодорхойгүй илгээлтийг дахин оролдохын ӨМНӨ read()-ээр шалгана (admin-api.js → test-check).
+ * нэмэлт хамгаалалт л. Үр дүн нь тодорхойгүй илгээлтийг дахин оролдохын ӨМНӨ read()-ээр шалгана (admin-api.js → test-check,
+ * runner.js).
+ *
+ * Гарын үсэг (`sig`): тэмдэглэл ямар БАРИМТААР (цаг, эмч, зочид) үүссэнийг тэмдэглэлийн өөрийнх нь далд талбарт (зөвхөн энэ апп
+ * уншина) үлдээнэ. Үр дүн нь тодорхойгүй болсон илгээлтийг дараа уншихад «хүссэнээр болсон уу» гэдгийг үүгээр мэднэ.
  *
  * Зочид бие биеийнхээ хаягийг харахгүй, өөр хүн урьж, тэмдэглэлийг өөрчилж чадахгүй. Тайлбарт өвчний мэдээлэл орохгүй
  * (texts.js). Token-ийг дуудагч (google-oauth.js getAccessToken) өгнө; энд юу ч логлохгүй, юу ч хадгалахгүй.
@@ -31,30 +35,68 @@ export const INSERT_BUDGET_MS = 15_000;
 export const MEET_POLL_TIMEOUT_MS = 4_000;
 const MEET_LINK = /^https:\/\/meet\.google\.com\/[a-z0-9-]{6,40}$/;
 
-/**
- * Календарийн тэмдэглэлийн бие (цэвэр функц).
- * @param {{ id: string, requestId: string, title: string, description: string, startMs: number, endMs: number,
- *   guests: string[], kind?: 'visit'|'test' }} v
- */
-export function buildConsultEvent(v) {
-  if (!isEventId(v.id) || !isEventId(v.requestId)) throw new TypeError('consult: буруу тэмдэглэлийн id');
+const SIG = /^[0-9a-f]{8,64}$/;
+const emailOf = (a) => (a && typeof a.email === 'string' ? a.email.toLowerCase() : '');
+
+/** Үүсгэх, өөрчлөх хоёуланд ижил хэсэг: гарчиг, тайлбар, цаг, тэмдэглэгээ */
+function facts(v) {
   if (!Number.isFinite(v.startMs) || !Number.isFinite(v.endMs) || v.endMs <= v.startMs) throw new TypeError('consult: буруу цаг');
   if (!Array.isArray(v.guests) || v.guests.length < 1 || v.guests.length > 4) throw new TypeError('consult: буруу зочид');
+  if (v.sig !== undefined && (typeof v.sig !== 'string' || !SIG.test(v.sig))) throw new TypeError('consult: буруу гарын үсэг');
   return {
-    id: v.id,
     summary: v.title,
     description: v.description,
     start: { dateTime: new Date(v.startMs).toISOString(), timeZone: CONSULT_TZ },
     end: { dateTime: new Date(v.endMs).toISOString(), timeZone: CONSULT_TZ },
-    attendees: v.guests.map((email) => ({ email })),
+    extendedProperties: { private: { skinaidConsult: v.kind === 'test' ? 'test' : 'visit', ...(v.sig ? { skinaidSig: v.sig } : {}) } },
+  };
+}
+/** `optional: false` — эс бөгөөс Google зарим зочинд «Таны оролцоо заавал биш» гэж харуулна (2026-12-27-ны туршилт) */
+const guest = (email) => ({ email, optional: false });
+
+/**
+ * Календарийн тэмдэглэлийн бие (цэвэр функц).
+ * @param {{ id: string, requestId: string, title: string, description: string, startMs: number, endMs: number,
+ *   guests: string[], kind?: 'visit'|'test', sig?: string }} v
+ */
+export function buildConsultEvent(v) {
+  if (!isEventId(v.id) || !isEventId(v.requestId)) throw new TypeError('consult: буруу тэмдэглэлийн id');
+  return {
+    id: v.id,
+    ...facts(v),
+    attendees: v.guests.map(guest),
     guestsCanInviteOthers: false,
     guestsCanSeeOtherGuests: false,
     guestsCanModify: false,
     // Илгээх хаягийн календарийг өөр хүнтэй хуваалцсан байсан ч дэлгэрэнгүйг (үйлчлүүлэгчийн нэр) харуулахгүй
     visibility: 'private',
-    extendedProperties: { private: { skinaidConsult: v.kind === 'test' ? 'test' : 'visit' } },
     conferenceData: { createRequest: { requestId: v.requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } },
   };
+}
+
+/**
+ * Байгаа тэмдэглэлийг өөрчлөх бие (цаг шилжсэн, эмч / хаяг солигдсон). Meet холбоос ХЭВЭЭР үлдэнэ (conferenceData өгөхгүй).
+ * Google зочдын жагсаалтыг БҮТНЭЭР нь сольдог тул одоогийнхоос нь: хэвээр үлдэх зочин = байгаа бичлэгээрээ («ирнэ» гэсэн хариу нь
+ * алга болохгүй), хасагдсан зочинд Google цуцалсан мэдэгдэл, шинэ зочинд урилга илгээнэ.
+ * @param {{ title: string, description: string, startMs: number, endMs: number, guests: string[], sig: string }} v
+ * @param {object[]} attendees тэмдэглэл дэх одоогийн зочид (read() → attendees)
+ */
+export function buildConsultChange(v, attendees) {
+  const now = Array.isArray(attendees) ? attendees.filter((a) => emailOf(a)) : [];
+  const want = v.guests.map((e) => e.toLowerCase());
+  return {
+    ...facts(v),
+    attendees: [
+      ...now.filter((a) => a.organizer === true || a.self === true || want.includes(emailOf(a))),
+      ...v.guests.filter((e) => !now.some((a) => emailOf(a) === e.toLowerCase())).map(guest),
+    ],
+  };
+}
+
+/** Тэмдэглэлийн далд талбар дахь гарын үсэг (байхгүй / буруу хэлбэртэй = '') */
+export function sigOf(event) {
+  const s = event && event.extendedProperties && event.extendedProperties.private ? event.extendedProperties.private.skinaidSig : '';
+  return typeof s === 'string' && SIG.test(s) ? s : '';
 }
 
 /**
@@ -93,20 +135,31 @@ export function createCalendar(deps) {
     get,
 
     /**
-     * Тэмдэглэлийн одоогийн байдал (Meet холбоос хожуу үүссэн эсэхийг шалгахад). Байхгүй (404) бол `found: false`.
-     * @returns {Promise<{ found: boolean, cancelled: boolean, meet: { link: string, state: string } }>}
+     * Тэмдэглэлийн одоогийн байдал (Meet холбоос хожуу үүссэн эсэх, өмнөх илгээлт биелсэн эсэх). Байхгүй (404) бол `found: false`.
+     * @returns {Promise<{ found: boolean, cancelled: boolean, meet: { link: string, state: string }, sig: string, attendees: object[] }>}
      */
     async read(id) {
       let saved;
       try {
         saved = await get(id);
       } catch (e) {
-        if (e instanceof GoogleError && e.kind === 'http' && e.status === 404) return { found: false, cancelled: false, meet: { link: '', state: 'none' } };
+        if (e instanceof GoogleError && e.kind === 'http' && e.status === 404) return { found: false, cancelled: false, meet: { link: '', state: 'none' }, sig: '', attendees: [] };
         throw e;
       }
       // 2xx боловч бие нь уншигдаагүй / өөр тэмдэглэл: «Meet үүсээгүй» гэж ДҮГНЭХГҮЙ — тодорхойгүй (дуудагч дахин оролдоно)
       if (!saved || typeof saved !== 'object' || saved.id !== id) throw new GoogleError('bad_response');
-      return { found: true, cancelled: saved.status === 'cancelled', meet: meetOf(saved) };
+      return { found: true, cancelled: saved.status === 'cancelled', meet: meetOf(saved), sig: sigOf(saved), attendees: Array.isArray(saved.attendees) ? saved.attendees : [] };
+    },
+
+    /**
+     * Байгаа тэмдэглэлийг өөрчилнө (buildConsultChange) — Google зочдод өөрчлөлтийн захидал илгээнэ, Meet холбоос хэвээр.
+     * Алдааны утга insert()-тэй ижил: 4xx = өөрчлөгдөөгүй нь тодорхой, бусад = тодорхойгүй (дуудагч read()-ээр шалгана).
+     * @returns {Promise<{ meet: { link: string, state: string } }>}
+     */
+    async patch(id, change) {
+      const saved = (await call(`${one(id)}?sendUpdates=all`, 'PATCH', change)).json;
+      if (!saved || typeof saved !== 'object' || saved.id !== id || saved.status === 'cancelled') throw new GoogleError('bad_response');
+      return { meet: meetOf(saved) };
     },
 
     /**
@@ -118,8 +171,9 @@ export function createCalendar(deps) {
      * ЭХЛЭЭД read()-ээр шалгана (шууд дахин илгээхгүй: 409 баталгаа биш). 409-ийн дараах уншилтын алдаа ҮРГЭЛЖ «тодорхойгүй».
      * @param {ReturnType<typeof buildConsultEvent>} event
      * @param {{ startedAt?: number }} [opts] startedAt = дуудагчийн хүсэлт эхэлсэн цаг (мс) — хугацааны төсвийг тэрнээс тоолно
-     * @returns {Promise<{ created: boolean, cancelled: boolean, id: string, meet: { link: string, state: string }, htmlLink: string }>}
+     * @returns {Promise<{ created: boolean, cancelled: boolean, id: string, meet: { link: string, state: string }, htmlLink: string, sig: string }>}
      *   cancelled = ижил id-тай тэмдэглэл урьд нь цуцлагдсан (Google id-г дахин ашиглуулахгүй) — дуудагч шийднэ
+     *   sig = Google-д байгаа тэмдэглэлийн гарын үсэг (`created: false` үед өмнөх оролдлогынх — хүссэнээс өөр байж болно)
      */
     async insert(event, opts = {}) {
       const startedAt = Number.isFinite(opts.startedAt) ? opts.startedAt : now();
@@ -157,19 +211,20 @@ export function createCalendar(deps) {
         saved = again;
         meet = meetOf(saved);
       }
-      return { created, cancelled: saved.status === 'cancelled', id: event.id, meet, htmlLink: typeof saved.htmlLink === 'string' && /^https:\/\/www\.google\.com\/calendar\//.test(saved.htmlLink) ? saved.htmlLink : '' };
+      return { created, cancelled: saved.status === 'cancelled', id: event.id, meet, htmlLink: typeof saved.htmlLink === 'string' && /^https:\/\/www\.google\.com\/calendar\//.test(saved.htmlLink) ? saved.htmlLink : '', sig: sigOf(saved) };
     },
 
     /**
-     * Тэмдэглэлийг цуцална (зочдод цуцалсан мэдэгдэл очно).
+     * Тэмдэглэлийг цуцална (зочдод цуцалсан мэдэгдэл очно; `silent` = мэдэгдэлгүй — хадгалах хугацаа дууссан хуучин тэмдэглэлд).
      *   · `gone` (410) = аль хэдийн устсан — цуцлагдсан гэж үзнэ.
      *   · `missing` (404) = Google-д ийм тэмдэглэл АЛГА: хэзээ ч үүсээгүй ЭСВЭЛ хараахан харагдаагүй (хугацаа нь хэтэрсэн
      *     илгээлт Google талд хожуу биелж болно). Дуудагч «цуцалсан» гэж БҮҮ тэмдэглэ — хожуу үүссэн урилгыг цуцлах зам хаагдана.
+     * @param {string} id @param {{ silent?: boolean }} [opts]
      * @returns {Promise<{ gone: boolean, missing: boolean }>}
      */
-    async cancel(id) {
+    async cancel(id, opts = {}) {
       try {
-        await call(`${one(id)}?sendUpdates=all`, 'DELETE');
+        await call(`${one(id)}?sendUpdates=${opts.silent === true ? 'none' : 'all'}`, 'DELETE');
         return { gone: false, missing: false };
       } catch (e) {
         if (e instanceof GoogleError && e.kind === 'http' && e.status === 410) return { gone: true, missing: false };

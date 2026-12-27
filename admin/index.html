@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/css/style.css?v=af1991e9">
-  <link rel="stylesheet" href="/admin/admin.css?v=7858805c">
+  <link rel="stylesheet" href="/assets/css/style.css?v=e3077c98">
+  <link rel="stylesheet" href="/admin/admin.css?v=ee709067">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -78,6 +78,8 @@
         <a href="#/home" data-ic="square-pen">Бичвэр ба зураг</a><a href="#/home/hero" data-ic="layout-template">Эхний баннер ба зөвлөгөө</a>
       </nav>
       <nav data-sections="consult" aria-label="Онлайн үзлэгийн хэсгүүд" hidden>
+        <button type="button" data-jump="csVisitsH" data-ic="calendar-check">Захиалгууд</button>
+        <button type="button" data-jump="csSettingsH" data-ic="sliders-horizontal">Тохиргоо</button>
         <button type="button" data-jump="csSetupH" data-ic="list-checks">Бэлтгэл</button>
         <button type="button" data-jump="csGoogleH" data-ic="plug">Google холболт</button>
         <button type="button" data-jump="csInviteH" data-ic="calendar-plus">Туршилтын урилга</button>
@@ -162,14 +164,76 @@
         </div>
       </section>
 
-      <!-- Модуль: Онлайн үзлэг — 1-р шат: урилга илгээх Google хаягийн холболт, туршилтын урилга / захидал (POST /api/consult-admin) -->
+      <!-- Модуль: Онлайн үзлэг — захиалгууд, тохиргоо, урилга илгээх Google хаягийн холболт, туршилт (POST /api/consult-admin) -->
       <section class="view" id="view-consult" aria-labelledby="h-consult" hidden>
         <div class="main__head">
-          <div><h1 id="h-consult">Онлайн үзлэг</h1><p>Онлайн үзлэгийн урилга, асуумжийг эндээс удирдана. Одоогоор <strong>1-р шат</strong>: урилга илгээх Google хаягийг холбож, туршилтын урилгаар шалгана. Сайтын захиалгын хэсэгт өөрчлөлт ороогүй — үйлчлүүлэгчид юу ч харагдахгүй.</p></div>
+          <div><h1 id="h-consult">Онлайн үзлэг</h1><p>Төлбөр төлөгдмөгц үйлчлүүлэгч, эмч хоёрт Google Meet-ийн урилга өөрөө очно. Одоогоор шинэ маягт зөвхөн <strong>туршилтын холбоосоор</strong> харагдана; асуумж, зураг дараагийн шатанд нэмэгдэнэ.</p></div>
           <button class="btn btn--outline btn--sm" type="button" id="csReload">Дахин ачаалах</button>
         </div>
         <div class="hm-load" id="csLoad" role="alert" hidden><span id="csLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="csRetry">Дахин оролдох</button></div>
         <p class="ms-modebar" id="csBar" role="status" hidden></p>
+
+        <div class="panel">
+          <div class="panel__head">
+            <h2 id="csVisitsH" tabindex="-1">Захиалгууд</h2>
+            <div class="chips cs-when" role="group" aria-label="Аль үзлэгүүд">
+              <button class="chip is-active" type="button" data-cs-when="ahead" aria-pressed="true">Ирэх</button>
+              <button class="chip" type="button" data-cs-when="past" aria-pressed="false">Өнгөрсөн</button>
+            </div>
+          </div>
+          <p class="hint" id="csVisitsMeta" role="status"></p>
+          <div class="cs-visits" id="csVisits"></div>
+        </div>
+
+        <form class="panel" id="csSettingsForm" novalidate>
+          <h2 id="csSettingsH" tabindex="-1">Тохиргоо</h2>
+          <div class="err-summary" id="csSetErr" hidden></div>
+          <div class="hm-load" id="csSetLoad" role="alert" hidden><span id="csSetLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="csSetRetry">Дахин оролдох</button></div>
+          <ul class="ms-cfg" id="csReady"></ul>
+          <div id="csSetBody">
+            <fieldset class="ms-modes cs-block">
+              <legend class="cs-sub">Сайт дээрх шинэ маягт</legend>
+              <div class="ms-radios">
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="off"><span><strong>Унтраалттай</strong><small>Сайт өмнөх хэвээр, шинэ үзлэгт урилга явахгүй. Аль хэдийн бүртгэгдсэн үзлэгүүд үргэлжилнэ.</small></span></label>
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="test"><span><strong>Туршилт</strong><small>Зөвхөн доорх туршилтын холбоосоор орсон хүнд харагдана.</small></span></label>
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="on" disabled><span><strong>Нээлттэй</strong><small>Бүх үйлчлүүлэгчид. Дараагийн шатанд нэмэгдэнэ.</small></span></label>
+              </div>
+              <div id="csTestLinkBox" hidden>
+                <div class="cs-copy"><span>Туршилтын холбоос:</span> <code id="csTestLink"></code> <button class="btn btn--outline btn--sm" type="button" id="csTestCopy">Хуулах</button></div>
+                <p class="hint cs-need" id="csTestLinkNote"></p>
+              </div>
+            </fieldset>
+            <h3 class="cs-sub">Эмч нарын и-мэйл</h3>
+            <p class="hint">Урилга, цагийн өөрчлөлт, цуцлалт энэ хаягт очно. Эмчийн утсан дээрээ нэвтэрсэн Google хаяг байвал Meet-д хүлээлгүй орно.</p>
+            <div class="form__grid cs-block" id="csDoctors"></div>
+            <p class="hint is-err" id="csDoctorsNote" hidden></p>
+            <h3 class="cs-sub">Захиалгын нөхцөл</h3>
+            <div class="form__grid cs-block">
+              <div class="field">
+                <label for="cs-notice-h">Хамгийн багадаа хэдэн цагийн өмнө захиалах</label>
+                <p class="hint" id="cs-notice-h-hint">0–72. Түүнээс ойрын цагийг сайт санал болгохгүй.</p>
+                <input id="cs-notice-h" type="number" inputmode="numeric" min="0" max="72" step="1" autocomplete="off" aria-describedby="cs-notice-h-hint">
+              </div>
+              <div class="field field--full">
+                <label for="cs-refund">1-р мэдэгдэл: төлбөрийн буцаалт</label>
+                <p class="hint" id="cs-refund-hint">Төлөхөөс өмнө уншуулж чагтлуулна; урилгад мөн орно. Аль бичвэрийг зөвшөөрснийг захиалга бүрд хадгална.</p>
+                <textarea id="cs-refund" maxlength="400" data-count-chars aria-describedby="cs-refund-hint"></textarea>
+              </div>
+              <div class="field field--full">
+                <label for="cs-reschedule">2-р мэдэгдэл: цаг шилжүүлэх</label>
+                <textarea id="cs-reschedule" maxlength="400" data-count-chars></textarea>
+              </div>
+            </div>
+            <div class="switches cs-block">
+              <label class="switch"><input type="checkbox" role="switch" id="cs-openmeet" aria-describedby="csOpenMeetNote"><span class="switch__track" aria-hidden="true"></span><span><strong>Холбоостой хүн Meet-д шууд орно</strong><small>Унтраалттай үед урилга авсан Google хаягаараа нэвтэрсэн хүн л шууд орж, бусад нь зөвшөөрөл хүлээнэ. Асаавал холбоосыг авсан ХЭН Ч орж чадна.</small></span></label>
+            </div>
+            <p class="hint" id="csOpenMeetNote" hidden></p>
+          </div>
+          <div class="actions" id="csSetActions">
+            <button class="btn btn--primary" type="submit" id="csSetSave">Хадгалах</button>
+            <span class="status" id="csSetStatus" role="status"></span>
+          </div>
+        </form>
 
         <div class="panel">
           <h2 id="csSetupH" tabindex="-1">1. Бэлтгэл</h2>
@@ -188,6 +252,7 @@
           <p class="status" id="csGoogleInfo" role="status"></p>
           <div class="actions">
             <button class="btn btn--primary" type="button" id="csConnect" disabled>Google холбох</button>
+            <button class="btn btn--outline btn--sm" type="button" id="csMeetConnect" hidden>Meet-ийн нэмэлт зөвшөөрөл өгөх</button>
             <button class="btn btn--danger-ghost btn--sm" type="button" id="csDisconnect" hidden>Салгах</button>
             <span class="status" id="csGoogleStatus" role="status"></span>
           </div>
@@ -195,8 +260,8 @@
           <details class="note cs-note">
             <summary>Google-ийн дэлгэц дээр юу гарах вэ</summary>
             <p>1. Хаяг сонгох дэлгэц дээр дээрх илгээх хаягийг сонгоно (өөр хаягаар холбогдохгүй).</p>
-            <p>2. «Google энэ аппыг шалгаагүй» гэсэн анхааруулга гарвал «Advanced» → «Go to … (unsafe)»-г дарна — энэ бол эмнэлгийн өөрийн апп.</p>
-            <p>3. Хоёр зөвшөөрлийг <strong>хоёуланг нь</strong> чагтална: календарийн тэмдэглэл үүсгэх, захидал илгээх. Шууданг уншихгүй.</p>
+            <p>2. Хоёр зөвшөөрлийг <strong>хоёуланг нь</strong> чагтална: календарийн тэмдэглэл үүсгэх, захидал илгээх. Шууданг уншихгүй.</p>
+            <p>3. «Meet-ийн нэмэлт зөвшөөрөл өгөх» товчоор орвол гурав дахь зөвшөөрөл нэмж гарна: Meet уулзалтын нэвтрэх дүрмийг тохируулах. Заавал биш — зөвхөн «Холбоостой хүн Meet-д шууд орно» боломжид хэрэгтэй.</p>
             <p>Тэр хаягийн нууц үгийг солих эсвэл зөвшөөрлийг цуцлахад холболт тасарна — энд улаанаар харагдаж, «Дахин холбох» дарахад сэргэнэ.</p>
           </details>
         </div>
@@ -214,6 +279,7 @@
               <input id="cs-mail2" type="email" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="csInviteStatus">
             </div>
           </div>
+          <label class="ms-check" hidden><input type="checkbox" id="cs-open"> Уулзалтыг «холбоостой хүн шууд орно» болгож үзэх</label>
           <div class="actions">
             <button class="btn btn--primary" type="submit" id="csInviteSend" disabled>Туршилтын урилга илгээх</button>
             <span class="status" id="csInviteStatus" role="status"></span>
@@ -755,6 +821,6 @@
   <script src="/admin/pages-status.js?v=486b1bce"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=96e9789c"></script>
+  <script type="module" src="/admin/admin.js?v=69835eed"></script>
 </body>
 </html>

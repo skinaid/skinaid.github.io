@@ -10,9 +10,9 @@
    ========================================================================== */
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=00e79e4b';
+import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=c5fa361e';
 import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=380592c0';
-import { initDash, paintDash, resetDash } from './bk-dash.js?v=9d4390fa';
+import { initDash, paintDash, resetDash } from './bk-dash.js?v=4446bd2b';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
 const PAGE = 300;

@@ -1,14 +1,18 @@
 /**
  * Admin «Онлайн үзлэг» — POST https://www.skinaid.mn/api/consult-admin. Firebase ID token (Google, allowlist =
- * firestore.rules) шаардана. Логик: api/_lib/consult/admin-api.js. 1-р шат: Google-ийн холболт ба туршилтын урилга / захидал —
- * үйлчлүүлэгчийн захиалга, төлбөрт хүрэхгүй. Messenger-ийн runtime, Anthropic, UB Beauty-г ачаалахгүй.
+ * firestore.rules) шаардана. Логик: api/_lib/consult/admin-api.js (Google-ийн холболт, туршилт), visits-admin.js (захиалгууд,
+ * тохиргоо). UB Beauty-ээс зөвхөн уншина. Messenger-ийн runtime, Anthropic-ийг ачаалахгүй.
  */
 import { consultStatus } from './_lib/config.js';
 import { createConsultAdminHandler } from './_lib/consult/admin-api.js';
+import { createVisitsAdmin } from './_lib/consult/visits-admin.js';
 import { createConsultRuntime } from './_lib/consult/wiring.js';
 
 const rt = createConsultRuntime();
-const handler = createConsultAdminHandler({ google: rt.google, calendar: rt.calendar, mailer: rt.mailer, fs: rt.fs, status: () => consultStatus() });
+const visits = createVisitsAdmin({ store: rt.store, runner: rt.runner, ub: rt.ub, tokenKey: rt.tokenKey, cronReady: () => Boolean(rt.cronSecret) });
+const handler = createConsultAdminHandler({
+  google: rt.google, calendar: rt.calendar, meet: rt.meet, mailer: rt.mailer, fs: rt.fs, visits, status: () => consultStatus(),
+});
 
 export function POST(request) {
   return handler(request);

@@ -1,7 +1,7 @@
 /**
  * «Онлайн үзлэг» — Google-ийн зөвшөөрлийн урсгалын буцах хаяг: GET https://www.skinaid.mn/api/consult-google.
  * Google Cloud-ийн OAuth client-д ЯГ энэ хаягийг бүртгэнэ (README «Онлайн үзлэг»). Логик: api/_lib/consult/google-callback.js
- * (шалгаад admin руу чиглүүлнэ; хуудас харуулахгүй). Messenger-ийн runtime, Anthropic, UB Beauty-г ачаалахгүй.
+ * (шалгаад admin руу чиглүүлнэ; хуудас харуулахгүй). Messenger-ийн runtime, Anthropic-ийг ачаалахгүй.
  */
 import { createConsultGoogleCallback } from './_lib/consult/google-callback.js';
 import { createConsultRuntime } from './_lib/consult/wiring.js';

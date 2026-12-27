@@ -9,7 +9,7 @@ import { deriveKey, open, sha256hex, sign } from '../../api/_lib/consult/crypto.
 import { GoogleError } from '../../api/_lib/consult/google-http.js';
 import {
   CACHE_RECHECK_MS, CONSULT_REDIRECT_URI, CONSULT_SCOPES, ConnectError, createGoogleConnection, GOOGLE_AUTH_URL, GOOGLE_REVOKE_URL, GOOGLE_TOKEN_URL, makeState, OAUTH_DOC,
-  PENDING_DOC, readIdToken, readState, REQUIRED_SCOPES, SCOPE_CALENDAR_EVENTS, SCOPE_GMAIL_SEND, STATE_COOKIE, STATE_TTL_MS,
+  PENDING_DOC, readIdToken, readState, REQUIRED_SCOPES, SCOPE_CALENDAR_EVENTS, SCOPE_GMAIL_SEND, SCOPE_MEET_SETTINGS, STATE_COOKIE, STATE_TTL_MS,
 } from '../../api/_lib/consult/google-oauth.js';
 import { CONSULT_SENDER_EMAIL } from '../../api/_lib/consult/texts.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -168,7 +168,7 @@ test('finish (амжилттай): илгээх хаяг холбогдоно; r
   // Нэг удаагийн nonce «хэрэглэсэн» болсон (hash арилсан)
   assert.deepEqual(Object.keys(e.ffs.read(PENDING_DOC)), ['usedAt']);
   // Төлөв
-  assert.deepEqual(await e.google.status(), { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null });
+  assert.deepEqual(await e.google.status(), { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false });
 });
 
 test('finish: Google ХУГАЦААТАЙ зөвшөөрөл олговол (refresh_token_expires_in — Google Cloud төсөл «Testing» горимд: 7 хоног) дуусах цагийг хадгалж, төлөвт харуулна', async () => {
@@ -485,7 +485,7 @@ test('getAccessToken: зөвшөөрөл цуцлагдсан / нууц үг с
   assert.equal(d.brokenReason, 'invalid_grant');
   assert.equal(d.brokenAt.getTime(), e.clock.t);
   assert.ok(d.enc && d.email === SENDER, 'бусад талбар хэвээр');
-  assert.deepEqual(await e.google.status(), { connected: false, broken: true, brokenReason: 'invalid_grant', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: new Date(e.clock.t).toISOString(), expiresAt: null });
+  assert.deepEqual(await e.google.status(), { connected: false, broken: true, brokenReason: 'invalid_grant', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: new Date(e.clock.t).toISOString(), expiresAt: null, meetScope: false });
   assert.equal(await outcome(e.google.getAccessToken()), 'google:reconnect:invalid_grant', 'дахин оролдоход мөн адил');
   // Дахин холбоно
   await connect(e);
@@ -527,6 +527,29 @@ test('getAccessToken: нууцлалын түлхүүр солигдсон (ши
   assert.equal((await empty.google.status()).connected, false);
 });
 
+// ── Заавал биш зөвшөөрөл: Meet-ийн нэвтрэх дүрэм ─────────────────────────────────────
+
+test('Meet-ийн нэмэлт зөвшөөрөл: зөвхөн start({ meet: true }) үед хүснэ; олгосон бол хадгалж, төлөвт харуулна; чагтлаагүй бол холболт хэвийн', async () => {
+  assert.equal(SCOPE_MEET_SETTINGS, 'https://www.googleapis.com/auth/meetings.space.settings');
+  assert.ok(!CONSULT_SCOPES.includes(SCOPE_MEET_SETTINGS) && !REQUIRED_SCOPES.includes(SCOPE_MEET_SETTINGS));
+  const e = env();
+  const scopeOf = async (v) => new URL((await e.google.start(v)).url).searchParams.get('scope').split(' ');
+  // Ердийн холболт (мөн тодорхой true биш бүх утга) нэмэлт зөвшөөрөл хүсэхгүй
+  for (const v of [{ by: 'a' }, { by: 'a', meet: false }, { by: 'a', meet: 'true' }, { by: 'a', meet: 1 }]) assert.deepEqual(await scopeOf(v), [...CONSULT_SCOPES], JSON.stringify(v));
+  assert.deepEqual(await scopeOf({ by: 'a', meet: true }), [...CONSULT_SCOPES, SCOPE_MEET_SETTINGS]);
+  // Гурвууланг нь олгосон
+  await connect(e, { scopes: [...REQUIRED_SCOPES, SCOPE_MEET_SETTINGS, 'https://www.googleapis.com/auth/drive'] });
+  assert.deepEqual(stored(e).scopes, [...REQUIRED_SCOPES, SCOPE_MEET_SETTINGS], 'мэдэхгүй зөвшөөрлийг бүртгэхгүй');
+  assert.equal((await e.google.status()).meetScope, true);
+  // Нэмэлт зөвшөөрлийг чагтлаагүй: холболт амжилттай, зөвхөн тэр боломж алга
+  await connect(e);
+  assert.deepEqual(stored(e).scopes, [...REQUIRED_SCOPES]);
+  const s = await e.google.status();
+  assert.deepEqual([s.connected, s.meetScope], [true, false]);
+  // Заавал зөвшөөрөл дутуу бол нэмэлт нь байсан ч холбохгүй
+  assert.equal(await outcome(connect(e, { scopes: [REQUIRED_SCOPES[0], SCOPE_MEET_SETTINGS] })), 'scopes');
+});
+
 // ── disconnect, status ────────────────────────────────────────────────────────
 
 test('disconnect: Google талд цуцалж (token биед), баримтыг устгана; санах ойн token ч арилна', async () => {
@@ -541,7 +564,7 @@ test('disconnect: Google талд цуцалж (token биед), баримты�
   assert.equal(new URLSearchParams(revokeCalls(e)[0].body).get('token'), refreshToken);
   assert.equal(e.g.refresh.size + e.g.access.size, 0, 'Google талд тэр хаягийн token үлдээгүй');
   assert.equal(await outcome(e.google.getAccessToken()), 'google:not_connected', 'санах ойд үлдсэн token-оор үргэлжлүүлэхгүй');
-  assert.deepEqual(await e.google.status(), { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null });
+  assert.deepEqual(await e.google.status(), { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false });
   assert.deepEqual(await e.google.disconnect(), { removed: false, revoked: false });
 });
 

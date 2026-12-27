@@ -18,7 +18,14 @@ export const ERR = {
   store_error: 'Мэдээллийн сантай холбогдож чадсангүй. Түр хүлээгээд дахин оролдоно уу.',
   too_many: 'Нэг цагт илгээх туршилтын тоо дууссан. Нэг цагийн дараа дахин оролдоно уу.',
   bad_emails: 'И-мэйл хаягаа шалгана уу (жишээ: ner@gmail.com).',
-  not_found: 'Энэ туршилтын урилга бүртгэлд алга.',
+  not_found: 'Энэ бүртгэл алга — устсан байж болзошгүй. «Дахин ачаалах» дарж жагсаалтыг шинэчилнэ үү.',
+  conflict: 'Тохиргоо таныг уншсанаас хойш өөрчлөгдсөн байна (өөр цонхноос, өөр хүн, эсвэл таны өмнөх хадгалалт хариу ирээгүй ч хадгалагдсан) — энэ удаагийнх хадгалагдсангүй. «Дахин ачаалах» дарж одоогийн утгыг хараад, шаардлагатай бол дахин засна уу.',
+  not_yet: 'Бүх үйлчлүүлэгчид нээх боломж дараагийн шатанд (асуумж, хуулийн хариу бэлэн болсны дараа) нэмэгдэнэ.',
+  bad_settings: 'Тохиргооны утга буруу байна. Тэмдэглэсэн талбарыг шалгана уу.',
+  bad_email: 'И-мэйл хаяг буруу байна (жишээ: ner@gmail.com).',
+  closed: 'Энэ үзлэг цуцлагдсан, төлөгдөөгүй эсвэл цаг нь өнгөрсөн тул энэ үйлдлийг хийх боломжгүй.',
+  busy: 'Яг одоо энэ үзлэг дээр өөр ажил явж байна. Хэдэн секундийн дараа дахин оролдоно уу.',
+  too_soon: 'Захидлыг дөнгөж сая илгээсэн. Нэг минутын дараа дахин оролдоно уу.',
   no_server: 'Энэ хаяг дээр сервер ажиллахгүй байна (www.skinaid.mn/admin дээр нээнэ үү).',
   server_error: 'Серверийн алдаа гарлаа. Түр хүлээгээд дахин оролдоно уу.',
   network: 'Сүлжээний алдаа. Интернэт холболтоо шалгана уу.',
@@ -84,7 +91,7 @@ export const HINT = {
   broken: 'Google холболт тасарсан байна — дээрх «2. Google холболт» хэсэгт «Дахин холбох» дарна уу.',
 };
 /** Google руу шилжихийн өмнө: хөтчийн «Гарах уу?» асуултад «Үлдэх» гэвэл цэс түгжигддэг тул эхлээд хадгалуулна */
-export const LEAVE_FIRST = 'Өөр цэсэнд хадгалаагүй өөрчлөлт эсвэл дуусаагүй ажил байна. Эхлээд хадгалаад (эсвэл дуусгаад) дараа нь дахин дарна уу.';
+export const LEAVE_FIRST = 'Хадгалаагүй өөрчлөлт эсвэл дуусаагүй ажил байна. Эхлээд хадгалаад (эсвэл дуусгаад) дараа нь дахин дарна уу.';
 export const NAV_STUCK = 'Google-ийн хуудас нээгдсэнгүй. Дахин оролдоно уу.';
 /**
  * Товчнууд идэвхтэй эсэх + идэвхгүйн шалтгаан. data = `state`-ийн хариу эсвэл null (уншаагүй → бүгд идэвхгүй, юу ч хэлэхгүй).
@@ -104,8 +111,8 @@ export function gates(data) {
 }
 /** Google хугацаатай зөвшөөрөл олгосон уу (`state.google.expiresAt` = дуусах цаг; хугацаагүй бол null) */
 export const expiring = (g) => !!g && typeof g === 'object' && g.connected === true && !g.broken && typeof g.expiresAt === 'string' && Number.isFinite(Date.parse(g.expiresAt));
-/** Хугацаатай зөвшөөрлийн анхааруулга (ихэвчлэн Google Cloud төсөл «Testing» горимд: 7 хоног) */
-export const expiryNote = (date) => `АНХААР: Google энэ зөвшөөрлийг ${date ? `${date} хүртэл л` : 'хугацаатай'} олгосон — дараа нь холболт тасарна. Ихэвчлэн Google Cloud төсөл «Testing» горимд байгаагаас болдог: Google Cloud → Google Auth Platform → Audience → «Publish app» дарж «In production» болгоод, энд «Дахин холбох» дарна уу.`;
+/** Хугацаатай зөвшөөрлийн анхааруулга. Төсөл «Personal» горимд (README) тул хэвийн үед гарахгүй — гарвал дахин холбоод, давтагдвал хэлнэ */
+export const expiryNote = (date) => `АНХААР: Google энэ зөвшөөрлийг ${date ? `${date} хүртэл л` : 'хугацаатай'} олгосон — дараа нь холболт тасарна. «Дахин холбох» дарна уу; анхааруулга дахин гарвал хөгжүүлэгчид хэлнэ үү.`;
 /** «2. Google холболт»-ын төлөвийн мөр: [текст, төрөл]. g = `state.google`; when = огноо форматлагч */
 export function googleInfo(g, when = () => '') {
   if (!g || typeof g !== 'object') return ['', ''];
@@ -234,4 +241,193 @@ export function barText(data) {
   if (!g.connected) return ['Google холбогдоогүй байна — «Google холбох» дарж зөвшөөрөл өгнө үү.', false];
   if (expiring(g)) return [`Google холбогдсон: ${g.email}. АНХААР: зөвшөөрөл хугацаатай — «2. Google холболт» хэсгийн анхааруулгыг үзнэ үү.`, false];
   return [`Google холбогдсон: ${g.email}. Туршилтын урилгаар шалгахад бэлэн.`, true];
+}
+
+/* ---------- Meet-ийг «холбоостой хүн шууд орно» болгох (заавал биш боломж — api/_lib/consult/meet.js) ---------- */
+/** Google-ийн богино код («http_403_SERVICE_DISABLED», «reconnect_invalid_grant») → юу хийх вэ */
+export function googleCodeMsg(code) {
+  const c = typeof code === 'string' ? code : '';
+  if (!c) return '';
+  if (/^(not_connected|reconnect)/.test(c)) return 'Google холболт тасарсан — «Google холболт» хэсэгт «Дахин холбох» дарна уу.';
+  if (/^(timeout|network|http_5|bad_response)/.test(c)) return 'Google-ээс хариу ирээгүй эсвэл ойлгомжгүй ирсэн — систем өөрөө дахин оролдоно.';
+  const reason = c.split('_').slice(2).join('_');
+  if (/SERVICE_DISABLED|accessNotConfigured/.test(c)) return 'Google Cloud-д энэ үйлчилгээ идэвхжээгүй байна — хөгжүүлэгчид хэлнэ үү.';
+  return own(GOOGLE_REASON, reason) || `Google татгалзсан (${c}).`;
+}
+/** Туршилтын урилгын `open` үр дүн → нэмэлт өгүүлбэр ('' = хүсээгүй) */
+export function openResult(open) {
+  if (open === undefined || open === null || open === '') return '';
+  if (open === 'ok') return ' Уулзалтыг «холбоостой хүн шууд орно» болголоо — нэвтрээгүй (эсвэл өөр хаягаар нэвтэрсэн) хөтчөөс орж шалгана уу.';
+  if (open === 'no_link') return ' Meet холбоос хараахан үүсээгүй тул «холбоостой хүн шууд орно» болгож амжсангүй.';
+  if (/insufficient|PERMISSION_DENIED|SCOPE/i.test(String(open)) || String(open).startsWith('http_403')) return ` Уулзалтыг нээлттэй болгож ЧАДСАНГҮЙ: Google зөвшөөрсөнгүй (${open}). Энэ үр дүнг хөгжүүлэгчид хэлнэ үү — урилга өөрөө хэвийн.`;
+  return ` Уулзалтыг нээлттэй болгож ЧАДСАНГҮЙ (${open}) — урилга өөрөө хэвийн.`;
+}
+/** Тохиргооны «Холбоостой хүн шууд орно» унтраалгын доорх тайлбар: [текст, анхааруулга эсэх]. g = `state.google` (null = уншаагүй) */
+export function openMeetNote(on, g) {
+  if (!on) return ['', false];
+  if (!g) return ['', false];
+  if (g.connected !== true || g.broken) return ['Google холбогдоогүй тул одоогоор ажиллахгүй.', true];
+  if (g.meetScope !== true) return ['Нэмэлт зөвшөөрөл дутуу: «Google холболт» хэсэгт «Meet-ийн нэмэлт зөвшөөрөл өгөх» дарна уу. Түүнээс нааш урилга өмнөх журмаараа явна.', true];
+  return ['Нэмэлт зөвшөөрөл өгсөн. Эхлээд «Туршилтын урилга»-аар шалгаарай.', false];
+}
+
+/* ---------- Захиалгууд (api/_lib/consult/visits-admin.js) ---------- */
+/** Үзлэгийн төлөв → [шошго, өнгө (.badge data-ub)] */
+export const VISIT_STATE = {
+  awaiting: ['Төлбөр хүлээж буй', 'wait'],
+  booked: ['Баталгаажсан', 'ok'],
+  lapsed: ['Төлөөгүй', 'off'],
+  cancelled: ['Цуцлагдсан', 'off'],
+};
+/** Урилгын төлөв → [шошго, өнгө] */
+export const INVITE_STATE = {
+  none: ['Урилга яваагүй', 'off'],
+  sending: ['Урилга илгээж байна', 'wait'],
+  sent: ['Урилга илгээсэн', 'ok'],
+  failed: ['Урилга амжилтгүй', 'err'],
+  cancelled: ['Урилга цуцалсан', 'off'],
+};
+/** Яагаад дууссан */
+export const VISIT_WHY = {
+  unpaid: 'Хугацаанд нь төлөөгүй тул цаг чөлөөлөгдсөн.',
+  clinic: 'UB Beauty-д цуцалсан.',
+  service: 'UB Beauty-д өөр үйлчилгээ болгож өөрчилсөн.',
+};
+/** Анхаарах зүйлс (серверийн flagsOf) → ажилтанд хэлэх өгүүлбэр. Утгаараа: юу болсон + юу хийх вэ */
+export const FLAGS = {
+  refund: 'БУЦААЛТ ШААРДЛАГАТАЙ: цаг цуцлагдсаны дараа төлбөр орсон. Үйлчлүүлэгчтэй холбогдож, төлбөрийг UB Beauty-ээс шийднэ үү.',
+  paid_cancelled: 'Төлбөрөө төлсөн үзлэг цуцлагдсан. Өөр цаг санал болгох эсвэл төлбөрийг буцаахыг шийднэ үү.',
+  unpaid: 'UB Beauty-д цаг баталгаажсан ч ТӨЛБӨР БҮРТГЭГДЭЭГҮЙ байна. Үзлэгээс өмнө төлбөрийг шалгана уу.',
+  missing: 'UB Beauty-д энэ захиалга олдсонгүй. Урилгыг автоматаар цуцлаагүй — UB Beauty-ээс шалгана уу.',
+  ub_error: 'UB Beauty-ээс уншиж чадахгүй байна: төлбөр, цагийн өөрчлөлт энд тусахгүй. Хөгжүүлэгчид хэлнэ үү.',
+  stuck: 'Нэг цагаас удаан төлбөр хүлээж байна. UB Beauty-ээс шалгана уу.',
+  invite_failed: 'УРИЛГА ЯВААГҮЙ БАЙНА. Систем өөрөө дахин оролдож байгаа; үзлэг ойртсон бол үйлчлүүлэгч рүү утасдана уу.',
+  update_failed: 'ӨӨРЧЛӨЛТ ОЧООГҮЙ: зочдод өмнөх урилга нь л байна (цаг, эмч эсвэл хаяг өөрчлөгдсөн). Систем өөрөө дахин оролдож байгаа; үзлэг ойртсон бол утсаар мэдэгдэнэ үү.',
+  doctor_email: 'Эмчийн и-мэйл тохируулаагүй тул урилга ЗӨВХӨН үйлчлүүлэгчид очсон. «Тохиргоо»-нд хаягийг нь нэмбэл эмчид мөн очно.',
+  no_meet: 'Google Meet холбоос үүсээгүй байна. «Одоо шалгах» дарна уу; дахин гарвал хөгжүүлэгчид хэлнэ үү.',
+  meet_closed: 'Уулзалтыг «холбоостой хүн шууд орно» болгож чадсангүй: үйлчлүүлэгч урилга авсан Google хаягаараа нэвтэрч орно.',
+  cancel_failed: 'Урилгыг цуцалж чадсангүй (дахин оролдож байгаа). Үйлчлүүлэгч, эмчид утсаар мэдэгдэнэ үү.',
+};
+/** Яаралтай (улаан) тэмдэглэгээ */
+const URGENT = ['refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'update_failed', 'cancel_failed'];
+/** `flags` → [{ text, urgent }] (танихгүй кодыг ч нуухгүй) */
+export const flagRows = (flags) => (Array.isArray(flags) ? flags : []).map((f) => ({ text: own(FLAGS, f) || `Анхаарах зүйл: ${String(f)}`, urgent: URGENT.includes(f) }));
+const pair = (map, key, other) => own(map, key) || [other, 'idle'];
+/** Мөрийн тэмдгүүд: [[шошго, өнгө], …]. Урилгыг төлбөр хүлээж буй / төлөөгүй үед харуулахгүй (яваагүй нь ойлгомжтой) */
+export function visitBadges(v) {
+  // Цаг чөлөөлөгдсөний ДАРАА төлбөр нь орсон: «Төлөөгүй» гэвэл буцаалтын сануулгатай зөрчилдөнө
+  const late = v && v.state === 'lapsed' && Array.isArray(v.flags) && v.flags.includes('refund');
+  const out = [late ? ['Оройтож төлсөн', 'err'] : pair(VISIT_STATE, v && v.state, 'Тодорхойгүй')];
+  if (v && (v.state === 'booked' || (v.state === 'cancelled' && v.invite !== 'none'))) out.push(pair(INVITE_STATE, v.invite, 'Урилга: тодорхойгүй'));
+  if (v && v.test === true) out.push(['Туршилт', 'idle']);
+  return out;
+}
+/** UB Beauty дахь төлбөрийн төлөв */
+export const PAY = {
+  pending: 'Хүлээгдэж буй', paid: 'Төлсөн', expired: 'Хугацаа дууссан', cancelled: 'Цуцлагдсан', refund_required: 'Буцаалт шаардлагатай', refunded: 'Буцаасан',
+};
+export const payText = (v) => own(PAY, v) || '—';
+/** Ямар үйлдэл боломжтой вэ */
+export function visitActions(v, nowMs) {
+  const open = !!v && Number(v.startMs) > nowMs;
+  return {
+    check: !!v,
+    email: open && (v.state === 'awaiting' || v.state === 'booked'),
+    resend: !!v && v.state === 'booked' && Number(v.endMs) > nowMs,
+  };
+}
+/**
+ * «Одоо шалгах»-ын үр дүн → [өгүүлбэр, өнгө]. Хүсэлт амжилттай ч UB Beauty эсвэл Google хариу өгөөгүй байж болно: тэр үед «шалгалаа»
+ * гэвэл ажилтан хуучин төлбөр, цагт итгэнэ. v = шинэ дэлгэрэнгүй.
+ */
+export function visitCheckResult(v, nowMs) {
+  if (!v || v.ubError) {
+    const ask = v && ['key', 'paused'].includes(v.ubError) ? 'Хөгжүүлэгчид хэлнэ үү.' : 'Түр хүлээгээд дахин дарна уу.';
+    return [`UB Beauty-ээс уншиж ЧАДСАНГҮЙ: төлбөр, цаг шинэчлэгдээгүй — энд өмнөх уншилт харагдаж байна. ${ask}`, 'err'];
+  }
+  if (Array.isArray(v.flags) && v.flags.includes('missing')) return ['UB Beauty-ээс шалгалаа: энэ захиалга тэнд ОЛДСОНГҮЙ — доорх мэдээлэл өмнөх уншилт.', 'err'];
+  // Урилга хэрэгтэй (баталгаажсан) эсвэл цуцлах ёстой (цуцлагдсан) ч Google талын ажил дуусаагүй
+  const left = Number(v.endMs) > nowMs && (v.state === 'booked' ? v.invite !== 'sent' : v.state === 'cancelled' && !['none', 'cancelled'].includes(v.invite));
+  if (left && v.error) return ['UB Beauty-ээс шалгалаа, харин урилгын ажил Google талд ДУУСААГҮЙ — «Шалтгаан» мөр, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
+  if (left) return ['UB Beauty-ээс шалгалаа. Урилгын ажил явж байна — хоёр минутын дараа дахин шалгана уу.', ''];
+  return ['UB Beauty, Google-ээс шалгалаа.', 'ok'];
+}
+/** «Урилга дахин илгээх»-ийн үр дүн (`how`) → [өгүүлбэр, өнгө] */
+export function resendResult(how, email) {
+  if (how === 'invite') return [`Урилгыг ${email} хаяг руу илгээлээ.`, 'ok'];
+  if (how === 'mail') return [`Урилга өмнө нь очсон тул Meet холбоостой захидлыг ${email} хаяг руу илгээлээ.`, 'ok'];
+  return ['Одоогоор илгээж чадсангүй — доорх төлөв, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
+}
+/** Үзлэг дээрх үйлдлийн алдаа. Хариу ирээгүй бол үйлдэл хийгдсэн БАЙЖ БОЛЗОШГҮЙ — «дахин оролд» гэхийн оронд эхлээд төлвийг шалгуулна */
+export function visitErrMsg(e) {
+  if (e && e.apiCode === 'too_many') return 'Энэ үзлэгт холбоостой захидлыг хамгийн олон удаа (5) илгээсэн байна — үйлчлүүлэгч рүү утасдана уу.';
+  if (!maybeSent(e)) return errMsg(e);
+  return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Үйлдэл хийгдсэн эсэх тодорхойгүй — «Одоо шалгах» дарж төлвийг шинэчилнэ үү.`;
+}
+/** Тохиргоо хадгалах үеийн алдаа. Хариу ирээгүй бол хадгалагдсан БАЙЖ БОЛЗОШГҮЙ: шууд дахин дарвал «өөрчлөгдсөн байна» гэж гарна */
+export function settingsErrMsg(e) {
+  if (!maybeSent(e)) return errMsg(e);
+  return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Тохиргоо хадгалагдсан эсэх тодорхойгүй — хуудасны дээд талын «Дахин ачаалах» дарж шалгана уу.`;
+}
+const DAY_KEY = (ms) => new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10);   // Улаанбаатар = UTC+8, зуны цаггүй
+/** «Өнөөдөр» / «Маргааш» ('' = өөр өдөр) */
+export function dayMark(ms, nowMs) {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return DAY_KEY(ms) === DAY_KEY(nowMs) ? 'Өнөөдөр' : DAY_KEY(ms) === DAY_KEY(nowMs + 86_400_000) ? 'Маргааш' : '';
+}
+/** Жагсаалтын дээрх мөр */
+export function visitsMeta(list, past, more) {
+  if (!Array.isArray(list)) return '';
+  if (!list.length) return past ? 'Өнгөрсөн онлайн үзлэг алга.' : 'Ирэх онлайн үзлэг алга.';
+  return more ? `Эхний ${list.length} үзлэгийг харуулж байна.` : `${list.length} үзлэг.`;
+}
+
+/* ---------- Тохиргоо ---------- */
+/** Автомат шалгагч (5 минут тутам) энэ хугацаанаас удаан ажиллаагүй бол анхааруулна */
+export const SWEEP_LATE_MS = 20 * 60_000;
+/** «Бэлэн эсэх» мөрүүд: [{ ok, label, note }]. s = `settings-get`-ийн хариу; when = огноо форматлагч */
+export function readyRows(s, nowMs, when = () => '') {
+  if (!s) return [];
+  const ub = !!s.ready && s.ready.ub === true;
+  const cron = !!s.ready && s.ready.cron === true;
+  const at = s.sweep && Number(s.sweep.at) > 0 ? Number(s.sweep.at) : 0;
+  const late = nowMs - at > SWEEP_LATE_MS;
+  const failed = (s.sweep && Number(s.sweep.failed)) || 0;
+  const checker = !cron ? 'тохируулаагүй — хөгжүүлэгчид хэлнэ үү'
+    : !at ? 'хараахан ажиллаагүй — 5 минут тутам өөрөө ажиллана'
+      : late ? `${when(at)}-с хойш АЖИЛЛААГҮЙ — хөгжүүлэгчид хэлнэ үү`
+        : `ажиллаж байна, сүүлд ${when(at)}${failed ? ` (${failed} үзлэг дээр алдаа гарсан)` : ''}`;
+  return [
+    { ok: ub && !s.doctorsError, label: 'UB Beauty', note: !ub ? 'холбогдоогүй — хөгжүүлэгчид хэлнэ үү' : s.doctorsError ? 'одоогоор уншиж чадсангүй' : 'холбогдсон' },
+    { ok: cron && at > 0 && !late && !failed, label: 'Автомат шалгагч', note: checker },
+  ];
+}
+/** Эмч нарын хаягийн тойм ('' = бүгд бүрэн) */
+export function doctorsNote(doctors) {
+  const list = (Array.isArray(doctors) ? doctors : []).filter((d) => d && !d.gone);
+  const miss = list.filter((d) => !d.email);
+  if (!list.length || !miss.length) return '';
+  return `${miss.length === list.length ? 'Нэг ч эмчийн' : `${miss.map((d) => d.name).join(', ')} — ${miss.length} эмчийн`} и-мэйл оруулаагүй байна: тэдэнд урилга ОЧИХГҮЙ, зөвхөн үйлчлүүлэгчид очно.`;
+}
+/** Маягтын алдааны талбар (серверийн `field`) → элементийн id; эмчийн хаяг бол `cs-doc-<id>` */
+export function settingsField(field) {
+  const known = { minNoticeH: 'cs-notice-h', refund: 'cs-refund', reschedule: 'cs-reschedule', openMeet: 'cs-openmeet' };
+  if (own(known, field)) return known[field];
+  return /^[0-9a-f-]{36}$/.test(String(field || '')) ? `cs-doc-${field}` : '';
+}
+/**
+ * Хадгалахын өмнөх шалгалт (сервер мөн шалгана): [{ field, msg }]
+ * @param {{ minNoticeH: number, notices: { refund: string, reschedule: string }, doctors: { id: string, name: string, email: string }[] }} v
+ * @param {{ minNoticeH: number, notice: { min: number, max: number } }} limits @param {RegExp} emailRe
+ */
+export function settingsErrors(v, limits, emailRe) {
+  const errs = [];
+  for (const d of v.doctors) if (d.email && !emailRe.test(d.email)) errs.push({ field: d.id, msg: `${d.name}: и-мэйл хаяг буруу байна (жишээ: ner@gmail.com).` });
+  if (!Number.isInteger(v.minNoticeH) || v.minNoticeH < 0 || v.minNoticeH > limits.minNoticeH) errs.push({ field: 'minNoticeH', msg: `Хэдэн цагийн өмнө: 0-ээс ${limits.minNoticeH} хүртэлх бүхэл тоо бичнэ үү.` });
+  for (const [field, name] of [['refund', '1-р мэдэгдэл'], ['reschedule', '2-р мэдэгдэл']]) {
+    const t = v.notices[field];
+    if (t.length < limits.notice.min || t.length > limits.notice.max) errs.push({ field, msg: `${name}: ${limits.notice.min}-аас ${limits.notice.max} тэмдэгт байна.` });
+    else if (/[<>]/.test(t)) errs.push({ field, msg: `${name}: «<», «>» тэмдэгт хэрэглэхгүй.` });
+  }
+  return errs;
 }

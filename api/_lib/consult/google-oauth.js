@@ -45,6 +45,12 @@ export const SCOPE_GMAIL_SEND = 'https://www.googleapis.com/auth/gmail.send';
 export const REQUIRED_SCOPES = Object.freeze([SCOPE_CALENDAR_EVENTS, SCOPE_GMAIL_SEND]);
 /** `openid email` — холбосон хаягийг таних ID token авахад */
 export const CONSULT_SCOPES = Object.freeze(['openid', 'email', ...REQUIRED_SCOPES]);
+/**
+ * ЗААВАЛ БИШ гурав дахь зөвшөөрөл: Meet уулзалтын нэвтрэх дүрмийг өөрчлөх (meet.js; «sensitive» биш). Зөвхөн админ «Холбоостой хүн
+ * шууд орно» боломжийг хүссэн үед (`start({ meet: true })`) хүснэ — ердийн холболт нэмэлт зөвшөөрлөөс болж бүтэлгүйтэх ёсгүй.
+ * Олгоогүй (чагтлаагүй) бол холболт хэвийн, зөвхөн тэр боломж ажиллахгүй.
+ */
+export const SCOPE_MEET_SETTINGS = 'https://www.googleapis.com/auth/meetings.space.settings';
 
 /** Зөвхөн серверийн баримтууд (firestore.rules — «бусад бүх зам: хориотой»; сервер IAM-аар уншиж бичнэ) */
 export const OAUTH_DOC = 'consult_google/oauth';
@@ -185,7 +191,7 @@ export function createGoogleConnection(deps) {
     async status() {
       const doc = await fs.get(OAUTH_DOC);
       const d = doc && doc.data && typeof doc.data.enc === 'string' && doc.data.enc ? doc.data : null;
-      if (!d) return { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null };
+      if (!d) return { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false };
       const iso = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString() : null);
       return {
         connected: d.broken !== true,
@@ -196,12 +202,13 @@ export function createGoogleConnection(deps) {
         brokenAt: d.broken === true ? iso(d.brokenAt) : null,
         // Google ХУГАЦААТАЙ зөвшөөрөл олгосон бол дуусах цаг (admin анхааруулна); хугацаагүй = null
         expiresAt: d.broken === true ? null : iso(d.refreshExpiresAt),
+        meetScope: Array.isArray(d.scopes) && d.scopes.includes(SCOPE_MEET_SETTINGS),
       };
     },
 
     /**
      * Зөвшөөрлийн урсгалыг эхлүүлнэ (admin баталгаажсаны ДАРАА л дуудна).
-     * @param {{ by: string }} v эхлүүлсэн admin-ий хаяг (бүртгэлд)
+     * @param {{ by: string, meet?: boolean }} v by = эхлүүлсэн admin-ий хаяг (бүртгэлд); meet = SCOPE_MEET_SETTINGS-ийг мөн хүснэ
      * @returns {Promise<{ url: string, cookie: string, maxAgeS: number }>}
      */
     async start(v) {
@@ -213,7 +220,7 @@ export function createGoogleConnection(deps) {
       await fs.commit([setWrite(PENDING_DOC, { nonceHash: sha256hex(nonce), exp, by: String(v.by ?? '').slice(0, 254), at: new Date(t) })]);
       const state = makeState(stateKey(), { nonce, exp, cookieHash: sha256hex(cookie) });
       const q = form({
-        client_id: cfg.clientId, redirect_uri: redirectUri, response_type: 'code', scope: CONSULT_SCOPES.join(' '),
+        client_id: cfg.clientId, redirect_uri: redirectUri, response_type: 'code', scope: [...CONSULT_SCOPES, ...(v.meet === true ? [SCOPE_MEET_SETTINGS] : [])].join(' '),
         access_type: 'offline', prompt: 'consent', state, login_hint: sender,
       });
       return { url: `${authUrl}?${q}`, cookie, maxAgeS: STATE_TTL_MS / 1000 };
@@ -264,7 +271,7 @@ export function createGoogleConnection(deps) {
       if (!REQUIRED_SCOPES.every((s) => tok.scopes.includes(s))) throw new ConnectError('scopes');
       try {
         await fs.commit([setWrite(OAUTH_DOC, {
-          v: 1, enc: seal(sealKey(), tok.refreshToken, OAUTH_DOC), email: id.email, scopes: [...REQUIRED_SCOPES],
+          v: 1, enc: seal(sealKey(), tok.refreshToken, OAUTH_DOC), email: id.email, scopes: [...REQUIRED_SCOPES, SCOPE_MEET_SETTINGS].filter((s) => tok.scopes.includes(s)),
           connectedAt: new Date(now()), by, broken: false,
           refreshExpiresAt: tok.refreshExpiresIn ? new Date(now() + tok.refreshExpiresIn * 1000) : null,
         })]);
