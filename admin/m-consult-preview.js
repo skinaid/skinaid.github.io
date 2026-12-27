@@ -5,7 +5,7 @@
    ========================================================================== */
 import { $, $$, session } from './core.js?v=2c361933';
 import { api, refocus } from './consult-api.js?v=0300c666';
-import { errMsg } from './consult-lib.js?v=04c7ff3b';
+import { errMsg } from './consult-lib.js?v=c784f241';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),

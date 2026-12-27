@@ -331,6 +331,33 @@ test('«Урилга дахин илгээх»: зөвхөн ЭМЧИЙН ури
   assert.deepEqual([p.letters()[1], p.badges(1).includes('Урилга илгээсэн'), e.g.mails.filter((m) => m.to === GUEST.email).length], ['Эмчид: T-д илгээсэн', true, before]);
 });
 
+test('«Урилга дахин илгээх», хуучирсан хуудас: нэрлэсэн эмчид энэ хооронд очсон бол юу ч илгээхгүй, шинэ төлвийг харуулна', async (t) => {
+  const e = await consultEnv();
+  await e.register(bid(1));
+  await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
+  e.fub.pay(bid(1));
+  const raw = (init) => Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
+  for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${DOC1_MAIL}>`), status: 429, body: {} });
+  await e.pass(5 * MIN);
+  await e.pass(5 * MIN);
+  const p = await admin(t, e);
+  await p.open(1);
+  assert.match(p.letters()[1], /^Эмчид: яваагүй\. /);
+  assert.ok(p.badges(1).includes('Урилга дутуу'));
+  await e.pass(30 * MIN);                                         // шалгагч өөрөө хүргэсэн, хуудас хуучин хэвээр
+  assert.equal(e.g.mails.length, 2);
+  await p.act('resend');
+  assert.equal(p.text('#dlgBody'), `Зохиомол эмч Нэг эмч: ${DOC1_MAIL} хаяг руу Google Meet холбоостой урилга очно.`);
+  await p.answer('ok');
+  assert.deepEqual(p.note(), ['Энэ хооронд төлөв нь өөрчлөгдсөн тул юу ч илгээгээгүй. Дээрх төлвийг шалгаад, шаардлагатай бол дахин дарна уу.', '']);
+  assert.deepEqual([p.letters(), p.badges(1).includes('Урилга илгээсэн'), e.g.mails.length], [['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн'], true, 2]);
+  // Шинэ төлөв дээр дахин дарвал үйлчлүүлэгчид
+  await p.act('resend');
+  assert.equal(p.text('#dlgBody'), 'Бат Болд: bold@example.com хаяг руу Google Meet холбоостой урилга очно.');
+  await p.answer('ok');
+  assert.deepEqual([p.note(), e.g.mails.length], [['SkinAid-ийн урилгыг bold@example.com хаяг руу дахин илгээлээ.', 'ok'], 3]);
+});
+
 test('Google Meet холбоос хараахан үүсээгүй: SkinAid-ийн урилга хэзээ явахыг хэлнэ; «Урилга дахин илгээх» нь алдаа биш, хүлээлгэнэ', async (t) => {
   const e = await consultEnv();
   await e.register(bid(1));

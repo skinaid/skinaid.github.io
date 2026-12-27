@@ -117,7 +117,12 @@ test('visit-resend: урилга яваагүй бол урилгыг, явса�
   assert.ok(parts['text/plain'].includes('Урилгыг танд дахин илгээж байна.'));
   assert.ok(parts['text/plain'].includes(e.doc(ID).inv.meet) && parts['text/html'].includes(e.doc(ID).inv.meet));
   assert.equal((await act(e, { action: 'visit-resend', id: ID })).body.error, 'too_soon');
-  for (let i = 1; i < MAX_MAILS; i += 1) { e.clock.t += 2 * MIN; assert.equal((await act(e, { action: 'visit-resend', id: ID })).body.how, 'mail'); }
+  // Цонхонд нэрлэсэн хүмүүсийг (`resendTo`) буцааж илгээнэ: одоогийнхтой зөрвөл юу ч хийхгүй, шинэ дэлгэрэнгүй буцаана
+  assert.deepEqual((await act(e, { action: 'visit', id: ID })).body.visit.resendTo, ['customer']);
+  for (const to of ['customer', [], ['x'], ['__proto__'], [['customer']], null, { 0: 'customer', length: 1 }]) assert.deepEqual((await act(e, { action: 'visit-resend', id: ID, to })).body, { ok: false, error: 'bad_request' }, JSON.stringify(to));
+  r = await act(e, { action: 'visit-resend', id: ID, to: ['doctor'] });
+  assert.deepEqual([r.status, r.body.ok, r.body.how, r.body.who, r.body.visit.id, e.g.mails.length], [200, true, 'changed', [], ID, 3]);
+  for (let i = 1; i < MAX_MAILS; i += 1) { e.clock.t += 2 * MIN; assert.equal((await act(e, { action: 'visit-resend', id: ID, to: ['customer'] })).body.how, 'mail'); }
   e.clock.t += 2 * MIN;
   assert.deepEqual([(await act(e, { action: 'visit-resend', id: ID })).status, e.g.mails.length], [429, 2 + MAX_MAILS]);
   // Захидал Google-д татгалзагдвал тоологдсон хэвээр (давхар явуулахгүй), алдаа дээш гарна

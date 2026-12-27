@@ -16,8 +16,8 @@
 import { isConsultService } from '../../../assets/js/consult-rules.js';
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
-  canFix, claimLetter, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterState, letterUnsure, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
-  readConsult, retryDelay, schedule, wantedInvite, wantedLetter,
+  canFix, claimLetter, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, letterView, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
+  readConsult, resendPlan, retryDelay, schedule, wantedInvite, wantedLetter,
 } from './flow.js';
 import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
 import { inviteMail } from './invite-mail.js';
@@ -378,49 +378,60 @@ export function createRunner(deps) {
   }
 
   /**
-   * Админ «Дахин илгээх»: хараахан яваагүй / хуучирсан урилга, захидал байвал түүнийг илгээнэ (`how: 'invite'`). Бүгд явсан бол Google ижил
-   * урилгыг дахин илгээдэггүй тул урилгын захидлыг дахин явуулна (`how: 'mail'`): очсон эсэх нь тодорхойгүй хүнд, тийм хүн байхгүй бол
-   * үйлчлүүлэгчид. `who` = энэ удаад хэнд явсан. Google-ийн алдааг шиднэ.
+   * Админ «Дахин илгээх»: хараахан яваагүй / хуучирсан урилга, захидлыг илгээж, очсон эсэх нь тодорхойгүй хүнд захидлыг нь дахин явуулна.
+   * Бүгдэд очсон бол Google ижил урилгыг дахин илгээдэггүй тул үйлчлүүлэгчид захидлыг нь дахин.
+   *   who — энэ удаад захидал очсон хүмүүс
+   *   how — invite: дутууг нь илгээв · mail: өмнөхийг нь дахин илгээв · calendar: зөвхөн Google-ийн урилга явав · changed, none: юу ч яваагүй
+   * Захидлыг дахин илгээхэд хэнд ч очоогүй бол Google-ийн алдааг шиднэ.
+   * @param {string} id
+   * @param {{ startedAt?: number, to?: string[] }} [opts] to = цонхонд нэрлэсэн хүмүүс. Энэ хооронд өөр болсон бол (хуудас хуучирсан, өөр ажилтан
+   *   түрүүлсэн) юу ч хийхгүй (`changed`): нэрлээгүй хүнд захидал очуулахгүй
    */
   async function resend(id, opts = {}) {
     const startedAt = opts.startedAt ?? now();
     const before = await store.get(id);
     if (!before) return { error: 'not_found' };
     if (before.c.state !== 'booked' || before.c.endMs <= now()) return { error: 'closed' };
+    const current = await store.settings(true);
+    const plan = resendPlan(before.c, current, now());
+    if (opts.to && String(opts.to) !== String(plan.who)) return { c: before.c, settings: current, how: 'changed', who: [] };
     const r = await advance(id, { startedAt, force: true });
-    if (!r) return { error: 'not_found' };
-    const people = Object.keys(LETTERS);
-    const letter = (c, who) => c[LETTERS[who]];
-    const went = r.c.inv.sentAt > before.c.inv.sentAt
-      ? people.filter((who) => who === 'customer' || (wantedInvite(r.c, r.settings, now())?.guests.length ?? 0) > 1)
-      : people.filter((who) => letter(r.c, who).state === 'sent' && letter(r.c, who).at > letter(before.c, who).at);
-    if (went.length) return { ...r, how: 'invite', who: went };
-    const got = await store.get(id);
+    const got = r && await store.get(id);
     if (!got) return { error: 'not_found' };
     const { c } = got;
-    const want = Object.fromEntries(people.map((who) => [who, wantedLetter(c, r.settings, who, now())]));
-    if (!want.customer) return { ...r, c, how: 'none', who: [] };
-    const unsure = people.filter((who) => want[who] && letter(c, who).sig === want[who].sig && letterState(letter(c, who), now()) === 'unsure');
-    const to = unsure.length ? unsure : ['customer'];
-    if (c.mails >= MAX_MAILS) return { error: 'too_many' };
-    if (now() - c.mailAt < MAIL_GAP_MS) return { error: 'too_soon' };
-    // Өөр ажил илгээж байна / өмнөх нь хожуу явж болно; эсвэл дээрх шалгалт удаж, илгээх хугацаа үлдээгүй
-    if (to.some((who) => letter(c, who).leaseUntil > now()) || now() - startedAt > LIGHT_BUDGET_MS) return { error: 'busy' };
+    const { settings } = r;
+    const people = Object.keys(LETTERS);
+    const letter = (who) => c[LETTERS[who]];
+    const state = (who) => letterView(c, settings, who, now()).state;
+    const leased = (who) => letter(who).leaseUntil > now();
+    const went = people.filter((who) => letter(who).state === 'sent' && letter(who).at > before.c[LETTERS[who]].at);
+    const synced = c.inv.sentAt > before.c.inv.sentAt;
+    /** Энэ удаад явсан зүйл байвал түүнийг хэлнэ: үлдсэн нь дэлгэрэнгүйд дутуу гэж харагдана */
+    const end = (other) => (went.length || synced ? { c, settings, how: went.length ? 'invite' : 'calendar', who: went } : other);
+    const want = Object.fromEntries(people.map((who) => [who, wantedLetter(c, settings, who, now())]));
+    const unsure = people.filter((who) => want[who] && state(who) === 'unsure');
+    // Хариу нь ирээгүй захидал түрээс дуустал хожуу явж болно: одоо давтвал хоёр очно → хүлээнэ
+    const to = unsure.length ? unsure.filter((who) => !leased(who)) : plan.again && want.customer && !went.length ? ['customer'] : [];
+    if (!to.length) return end(plan.who.some((who) => state(who) === 'sending') ? { error: 'busy' } : { c, settings, how: 'none', who: [] });
+    if (c.mails >= MAX_MAILS) return end({ error: 'too_many' });
+    if (now() - c.mailAt < MAIL_GAP_MS) return end({ error: 'too_soon' });
+    // Өөр ажил илгээж байна, эсвэл дээрх шалгалт удаж, илгээх хугацаа үлдээгүй
+    if (to.some(leased) || now() - startedAt > LIGHT_BUDGET_MS) return end({ error: 'busy' });
     // Илгээхийн ӨМНӨ тоолно: давхардахаас хамгаалах тэмдэг Google-д байхгүй
-    const claimed = { mails: c.mails + 1, mailAt: now(), ...Object.fromEntries(to.map((who) => [LETTERS[who], claimLetter(letter(c, who), c, want[who], now())])) };
+    const claimed = { mails: c.mails + 1, mailAt: now(), ...Object.fromEntries(to.map((who) => [LETTERS[who], claimLetter(letter(who), c, want[who], now())])) };
     try {
       await store.put(id, claimed, got.updateTime);
     } catch (e) {
       if (!conflict(e)) throw e;
-      return { error: 'busy' };
+      return end({ error: 'busy' });
     }
     const after = { ...c, ...claimed };
     const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' })));
     const result = Object.fromEntries(to.map((who, i) => [LETTERS[who], posts[i].letter]));
     await store.putResult(id, result);
-    const failed = posts.find((x) => x.error);
-    if (failed) throw failed.error;
-    return { c: { ...after, ...result }, settings: r.settings, how: 'mail', who: to };
+    const reached = people.filter((who) => went.includes(who) || (to.includes(who) && !posts[to.indexOf(who)].error));
+    if (!reached.length && !synced) throw posts[0].error;
+    return { c: { ...after, ...result }, settings, how: went.length ? 'invite' : reached.length ? 'mail' : 'calendar', who: reached };
   }
 
   return { advance, start, fixEmail, resend };

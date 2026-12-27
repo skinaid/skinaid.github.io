@@ -14,7 +14,7 @@ import { VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
 import {
   barText, cancelResult, checkResult, CONFIG_ROWS, configOk, configRows, CONNECTED_EXPIRING, ERR, errMsg, expiring, expiryNote, gates, GOOGLE_REASON, GOOGLE_RESULT, googleInfo, googleResult, HINT,
   inviteResult, LEAVE_FIRST, lettersResult, maybeSent, NAV_STUCK, resultKind, sendErrMsg, TEST_STATE, testLabel,
-  addresses, dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, letterText, openMeetNote, openResult, PAY, payText, readyRows, resendResult, resendTo, settingsErrMsg, settingsErrors, settingsField,
+  addresses, dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, letterText, openMeetNote, openResult, PAY, payText, readyRows, resendResult, settingsErrMsg, settingsErrors, settingsField,
   SWEEP_LATE_MS,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
 } from '../../admin/consult-lib.js';
@@ -421,17 +421,21 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const state of ['lapsed', 'cancelled']) assert.deepEqual(visitActions({ ...v, state }, 1_000), { check: true, email: false, resend: false });
   assert.deepEqual(visitActions(null, 1), { check: false, email: false, resend: false });
 
-  assert.deepEqual(resendResult('invite', 'a@example.com'), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
-  assert.deepEqual(resendResult('mail', 'a@example.com'), ['SkinAid-ийн урилгыг a@example.com хаяг руу дахин илгээлээ.', 'ok']);
-  for (const how of ['none', undefined, 'x']) for (const now of [undefined, { ...v, meet: 'https://meet.google.com/a' }, { ...v, invite: 'failed', meet: '' }]) assert.equal(resendResult(how, '', now)[1], 'err', String(how));
+  const letters = (customer, doctor) => ({ ...v, invite: 'sent', meet: 'https://meet.google.com/a', letters: { customer: { state: customer }, doctor: { state: doctor } } });
+  assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', 'sent')), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
+  assert.deepEqual(resendResult('mail', 'a@example.com', letters('sent', 'none')), ['SkinAid-ийн урилгыг a@example.com хаяг руу дахин илгээлээ.', 'ok']);
+  // Нэг нь очоод нөгөө нь дутуу: ногоон болгохгүй
+  for (const state of ['failed', 'unsure', 'waiting']) assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', state)), ['Урилгыг a@example.com хаяг руу илгээлээ. Нөгөө урилга дутуу хэвээр, дээрх төлвийг харна уу.', ''], state);
+  assert.deepEqual(resendResult('changed', '', letters('sent', 'sent')), ['Энэ хооронд төлөв нь өөрчлөгдсөн тул юу ч илгээгээгүй. Дээрх төлвийг шалгаад, шаардлагатай бол дахин дарна уу.', '']);
+  for (const how of ['none', undefined, 'x']) for (const now of [undefined, { ...v, meet: 'https://meet.google.com/a' }, { ...v, invite: 'failed', meet: '' }, letters('sent', 'failed')]) assert.equal(resendResult(how, '', now)[1], 'err', String(how));
+  assert.deepEqual(resendResult('none', '', letters('sent', 'unsure')), ['Google хариу өгөөгүй тул урилга очсон эсэх тодорхойгүй. 2 минут хүлээгээд дахин дарна уу.', 'err'], '«систем өөрөө оролдоно» гэж худал хэлэхгүй');
   // Meet холбоос хараахан алга: алдаа биш, хүлээнэ
   assert.deepEqual(resendResult('none', '', { ...v, meet: '' }), ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', '']);
-  // Хэнд очих вэ: дутуу байгаа хүнд; бүгдэд очсон бол үйлчлүүлэгчид; календарийн урилга өөрөө яваагүй бол хоёуланд нь
+  // Зөвхөн Google-ийн урилга явсан
+  assert.deepEqual(resendResult('calendar', '', { ...v, meet: '' }), ['Google Calendar-ийн урилга илгээгдлээ. Google Meet холбоос үүсмэгц SkinAid-ийн урилгыг систем өөрөө илгээнэ.', '']);
+  assert.deepEqual(resendResult('calendar', '', letters('failed', 'sent')), ['Google Calendar-ийн урилга илгээгдлээ. SkinAid-ийн урилга дутуу, дээрх төлвийг харна уу.', '']);
+  assert.deepEqual(resendResult('calendar', '', letters('sent', 'none')), ['Google Calendar-ийн урилгыг шинэчиллээ.', 'ok']);
   const two = { ...v, name: 'Бат Болд', email: 'a@example.com', doctor: 'Б.Зохиомол', doctorEmail: 'e@example.org' };
-  const letters = (customer, doctor) => ({ ...two, letters: { customer: { state: customer }, doctor: { state: doctor } } });
-  for (const [c, d, to] of [['sent', 'sent', ['customer']], ['sent', 'unsure', ['doctor']], ['sent', 'failed', ['doctor']], ['failed', 'sent', ['customer']], ['unsure', 'waiting', ['customer', 'doctor']]]) assert.deepEqual(resendTo(letters(c, d)), to, `${c} ${d}`);
-  assert.deepEqual(resendTo({ ...letters('sent', 'failed'), doctorEmail: '' }), ['customer'], 'эмчийн хаяггүй бол эмчид очихгүй');
-  assert.deepEqual([resendTo({ ...letters('sent', 'sent'), invite: 'failed' }), resendTo(two), resendTo(v)], [['customer', 'doctor'], ['customer'], ['customer']]);
   assert.equal(addresses(two, ['customer', 'doctor'], true), 'Бат Болд: a@example.com, Б.Зохиомол эмч: e@example.org');
   assert.deepEqual([addresses(two, ['doctor']), addresses(two, []), addresses(two, undefined)], ['e@example.org', '', '']);
 

@@ -259,6 +259,9 @@ export function letterRefused(l, err, connection, nowMs) {
 /** Админд: `failed` / `waiting` = одоогийн мэдээлэлтэй захидал хараахан яваагүй (өмнөх нь очсон байж болно) */
 export function letterView(c, settings, who, nowMs) {
   const l = c[LETTERS[who]];
+  const invite = wantedInvite(c, settings, nowMs);
+  // Хаяггүй эмч рүү солигдсон, эсвэл хаягийг нь хассан: ӨМНӨХ эмчийн захидал энэ үзлэгт хамаагүй (тэмдэг нь гацахгүй)
+  if (who === 'doctor' && invite && invite.guests.length < 2) return { state: 'none', at: 0, err: '' };
   const want = wantedLetter(c, settings, who, nowMs);
   if (!want || l.sig === want.sig) return { state: letterState(l, nowMs), at: l.at, err: '' };
   return l.fail.sig === want.sig ? { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries } : { state: 'waiting', at: 0, err: '' };
@@ -359,6 +362,22 @@ export function flagsOf(c, settings, nowMs) {
 export function inviteCurrent(c, settings, nowMs) {
   const want = wantedInvite({ ...c, missing: false }, settings, nowMs);
   return want ? c.inv.state === 'sent' && c.inv.sig === want.sig : Boolean(c.inv.sig);
+}
+
+/**
+ * Админ «Урилга дахин илгээх» хэнд очих вэ: одоогийн мэдээлэлтэй захидал нь хараахан очоогүй / очсон эсэх нь тодорхойгүй хүнд (`who`);
+ * бүгдэд очсон бол үйлчлүүлэгчид дахин (`again`). Админы цонх энэ нэрсийг харуулна (visits-admin.js `resendTo`), дарсны дараа runner.js
+ * дахин тулгана.
+ * @returns {{ who: ('customer'|'doctor')[], again: boolean }}
+ */
+export function resendPlan(c, settings, nowMs) {
+  const want = wantedInvite({ ...c, missing: false }, settings, nowMs);
+  const guests = Object.keys(LETTERS).slice(0, want ? want.guests.length : 1);
+  if (!want || !c.inv.meet) return { who: guests, again: false };
+  // Календарийн урилга хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн)
+  const synced = { ...c, missing: false, inv: { ...c.inv, state: 'sent', sig: want.sig } };
+  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView(synced, settings, who, nowMs).state));
+  return missing.length ? { who: missing, again: false } : { who: ['customer'], again: true };
 }
 
 /** Үйлчлүүлэгчийн хөтөчид: зөвхөн өөрийнх нь мэдэх зүйл, и-мэйлийг далдалж */

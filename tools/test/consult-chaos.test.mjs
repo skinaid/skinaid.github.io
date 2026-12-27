@@ -141,6 +141,17 @@ async function world(seed, openMeet) {
   });
   const site = (at, body) => job(30_000, () => e.post(body, { handler: at.site }));
   const admin = (at, body) => job(30_000, () => at.admin.handle(body, ADMIN, e.clock.t));
+  /** «Урилга дахин илгээх»: цонхонд нэрлэсэн хүмүүс (`resendTo`) нь хуудас НЭЭСЭН үеийнх — энэ хооронд бүх юм өөрчлөгдсөн байж болно */
+  const pages = new Map();
+  async function press(at, id) {
+    if (!pages.has(id) || chance(0.5)) {
+      const seen = await admin(at, { action: 'visit', id });
+      if (seen && seen.body && seen.body.ok) pages.set(id, seen.body.visit.resendTo);
+    }
+    const to = pages.get(id);
+    const r = await admin(at, { action: 'visit-resend', id, to });
+    if (to && r && r.body && r.body.how === 'mail' && r.body.who.some((who) => !to.includes(who))) problems.add('цонхонд нэрлээгүй хүнд дахин илгээсэн');
+  }
   const sweep = () => job(60_000, () => e.sweep(pick(instances).cron));
 
   for (let n = 1 + int(2); n > 0; n -= 1) {
@@ -243,7 +254,7 @@ async function world(seed, openMeet) {
       else if (x < 0.6) work.push(sweep());
       else if (x < 0.7) work.push(site(at, { action: 'fix-email', id, token, email: `shine${int(5)}.${who}@example.com` }));
       else if (x < 0.76) work.push(admin(at, { action: 'visit-email', id, email: `admin${int(5)}.${who}@example.com` }));
-      else work.push(admin(at, { action: x < 0.9 ? 'visit-check' : 'visit-resend', id }));
+      else work.push(x < 0.9 ? admin(at, { action: 'visit-check', id }) : press(at, id));
     }
     if (e.clock.t >= nextSweep) { work.push(sweep()); nextSweep = e.clock.t + 5 * MIN; }
     await Promise.all(work);

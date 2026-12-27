@@ -389,24 +389,28 @@ export function letterText(l, when) {
     default: return '';
   }
 }
-/**
- * «Урилга дахин илгээх» хэнд очих вэ (серверийн runner.js resend-ийн толь): хараахан очоогүй / очсон эсэх нь тодорхойгүй хүнд, тийм хүн
- * байхгүй бол үйлчлүүлэгчид. v = дэлгэрэнгүй
- */
-export function resendTo(v) {
-  const guests = v.doctorEmail ? ['customer', 'doctor'] : ['customer'];
-  if (v.invite !== 'sent') return guests;
-  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(v.letters && v.letters[who] && v.letters[who].state));
-  return missing.length ? missing : ['customer'];
-}
-/** Тэр хүмүүсийн хаяг: «a@b.mn, c@d.mn»; names = нэртэй нь */
+/** `resendTo`, `who` дахь хүмүүсийн хаяг: «a@b.mn, c@d.mn»; names = нэртэй нь. v = дэлгэрэнгүй */
 export const addresses = (v, who, names = false) => (Array.isArray(who) ? who : [])
   .map((w) => (w === 'doctor' ? [`${v.doctor} эмч`, v.doctorEmail] : [v.name, v.email])).map(([name, email]) => (names ? `${name}: ${email}` : email)).join(', ');
-/** «Урилга дахин илгээх»-ийн үр дүн (`how`) → [өгүүлбэр, өнгө]. to = хэнд (addresses), v = шинэ дэлгэрэнгүй */
+/**
+ * «Урилга дахин илгээх»-ийн үр дүн → [өгүүлбэр, өнгө]. how = серверийн runner.js resend; to = хэнд очсон (addresses); v = шинэ дэлгэрэнгүй.
+ * Нэг нь очоод нөгөө нь дутуу үлдсэн бол ногоон болгож дуусгахгүй.
+ */
 export function resendResult(how, to, v) {
-  if (how === 'invite') return [`Урилгыг ${to} хаяг руу илгээлээ.`, 'ok'];
-  if (how === 'mail') return [`SkinAid-ийн урилгыг ${to} хаяг руу дахин илгээлээ.`, 'ok'];
-  if (v && v.invite === 'sent' && !v.meet) return ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', ''];
+  const states = v && v.letters ? Object.values(v.letters).map((l) => l && l.state) : [];
+  const left = states.some((s) => ['waiting', 'failed', 'unsure'].includes(s));
+  const noLink = Boolean(v) && v.invite === 'sent' && !v.meet;
+  if (how === 'changed') return ['Энэ хооронд төлөв нь өөрчлөгдсөн тул юу ч илгээгээгүй. Дээрх төлвийг шалгаад, шаардлагатай бол дахин дарна уу.', ''];
+  if (how === 'invite' || how === 'mail') {
+    const text = how === 'invite' ? `Урилгыг ${to} хаяг руу илгээлээ.` : `SkinAid-ийн урилгыг ${to} хаяг руу дахин илгээлээ.`;
+    return left ? [`${text} Нөгөө урилга дутуу хэвээр, дээрх төлвийг харна уу.`, ''] : [text, 'ok'];
+  }
+  if (how === 'calendar') {
+    if (noLink) return ['Google Calendar-ийн урилга илгээгдлээ. Google Meet холбоос үүсмэгц SkinAid-ийн урилгыг систем өөрөө илгээнэ.', ''];
+    return left ? ['Google Calendar-ийн урилга илгээгдлээ. SkinAid-ийн урилга дутуу, дээрх төлвийг харна уу.', ''] : ['Google Calendar-ийн урилгыг шинэчиллээ.', 'ok'];
+  }
+  if (noLink) return ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', ''];
+  if (states.includes('unsure')) return ['Google хариу өгөөгүй тул урилга очсон эсэх тодорхойгүй. 2 минут хүлээгээд дахин дарна уу.', 'err'];
   return ['Одоогоор илгээж чадсангүй. Дээрх төлөв, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
 }
 /** Үзлэг дээрх үйлдлийн алдаа. Хариу ирээгүй бол үйлдэл хийгдсэн БАЙЖ БОЛЗОШГҮЙ — «дахин оролд» гэхийн оронд эхлээд төлвийг шалгуулна */

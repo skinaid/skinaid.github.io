@@ -8,8 +8,8 @@ import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, copyText, EMAIL_RE, meetLink, refocus, row, say, when } from './consult-api.js?v=0300c666';
 import {
-  addresses, dayMark, ERR, errMsg, flagRows, googleCodeMsg, letterText, payText, resendResult, resendTo, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=04c7ff3b';
+  addresses, dayMark, ERR, errMsg, flagRows, googleCodeMsg, letterText, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
+} from './consult-lib.js?v=c784f241';
 import { telHref } from './lib.js?v=380592c0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
@@ -271,9 +271,9 @@ async function mayLeave() {
   return yes && mine === openGen && !busy;
 }
 async function resend(v) {
-  const yes = await dialog({ title: 'Урилгыг дахин илгээх үү?', body: `${addresses(v, resendTo(v), true)} хаяг руу Google Meet холбоостой урилга очно.`, confirm: 'Илгээх', cancel: 'Болих' });
+  const yes = await dialog({ title: 'Урилгыг дахин илгээх үү?', body: `${addresses(v, v.resendTo, true)} хаяг руу Google Meet холбоостой урилга очно.`, confirm: 'Илгээх', cancel: 'Болих' });
   if (!yes || opened !== v.id) return;
-  run('Илгээж байна…', async () => { const j = await api('visit-resend', { id: v.id }); accept(j.visit); return resendResult(j.how, addresses(j.visit, j.who), j.visit); }, 'resend');
+  run('Илгээж байна…', async () => { const j = await api('visit-resend', { id: v.id, to: v.resendTo }); accept(j.visit); return resendResult(j.how, addresses(j.visit, j.who), j.visit); }, 'resend');
 }
 async function saveEmail(v) {
   const input = $('#cs-visit-email', el.list);
