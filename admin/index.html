@@ -9,9 +9,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=af1991e9">
-  <link rel="stylesheet" href="/admin/admin.css?v=26d9ef29">
+  <link rel="stylesheet" href="/admin/admin.css?v=ef088121">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -57,6 +57,7 @@
     </header>
 
     <aside class="side">
+      <button class="side__toggle" id="sideToggle" type="button" aria-controls="moduleRail" aria-expanded="true" aria-label="Цэсийг хураах"></button>
       <nav class="menu" id="moduleRail" aria-label="Үндсэн цэс">
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
         <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
@@ -70,34 +71,32 @@
         <span class="nav__group" aria-hidden="true">Удирдлага</span>
         <a href="#/settings" data-nav="settings"><span class="nav__ic" data-icon="settings"></span><span class="nav__label">Тохиргоо</span><span class="nav__short" aria-hidden="true">Тохиргоо</span><span class="nav__dirty sr-only"></span></a>
       </nav>
-      <button class="rail-names" type="button" aria-controls="moduleRail" aria-expanded="false" aria-label="Модулийн нэрс"><span data-icon="chevron"></span><span class="nav__label">Модулийн нэрс</span></button>
     </aside>
-    <aside id="moduleMenu" class="module-menu" aria-labelledby="moduleTitle" hidden>
-      <div class="module-menu__head"><h2 id="moduleTitle"></h2><button type="button" id="moduleClose" aria-label="Дэд цэсийг хураах" title="Дэд цэсийг хураах"><span data-icon="close"></span></button></div>
-      <div id="moduleTools"></div>
+    <!-- Модулийн хэсгүүдийн жагсаалт: module-nav.js эдгээрийг хажуугийн цэсний харгалзах бүлэг рүү зөөнө -->
+    <aside id="moduleMenu" hidden>
       <nav data-sections="home" aria-label="Нүүр хуудасны хэсгүүд" hidden>
-        <a href="#/home">Бичвэр ба зураг</a><a href="#/home/hero">Эхний баннер ба зөвлөгөө</a>
+        <a href="#/home" data-ic="square-pen">Бичвэр ба зураг</a><a href="#/home/hero" data-ic="layout-template">Эхний баннер ба зөвлөгөө</a>
       </nav>
       <nav data-sections="consult" aria-label="Онлайн үзлэгийн хэсгүүд" hidden>
-        <button type="button" data-jump="csSetupH">Бэлтгэл</button>
-        <button type="button" data-jump="csGoogleH">Google холболт</button>
-        <button type="button" data-jump="csInviteH">Туршилтын урилга</button>
-        <button type="button" data-jump="csMailH">Туршилтын захидал</button>
-        <button type="button" data-jump="csPreview">Урилгын бичвэр</button>
+        <button type="button" data-jump="csSetupH" data-ic="list-checks">Бэлтгэл</button>
+        <button type="button" data-jump="csGoogleH" data-ic="plug">Google холболт</button>
+        <button type="button" data-jump="csInviteH" data-ic="calendar-plus">Туршилтын урилга</button>
+        <button type="button" data-jump="csMailH" data-ic="mail">Туршилтын захидал</button>
+        <button type="button" data-jump="csPreview" data-ic="file-text">Урилгын бичвэр</button>
       </nav>
       <nav data-sections="settings" aria-label="Тохиргооны хэсгүүд" hidden>
-        <button type="button" data-jump="siteContactH">Ажлын цаг, холбоо барих</button>
-        <button type="button" data-jump="siteSectionsH">Сайтын хэсгүүд</button>
-        <button type="button" data-jump="deskSystem">Холболт, эрх, бүртгэл</button>
+        <button type="button" data-jump="siteContactH" data-ic="clock">Ажлын цаг, холбоо барих</button>
+        <button type="button" data-jump="siteSectionsH" data-ic="toggle-right">Сайтын хэсгүүд</button>
+        <button type="button" data-jump="deskSystem" data-ic="plug">Холболт, эрх, бүртгэл</button>
       </nav>
       <nav data-sections="catalog" aria-label="Каталогийн хэсгүүд" hidden>
-        <button type="button" data-jump="catalogServicesH">Үйлчилгээ</button>
-        <button type="button" data-jump="catalogPackagesH">Шинэ жилийн багцууд</button>
+        <button type="button" data-jump="catalogServicesH" data-ic="sparkles">Үйлчилгээ</button>
+        <button type="button" data-jump="catalogPackagesH" data-ic="gift">Шинэ жилийн багцууд</button>
       </nav>
       <nav data-sections="pages" aria-label="Эмчилгээний хуудасны хэсгүүд" hidden>
-        <button type="button" data-jump="pagesSummaryH">Товч</button>
-        <button type="button" data-jump="pagesTableH">Хуудсууд</button>
-        <button type="button" data-jump="pagesSeoH">Хайлтын харагдац</button>
+        <button type="button" data-jump="pagesSummaryH" data-ic="list-checks">Товч</button>
+        <button type="button" data-jump="pagesTableH" data-ic="files">Хуудсууд</button>
+        <button type="button" data-jump="pagesSeoH" data-ic="search">Хайлтын харагдац</button>
       </nav>
     </aside>
 
@@ -105,7 +104,7 @@
       <section class="view" id="view-desk" aria-labelledby="h-desk" hidden>
         <div class="main__head"><div><h1 id="h-desk">Ажлын тойм</h1><p id="deskDate"></p></div><button class="btn btn--outline btn--sm" id="deskReload" type="button">Шинэчлэх</button></div>
         <nav id="deskNav" aria-label="Ажлын самбарын хэсгүүд">
-          <a href="#/desk">Өнөөдөр</a><a href="#/desk/visits">Захиалгын бүртгэл</a><a href="#/desk/cases">Санал, гомдол</a><a href="#/desk/clients">Үйлчлүүлэгчид</a><a href="#/desk/report">Тайлан</a>
+          <a href="#/desk" data-ic="sun">Өнөөдөр</a><a href="#/desk/visits" data-ic="clipboard-list">Захиалгын бүртгэл</a><a href="#/desk/cases" data-ic="message-square-quote">Санал, гомдол</a><a href="#/desk/clients" data-ic="users">Үйлчлүүлэгчид</a><a href="#/desk/report" data-ic="chart-column">Тайлан</a>
         </nav>
         <p id="deskHealth" class="toolbar__meta" role="status"></p>
         <div data-desk="today">
@@ -434,10 +433,10 @@
           <button class="btn btn--outline btn--sm" type="button" id="btnMsEvalBarShow">Харах</button>
         </div>
         <div class="ms-tabs" role="tablist" id="msTabs" aria-label="Messenger AI">
-          <button type="button" role="tab" id="msTabDrafts" data-tab="drafts" aria-controls="msPanelDrafts" aria-selected="true">Асуултууд</button>
-          <button type="button" role="tab" id="msTabOverview" data-tab="overview" aria-controls="msPanelOverview" aria-selected="false" tabindex="-1">Тойм</button>
-          <button type="button" role="tab" id="msTabTrain" data-tab="train" aria-controls="msPanelTrain" aria-selected="false" tabindex="-1">Сургалт</button>
-          <button type="button" role="tab" id="msTabSettings" data-tab="settings" aria-controls="msPanelSettings" aria-selected="false" tabindex="-1">Тохиргоо</button>
+          <button type="button" role="tab" id="msTabDrafts" data-tab="drafts" data-ic="messages-square" aria-controls="msPanelDrafts" aria-selected="true">Асуултууд</button>
+          <button type="button" role="tab" id="msTabOverview" data-tab="overview" data-ic="layout-dashboard" aria-controls="msPanelOverview" aria-selected="false" tabindex="-1">Тойм</button>
+          <button type="button" role="tab" id="msTabTrain" data-tab="train" data-ic="graduation-cap" aria-controls="msPanelTrain" aria-selected="false" tabindex="-1">Сургалт</button>
+          <button type="button" role="tab" id="msTabSettings" data-tab="settings" data-ic="settings" aria-controls="msPanelSettings" aria-selected="false" tabindex="-1">Тохиргоо</button>
         </div>
 
         <div id="msPanelDrafts" role="tabpanel" aria-labelledby="msTabDrafts" tabindex="-1">
@@ -756,6 +755,6 @@
   <script src="/admin/pages-status.js?v=486b1bce"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=557fe954"></script>
+  <script type="module" src="/admin/admin.js?v=7c300041"></script>
 </body>
 </html>

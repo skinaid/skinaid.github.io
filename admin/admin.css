@@ -5,8 +5,8 @@
    GOV.UK (error summary), WCAG 2.2 AA (фокус, 24/44px товч, өнгөнөөс гадна текст/дүрс).
    ========================================================================== */
 :root {
-  --side-w: 248px;
-  --nav-h: 64px;                    /* утасны доод цэс */
+  --side-w: 266px;                  /* хажуугийн цэсний баруун ирмэг (body.is-admin-д тооцоолно) */
+  --nav-h: 50px;                    /* утасны доод табын мөр */
   --top-h: 56px;                    /* утасны дээд мөр */
   --safe-b: env(safe-area-inset-bottom, 0px);
   --ok: #1d6b47; --ok-bg: #e3f4ea;
@@ -22,8 +22,8 @@ body.is-admin { overflow-x: hidden; }
 .ic { width: 20px; height: 20px; flex: none; }
 .muted { color: var(--muted); }
 :where(.is-admin) :focus-visible { outline: 3px solid var(--purple); outline-offset: 2px; }
-/* Бараан гадаргуу дээр (дээд мөр, цэс, snackbar, save bar) алтан хүрээ — 3:1-ээс дээш тодосгогч */
-.side :focus-visible, .snack :focus-visible, .savebar :focus-visible, .skip:focus-visible { outline-color: var(--gold); }
+/* Бараан гадаргуу дээр (snackbar, save bar) алтан хүрээ — 3:1-ээс дээш тодосгогч */
+.snack :focus-visible, .savebar :focus-visible, .skip:focus-visible { outline-color: var(--gold); }
 /* overflow:hidden эцэгт тасрахгүйн тулд дотогшоо */
 .bk__sum:focus-visible, .bk__call:focus-visible, .hm-post__toggle:focus-visible { outline-offset: -3px; }
 /* Тогтмол мөрүүдийн (утасны дээд мөр, доод цэс, save bar) ард фокустай талбар орохгүй (WCAG 2.4.11) */
@@ -753,7 +753,6 @@ body.is-admin {
   --bo-text: #1e1726; --bo-text-2: #4a4356; --bo-muted: #736b7e;
   --bo-radius: 10px; --bo-radius-lg: 14px;
   --bo-shadow: 0 1px 2px rgba(30, 23, 38, .04), 0 1px 3px rgba(101, 65, 134, .05);
-  --rail-w: 56px; --panel-w: 194px; --side-w: var(--rail-w);
   --bo-body-size: .8125rem; --bo-nav-size: .78125rem;
   --bo-section-size: .875rem; --bo-title-size: 1.125rem;
   background: var(--bo-bg); color: var(--bo-text); font-size: var(--bo-body-size); line-height: 1.5;
@@ -905,9 +904,8 @@ body.is-admin h1, body.is-admin h2, body.is-admin h3 { letter-spacing: -0.005em;
 .desk-help { grid-column: 1/-1; font-size: 12px; color: var(--muted); }
 #deskSystem summary { cursor: pointer; font-weight: 700; min-height: 32px; }
 
-/* Модулийн дүрсэн цэс, тухайн модулийн дэд хэсгүүд */
-body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
-.shell { display: grid; min-height: 100dvh; grid-template: var(--top-h) minmax(calc(100dvh - var(--top-h)), auto) / var(--rail-w) auto minmax(0, 1fr); align-items: start; }
+/* Ажлын хүрээ: дээд мөр, хажуугийн цэс, агуулга */
+.shell { display: grid; min-height: 100dvh; grid-template: var(--top-h) minmax(calc(100dvh - var(--top-h)), auto) / auto minmax(0, 1fr); align-items: start; }
 .workspace-bar { grid-area: 1 / 1 / 2 / -1; position: sticky; top: 0; z-index: 40; display: flex; align-items: center; height: var(--top-h); gap: 14px; padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); background: white; border-bottom: 1px solid var(--bo-line); }
 .workspace-brand { display: inline-flex; align-items: center; min-height: 44px; }
 .workspace-brand img { width: 86px; height: auto; }
@@ -922,78 +920,243 @@ body.module-menu-open { --side-w: calc(var(--rail-w) + var(--panel-w)); }
 .workspace-account button { display: flex; align-items: center; gap: 8px; }
 .workspace-account :is(a,button):hover { background: var(--purple-50); }
 .workspace-path { border-left: 1px solid var(--bo-line-strong); padding-left: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side, .module-menu { position: sticky; top: var(--top-h); height: calc(100dvh - var(--top-h)); overflow-y: auto; overscroll-behavior: contain; }
-.side { grid-area: 2 / 1; --rail-pad: 7px; background: var(--purple-950); padding: 10px var(--rail-pad); }
-.menu { display: grid; gap: 4px; }
-.menu a { position: relative; display: grid; place-items: center; min-height: 46px; border-radius: 10px; color: #e2d9f3; }
-.menu a:hover { background: #ffffff18; color: white; }
-.menu a[aria-current="page"] { color: white; background: var(--purple); box-shadow: inset 3px 0 var(--purple-300); }
-.nav__ic { display: grid; }
-.nav__ic .ic { width: 16px; height: 16px; }
-.nav__short { display: none; }
-.nav__label, .nav__group { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.nav__group:not(:first-child) + a { margin-top: 12px; }
-.menu .count { display: none; position: absolute; top: 1px; right: 0; background: var(--purple-200); color: var(--purple-950); min-width: 16px; border-radius: 12px; padding: 1px 4px; font-size: 10px; font-weight: 750; }
-.menu .count.is-on { display: block; }
-.menu a.has-dirty::after { content: ""; position: absolute; left: 3px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
-.module-menu { grid-area: 2 / 2; width: var(--panel-w); padding: 14px 10px; border-right: 1px solid var(--bo-line); background: #fff; }
-.module-menu__head { display: flex; align-items: center; gap: 6px; justify-content: space-between; border-bottom: 1px solid var(--bo-line); margin-bottom: 10px; padding: 0 0 8px 8px; }
-.module-menu__head h2 { font-size: var(--bo-section-size); color: var(--purple-900); }
-#moduleClose { display: grid; place-items: center; min-width: 36px; min-height: 36px; border-radius: 8px; color: var(--muted); }
-#moduleClose:hover { background: var(--purple-100); }
-#moduleClose .ic { width: 16px; height: 16px; }
-.module-menu :is(nav, #msTabs, #bkChips), .module-menu #deskNav { display: grid; gap: 3px; padding: 0; border: 0; margin: 0; }
-#moduleMenu :is(a, [data-jump], [role="tab"], .chip) { display: flex; align-items: center; justify-content: flex-start; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 7px; color: var(--bo-text-2); background: transparent; text-align: left; line-height: 1.35; white-space: normal; font-size: var(--bo-nav-size); font-weight: 500; }
-#moduleMenu :is(a, [data-jump], [role="tab"], .chip):hover { background: var(--purple-50); }
-#moduleMenu :is([aria-current], [aria-selected="true"], [aria-pressed="true"]) { color: var(--purple-700); background: var(--purple-100); box-shadow: inset 3px 0 var(--purple); font-weight: 700; }
-.main { grid-area: 2 / 3; }
-.rail-names { display: none; }
-@media (min-width: 601px) {
-  /* Зөвхөн дүрсний багана зай эзэлнэ. Нэрсийг нээхэд хуудас, дэд цэс шилжихгүй. */
-  .side { width: var(--rail-w); z-index: 32; display: flex; flex-direction: column; overflow-x: hidden; }
-  .side.shows-names { width: min(calc(var(--rail-w) + var(--panel-w)), 15rem, 75vw); box-shadow: 5px 0 14px #20143724; }
-  .side .menu a, .side .rail-names {
-    grid-template-columns: calc(var(--rail-w) - 2 * var(--rail-pad)) minmax(0, 1fr) auto;
-    align-items: center; justify-items: start; min-height: 40px; font-size: var(--bo-nav-size); line-height: 1.4;
-  }
-  .side .nav__ic, .rail-names > span:first-child { justify-self: center; }
-  .side.shows-names .nav__label { position: static; width: auto; height: auto; clip-path: none; white-space: normal; padding-right: 6px; }
-  .side.shows-names .count.is-on { position: static; margin-right: 6px; }
+.main { grid-area: 2 / 2; }
+
+/* ---------- Хажуугийн цэс ----------
+   os.ubbeauty.mn-ийн sidebar-ын хэлбэр, хэмжээ, ажиллагаа (эх: UB Beauty OS-ийн sidebar.tsx, nav-list.tsx, mobile-tab-bar.tsx).
+   Хэмжээ бүр тэндхийн нэгжээр: 1 нэгж (--u) = 3.5px. Ялгаа нь ганц: дэвсгэр гүн хөх биш саарал — саарал шат бүр
+   тэндхийн хөх шаттай ижил гэрэлтэлттэй. Бүтцийг (мөр, сум, хажуугийн карт, утасны таб/цэс) module-nav.js угсарна. */
+body.is-admin {
+  --u: 0.21875rem;
+  --side-gap: calc(6 * var(--u));                     /* 21px: цэсний зүүн зай, цэс ба агуулгын хоорондох зай */
+  --side-top: clamp(16px, 2.4vw, 28px);               /* = .main-ийн дээд зай: цэсний дээд ирмэг агуулгатай нэг шугамд */
+  --side-w: calc(var(--side-gap) + 70 * var(--u));    /* цэсний баруун ирмэг хүртэл (savebar, snackbar-ын байрлалд) */
+  --nav-h: 0px;                                       /* доод табын мөр зөвхөн утсанд */
 }
-@media (min-width: 601px) and (any-pointer: coarse) {
-  .side .rail-names { display: grid; min-height: 44px; margin-top: auto; color: #fff; }
-  .side .menu a { min-height: 44px; }
-  .rail-names .ic { width: 16px; transform: rotate(-90deg); }
-  .rail-names[aria-expanded="true"] .ic { transform: rotate(90deg); }
+body.is-admin.side-collapsed { --side-w: calc(var(--side-gap) + 14 * var(--u)); }
+.side {
+  /* Самбарын өнгө. Саарлыг солихдоо зөвхөн энэ жагсаалтыг өөрчилнө: доорх дүрмүүд өнгөө эндээс л авна.
+     Одоогийнх нь бараан саарал; тэмдэглэсэн нь UB-ийн гүн хөх самбарын харгалзах өнгө. */
+  --sb-bg: #2b2e31;                     /* самбар: brand-900 #202e47 */
+  --sb-text: #dadce0;                   /* мөрийн нэр: stone-300 */
+  --sb-text-strong: #fff;               /* hover, одоогийн модулийн нэр */
+  --sb-icon: #80868b;                   /* дүрс: stone-400 */
+  --sb-chev: #80868b;                   /* сум */
+  --sb-hover: rgb(255 255 255 / .1);    /* мөрийн hover */
+  --sb-active: #4d5054;                 /* идэвхтэй мөр: brand-600 #3a4f7a */
+  --sb-active-text: #fff;
+  --sb-active-shadow: none;
+  --sb-accent: #ffb8a7;                 /* идэвхтэй мөрийн зураас: accent-300 */
+  --sb-accent-ink: #ffb8a7;             /* одоогийн модулийн дүрс */
+  --sb-line: rgb(255 255 255 / .1);     /* хураасан үеийн бүлгийн зураас */
+  --sb-toggle-bg: #35383b;              /* хураах товч: brand-800 #283758 */
+  --sb-toggle-bg-hover: #424548;        /* brand-700 #314469 */
+  --sb-toggle-line: rgb(255 255 255 / .15);
+  --sb-toggle-ink: #dadce0;
+  --sb-fly-bg: #35383b;                 /* хажуугийн карт: brand-800 */
+  --sb-fly-ring: rgb(255 255 255 / .1);
+  --sb-fly-title: #80868b;
+  --sb-fly-hover: rgb(255 255 255 / .1);
+  --sb-badge-bg: #feefc3;               /* тоо: warning-100 */
+  --sb-badge-fg: #8a4b00;               /* warning-800 */
+  --sb-badge-on-bg: rgb(255 255 255 / .2);   /* идэвхтэй мөр дээрх тоо */
+  --sb-badge-on-fg: #fff;
+  --sb-dot: #fbbc04;                    /* хураасан үеийн тооны цэг: warning-400 */
+  --sb-dirty: var(--gold);              /* хадгалаагүй өөрчлөлттэй модулийн цэг */
+  grid-area: 2 / 1; position: sticky; top: calc(var(--top-h) + var(--side-top)); z-index: 32;
+  width: calc(70 * var(--u));           /* md:w-70 = 245px */
+  margin: var(--side-top) 0 var(--side-gap) max(var(--side-gap), env(safe-area-inset-left));
+  padding: calc(1.5 * var(--u)); border-radius: 24px; background: var(--sb-bg);
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / .1), 0 1px 2px -1px rgb(0 0 0 / .1);
+  font-family: Onest, Inter, ui-sans-serif, system-ui, sans-serif; font-size: .8125rem; line-height: calc(18 / 13); font-weight: 400;
+  transition: width .3s cubic-bezier(.4, 0, .2, 1);
+}
+.side[data-collapsed] { width: calc(14 * var(--u)); }   /* md:w-14 = 49px */
+.side :focus-visible, .tabbar :focus-visible, .navsheet :focus-visible { outline: 2px solid #4d5054; outline-offset: 2px; box-shadow: 0 0 0 6px #ffe1d8; }
+/* Ирмэг дээрх дугуй товч: цэсийг хураах / дэлгэх */
+.side__toggle {
+  position: absolute; top: calc(4 * var(--u)); right: calc(-4 * var(--u)); z-index: 20;
+  display: grid; place-items: center; width: calc(8 * var(--u)); height: calc(8 * var(--u)); padding: 0;
+  border: 1px solid var(--sb-toggle-line); border-radius: 9999px; background: var(--sb-toggle-bg); color: var(--sb-toggle-ink);
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / .1), 0 2px 4px -2px rgb(0 0 0 / .1);
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.side__toggle:hover { background: var(--sb-toggle-bg-hover); color: var(--sb-text-strong); }
+.side .ic { width: calc(4 * var(--u)); height: calc(4 * var(--u)); }   /* 14px */
+
+#moduleRail { display: flex; flex-direction: column; gap: calc(.5 * var(--u)); }
+.nav-sec { position: relative; }
+.nav__group, .nav__short { display: none; }     /* бүлгийн гарчиг: хураасан үеийн зураасны тэмдэг; товч нэр: утасны табд */
+.nav-item > .nav__ic { display: none; }         /* хуудсан дээрээ байгаа шүүлт, табд дүрс гарахгүй */
+/* Мөр: модуль (.nav-row) ба түүний хэсэг (.nav-item). #moduleRail-аар эхэлдэг нь хуудсан дээрх загваруудыг
+   (.chip, .ms-tabs [role="tab"], #deskNav a) цэс дотор дийлэхийн тулд. */
+#moduleRail :is(.nav-row, .nav-item) {
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: calc(2.5 * var(--u));
+  width: 100%; min-width: 0; min-height: calc(8 * var(--u)); margin: 0; padding: calc(2 * var(--u)) calc(3 * var(--u));
+  border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--sb-text);
+  font: inherit; text-align: left; white-space: nowrap; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+#moduleRail .nav-row { min-height: calc(9 * var(--u)); }
+#moduleRail .nav-sub .nav-item { padding-left: calc(8 * var(--u)); }
+#moduleRail :is(.nav-row, .nav-item):hover { background: var(--sb-hover); color: var(--sb-text-strong); }
+#moduleRail .nav__ic { display: grid; flex: none; color: var(--sb-icon); }
+#moduleRail .nav__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#moduleRail .nav__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Одоо үзэж буй модуль: цагаан нэр, шүрэн дүрс (хураасан ч «би энд байна» гэдэг алдагдахгүй) */
+#moduleRail .nav-sec.is-current > .nav-row { color: var(--sb-text-strong); }
+#moduleRail .nav-sec.is-current > .nav-row .nav__ic { color: var(--sb-accent-ink); }
+#moduleRail .nav__chev { display: grid; flex: none; color: var(--sb-chev); transition: transform .3s cubic-bezier(0, 0, .2, 1); }
+#moduleRail .nav__chev .ic { width: calc(3.5 * var(--u)); height: calc(3.5 * var(--u)); }
+#moduleRail .nav-sec.is-open > .nav-row .nav__chev { transform: rotate(180deg); }
+/* Идэвхтэй хэсэг: тод дэвсгэр + зүүн талын шүрэн зураас */
+#moduleRail .nav-item::before { content: none; }
+#moduleRail .nav-item:is(.is-active, [aria-current], [aria-selected="true"], [aria-pressed="true"]) { background: var(--sb-active); color: var(--sb-active-text); font-weight: 500; box-shadow: var(--sb-active-shadow); }
+#moduleRail .nav-item:is(.is-active, [aria-current], [aria-selected="true"], [aria-pressed="true"]) .nav__ic { color: inherit; }
+#moduleRail .nav-item:is(.is-active, [aria-current], [aria-selected="true"], [aria-pressed="true"])::before,
+.side[data-collapsed] .nav-sec.is-current > .nav-row::before {
+  content: ""; position: absolute; top: calc(1.5 * var(--u)); bottom: calc(1.5 * var(--u)); left: 0;
+  width: calc(.5 * var(--u)); height: auto; border-radius: 9999px; background: var(--sb-accent); box-shadow: none;
+}
+#moduleRail .nav-item:focus-visible, #moduleRail .nav-row:focus-visible { outline: 2px solid #4d5054; outline-offset: 2px; border-radius: 12px; box-shadow: 0 0 0 6px #ffe1d8; }
+/* Тоо: шар дугуй (эргэн холбогдох шинэ хүсэлт) эсвэл нэрийн ард хаалттай тоо */
+#moduleRail :is(.count, .nav__badge, .nav-item[data-badge] [data-n]) {
+  flex: none; border-radius: 9999px; padding: calc(.5 * var(--u)) calc(1.5 * var(--u));
+  font-size: .75rem; line-height: calc(16 / 12); font-weight: 500; background: var(--sb-badge-bg); color: var(--sb-badge-fg);
+}
+#moduleRail .nav-item :is(.nav__badge, [data-n]) { margin-left: auto; }
+#moduleRail .nav-item:is(.is-active, [aria-pressed="true"]) :is(.nav__badge, [data-n]) { background: var(--sb-badge-on-bg); color: var(--sb-badge-on-fg); }
+#moduleRail .nav-item:not([data-badge]) [data-n], #moduleRail .nav__num { margin-left: calc(-1.5 * var(--u)); padding: 0; background: none; color: inherit; font: inherit; opacity: .72; }
+#moduleRail .nav-item [data-n]:empty, #moduleRail .count:not(.is-on), #moduleRail .nav-sec.is-open > .nav-row .count { display: none; }
+#bkChips [data-n]:not(:empty)::before { content: "("; }
+#bkChips [data-n]:not(:empty)::after { content: ")"; }
+#moduleRail .nav-item[data-badge] [data-n]::before, #moduleRail .nav-item[data-badge] [data-n]::after { content: none; }
+/* Хадгалаагүй өөрчлөлттэй модуль: дүрсний буланд алтан цэг */
+#moduleRail .nav-row.has-dirty::after { content: ""; position: absolute; top: calc(1 * var(--u)); left: calc(1.5 * var(--u)); width: calc(2 * var(--u)); height: calc(2 * var(--u)); border-radius: 50%; background: var(--sb-dirty); }
+
+/* Хэсгүүдийн жагсаалт: өндрийг хэмжихгүйгээр зөөлөн дэлгэгдэнэ (grid-rows 0fr → 1fr) */
+#moduleRail .nav-sub { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s cubic-bezier(0, 0, .2, 1); }
+#moduleRail .nav-sec.is-open > .nav-sub { grid-template-rows: 1fr; }
+#moduleRail .nav-sub__in {
+  min-height: 0; margin: calc(-2.5 * var(--u)); padding: calc(2.5 * var(--u)); overflow: hidden;   /* фокусын хүрээ тайрагдахгүй */
+  visibility: hidden; opacity: 0; translate: 0 calc(-1 * var(--u));
+  /* visibility: хаагдахдаа хөдөлгөөн дууссаны дараа нуугдана; нээгдэхдээ тэр дороо харагдана — эс тэгвээс нээсэн агшинд
+     (шилжилтийн 0 цэг дээр) нуугдмал хэвээр тул гараар модуль сольсон хүний фокусыг хэсэг рүү шилжүүлж чадахгүй. */
+  transition: opacity .3s cubic-bezier(0, 0, .2, 1), translate .3s cubic-bezier(0, 0, .2, 1), visibility 0s linear .3s;
+}
+#moduleRail .nav-sec.is-open > .nav-sub > .nav-sub__in { visibility: visible; opacity: 1; translate: 0 0; transition-delay: 0s; }
+#moduleRail .nav-sub__in > * { display: block; margin: 0; padding: 0; border: 0; overflow: visible; }
+
+/* Хаалттай модулийн хэсгүүд: хулгана аваачихад хажууд картаар (хулганатай төхөөрөмжид) */
+#moduleRail .nav-fly { display: none; }
+@media (hover: hover) {
+  #moduleRail .nav-fly {
+    display: block; position: absolute; top: 0; left: 100%; z-index: 30; width: calc(64 * var(--u)); padding-left: calc(2 * var(--u));
+    visibility: hidden; opacity: 0; transition: opacity .15s cubic-bezier(.4, 0, .2, 1);
+  }
+  #moduleRail .nav-sec:hover > .nav-fly { visibility: visible; opacity: 1; }
+  #moduleRail .nav-sec.is-open > .nav-fly { display: none; }
+  .side[data-collapsed] #moduleRail .nav-sec--cut > .nav-fly { top: calc(2 * var(--u)); }
+}
+.nav-fly__card { --sb-hover: var(--sb-fly-hover); border-radius: 16px; padding: calc(1.5 * var(--u)); background: var(--sb-fly-bg); box-shadow: 0 0 0 1px var(--sb-fly-ring), 0 20px 25px -5px rgb(0 0 0 / .1), 0 8px 10px -6px rgb(0 0 0 / .1); }
+.nav-fly__title { padding: calc(1 * var(--u)) calc(3 * var(--u)) calc(1.5 * var(--u)); font-size: .75rem; line-height: calc(16 / 12); font-weight: 600; letter-spacing: .025em; text-transform: uppercase; color: var(--sb-fly-title); }
+
+/* Хураасан: зөвхөн дүрс. Тоо → жижиг шар цэг, бүлгийн хооронд нимгэн зураас */
+.side[data-collapsed] #moduleRail { gap: 0; }
+.side[data-collapsed] #moduleRail .nav-row { justify-content: center; min-height: calc(8 * var(--u)); padding-inline: calc(2 * var(--u)); }
+.side[data-collapsed] #moduleRail :is(.nav__chev, .nav-sub) { display: none; }
+.side[data-collapsed] #moduleRail .nav__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.side[data-collapsed] #moduleRail .nav-sec.is-current > .nav-row { background: var(--sb-active); color: var(--sb-active-text); box-shadow: var(--sb-active-shadow); }
+.side[data-collapsed] #moduleRail .nav-sec.is-current > .nav-row .nav__ic { color: inherit; }
+.side[data-collapsed] #moduleRail .count.is-on { position: absolute; top: calc(1 * var(--u)); right: calc(1.5 * var(--u)); width: calc(2 * var(--u)); height: calc(2 * var(--u)); padding: 0; overflow: hidden; font-size: 0; background: var(--sb-dot); }
+.side[data-collapsed] .nav-sec--cut { margin-top: calc(2.5 * var(--u)); border-top: 1px solid var(--sb-line); padding-top: calc(2 * var(--u)); }
+.side.is-still, .side.is-still * { transition: none !important; }   /* эхний зурах үед хөдөлгөөнгүй */
+@media (prefers-reduced-motion: reduce) {
+  .side, #moduleRail .nav__chev, #moduleRail .nav-sub, #moduleRail .nav-sub__in, #moduleRail .nav-fly { transition: none; }
+}
+@media (min-width: 768px) {
+  .tabbar { display: none; }
+  .is-admin .main { padding-left: var(--side-gap); }
 }
 @media (min-width: 861px) {
   .hm-side, .ce__preview { top: calc(var(--top-h) + 12px); }
 }
-@media (min-width: 601px) and (max-width: 860px) {
-  body.is-admin { --rail-w: 50px; --panel-w: 152px; --nav-h: 0px; }
-  .side { --rail-pad: 3px; }
-  .module-menu { padding-inline: 6px; }
-  .module-menu__head { padding-left: 4px; }
-  .savebar { left: calc(var(--side-w) + 10px); }
+@media (min-width: 768px) and (max-width: 860px) {
+  .savebar { left: calc(var(--side-w) + 14px); }
   .snackbar { left: calc(50% + var(--side-w) / 2); max-width: calc(100% - var(--side-w) - 20px); }
 }
-@media (max-width: 600px) {
-  body.is-admin { --side-w: 0px; }
+/* Намхан цонх: цэс дотроо гүйлгэгдэнэ (хажуугийн карт тайрагдах тул гарахгүй) */
+@media (min-width: 768px) and (max-height: 600px) {
+  .side { display: flex; flex-direction: column; max-height: calc(100dvh - var(--top-h) - var(--side-top) - 10px); }
+  #moduleRail { min-height: 0; margin: calc(-1.5 * var(--u)); padding: calc(1.5 * var(--u)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  #moduleRail > * { flex: none; }
+  #moduleRail .nav-fly { display: none; }
+}
+
+/* ---------- Утас (768px-ээс доош): доод табын мөр + «Цэс» цонх ---------- */
+.tabbar, .navsheet {
+  --tb-ink: #5f6368;            /* stone-500 */
+  --tb-on: #424548;             /* brand-700-ийн саарал */
+  --tb-line: #e8eaed;           /* stone-200 */
+  --tb-badge: #b06000;          /* warning-700 */
+  --sh-cap: #80868b;            /* stone-400 */
+  --sh-ink: #3c4043;            /* stone-700 */
+  font-family: Onest, Inter, ui-sans-serif, system-ui, sans-serif; font-weight: 400;
+}
+.tabbar {
+  position: fixed; inset: auto 0 0; z-index: 40; border-top: 1px solid var(--tb-line); background: rgb(255 255 255 / .95);
+  padding-bottom: env(safe-area-inset-bottom, 0px); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.tabbar__in { display: flex; max-width: 448px; margin-inline: auto; }
+.tab {
+  position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 0; min-height: calc(14 * var(--u)); gap: calc(.5 * var(--u)); padding: 0 calc(1 * var(--u));
+  font-size: .75rem; line-height: 1.25; color: var(--tb-ink); transition: color .15s ease;
+}
+.tab[aria-current="page"], .tab.is-on { font-weight: 500; color: var(--tb-on); }
+.tab[aria-current="page"]::before, .tab.is-on::before { content: ""; position: absolute; top: 0; left: calc(4 * var(--u)); right: calc(4 * var(--u)); height: calc(.5 * var(--u)); border-radius: 9999px; background: #4d5054; }
+.tab__ic { position: relative; display: grid; }
+.tab__glyph { display: grid; }
+.tab__ic .ic { width: calc(5 * var(--u)); height: calc(5 * var(--u)); }   /* 17.5px */
+.tab__badge { position: absolute; top: calc(-1.5 * var(--u)); right: calc(-2.5 * var(--u)); min-width: calc(4 * var(--u)); border-radius: 9999px; padding: 0 calc(1 * var(--u)); background: var(--tb-badge); color: #fff; text-align: center; font-size: .75rem; line-height: calc(4 * var(--u)); font-weight: 600; }
+.tab__dot { position: absolute; top: calc(-1 * var(--u)); right: calc(-1.5 * var(--u)); width: calc(2 * var(--u)); height: calc(2 * var(--u)); border-radius: 9999px; background: var(--tb-badge); }
+.tab.has-dirty .tab__ic::before, .navsheet__dirty { content: ""; width: calc(2 * var(--u)); height: calc(2 * var(--u)); border-radius: 50%; background: var(--gold); }
+.tab.has-dirty .tab__ic::before { position: absolute; top: calc(-1 * var(--u)); left: calc(-1.5 * var(--u)); }
+.tab__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.navsheet { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; overflow: hidden; color: var(--sh-ink); }
+.navsheet::backdrop { background: none; }
+html.navsheet-open { overflow: hidden; }
+.navsheet__backdrop { position: absolute; inset: 0; background: rgb(32 33 36 / .4); }
+.navsheet__panel { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; max-height: 85vh; border-radius: 24px 24px 0 0; background: #fff; padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / .1), 0 8px 10px -6px rgb(0 0 0 / .1); }
+.navsheet__head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f3f4; padding: calc(2 * var(--u)) calc(4 * var(--u)); }
+.navsheet__title { font-size: .8125rem; line-height: calc(18 / 13); font-weight: 600; color: #202124; }
+.navsheet__close { display: grid; place-items: center; width: calc(10 * var(--u)); height: calc(10 * var(--u)); padding: 0; border-radius: 8px; color: var(--tb-ink); transition: background-color .15s ease; }
+.navsheet__close:hover { background: #f1f3f4; }
+.navsheet .ic { width: calc(5 * var(--u)); height: calc(5 * var(--u)); }
+.navsheet__body { overflow-y: auto; overscroll-behavior: contain; padding: calc(2 * var(--u)); }
+.navsheet__sec { padding: calc(1 * var(--u)) 0; }
+.navsheet__cap { display: flex; align-items: center; gap: calc(2 * var(--u)); padding: calc(2 * var(--u)) calc(3 * var(--u)) calc(1 * var(--u)); font-size: .75rem; line-height: calc(16 / 12); font-weight: 600; letter-spacing: .025em; text-transform: uppercase; color: var(--sh-cap); }
+.navsheet__cap .ic { width: calc(3.5 * var(--u)); height: calc(3.5 * var(--u)); }
+.navsheet__sec.is-current .navsheet__cap { color: var(--sh-ink); }   /* одоо үзэж буй модуль (UB-д бүлэг нь хуудас биш тул байхгүй) */
+.navsheet__item { display: flex; align-items: center; gap: calc(3 * var(--u)); width: 100%; min-height: calc(11 * var(--u)); border-radius: 12px; padding: 0 calc(3 * var(--u)); text-align: left; font-size: .8125rem; line-height: calc(18 / 13); color: var(--sh-ink); transition: background-color .15s ease, color .15s ease; }
+.navsheet__item:hover { background: #f8f9fa; }
+.navsheet__item .nav__ic { display: grid; flex: none; color: var(--sh-cap); }
+.navsheet__item .nav__text { min-width: 0; }
+.navsheet__item.is-active { background: #f1f3f4; font-weight: 500; color: #35383b; }
+.navsheet__item.is-active .nav__ic { color: #4d5054; }
+.navsheet__item .nav__badge { flex: none; margin-left: auto; border-radius: 9999px; padding: calc(.5 * var(--u)) calc(2 * var(--u)); font-size: .75rem; line-height: calc(16 / 12); font-weight: 500; background: #feefc3; color: #8a4b00; }
+.navsheet__item .nav__num { margin-left: calc(-2 * var(--u)); opacity: .72; }
+@media (max-width: 767.98px) {
+  body.is-admin, body.is-admin.side-collapsed { --side-w: 0px; --nav-h: 50px; }
   .shell { display: block; }
+  .side { display: none; }
+  .is-admin .main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 20px); }
+}
+@media (max-width: 600px) {
   .workspace-bar { gap: 10px; }
-  .side { position: fixed; z-index: 35; inset: auto 0 0; height: auto; padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + var(--safe-b)) max(4px, env(safe-area-inset-left)); }
-  /* Модулийн тооноос үл хамааран НЭГ мөр (тогтмол «repeat(7)» байхад 8 дахь модуль хоёр дахь мөрөнд унаж байсан) */
-  .menu { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; }
-  .menu a { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; min-height: 48px; padding: 2px 0; }
-  .menu a[aria-current="page"] { box-shadow: inset 0 -2px var(--purple-300); }
-  .nav__group:not(:first-child) + a { margin-top: 0; }
-  .nav__short { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: clamp(8.5px, 2.5vw, 10px); letter-spacing: -.02em; }
-  .module-menu { position: static; width: auto; height: auto; border: 0; border-bottom: 1px solid var(--bo-line); padding: 8px 14px 12px; }
-  .module-menu__head { margin-bottom: 4px; padding-bottom: 2px; border: 0; }
-  #moduleMenu :is(a, [data-jump], [role="tab"], .chip), #moduleClose { min-height: 44px; }
   .workspace-brand img { width: 67px; }
   .workspace-path { padding-left: 8px; font-size: 12px; }
-  .is-admin .main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 20px); }
 }
 
 /* ---------- «Захиалга» — дээд талын тойм (bk-dash.js) ----------
