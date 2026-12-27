@@ -8,7 +8,7 @@
  *                      ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
  *   · visit-check    — UB Beauty, Google-ийг яг одоо шалгаж, хийх ажил байвал хийнэ (урилга явж болно).
  *   · visit-email    — `{ id, email }`: ресепшн и-мэйлийг засна → шинэ хаягт урилга, хуучинд нь цуцалсан мэдэгдэл.
- *   · visit-resend   — урилгыг дахин илгээнэ (runner.js resend).
+ *   · visit-resend   — урилгыг дахин илгээнэ (runner.js resend) → `how`, `who`: юуг, хэнд.
  */
 import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
 import { flagsOf, inviteCurrent, letterView } from './flow.js';
@@ -125,7 +125,7 @@ export function createVisitsAdmin(deps) {
         if (!email) return no('bad_email');
         r = await runner.fixEmail(body.id, email, { startedAt, admin: true });
       }
-      return found(r) ?? detail(r.c, r.settings, r.how ? { how: r.how } : {});
+      return found(r) ?? detail(r.c, r.settings, r.how ? { how: r.how, who: r.who } : {});
     },
   };
 }

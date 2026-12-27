@@ -48,17 +48,30 @@ test('эмчийн урилга: үйлчлүүлэгчийн нэр, эмчид
   assert.equal(m.subject, 'Онлайн үзлэг товлогдлоо: 1-р сарын 12, 14:00');
   const { preheader, body } = read(m);
   assert.equal(preheader, 'Мягмар гараг, 14:00–14:20. Үйлчлүүлэгч: Зохиомол Сараа. Google Meet видео дуудлага.');
-  for (const text of ['Сайн байна уу, Б.Зохиомол эмч ээ?', 'Үйлчлүүлэгч төлбөрөө төлж, цагаа баталгаажуулсан.', 'Үйлчлүүлэгч: Зохиомол Сараа', 'Зөвшөөрч оруулна уу.']) assert.ok(body.includes(text), text);
+  for (const text of ['Сайн байна уу, Б.Зохиомол эмч ээ?', 'Үйлчлүүлэгч төлбөрөө төлж, цагаа баталгаажуулсан.', 'Үйлчлүүлэгч: Зохиомол Сараа', 'Үйлчлүүлэгч орж ирэхгүй бол 7600-0505 руу мэдэгдэнэ үү.']) assert.ok(body.includes(text), text);
   assert.ok(!body.includes(NOTICE_REFUND) && !body.includes(NOTICE_RESCHEDULE) && !body.includes('103'));
   assert.ok(!doctor({ paid: false }).text.includes('төлбөрөө'));
+});
+
+test('Meet-д орох заавар бодит байдалтай тохирно: урилга ирсэн хаягаараа нэвтэрнэ; эмч хүсэлт хараад оруулна гэж амлахгүй', () => {
+  // Амьд туршилт 2026-12-27: уригдсан зочин бусдын орох хүсэлтийг хардаггүй, оруулж чаддаггүй
+  for (const m of [customer(), doctor()]) {
+    const { body } = read(m);
+    for (const s of [body, m.text]) {
+      assert.ok(flat(s).includes('Энэ захидал ирсэн Google хаягаараа нэвтэрч орно уу.'));
+      assert.ok(!/хүсэлт илгээ|Зөвшөөрч оруул|мэдэгдэл гарна/.test(flat(s)));
+    }
+  }
+  assert.ok(flat(customer().text).includes('Өөр хаягаар эсвэл нэвтрэлгүй орвол зөвшөөрөл хүлээж магадгүй.'));
+  assert.ok(flat(doctor().text).includes('гадна хүлээж байж болно, энэ нь танд харагдахгүй.'));
 });
 
 test('өөрчлөлтийн хувилбарууд: юу өөрчлөгдсөнийг гарчиг, эхний өгүүлбэр нь хэлнэ; хуучин цаг дарж зурсан; танихгүй хувилбар = шинэ урилга', () => {
   const was = START - 26 * 60 * MIN;                 // 1/11, Даваа 12:00
   const moved = customer({ kind: 'moved', was });
-  assert.equal(moved.subject, 'Цаг өөрчлөгдлөө: онлайн үзлэг 1-р сарын 12, 14:00');
+  assert.equal(moved.subject, 'Цаг өөрчлөгдлөө: 1-р сарын 12, 14:00');
   const r = read(moved);
-  assert.ok(r.preheader.startsWith('Өмнөх цаг хүчингүй. Шинэ цаг: Мягмар гараг, 14:00–14:20.'));
+  assert.ok(r.preheader.startsWith('Шинэ цаг: Мягмар гараг, 14:00–14:20. Өмнөх цаг хүчингүй.'));
   assert.ok(r.body.includes('Таны онлайн үзлэг шинэ цагт шилжлээ. Өмнөх цаг хүчингүй болсон.') && r.body.includes('ШИНЭ ЦАГ 14:00'));
   assert.equal(flat(r.d.querySelector('s').textContent), '1-р сарын 11, Даваа 12:00');
   assert.ok(moved.text.includes('Өмнөх цаг (хүчингүй): 1-р сарын 11, Даваа 12:00\nШинэ цаг: 1-р сарын 12, Мягмар гараг, 14:00–14:20'));
@@ -68,15 +81,24 @@ test('өөрчлөлтийн хувилбарууд: юу өөрчлөгдсөн
   const forDoctor = doctor({ kind: 'moved', was, newDoctor: true });
   assert.ok(forDoctor.text.includes('Онлайн үзлэг шинэ цагт шилжлээ.') && !/Таны|Эмч мөн/.test(forDoctor.text));
 
-  assert.equal(customer({ kind: 'doctor' }).subject, 'Эмч өөрчлөгдлөө: онлайн үзлэг 1-р сарын 12, 14:00');
+  assert.equal(customer({ kind: 'doctor' }).subject, 'Эмч өөрчлөгдлөө: 1-р сарын 12, 14:00');
   assert.ok(customer({ kind: 'doctor' }).text.includes('Таны онлайн үзлэгийг Б.Зохиомол эмч хийнэ. Цаг хэвээр байна.'));
   assert.ok(customer({ kind: 'doctor', doctorName: '' }).text.includes('Таны онлайн үзлэгийг өөр эмч хийнэ.'));
-  assert.equal(customer({ kind: 'updated' }).subject, 'Шинэчилсэн урилга: онлайн үзлэг 1-р сарын 12, 14:00');
+  assert.equal(customer({ kind: 'updated' }).subject, 'Шинэчилсэн урилга: 1-р сарын 12, 14:00');
   assert.ok(customer({ kind: 'updated' }).text.includes('Өмнөх захидлын оронд энэ урилгыг ашиглана уу.'));
-  assert.ok(customer({ kind: 'again' }).text.includes('Урилгыг танд дахин илгээж байна.'));
+  // Дахин илгээсэн: календарийн урилга энэ удаа дагалдахгүй — «тусдаа очно» гэж амлахгүй
+  const again = customer({ kind: 'again' }).text;
+  assert.ok(again.includes('Урилгыг танд дахин илгээж байна.') && again.includes('Google Calendar-ийн урилгыг өмнө нь илгээсэн') && !again.includes('тусдаа очно'));
   for (const kind of ['constructor', '__proto__', '', undefined]) assert.equal(customer({ kind }).subject, customer().subject, String(kind));
-  // Утасны жагсаалтад гарчгийн цаг нь тасрахгүй байхаар богино
-  for (const kind of MAIL_KINDS) for (const to of ['customer', 'doctor']) assert.ok(inviteMail({ ...V, to, kind, was }).subject.length <= 56, `${to} ${kind}`);
+  // Утасны жагсаалтад ~36 тэмдэгт харагдана: өөрчлөгдсөн цаг нь гарчиг, эхний мөрийн аль алинд нь тасрахгүй (хамгийн урт огноо, гараг)
+  const startMs = Date.parse('2026-12-31T14:00:00+08:00');
+  const longest = { startMs, endMs: startMs + 20 * MIN };
+  for (const to of ['customer', 'doctor']) {
+    const x = inviteMail({ ...V, ...longest, to, kind: 'moved', was });
+    assert.ok(x.subject.endsWith(': 12-р сарын 31, 14:00') && x.subject.length <= 37, x.subject);
+    assert.ok(read(x).preheader.indexOf('14:00–') + 5 <= 32, read(x).preheader);
+    for (const kind of MAIL_KINDS) assert.ok(inviteMail({ ...V, ...longest, to, kind, was }).subject.length <= 46, `${to} ${kind}`);
+  }
 });
 
 test('цаг: Улаанбаатарынх — UTC-ээр өмнөх өдөр ч огноо, гараг зөв; буруу цаг, холбоостой захидал үүсэхгүй', () => {
@@ -147,6 +169,7 @@ test('хэлбэр: гадны зураг, фонт, скриптгүй; лог�
     assert.deepEqual([...d.querySelectorAll('img')].map((i) => [i.getAttribute('src'), i.alt, i.width, i.height]), [[`cid:${MAIL_LOGO.cid}`, 'SKIN AID', MAIL_LOGO.width, MAIL_LOGO.height]]);
     assert.ok(Buffer.byteLength(m.html, 'utf8') < 40_000, 'Gmail 102 KB-аас том HTML-ийг таслаж «бүтнээр харах» болгодог');
     assert.equal(d.documentElement.lang, 'mn');
+    assert.ok(d.querySelector('body > div[lang="mn"] h1'), 'Gmail <html>-ийг хаядаг: дэлгэц уншигчийн хэл бие дээрээ мөн бий');
     assert.equal(d.querySelectorAll('h1').length, 1);
     for (const t of d.querySelectorAll('table')) assert.equal(t.getAttribute('role'), 'presentation', 'дэлгэц уншигч хүснэгт гэж уншихгүй');
     assert.deepEqual(m.images, [MAIL_LOGO]);
@@ -160,6 +183,6 @@ test('хэлбэр: гадны зураг, фонт, скриптгүй; лог�
 
   const t = customer({ test: true });
   assert.ok(t.subject.startsWith('ТУРШИЛТ: Онлайн үзлэгийн урилга'));
-  assert.ok(t.text.startsWith('ТУРШИЛТЫН ЗАХИДАЛ. Жинхэнэ үзлэг биш') && read(t).body.startsWith('ТУРШИЛТЫН ЗАХИДАЛ. Жинхэнэ үзлэг биш'));
+  assert.ok(t.text.startsWith('ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш') && read(t).body.startsWith('ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш'));
   assert.ok(t.text.includes(CLINIC_PHONE));
 });

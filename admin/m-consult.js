@@ -11,10 +11,10 @@ import { api, codeErr, copyText, EMAIL_RE, meetLink, refocus, row, say, when } f
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
   resultKind, sendErrMsg, testLabel,
-} from './consult-lib.js?v=97a59094';
-import * as preview from './m-consult-preview.js?v=bf5b1a4c';
-import * as settings from './m-consult-settings.js?v=799fc01e';
-import * as visits from './m-consult-visits.js?v=a7277cbf';
+} from './consult-lib.js?v=04c7ff3b';
+import * as preview from './m-consult-preview.js?v=64efe260';
+import * as settings from './m-consult-settings.js?v=42c4e886';
+import * as visits from './m-consult-visits.js?v=8e690b64';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
@@ -274,8 +274,9 @@ el.inviteForm.addEventListener('submit', (e) => {
       err.text = sendErrMsg(err);
       throw err;
     }
-    const ok = j.letters === 'ok' && (j.open === undefined || j.open === 'ok');
-    return { text: inviteResult(j.test && j.test.state) + lettersResult(j.letters) + openResult(j.open), kind: ok ? resultKind(j.test) : 'err' };
+    const ok = Boolean(j.letters) && Object.values(j.letters).every((x) => x === 'ok') && (j.open === undefined || j.open === 'ok');
+    const state = j.test && j.test.state;
+    return { text: inviteResult(state) + lettersResult(j.letters, state) + openResult(j.open), kind: ok ? resultKind(j.test) : 'err' };
   }, el.inviteSend);
 });
 el.tests.addEventListener('click', async (e) => {

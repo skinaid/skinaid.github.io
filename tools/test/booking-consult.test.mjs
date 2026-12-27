@@ -203,6 +203,8 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   const a = p.$('#ub-done a[target="_blank"]');
   assert.match(a.href, /^https:\/\/meet\.google\.com\//);
   assert.equal(a.rel, 'noopener');
+  assert.equal(a.textContent, 'Google Meet-ээр нэгдэх', 'урилгын товчтой ижил нэр');
+  assert.match(p.done(), /5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу\. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай\./);
   assert.deepEqual(e.g.invitations.map((x) => x.to), [[GUEST.email, DOC1_MAIL]]);
   assert.deepEqual(p.waits(), [], 'урилга, холбоос бэлэн — дахин асуухгүй');
   // Хуудас дахин ачаалсан ч (энэ таб) байдал, холбоос харагдана; туршилтын түлхүүргүй болсон ч
@@ -698,7 +700,7 @@ test('горим унтраалттай / хуурамч түлхүүр: тай�
 test('эмнэлэг цагийг гараар баталгаажуулдаг горимд: хүсэлт → баталгаажмагц урилга; honeypot онлайн самбар харуулахгүй', async (t) => {
   const e = await consultEnv();
   const p = await booked(t, e, {}, { mode: 'pending_confirmation' });
-  assert.match(p.done(), /Хүсэлтийг хүлээн авлаа\..*Цаг баталгаажмагц Google Meet-ийн урилга bold@example\.com хаягаар очно/);
+  assert.match(p.done(), /Хүсэлтийг хүлээн авлаа\..*Цаг баталгаажмагц онлайн үзлэгийн урилга bold@example\.com хаягаар очно/);
   e.fub.set(bid(1), { status: 'confirmed' });
   await p.wait(5000);
   assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ/);

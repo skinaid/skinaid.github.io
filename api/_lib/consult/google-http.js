@@ -30,6 +30,12 @@ export class GoogleError extends Error {
 export const refusedByGoogle = (e) => e instanceof GoogleError
   && (['not_configured', 'not_connected', 'reconnect'].includes(e.kind) || (e.kind === 'http' && e.status >= 400 && e.status < 500));
 
+/**
+ * ЗАХИДАЛ (Gmail) яваагүй нь тодорхой юу: хүсэлт гараагүй (буруу өгөгдөл; token авч чадсангүй = `unsent`, доорх withToken) эсвэл Google
+ * татгалзсан (4xx). Үгүй бол явсан БАЙЖ БОЛНО: календариас ялгаатай нь үүнийг уншиж шалгах, давхардлаас хамгаалах арга Gmail-д байхгүй.
+ */
+export const notSent = (e) => e instanceof TypeError || Boolean(e && e.unsent) || refusedByGoogle(e);
+
 /** Алдааны богино код (лог, админ, хадгалалтад): `http_403_quotaExceeded`, `reconnect_invalid_grant`, `timeout` … — мессежгүй */
 export const googleCode = (e) => `${e.kind}${e.status ? `_${e.status}` : ''}${e.reason ? `_${e.reason}` : ''}`;
 
@@ -81,19 +87,26 @@ export async function googleFetch(fetchImpl, url, init = {}) {
 /**
  * Bearer token-той дуудлага (Calendar, Meet, Gmail). 401 = token хүчингүй (жишээ нь өөр instance холболтыг салгаад дахин холбосон,
  * энэ instance-ийн санах ойд хуучин token үлдсэн) → ШИНЭ token аваад НЭГ удаа давтана. 401 дээр Google хүсэлтийг гүйцэтгээгүй
- * тул давтахад давхар урилга / захидал явахгүй.
+ * тул давтахад давхар урилга / захидал явахгүй. Token авах үеийн алдаа (Google, сан) `unsent` тэмдэгтэй гарна: хүсэлт өөрөө гараагүй.
  * @template T
  * @param {(opts?: { fresh?: boolean }) => Promise<string>} getAccessToken
  * @param {(token: string) => Promise<T>} call
  * @returns {Promise<T>}
  */
 export async function withToken(getAccessToken, call) {
-  const token = await getAccessToken();
+  const token = async (opts) => {
+    try {
+      return await getAccessToken(opts);
+    } catch (e) {
+      throw Object.assign(e instanceof Error ? e : new Error('token'), { unsent: true });
+    }
+  };
+  const first = await token();
   try {
-    return await call(token);
+    return await call(first);
   } catch (e) {
     if (!(e instanceof GoogleError && e.kind === 'http' && e.status === 401)) throw e;
-    return call(await getAccessToken({ fresh: true }));
+    return call(await token({ fresh: true }));
   }
 }
 

@@ -17,8 +17,9 @@
  *   · google-disconnect — Google талд зөвшөөрлийг цуцалж, хадгалсан token-ийг устгана.
  *   · test-invite       — admin-ий бичсэн 1–2 хаяг руу жинхэнэ үзлэгийнх шиг хоёр захидал, «ТУРШИЛТ» гэсэн тэмдэгтэй: Google
  *                         Calendar-ийн урилга + загвартай урилга (invite-mail.js; эхний хаягт үйлчлүүлэгчийнх, хоёр дахьд эмчийнх),
- *                         ижил Meet холбоостой. Захиалга, төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ. Загвартай нь `letters: 'ok' |
- *                         'no_link' | <код>`; `open: true` — Meet-ийг мөн нээлттэй болгож үзнэ (meet.js), `open: 'ok' | <код>`.
+ *                         ижил Meet холбоостой. Захиалга, төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ. Загвартай нь `letters:
+ *                         { customer, doctor? }`, хүн бүрд 'ok' | <код>; холбоосгүй бол null (илгээгээгүй). `open: true` — Meet-ийг мөн
+ *                         нээлттэй болгож үзнэ (meet.js), `open: 'ok' | <код>`.
  *                         Аль нь ч бүтээгүй байсан календарийн урилга явсан хэвээр.
  *   · test-check        — ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгын одоогийн байдлыг Google-ээс дахин уншина (Meet холбоос
  *                         хожуу үүссэн, эсвэл илгээлт дундаа тасарсан эсэх). Юу ч илгээхгүй. Бүртгэлийн мөрийн төлөв:
@@ -313,14 +314,18 @@ export function createConsultAdminHandler(deps) {
     return json({ ok: true, open, letters, test: { id, at: now(), guests: guests.length, state: sent.meet.state, meet: sent.meet.link, startMs: slot.startMs, endMs: slot.endMs } });
   }
 
-  /** Загвартай урилгыг хаяг бүрт илгээнэ → 'ok' эсвэл алдааны код (календарийн урилга аль хэдийн явсан — алдаа шидэхгүй) */
+  /**
+   * Загвартай урилгыг хаяг бүрт илгээнэ → хүн бүрд 'ok' эсвэл алдааны код; null = холбоосгүй тул илгээгээгүй. Календарийн урилга аль хэдийн
+   * явсан тул Google-ийн алдаа шидэхгүй.
+   */
   async function tryLetters(guests, v) {
-    if (!v.meet) return 'no_link';
-    const sent = await Promise.allSettled(guests.map((to, i) => mailer.send({ ...inviteMail({ ...SAMPLE, ...v, to: i ? 'doctor' : 'customer', test: true }), to })));
-    const bad = sent.find((x) => x.status === 'rejected');
-    if (!bad) return 'ok';
-    if (!(bad.reason instanceof GoogleError)) throw bad.reason;
-    return googleCode(bad.reason);
+    if (!v.meet) return null;
+    const who = ['customer', 'doctor'];
+    const sent = await Promise.allSettled(guests.map((to, i) => mailer.send({ ...inviteMail({ ...SAMPLE, ...v, to: who[i], test: true }), to })));
+    return Object.fromEntries(sent.map((x, i) => {
+      if (x.status === 'rejected' && !(x.reason instanceof GoogleError)) throw x.reason;
+      return [who[i], x.status === 'rejected' ? googleCode(x.reason) : 'ok'];
+    }));
   }
 
   /** Туршилтын Meet-ийг «холбоостой хүн шууд орно» болгож үзнэ → 'ok' эсвэл алдааны код (урилга аль хэдийн явсан — алдаа шидэхгүй) */

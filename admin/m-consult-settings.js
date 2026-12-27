@@ -6,7 +6,7 @@
 import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
 import { attachCounters, captureFocus, clearErrors, clearFieldError, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
 import { api, copyText, EMAIL_RE, row, say, when } from './consult-api.js?v=0300c666';
-import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=97a59094';
+import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=04c7ff3b';
 
 const form = $('#csSettingsForm');
 const el = {

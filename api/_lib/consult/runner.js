@@ -16,10 +16,10 @@
 import { isConsultService } from '../../../assets/js/consult-rules.js';
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
-  canFix, claimLetter, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
+  canFix, claimLetter, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterState, letterUnsure, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
   readConsult, retryDelay, schedule, wantedInvite, wantedLetter,
 } from './flow.js';
-import { GoogleError, googleCode, refusedByGoogle } from './google-http.js';
+import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
 import { inviteMail } from './invite-mail.js';
 import { noticesByRev } from './settings.js';
 import { inviteDescription, inviteTitle } from './texts.js';
@@ -34,10 +34,11 @@ export const MAIL_GAP_MS = 60_000;
 const DAY = 86_400_000;
 /**
  * Урилга явсны дараа НЭГ хүсэлтэд үргэлжлүүлэн хийж болох алхмууд: Meet холбоос, хоёр захидал, нээлттэй болгох. Хүсэлт эхэлснээс хойш энэ
- * хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ (функцийн хугацаа 30 с, Google-ийн нэг хүсэлт 12 с хүртэл).
+ * хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ: Google-ийн нэг хүсэлт 12 с хүртэл үргэлжилж болох бөгөөд үйлчлүүлэгчийн хөтөч Meet
+ * холбоосоо 25 с л хүлээдэг (функцийн хугацаа 30 с).
  */
 const LIGHT = new Set(['meet', 'letter', 'access']);
-const LIGHT_BUDGET_MS = 15_000;
+const LIGHT_BUDGET_MS = 11_000;
 const MAX_STEPS = 6;
 
 const conflict = (e) => Boolean(e && e.isPrecondition);
@@ -146,7 +147,7 @@ export function createRunner(deps) {
   /**
    * Түрээслэсэн (claimLetter) захидлыг илгээж, шинэ төлвийг нь буцаана. Google-ийн алдаа шидэхгүй.
    * @param {{ who: 'customer'|'doctor', want: { to: string }, kind: string, was?: number, newDoctor?: boolean }} op
-   * @returns {Promise<{ letter: object, error?: GoogleError }>}
+   * @returns {Promise<{ letter: object, error?: Error }>}
    */
   async function post(c, op) {
     const claimed = c[LETTERS[op.who]];
@@ -158,12 +159,10 @@ export function createRunner(deps) {
       await mailer.send({ to: op.want.to, ...mail });
       return { letter: letterSent(claimed, now()) };
     } catch (e) {
-      if (!(e instanceof GoogleError) && !(e instanceof TypeError)) throw e;
+      if (!(e instanceof GoogleError) && !notSent(e)) throw e;
       const code = e instanceof GoogleError ? googleCode(e) : 'internal';
       log(`[consult] захидал: амжилтгүй (${code})`);
-      // Алдаатай ХАРИУ ирсэн (4xx, 5xx) эсвэл хүсэлт гараагүй = яваагүй → дахин оролдоно. Хариу ирээгүй = явсан байж болно
-      const refused = e instanceof TypeError || e.kind === 'http' || refusedByGoogle(e);
-      return { letter: refused ? letterRefused(claimed, code, broken(e), now()) : letterUnsure(claimed), error: e };
+      return { letter: notSent(e) ? letterRefused(claimed, code, broken(e), now()) : letterUnsure(claimed), error: e };
     }
   }
 
@@ -379,37 +378,49 @@ export function createRunner(deps) {
   }
 
   /**
-   * Админ «Дахин илгээх»: урилга, захидлын аль нэг нь хараахан яваагүй / хуучирсан бол түүнийг илгээнэ (`how: 'invite'`); хоёулаа явсан бол
-   * Google ижил урилгыг дахин илгээдэггүй тул урилгын захидлыг үйлчлүүлэгчид дахин явуулна (`how: 'mail'`). Google-ийн алдааг шиднэ.
+   * Админ «Дахин илгээх»: хараахан яваагүй / хуучирсан урилга, захидал байвал түүнийг илгээнэ (`how: 'invite'`). Бүгд явсан бол Google ижил
+   * урилгыг дахин илгээдэггүй тул урилгын захидлыг дахин явуулна (`how: 'mail'`): очсон эсэх нь тодорхойгүй хүнд, тийм хүн байхгүй бол
+   * үйлчлүүлэгчид. `who` = энэ удаад хэнд явсан. Google-ийн алдааг шиднэ.
    */
   async function resend(id, opts = {}) {
+    const startedAt = opts.startedAt ?? now();
     const before = await store.get(id);
     if (!before) return { error: 'not_found' };
     if (before.c.state !== 'booked' || before.c.endMs <= now()) return { error: 'closed' };
-    const r = await advance(id, { startedAt: opts.startedAt, force: true });
+    const r = await advance(id, { startedAt, force: true });
     if (!r) return { error: 'not_found' };
-    const fresh = (c) => c.inv.sentAt > before.c.inv.sentAt || (c.letterCustomer.state === 'sent' && c.letterCustomer.at > before.c.letterCustomer.at);
-    if (fresh(r.c)) return { ...r, how: 'invite' };
+    const people = Object.keys(LETTERS);
+    const letter = (c, who) => c[LETTERS[who]];
+    const went = r.c.inv.sentAt > before.c.inv.sentAt
+      ? people.filter((who) => who === 'customer' || (wantedInvite(r.c, r.settings, now())?.guests.length ?? 0) > 1)
+      : people.filter((who) => letter(r.c, who).state === 'sent' && letter(r.c, who).at > letter(before.c, who).at);
+    if (went.length) return { ...r, how: 'invite', who: went };
     const got = await store.get(id);
     if (!got) return { error: 'not_found' };
     const { c } = got;
-    const want = wantedLetter(c, r.settings, 'customer', now());
-    if (!want) return { ...r, c, how: 'none' };
+    const want = Object.fromEntries(people.map((who) => [who, wantedLetter(c, r.settings, who, now())]));
+    if (!want.customer) return { ...r, c, how: 'none', who: [] };
+    const unsure = people.filter((who) => want[who] && letter(c, who).sig === want[who].sig && letterState(letter(c, who), now()) === 'unsure');
+    const to = unsure.length ? unsure : ['customer'];
     if (c.mails >= MAX_MAILS) return { error: 'too_many' };
     if (now() - c.mailAt < MAIL_GAP_MS) return { error: 'too_soon' };
-    if (c.letterCustomer.leaseUntil > now()) return { error: 'busy' };
+    // Өөр ажил илгээж байна / өмнөх нь хожуу явж болно; эсвэл дээрх шалгалт удаж, илгээх хугацаа үлдээгүй
+    if (to.some((who) => letter(c, who).leaseUntil > now()) || now() - startedAt > LIGHT_BUDGET_MS) return { error: 'busy' };
     // Илгээхийн ӨМНӨ тоолно: давхардахаас хамгаалах тэмдэг Google-д байхгүй
-    const claimed = { ...c, mails: c.mails + 1, mailAt: now(), letterCustomer: claimLetter(c.letterCustomer, c, want, now()) };
+    const claimed = { mails: c.mails + 1, mailAt: now(), ...Object.fromEntries(to.map((who) => [LETTERS[who], claimLetter(letter(c, who), c, want[who], now())])) };
     try {
-      await store.put(id, { mails: claimed.mails, mailAt: claimed.mailAt, letterCustomer: claimed.letterCustomer }, got.updateTime);
+      await store.put(id, claimed, got.updateTime);
     } catch (e) {
       if (!conflict(e)) throw e;
       return { error: 'busy' };
     }
-    const { letter, error } = await post(claimed, { who: 'customer', want, kind: 'again' });
-    await store.putResult(id, { letterCustomer: letter });
-    if (error) throw error;
-    return { c: { ...claimed, letterCustomer: letter }, settings: r.settings, how: 'mail' };
+    const after = { ...c, ...claimed };
+    const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' })));
+    const result = Object.fromEntries(to.map((who, i) => [LETTERS[who], posts[i].letter]));
+    await store.putResult(id, result);
+    const failed = posts.find((x) => x.error);
+    if (failed) throw failed.error;
+    return { c: { ...after, ...result }, settings: r.settings, how: 'mail', who: to };
   }
 
   return { advance, start, fixEmail, resend };

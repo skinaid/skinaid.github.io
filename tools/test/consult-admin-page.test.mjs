@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { createConsultAdminHandler } from '../../api/_lib/consult/admin-api.js';
-import { bid, consultEnv, DAY, DOC2, GUEST, MIN, T0 } from './_consult-env.mjs';
+import { bid, consultEnv, DAY, DOC1_MAIL, DOC2, GUEST, MIN, T0 } from './_consult-env.mjs';
 
 const read = (p) => readFileSync(new URL(`../../admin/${p}`, import.meta.url), 'utf8');
 const HTML = read('index.html');
@@ -300,12 +300,58 @@ test('дэлгэрэнгүй: загвартай урилга яваагүй / �
   assert.match(p.fact('Google Calendar-ийн урилга'), /-д илгээсэн$/);
   assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн, очсон эсэх тодорхойгүй', 'Эмчид: T-д илгээсэн']);
   assert.match(p.fact('SkinAid-ийн урилга'), /^Үйлчлүүлэгчид: /);
-  assert.match(p.text(p.row(1)), /үйлчлүүлэгчид очсон эсэх тодорхойгүй\. .*«Урилга дахин илгээх» дарна уу\./);
+  assert.match(p.text(p.row(1)), /SkinAid-ийн урилга очсон эсэх тодорхойгүй\. .*«Урилга дахин илгээх» дарна уу\./);
+  assert.ok(p.badges(1).includes('Урилга дутуу') && !p.badges(1).includes('Урилга илгээсэн'));
   await p.act('resend');
   assert.equal(p.text('#dlgBody'), 'Бат Болд: bold@example.com хаяг руу Google Meet холбоостой урилга очно.');
   await p.answer('ok');
   assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн']);
   assert.ok(!/тодорхойгүй/.test(p.text(p.row(1))));
+  assert.ok(p.badges(1).includes('Урилга илгээсэн'));
+});
+
+test('«Урилга дахин илгээх»: зөвхөн ЭМЧИЙН урилга дутуу бол цонх, үр дүн нь эмчийн хаягийг нэрлэнэ, үйлчлүүлэгчид давхар захидал очихгүй', async (t) => {
+  const e = await consultEnv();
+  await e.register(bid(1));
+  await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
+  e.fub.pay(bid(1));
+  const raw = (init) => Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
+  e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${DOC1_MAIL}>`), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  await e.pass(5 * MIN);
+  await e.pass(5 * MIN);
+  const p = await admin(t, e);
+  await p.open(1);
+  assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн, очсон эсэх тодорхойгүй']);
+  assert.match(p.text(p.row(1)), /SkinAid-ийн урилга очсон эсэх тодорхойгүй/);
+  const before = e.g.mails.filter((m) => m.to === GUEST.email).length;
+  await p.act('resend');
+  assert.equal(p.text('#dlgBody'), `Зохиомол эмч Нэг эмч: ${DOC1_MAIL} хаяг руу Google Meet холбоостой урилга очно.`);
+  await p.answer('ok');
+  assert.deepEqual(p.note(), [`SkinAid-ийн урилгыг ${DOC1_MAIL} хаяг руу дахин илгээлээ.`, 'ok']);
+  assert.deepEqual([p.letters()[1], p.badges(1).includes('Урилга илгээсэн'), e.g.mails.filter((m) => m.to === GUEST.email).length], ['Эмчид: T-д илгээсэн', true, before]);
+});
+
+test('Google Meet холбоос хараахан үүсээгүй: SkinAid-ийн урилга хэзээ явахыг хэлнэ; «Урилга дахин илгээх» нь алдаа биш, хүлээлгэнэ', async (t) => {
+  const e = await consultEnv();
+  await e.register(bid(1));
+  await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
+  Object.assign(e.g.opts, { meet: 'pending', pendingReads: 99 });
+  e.fub.pay(bid(1));
+  await e.pass(5 * MIN);
+  const p = await admin(t, e);
+  await p.open(1);
+  assert.match(p.fact('Google Calendar-ийн урилга'), /-д илгээсэн$/);
+  assert.deepEqual([p.fact('SkinAid-ийн урилга'), p.letters(), e.g.mails.length], ['Google Meet холбоос үүсмэгц явна', [], 0]);
+  await p.act('resend');
+  await p.answer('ok');
+  assert.deepEqual(p.note(), ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', '']);
+  assert.equal(e.g.mails.length, 0);
+  // Холбоос үүсмэгц өөрөө явна
+  e.g.opts.pendingReads = 1;
+  await e.pass(5 * MIN);
+  await e.pass(5 * MIN);
+  await p.act('check');
+  assert.deepEqual([p.letters(), e.g.mails.length], [['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн'], 2]);
 });
 
 test('«Урилгын загвар»: нээхэд л уншина; гурван захидал, календарийн бичвэр; хадгалсан мэдэгдэл шууд орно; уншигдахгүй бол хэлж дахин оролдуулна; гарахад цэвэр', async (t) => {
@@ -342,9 +388,15 @@ test('«Урилгын загвар»: нээхэд л уншина; гурва�
   await p.click('#csReload');
   assert.deepEqual([p.$('#csPreviewLoad').hidden, p.$('#csPreviewBody').hidden, mail()], [false, true, '']);
   assert.match(p.text('#csPreviewLoadMsg'), /^Загварыг уншиж чадсангүй\. Сүлжээний алдаа/);
-  p.hold = null;
+  // Товч нь алга болсон ч гарын фокус эхэлсэн газраа үлдэнэ: дахин амжилтгүй бол товч руугаа, амжилттай бол эхний сонголт руу
+  const blurHidden = () => { if (p.$('#csPreviewLoad').hidden) p.$('#csPreviewRetry').blur(); };   // jsdom далдалсан товчноос фокусыг авдаггүй
+  p.hold = () => { blurHidden(); return new TypeError('offline'); };
   await p.click('#csPreviewRetry');
-  assert.deepEqual([p.$('#csPreviewLoad').hidden, p.$('#csPreviewBody').hidden], [true, false]);
+  assert.deepEqual([p.$('#csPreviewLoad').hidden, p.focus()], [false, 'csPreviewRetry']);
+  p.hold = blurHidden;
+  await p.click('#csPreviewRetry');
+  p.hold = null;
+  assert.deepEqual([p.$('#csPreviewLoad').hidden, p.$('#csPreviewBody').hidden, p.$('[data-cs-mail="customer"]').matches(':focus')], [true, false, true]);
   // Хаалттай үед «Дахин ачаалах» уншихгүй; хүсэлт явж байхад гарсан бол хожуу хариу зурахгүй
   await toggle(false);
   const n = p.count('preview');

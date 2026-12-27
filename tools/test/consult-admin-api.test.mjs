@@ -300,7 +300,7 @@ test('test-invite: admin-ий бичсэн хаяг руу «ТУРШИЛТ» т
   const r = await e.post({ action: 'test-invite', emails: [' Zochin@Example.com ', 'emch@example.org'] });
   assert.equal(r.status, 200);
   const slot = testSlot(T0);
-  assert.deepEqual(r.json, { ok: true, letters: 'ok', test: { id: id(1), at: T0, guests: 2, state: 'ready', meet: 'https://meet.google.com/abc-0000-xyz', ...slot } });
+  assert.deepEqual(r.json, { ok: true, letters: { customer: 'ok', doctor: 'ok' }, test: { id: id(1), at: T0, guests: 2, state: 'ready', meet: 'https://meet.google.com/abc-0000-xyz', ...slot } });
   // Илгээхээс өмнө: «илгээж байна» мөр + цагийн тоологч аль хэдийн бүртгэгдсэн
   assert.deepEqual(registeredBeforeSend, { sends: [T0], events: [{ id: id(1), at: T0, guests: 2, state: 'sending', meet: '', cancelledAt: 0 }] });
   assert.deepEqual(tests(e), { sends: [T0], events: [{ id: id(1), at: T0, guests: 2, state: 'ready', meet: 'https://meet.google.com/abc-0000-xyz', cancelledAt: 0 }] });
@@ -319,7 +319,7 @@ test('test-invite: admin-ий бичсэн хаяг руу «ТУРШИЛТ» т
   assert.deepEqual([customer.subject, doctor.subject], ['ТУРШИЛТ: Онлайн үзлэгийн урилга: 12-р сарын 26, 11:00', 'ТУРШИЛТ: Онлайн үзлэг товлогдлоо: 12-р сарын 26, 11:00']);
   for (const m of [customer, doctor]) {
     assert.equal(m.from, `${CONSULT_SENDER_NAME} <${SENDER}>`);
-    assert.ok(m['text/plain'].startsWith('ТУРШИЛТЫН ЗАХИДАЛ. Жинхэнэ үзлэг биш') && m['text/plain'].includes(`\n${r.json.test.meet}\n`));
+    assert.ok(m['text/plain'].startsWith('ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш') && m['text/plain'].includes(`\n${r.json.test.meet}\n`));
     assert.ok(m['text/html'].includes(`<a href="${r.json.test.meet}"`));
   }
   // Хаяг Firestore руу явсан аль ч хүсэлтэд, логт байхгүй
@@ -327,12 +327,12 @@ test('test-invite: admin-ий бичсэн хаяг руу «ТУРШИЛТ» т
   assert.ok(!/zochin|emch@|example\.(com|org)/i.test(raw));
   // Давхардсан хаяг = нэг зочин
   const d = await e.post({ action: 'test-invite', emails: ['zochin@example.com', 'ZOCHIN@example.com'] });
-  assert.equal(d.json.test.guests, 1);
+  assert.deepEqual([d.json.test.guests, d.json.letters], [1, { customer: 'ok' }]);
   assert.deepEqual(e.g.invitations[1].to, ['zochin@example.com']);
   assert.equal(e.g.mails.length, 3);
 });
 
-test('test-invite: загвартай захидал яваагүй байсан ч календарийн урилга явсан хэвээр — алдаа биш, `letters` = код; холбоосгүй бол захидал явуулахгүй', async () => {
+test('test-invite: загвартай захидал яваагүй байсан ч календарийн урилга явсан хэвээр — алдаа биш, `letters` = ХЭНД яваагүй, ямар код; холбоосгүй бол захидал явуулахгүй', async () => {
   const mailUrl = (u) => u === GMAIL_SEND_URL;
   for (const [fail, code] of [
     [{ status: 403, body: { error: { code: 403, errors: [{ reason: 'quotaExceeded' }] } } }, 'http_403_quotaExceeded'],
@@ -342,7 +342,7 @@ test('test-invite: загвартай захидал яваагүй байсан
     await connect(e);
     e.g.failNext.push({ match: mailUrl, ...fail });
     const r = await e.post({ action: 'test-invite', emails: ['zochin@example.com', 'emch@example.org'] });
-    assert.deepEqual([r.status, r.json.letters, r.json.test.state], [200, code, 'ready']);
+    assert.deepEqual([r.status, r.json.letters, r.json.test.state], [200, { customer: code, doctor: 'ok' }, 'ready']);
     assert.deepEqual([e.g.invitations.length, googleCalls(e, GMAIL_SEND_URL).length], [1, 2], 'нэг хаягийн алдаа нөгөөг зогсоохгүй');
     assert.equal(tests(e).events[0].state, 'ready');
     assert.deepEqual(e.logs, []);
@@ -352,7 +352,7 @@ test('test-invite: загвартай захидал яваагүй байсан
   p.g.opts.meet = 'pending';
   p.g.opts.pendingReads = 99;
   const r = await p.post({ action: 'test-invite', emails: ['a@b.mn'] });
-  assert.deepEqual([r.status, r.json.letters, r.json.test.state], [200, 'no_link', 'pending']);
+  assert.deepEqual([r.status, r.json.letters, r.json.test.state], [200, null, 'pending']);
   assert.deepEqual([p.g.invitations.length, p.g.mails.length], [1, 0]);
 });
 

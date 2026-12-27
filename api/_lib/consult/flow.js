@@ -204,16 +204,16 @@ export function wantedLetter(c, settings, who, nowMs) {
   if (!want || c.inv.state !== 'sent' || c.inv.sig !== want.sig || !c.inv.meet) return null;
   const to = who === 'doctor' ? want.guests[1] ?? '' : c.email;
   if (!to) return null;
-  return { to, addr: mark(['addr', to]), sig: mark([who, c.startMs, c.endMs, who === 'doctor' ? '' : c.doctorId, to, c.inv.meet]) };
+  return { to, addr: mark(['addr', to]), sig: mark([who, c.startMs, c.endMs, c.doctorId, to, c.inv.meet]) };
 }
 /** Сүүлчийн захидлын төлөв. Түрээс нь дууссан «sending» = ажил дундаа тасарсан: захидал явсан байж болно */
 export const letterState = (l, nowMs) => (l.state === 'sending' && l.leaseUntil <= nowMs ? 'unsure' : l.state);
 
-/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай харьцуулна; өөр хаяг = шинэ хүн */
+/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай харьцуулна; өөр хаяг, нэг хаягтай өөр эмч = шинэ хүн */
 function letterKind(c, who, want) {
   const l = c[LETTERS[who]];
-  if (!l.sig || l.to !== want.addr) return { kind: 'new' };
-  const newDoctor = who === 'customer' && l.doc !== c.doctorId;
+  const newDoctor = l.doc !== c.doctorId;
+  if (!l.sig || l.to !== want.addr || (who === 'doctor' && newDoctor)) return { kind: 'new' };
   if (l.start !== c.startMs) return { kind: 'moved', was: l.start, newDoctor };
   return { kind: newDoctor ? 'doctor' : 'updated' };
 }
@@ -246,11 +246,12 @@ export const claimLetter = (l, c, want, nowMs) => ({
 /** Google хүлээж авсан */
 export const letterSent = (l, nowMs) => readLetter({ ...readLast(l), state: 'sent', at: nowMs });
 /**
- * Хариу ирээгүй. Яг энэ захидал өмнө нь ТОДОРХОЙ очсон байсан бол (админ дахин илгээсэн) тэр нь хүчинтэй хэвээр. Түрээс аль ч тохиолдолд
- * үлдэнэ: захидал Google талд хожуу явж болох тул энэ хооронд цаг шилжвэл шинэ захидал түүнээс хойно очих ёстой.
+ * Явсан эсэх нь тодорхойгүй (хариу ирээгүй, 5xx). Яг энэ захидал өмнө нь ТОДОРХОЙ очсон байсан бол (админ дахин илгээсэн) тэр нь хүчинтэй
+ * хэвээр. Түрээс аль ч тохиолдолд үлдэнэ: захидал Google талд хожуу явж болох тул энэ хооронд цаг шилжвэл шинэ захидал түүнээс хойно
+ * очих ёстой.
  */
 export const letterUnsure = (l) => readLetter({ ...(l.back.state === 'sent' && l.back.sig === l.sig ? l.back : { ...readLast(l), state: 'unsure' }), leaseUntil: l.leaseUntil });
-/** Google тодорхой татгалзсан: юу ч яваагүй → өмнөх захидал хүчинтэй хэвээр, завсарлаад дахин оролдоно */
+/** Яваагүй нь тодорхой (google-http.js notSent): өмнөх захидал хүчинтэй хэвээр, завсарлаад дахин оролдоно */
 export function letterRefused(l, err, connection, nowMs) {
   const tries = (l.fail.sig === l.sig ? l.fail.tries : 0) + 1;
   return readLetter({ ...l.back, fail: { sig: l.sig, at: nowMs, tries, err, next: nowMs + retryDelay(tries, connection) } });
@@ -341,10 +342,10 @@ export function flagsOf(c, settings, nowMs) {
     if (want && !want.doctor) f.push('doctor_email');
     if (current && !c.inv.meet && nowMs - c.inv.sentAt > 10 * MIN) f.push('no_meet');
     if (current && settings.openMeet && c.inv.access !== 'open' && c.inv.accessErr) f.push('meet_closed');
-    // Үйлчлүүлэгчийн урилгын захидал (календарийн урилга нь очсон тул яаралтай биш): дахин дахин татгалзсан / очсон эсэх тодорхойгүй
-    const letter = letterView(c, settings, 'customer', nowMs);
-    if (letter.state === 'failed' && letter.tries > 1) f.push('letter_failed');
-    if (letter.state === 'unsure') f.push('letter_unsure');
+    // Урилгын захидал, хоёр хүнийхний аль нэг нь (календарийн урилга нь очсон тул яаралтай биш): дахин дахин татгалзсан / очсон эсэх тодорхойгүй
+    const letters = Object.keys(LETTERS).map((who) => letterView(c, settings, who, nowMs));
+    if (letters.some((l) => l.state === 'failed' && l.tries > 1)) f.push('letter_failed');
+    if (letters.some((l) => l.state === 'unsure')) f.push('letter_unsure');
   }
   // Зочдод урилга очсон (`sig`) эсвэл очсон байж болзошгүй (`sending`) бол л: огт яваагүй урилгыг «цуцалж чадсангүй» гэхгүй
   if (ahead && c.state === 'cancelled' && (c.inv.sig || c.inv.state === 'sending') && c.inv.state !== 'cancelled' && c.inv.tries > 1) f.push('cancel_failed');

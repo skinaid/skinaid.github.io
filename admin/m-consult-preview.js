@@ -4,8 +4,8 @@
    Захидал нь скриптгүй, тусгаарласан хайрцагт (iframe sandbox) зурагдана.
    ========================================================================== */
 import { $, $$, session } from './core.js?v=2c361933';
-import { api } from './consult-api.js?v=0300c666';
-import { errMsg } from './consult-lib.js?v=97a59094';
+import { api, refocus } from './consult-api.js?v=0300c666';
+import { errMsg } from './consult-lib.js?v=04c7ff3b';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),
@@ -65,4 +65,5 @@ for (const b of el.mails) b.addEventListener('click', () => { shown = b.dataset.
 for (const b of el.devices) b.addEventListener('click', () => { press(el.devices, (x) => x === b); el.frame.classList.toggle('is-phone', b.dataset.csDevice === 'phone'); });
 el.box.addEventListener('toggle', load);
 window.addEventListener('consult-settings', load);
-$('#csPreviewRetry').addEventListener('click', load);
+// Товч нь алга болоход гарын фокус хуудасны эхэнд унахгүй
+$('#csPreviewRetry').addEventListener('click', async (e) => { const retry = e.currentTarget; await load(); refocus(el.load.hidden ? el.mails[0] : retry); });

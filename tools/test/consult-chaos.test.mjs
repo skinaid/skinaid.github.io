@@ -1,5 +1,5 @@
 // «Онлайн үзлэг» — САНАМСАРГҮЙ саатлын туршилт: серверийн ЖИНХЭНЭ код (гурван «instance»), хуурамч сан, Google, UB Beauty. Зэрэг ирсэн
-// ажлуудын дунд хүсэлт тасрах, биелсэн боловч хариу нь алдагдах, хожуу биелэх, функц дундуураа унтрах, Google-ийн зөвшөөрөл тасрах,
+// ажлуудын дунд хүсэлт тасрах, биелсэн боловч хариу нь алдагдах эсвэл 503 гэж ирэх, хожуу биелэх, функц дундуураа унтрах, Google-ийн зөвшөөрөл тасрах,
 // UB Beauty саатах, ресепшн цаг / эмч солих, цуцлах, хаяг засах — бүгд санамсаргүй дарааллаар. Үргэлж биелэх ёстой дүрэм:
 //   1. Нэг үзлэгт нэгээс олон идэвхтэй тэмдэглэл ХЭЗЭЭ Ч байхгүй. Юу ч өөрчлөөгүй PATCH, давхар үүсгэх оролдлого (409) байхгүй —
 //      хэнд ч давхар захидал очихгүй.
@@ -51,15 +51,18 @@ async function world(seed, openMeet) {
   let faults = false;
   let killed = 0;
   const visits = [];
-  /** Үзлэг, хүн бүрийн захидлын «ээлж»: санд ӨӨР захидал (`sig`) бичигдэх бүрд нэмэгдэнэ (эмч солигдоод буцсан бол дахин мэдэгдэх нь зөв) */
+  /**
+   * Үзлэг, хүн бүрийн захидлын «ээлж»: ӨӨР захидал (`sig`) илгээхээр тэмдэглэх («sending») бүрд нэмэгдэнэ — цаг шилжээд буцсан бол дахин
+   * мэдэгдэх нь зөв. Татгалзагдаад өмнөх рүүгээ буцсан нь шинэ ээлж БИШ: дараа нь ижил захидал очвол давхардсан гэсэн үг.
+   */
   const claims = new Map();
   const turns = [];                          // Gmail хүлээж авсан захидал бүрийн мөчид claims-ийн ээлж
   function watchClaims() {
     for (const { id } of visits) {
       for (const [who, field] of Object.entries(LETTERS)) {
-        const sig = e.doc(id)?.[field]?.sig ?? '';
+        const { state, sig } = e.doc(id)?.[field] ?? {};
         const last = claims.get(`${id} ${who}`) ?? { sig: '', turn: 0 };
-        if (sig !== last.sig) claims.set(`${id} ${who}`, { sig, turn: last.turn + 1 });
+        if (state === 'sending' && sig !== last.sig) claims.set(`${id} ${who}`, { sig, turn: last.turn + 1 });
       }
     }
   }
@@ -98,7 +101,8 @@ async function world(seed, openMeet) {
       if (x < 0.04) throw new TypeError('fetch failed');                                    // явсангүй
       if (x < 0.10) { await f(url, init); throw timeout(); }                                // биелсэн, хариу алдагдсан
       if (x < 0.14 && !String(url).includes('oauth2')) { late.push({ at: e.clock.t + int(30_000), go: () => f(url, init) }); throw timeout(); }
-      if (x < 0.17) return new Response('{}', { status: 503 });
+      if (x < 0.155) return new Response('{}', { status: 503 });                            // явсангүй, 503
+      if (x < 0.17) { await f(url, init); return new Response('{}', { status: 503 }); }     // биелсэн ч 503
       if (x < 0.185) await die();                                                           // явуулахын өмнө унтарсан
       const res = await f(url, init);
       if (x < 0.215) await die();                                                           // явуулаад унтарсан
@@ -266,19 +270,21 @@ async function world(seed, openMeet) {
     } else if (events.length) problems.add('эцэст: байх ёсгүй урилга үлдсэн');
     if (!doc) continue;
     const c = readConsult(id, doc);
-    // Загвартай урилга: хоёуланд нь одоогийн мэдээллээр явсан, эсвэл хариу нь алдагдсан (дахин явуулахгүй, үйлчлүүлэгчийнх админд тэмдэгтэй)
+    // Загвартай урилга: хоёуланд нь одоогийн мэдээллээр явсан, эсвэл явсан эсэх нь тодорхойгүй (дахин явуулахгүй, админд тэмдэгтэй)
     let unsure = false;
     for (const [who, field] of Object.entries(LETTERS)) {
       const want = wantedLetter(c, now(), who, e.clock.t);
       if (!want) continue;
       const state = letterState(c[field], e.clock.t);
       if (c[field].sig !== want.sig || !['sent', 'unsure'].includes(state)) problems.add(`эцэст: урилгын захидал дутуу (${who}: ${state})`);
-      if (who === 'customer' && state === 'unsure') unsure = true;
+      if (state === 'unsure') unsure = true;
     }
     // Буцаалтын тэмдэг бодит; хуурамч UB Beauty хугацаа дууссан захиалгыг өөрөө цуцалдаггүй тул `stuck` мөн
     const expected = ['refund', 'paid_cancelled', ...(row.status === 'pending_payment' ? ['stuck'] : []), ...(unsure ? ['letter_unsure'] : [])];
-    const flags = flagsOf(c, now(), e.clock.t).filter((f) => !expected.includes(f));
+    const all = flagsOf(c, now(), e.clock.t);
+    const flags = all.filter((f) => !expected.includes(f));
     if (flags.length) problems.add(`эцэст: админд гацсан тэмдэг (${flags})`);
+    if (unsure && !all.includes('letter_unsure')) problems.add('эцэст: очсон эсэх тодорхойгүй захидал админд тэмдэггүй');
   }
   return { problems: [...problems], sent: e.g.invitations.filter((x) => x.kind === 'invite').length, letters: counted, killed };
 }

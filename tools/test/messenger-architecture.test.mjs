@@ -591,9 +591,9 @@ test('архитектур (онлайн үзлэг: захиалга): UB Beaut
   assert.ok(at(adv, /claimed\.inv = claim\(next, plan\.op\)/) < claimedAt && at(adv, /claimed\[key\] = claimLetter\(/) < claimedAt);
   assert.ok(claimedAt < at(adv, /await post\(next, op\)/) && claimedAt < at(adv, /await act\(next, op, /));
   assert.ok(at(rec, /fields\[key\] = claimLetter\(/) < at(rec, /await store\.put\(id, fields, cur\.updateTime\)/));
-  assert.ok(at(again, /letterCustomer: claimLetter\(/) < at(again, /await store\.put\(id, \{ mails: claimed\.mails, [^}]*\}, got\.updateTime\)/));
-  assert.ok(at(again, /\}, got\.updateTime\)/) < at(again, /await post\(claimed, /));
-  assert.deepEqual([(r.match(/mailer\.send\(/g) || []).length, (inside('post').match(/mailer\.send\(/g) || []).length, (r.match(/await post\(/g) || []).length], [1, 1, 2]);
+  assert.ok(at(again, /const claimed = \{ mails: c\.mails \+ 1, [^\n]*claimLetter\(/) < at(again, /await store\.put\(id, claimed, got\.updateTime\)/));
+  assert.ok(at(again, /await store\.put\(id, claimed, got\.updateTime\)/) < at(again, /\bpost\(after, /));
+  assert.deepEqual([(r.match(/mailer\.send\(/g) || []).length, (inside('post').match(/mailer\.send\(/g) || []).length, (r.match(/(?<!function )\bpost\(/g) || []).length], [1, 1, 2]);
   assert.equal((r.match(/calendar\.insert\(/g) || []).length, 1);
   assert.match(src[CONSULT_STORE], /if \(!updateTime\) throw new TypeError/, 'хувилбаргүй бичилт боломжгүй');
   // Шалгагч: CRON_SECRET-ийг тогтмол хугацаанд тулгасны дараа л ажиллана

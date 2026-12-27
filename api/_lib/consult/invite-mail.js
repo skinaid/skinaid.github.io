@@ -55,15 +55,14 @@ function content(v) {
     updated: { title: 'Шинэчилсэн урилга', lead: 'Урилга шинэчлэгдлээ. Өмнөх захидлын оронд энэ урилгыг ашиглана уу.' },
     again: { title: 'Онлайн үзлэгийн урилга', lead: 'Урилгыг танд дахин илгээж байна. Өмнөх захидалд өөр цаг байвал энэ цагийг баримтална уу.' },
   }[kind];
-  // Захидлын гарчиг: эхний үгс нь юу болсныг хэлнэ; утасны жагсаалтад цаг нь тасрахгүй байхаар богино
-  const about = kind === 'new' || kind === 'again' ? '' : 'онлайн үзлэг ';
   const old = kind === 'moved' && v.was > 0 ? whenLabels(v.was, v.was + 1) : null;
   const who = doctor ? (customer ? `Үйлчлүүлэгч: ${customer}` : 'Үйлчлүүлэгчийн онлайн үзлэг') : (doctorName ? `Эмч ${doctorName}` : 'Арьсны эмчийн үзлэг');
 
   return {
-    mark: v.test ? 'ТУРШИЛТЫН ЗАХИДАЛ. Жинхэнэ үзлэг биш, нэр, цаг нь жишээ.' : '',
-    subject: `${v.test ? 'ТУРШИЛТ: ' : ''}${by.title}: ${about}${day}, ${w.from}`,
-    pre: `${kind === 'moved' ? 'Өмнөх цаг хүчингүй. Шинэ цаг: ' : ''}${w.weekday} гараг, ${w.from}–${w.to}. ${who}. ${MEET_TEXT}`,
+    mark: v.test ? 'ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш, нэр, цаг нь жишээ.' : '',
+    // Утасны захидлын жагсаалтад гарчиг, эхний мөрийн ~36 тэмдэгт л харагдана: юу болсон, өдөр, цаг нь (шинэ цаг!) тэрэнд багтана
+    subject: `${v.test ? 'ТУРШИЛТ: ' : ''}${by.title}: ${day}, ${w.from}`,
+    pre: `${kind === 'moved' ? 'Шинэ цаг: ' : ''}${w.weekday} гараг, ${w.from}–${w.to}. ${kind === 'moved' ? 'Өмнөх цаг хүчингүй. ' : ''}${who}. ${MEET_TEXT}`,
     title: by.title,
     hello: `Сайн байна уу${doctor ? (doctorName ? `, ${doctorName} эмч ээ` : '') : (first ? `, ${first}` : '')}?`,
     lead: by.lead,
@@ -82,20 +81,21 @@ function content(v) {
     how: doctor ? {
       title: 'Анхаарах зүйл',
       steps: [
-        'Энэ захидал ирсэн (Google) хаягаараа нэвтэрсэн бол шууд орно.',
-        'Үйлчлүүлэгч орох хүсэлт илгээвэл дэлгэц дээр мэдэгдэл гарна. Зөвшөөрч оруулна уу.',
+        'Энэ захидал ирсэн Google хаягаараа нэвтэрч орно уу.',
+        // Амьд туршилт (2026-12-27): орох хүсэлтийг уригдсан зочин (эмч) хардаггүй, зөвхөн зохион байгуулагч оруулна
+        `Үйлчлүүлэгч орж ирэхгүй бол ${CLINIC_PHONE} руу мэдэгдэнэ үү. Өөр хаягаар нэвтэрсэн бол гадна хүлээж байж болно, энэ нь танд харагдахгүй.`,
         ...(v.form ? ['Үйлчлүүлэгч асуумжаа бөглөхөд танд тусад нь мэдэгдэнэ.'] : []),
         'Цаг өөрчлөгдөх, цуцлагдах үед шинэ мэдэгдэл өөрөө очно.',
       ],
     } : {
       title: 'Хэрхэн орох вэ?',
       steps: [
-        'Энэ захидал ирсэн (Google) хаягаараа нэвтэрсэн бол шууд орно. Нэвтрээгүй бол нэрээ бичээд орох хүсэлт илгээнэ.',
+        'Энэ захидал ирсэн Google хаягаараа нэвтэрч орно уу. Өөр хаягаар эсвэл нэвтрэлгүй орвол зөвшөөрөл хүлээж магадгүй.',
         'Камер, микрофон нь ажилладаг утас эсвэл компьютер, тогтвортой интернэт бэлдээрэй.',
         'Гэрэлтэй, нам гүм, ганцаараа байх өрөө сонгоорой.',
       ],
     },
-    calendar: 'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.',
+    calendar: kind === 'again' ? 'Google Calendar-ийн урилгыг өмнө нь илгээсэн, холбоос нь ижил.' : 'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.',
     care: doctor ? [] : [
       { title: 'Цаг өөрчлөх, төлбөр', lines: [oneLine(v.notices?.reschedule, 500) || NOTICE_RESCHEDULE, oneLine(v.notices?.refund, 500) || NOTICE_REFUND] },
       {
@@ -171,12 +171,12 @@ ${old}<p style="margin:0 0 5px;font-size:12px;line-height:1.4;font-weight:700;le
 <p style="margin:6px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${whole(m.range[0])} (${whole(m.range[1])}), Улаанбаатарын&nbsp;цагаар</p>`, { bg: C.cream, pad: '18px 22px 24px' });
 
   const small = `font-size:15px;line-height:1.5;color:${C.onBrand}`;
-  const onBrand = 'display:inline-block;padding:5px 0;color:#ffffff;text-decoration:underline;white-space:nowrap';
+  const onBrand = 'display:inline-block;padding:11px 0;color:#ffffff;text-decoration:underline';
   const join = row(`<p style="margin:0 0 4px;font-size:21px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:#ffffff">${prose(m.who)}</p>
 <p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:${C.onBrand}">${prose(m.join).replace('5 минутын', whole('5 минутын'))}</p>
 ${button(m.meet, 'Google Meet-ээр нэгдэх', { bg: '#ffffff', fg: C.deep })}
-<p style="margin:10px 0 0;${small}">Холбоос: <a href="${esc(m.meet)}" target="_blank" style="${onBrand}">${esc(m.meet.replace(/^https:\/\//, ''))}</a></p>
-<p style="margin:0;${small}">Орж чадахгүй бол: ${phone(onBrand)}</p>`, { bg: C.brand, pad: '24px 22px 20px' });
+<p style="margin:7px 0 0;${small}">Холбоос: <a href="${esc(m.meet)}" target="_blank" style="${onBrand}">${esc(m.meet.replace(/^https:\/\//, ''))}</a></p>
+<p style="margin:0;${small}">Орж чадахгүй бол: ${phone(onBrand)}</p>`, { bg: C.brand, pad: '24px 22px 14px' });
 
   const form = m.form ? row(`${h2(m.form.title)}${p(m.form.text, 'margin-bottom:18px;')}${button(m.form.link, m.form.button, { bg: C.card, fg: C.brand, line: C.brand })}`, { pad: '28px 22px 30px' }) : '';
   const how = row(`${h2(m.how.title)}<table ${TABLE}>${m.how.steps.map(step).join('')}<tr><td colspan="2" style="border-top:1px solid ${C.line};padding:12px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${prose(m.calendar)}</td></tr></table>`,
@@ -187,14 +187,15 @@ ${button(m.meet, 'Google Meet-ээр нэгдэх', { bg: '#ffffff', fg: C.deep 
 
   return `<!DOCTYPE html>
 <html lang="mn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="format-detection" content="telephone=no,date=no,address=no,email=no"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(m.subject)}</title>
-<style>a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}@media (min-width:390px){.h1{font-size:27px!important}}@media (min-width:600px){.px{padding-left:40px!important;padding-right:40px!important}.out{padding:26px 16px 36px!important}.h1{font-size:34px!important;letter-spacing:-.8px!important}.time{font-size:72px!important;letter-spacing:-3px!important;margin-right:24px!important}.day{font-size:21px!important}}</style></head>
-<body style="margin:0;padding:0;background:${C.page}">
+<style>a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}@media (max-width:340px){.px{padding-left:12px!important;padding-right:12px!important}.out{padding-left:3px!important;padding-right:3px!important}}@media (min-width:390px){.h1{font-size:27px!important}}@media (min-width:600px){.px{padding-left:40px!important;padding-right:40px!important}.out{padding:26px 16px 36px!important}.h1{font-size:34px!important;letter-spacing:-.8px!important}.time{font-size:72px!important;letter-spacing:-3px!important;margin-right:24px!important}.day{font-size:21px!important}}</style>
+<!--[if mso]><style>table,td,div,p,a,h1,h2{font-family:'Segoe UI',Arial,sans-serif!important}</style><![endif]--></head>
+<body style="margin:0;padding:0;background:${C.page}"><div lang="mn">
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${C.page}">${esc(m.pre)}</div>
 <table ${TABLE} bgcolor="${C.page}" style="background:${C.page}"><tr><td class="out" align="center" style="padding:10px 8px 22px;font-family:${FONT}">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table ${TABLE} style="max-width:600px;margin:0 auto;text-align:left">${mark}${head}${when}${join}${form}${how}${care}${foot}</table>
 <!--[if mso]></td></tr></table><![endif]-->
-</td></tr></table></body></html>`;
+</td></tr></table></div></body></html>`;
 }
 
 /**
