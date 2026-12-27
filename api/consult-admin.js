@@ -12,6 +12,7 @@ const rt = createConsultRuntime();
 const visits = createVisitsAdmin({ store: rt.store, runner: rt.runner, ub: rt.ub, tokenKey: rt.tokenKey, cronReady: () => Boolean(rt.cronSecret) });
 const handler = createConsultAdminHandler({
   google: rt.google, calendar: rt.calendar, meet: rt.meet, mailer: rt.mailer, fs: rt.fs, visits, status: () => consultStatus(),
+  settings: () => rt.store.settings(true),
 });
 
 export function POST(request) {

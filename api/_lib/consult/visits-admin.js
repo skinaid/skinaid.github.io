@@ -4,14 +4,14 @@
  *   · settings-get   — тохиргоо, хувилбар (`stamp`), UB Beauty дахь эмч нар, туршилтын холбоос, автомат шалгагчийн сүүлийн ажиллагаа.
  *   · settings-save  — `{ settings, stamp }`: уншсан хувилбар хэвээр бол л хадгална, үгүй бол `conflict`.
  *   · visits         — `{ when: 'ahead'|'past' }`: жагсаалт (и-мэйл, утасгүй).
- *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, урилгын байдал. УТАСНЫ ДУГААР манай санд байхгүй тул UB Beauty-ээс ТЭР
+ *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, урилга ба хоёр захидлын байдал. УТАСНЫ ДУГААР манай санд байхгүй тул UB Beauty-ээс ТЭР
  *                      ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
  *   · visit-check    — UB Beauty, Google-ийг яг одоо шалгаж, хийх ажил байвал хийнэ (урилга явж болно).
  *   · visit-email    — `{ id, email }`: ресепшн и-мэйлийг засна → шинэ хаягт урилга, хуучинд нь цуцалсан мэдэгдэл.
  *   · visit-resend   — урилгыг дахин илгээнэ (runner.js resend).
  */
 import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
-import { flagsOf, inviteCurrent } from './flow.js';
+import { flagsOf, inviteCurrent, letterView } from './flow.js';
 import { cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS } from './settings.js';
 import { testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -49,6 +49,7 @@ export function createVisitsAdmin(deps) {
         ...row(c, settings), email: c.email, doctorEmail: doctorEmail(settings, c.doctorId), phone: b.found ? b.phone : '',
         consent: c.consent, createdAt: c.createdAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, checkedAt: c.ub.at, pay: c.ub.pay, ubError: c.ub.err,
         meet: c.inv.meet, open: c.inv.access === 'open', sentAt: c.inv.sentAt, error: c.inv.err || c.inv.accessErr, fixes: c.fixes, mails: c.mails, mailAt: c.mailAt, purgeAt: c.purgeAt,
+        letters: { customer: letterView(c, settings, 'customer', now()), doctor: letterView(c, settings, 'doctor', now()) },
       },
       ...more,
     });

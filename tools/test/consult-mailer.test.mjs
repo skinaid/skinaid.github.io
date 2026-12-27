@@ -1,9 +1,11 @@
 // «Онлайн үзлэг» — илгээх хаягаас захидал илгээх (api/_lib/consult/mailer.js): хаягийн хатуу шалгалт, толгойд мөр таслах
 // тэмдэгтээр өөр хүлээн авагч / толгой нэмэх боломжгүй (header injection), кирилл гарчиг, нэрийн кодчилол, мөрийн урт,
-// Gmail API руу нэг хүсэлт (token зөвхөн Authorization толгойд). Google = хуурамч. Сүлжээгүй. Бүх хаяг ЗОХИОМОЛ.
+// бичвэр дотор харагдах зураг, Gmail API руу нэг хүсэлт (token зөвхөн Authorization толгойд). Google = хуурамч. Сүлжээгүй. Бүх хаяг
+// ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GoogleError } from '../../api/_lib/consult/google-http.js';
+import { MAIL_LOGO } from '../../api/_lib/consult/mail-logo.js';
 import { buildMime, cleanEmail, createMailer, encodeHeader, GMAIL_SEND_URL, mailDate } from '../../api/_lib/consult/mailer.js';
 import { createFakeGoogle } from './_fake-google.mjs';
 
@@ -119,6 +121,39 @@ test('buildMime: толгойд тарилт хийх боломжгүй — х�
   const names = headersOf(mime).map((l) => l.slice(0, l.indexOf(':')));
   assert.deepEqual(names, ['Date', 'From', 'To', 'Subject', 'MIME-Version', 'Content-Type'], 'нэмэлт толгой (Bcc, хоёр дахь To) үүсээгүй');
   assert.ok(!/^Bcc:/mi.test(mime) && (mime.match(/^To:/gm) || []).length === 1);
+});
+
+test('buildMime: зурагтай захидал = multipart/related [ alternative [ text, html ], зураг ]; зургийг бичвэр нь Content-ID-аар дуудна; буруу зураг бол алдаа', () => {
+  const base = { fromName: NAME, fromEmail: SENDER, to: 'a@b.mn', subject: 's', text: 'Текст', html: `<img src="cid:${MAIL_LOGO.cid}">`, dateMs: SENT_AT };
+  /** Нэг түвшний задлагч: толгой + хэсгүүд (заагийг RFC 2046-ийн дагуу мөрийн ЭХНЭЭС тулгана) */
+  const parse = (raw) => {
+    const cut = raw.indexOf('\r\n\r\n');
+    const head = raw.slice(0, cut).replace(/\r\n(?=[ \t])/g, '');
+    const body = raw.slice(cut + 4);
+    const type = /^Content-Type: ([^;\r]+)/mi.exec(head)[1];
+    const b = (/boundary="([^"]+)"/.exec(head) || [])[1];
+    if (!b) return { type, head, data: Buffer.from(body.replace(/\r\n/g, ''), 'base64') };
+    const chunks = `\r\n${body}`.split(`\r\n--${b}`);
+    assert.match(chunks.at(-1), /^--\r\n/, 'хаалтын зааг');
+    return { type, head, boundary: b, parts: chunks.slice(1, -1).map((x) => parse(x.replace(/^\r\n/, ''))) };
+  };
+  for (const boundary of [undefined, 'x']) {
+    const mime = buildMime({ ...base, images: [MAIL_LOGO], boundary });
+    for (const line of mime.split('\r\n')) assert.ok(line.length <= 76, `${line.length}: ${line.slice(0, 40)}`);
+    const m = parse(mime);
+    assert.deepEqual([m.type, m.parts.map((x) => x.type)], ['multipart/related', ['multipart/alternative', 'image/png']]);
+    assert.match(m.head, /type="multipart\/alternative"/);
+    const [alt, img] = m.parts;
+    assert.deepEqual(alt.parts.map((x) => [x.type, x.data.toString('utf8')]), [['text/plain', base.text], ['text/html', base.html]]);
+    assert.ok(!alt.boundary.startsWith(m.boundary) && !m.boundary.startsWith(alt.boundary), 'дотно зааг гадныхтай андуурагдахгүй');
+    assert.match(img.head, new RegExp(`Content-ID: <${MAIL_LOGO.cid.replace('.', '\\.')}>`));
+    assert.match(img.head, /Content-Disposition: inline; filename="skinaid\.png"/);
+    assert.equal(img.data.toString('base64'), MAIL_LOGO.base64);
+  }
+  assert.equal(parse(buildMime({ ...base, images: [] })).type, 'multipart/alternative');
+  for (const bad of [{ type: 'image/svg+xml' }, { type: 'image/png\r\nX: y' }, { cid: 'a>\r\nX: y' }, { cid: '' }, { name: 'a"b.png' }, { base64: 'a b' }, { base64: '' }]) {
+    assert.throws(() => buildMime({ ...base, images: [{ ...MAIL_LOGO, ...bad }] }), TypeError, JSON.stringify(bad));
+  }
 });
 
 test('send: Gmail API руу нэг POST (raw = base64url MIME), token зөвхөн Authorization толгойд; From = илгээх хаяг (дуудагч сольж чадахгүй)', async () => {

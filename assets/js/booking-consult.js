@@ -290,7 +290,7 @@ export function createConsult(h) {
     if (!view || view.state === 'booked' || view.state === 'awaiting') {
       if (view && view.invite.state === 'sent') {
         const link = MEET.test(view.invite.meet) ? view.invite.meet : '';
-        return `<p>Google Meet-ийн урилгыг ${mailText()} хаяг руу илгээлээ. Захидал ${SENDER} хаягаас ирнэ — олдохгүй бол Spam хавтсаа шалгана уу.</p>
+        return `<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
           ${link ? `<p><a class="btn btn--primary btn--sm" href="${esc(link)}" target="_blank" rel="noopener">Google Meet-ээр орох</a></p><p class="ub__hint">Товлосон цагт энэ товчоор эсвэл урилгаараа орно.</p>` : ''}`;
       }
       return late() ? `<p>Google Meet-ийн урилга удахгүй ${mailText()} хаягаар очно. 15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.</p>`

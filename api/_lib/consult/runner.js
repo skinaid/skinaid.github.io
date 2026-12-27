@@ -8,29 +8,37 @@
  *   2. Календарийн тэмдэглэлийн id = захиалгаас тооцсон, тогтмол — давтсан илгээлт шинэ тэмдэглэл үүсгэхгүй.
  *   3. Урьд нэг ч удаа оролдсон бол ЭХЛЭЭД Google-ээс уншина: тэмдэглэл хүссэн баримттай (`sig`) таарвал юу ч илгээхгүй.
  *   4. Үр дүн нь тодорхойгүй (хариу ирээгүй) бол түрээс дуустал хүлээгээд 3-р алхмаар үргэлжилнэ.
+ * Урилгын ЗАХИДАЛ (flow.js planLetter) мөн түрээстэй, гэхдээ явсан эсэхийг нь Google-ээс асуух боломжгүй (зөвшөөрөл = зөвхөн илгээх) тул
+ * тодорхойгүй үлдсэнийг дахин явуулахгүй.
  *
  * Лог = тогтмол мессеж + код. Нэр, хаяг, утас, холбоос, захиалгын дугаар логлохгүй.
  */
 import { isConsultService } from '../../../assets/js/consult-rules.js';
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
-  canFix, decide, eventId, isOver, LEASE_MS, MAX_EMAIL_FIXES, NO_INVITE, planInvite, purgeAt, readConsult, retryDelay, schedule, wantedInvite,
+  canFix, claimLetter, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
+  readConsult, retryDelay, schedule, wantedInvite, wantedLetter,
 } from './flow.js';
 import { GoogleError, googleCode, refusedByGoogle } from './google-http.js';
+import { inviteMail } from './invite-mail.js';
 import { noticesByRev } from './settings.js';
-import { inviteDescription, inviteTitle, visitMail } from './texts.js';
+import { inviteDescription, inviteTitle } from './texts.js';
 
 /** UB Beauty-ээс саяхан (энэ хугацаанд) уншсан бол дахин уншихгүй: хөтөч төлөвөө хэдэн секунд тутам асуудаг */
 export const UB_FRESH_MS = 3_000;
 /** Хуучин тэмдэглэлийг календариас арилгаж чадахгүй бол энэ хугацаанд өдөр бүр оролдоод, дараа нь манай санг ямар ч байсан устгана */
 export const PURGE_GRACE_MS = 14 * 86_400_000;
-/** Админаас нэг үзлэгт илгээх холбоосын захидлын дээд тоо, завсар */
+/** Админ нэг үзлэгийн урилгын захидлыг дахин илгээх дээд тоо, завсар */
 export const MAX_MAILS = 5;
 export const MAIL_GAP_MS = 60_000;
 const DAY = 86_400_000;
-/** Захидал явуулдаггүй алхмууд; хүсэлт эхэлснээс хойш энэ хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ (функцийн хугацаа 30 с) */
-const LIGHT = new Set(['meet', 'access']);
+/**
+ * Урилга явсны дараа НЭГ хүсэлтэд үргэлжлүүлэн хийж болох алхмууд: Meet холбоос, хоёр захидал, нээлттэй болгох. Хүсэлт эхэлснээс хойш энэ
+ * хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ (функцийн хугацаа 30 с, Google-ийн нэг хүсэлт 12 с хүртэл).
+ */
+const LIGHT = new Set(['meet', 'letter', 'access']);
 const LIGHT_BUDGET_MS = 15_000;
+const MAX_STEPS = 6;
 
 const conflict = (e) => Boolean(e && e.isPrecondition);
 const LINKLESS = new Set(['not_configured', 'not_connected', 'reconnect']);
@@ -58,15 +66,15 @@ export function createRunner(deps) {
   });
   /** Зөвхөн «хэзээ шалгасан» ялгаатай юу — тэгвэл бичихгүй (хөтөч төлбөр хүлээхдээ хэдэн секунд тутам асуудаг) */
   const facts = (c) => JSON.stringify({ ...stateFields(c), ub: { ...c.ub, at: 0 }, nextAt: 0, purgeAt: 0 });
+  /** Үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр (дараа нь тохиргоонд өөрчилсөн ч энэ үзлэгт хэвээр) */
+  const agreed = (c) => (c.consent.refund && c.consent.reschedule ? { refund: c.consent.refund, reschedule: c.consent.reschedule } : undefined);
   const eventFacts = (c, want) => ({
     title: inviteTitle(),
-    description: inviteDescription({
-      customerName: `${c.lastName} ${c.firstName}`, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs,
-      // Үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр (дараа нь тохиргоонд өөрчилсөн ч энэ үзлэгт хэвээр)
-      notices: c.consent.refund && c.consent.reschedule ? { refund: c.consent.refund, reschedule: c.consent.reschedule } : undefined,
-    }),
+    description: inviteDescription({ customerName: `${c.lastName} ${c.firstName}`, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, notices: agreed(c) }),
     startMs: c.startMs, endMs: c.endMs, guests: want.guests, sig: want.sig,
   });
+  /** Google-ийн холболт өөрөө тасарсан (эзэмшигч дахин холбох ёстой) — тэр хүртэл ойр ойрхон оролдоно */
+  const broken = (e) => e instanceof GoogleError && (LINKLESS.has(e.kind) || e.status === 401);
   /** «Илгээж байна» тэмдэг. Үр дүн нь тодорхойгүй болбол зочдод хуучин, шинэ хоёр цагийн аль нь ч очсон байж болно → хожуу нь `at` */
   const claim = ({ inv, startMs }, op) => ({
     ...inv, state: 'sending', gen: inv.gen || 1, tries: inv.tries + 1, leaseUntil: now() + LEASE_MS, nextTry: 0, at: op === 'sync' ? Math.max(inv.at, startMs) : inv.at,
@@ -76,7 +84,7 @@ export function createRunner(deps) {
   async function sync(c, want, first, startedAt) {
     let inv = c.inv;
     const facts = eventFacts(c, want);
-    const next = async () => { inv = { ...inv, gen: inv.gen + 1 }; await store.putInvite(c.id, inv); };
+    const next = async () => { inv = { ...inv, gen: inv.gen + 1 }; await store.putResult(c.id, { inv }); };
     const insert = () => { const id = eventId(c.id, inv.gen); return calendar.insert(buildConsultEvent({ id, requestId: id, kind: 'visit', ...facts }), { startedAt }); };
     /** Google-д байгаа тэмдэглэл → Meet (хэрэгтэй бол өөрчилнө); байхгүй / цуцлагдсан бол null */
     const settle = async () => {
@@ -131,35 +139,69 @@ export function createRunner(deps) {
       const cur = await store.get(c.id);
       const last = cur ? cur.c.inv : inv;
       if (e instanceof GoogleError && !refusedByGoogle(e)) return { ...last, state: 'sending', err: code, nextTry: last.leaseUntil };
-      const broken = e instanceof GoogleError && (LINKLESS.has(e.kind) || e.status === 401);
-      return { ...last, state: 'failed', err: code, leaseUntil: 0, nextTry: now() + retryDelay(last.tries, broken) };
+      return { ...last, state: 'failed', err: code, leaseUntil: 0, nextTry: now() + retryDelay(last.tries, broken(e)) };
     }
   }
 
   /**
-   * Урилгын үр дүнг бичиж, дараагийн алхмыг төлөвлөнө — баримтыг ДАХИН уншиж: илгээж байх хооронд үйлчлүүлэгч и-мэйлээ зассан,
-   * цаг шилжсэн байж болно (тэгвэл дараагийн ажил шууд товлогдоно).
-   * @param {object|null} light түрээсгүй хөнгөн алхмын (meet, access) эхэлсэн үеийн урилга: энэ хооронд өөр ажил урилгад гар хүрсэн
-   *   бол үр дүнг ХАЯНА — түүний «илгээж байна» тэмдгийг дарвал гурав дахь ажил давхар илгээнэ
-   * @returns {Promise<{ c: object, then: ReturnType<typeof planInvite> } | null>} null = баримт устсан
+   * Түрээслэсэн (claimLetter) захидлыг илгээж, шинэ төлвийг нь буцаана. Google-ийн алдаа шидэхгүй.
+   * @param {{ who: 'customer'|'doctor', want: { to: string }, kind: string, was?: number, newDoctor?: boolean }} op
+   * @returns {Promise<{ letter: object, error?: GoogleError }>}
    */
-  async function record(id, inv, settings, light) {
+  async function post(c, op) {
+    const claimed = c[LETTERS[op.who]];
+    try {
+      const mail = inviteMail({
+        to: op.who, kind: op.kind, was: op.was, newDoctor: op.newDoctor, lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName,
+        startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet, paid: c.ub.pay === 'paid', notices: agreed(c),
+      });
+      await mailer.send({ to: op.want.to, ...mail });
+      return { letter: letterSent(claimed, now()) };
+    } catch (e) {
+      if (!(e instanceof GoogleError) && !(e instanceof TypeError)) throw e;
+      const code = e instanceof GoogleError ? googleCode(e) : 'internal';
+      log(`[consult] захидал: амжилтгүй (${code})`);
+      // Алдаатай ХАРИУ ирсэн (4xx, 5xx) эсвэл хүсэлт гараагүй = яваагүй → дахин оролдоно. Хариу ирээгүй = явсан байж болно
+      const refused = e instanceof TypeError || e.kind === 'http' || refusedByGoogle(e);
+      return { letter: refused ? letterRefused(claimed, code, broken(e), now()) : letterUnsure(claimed), error: e };
+    }
+  }
+
+  /**
+   * Алхмын үр дүнг (`patch` = урилга эсвэл нэг захидлын талбар) бичиж, дараагийнхыг төлөвлөнө — баримтыг ДАХИН уншиж: илгээж байх
+   * хооронд үйлчлүүлэгч и-мэйлээ зассан, цаг шилжсэн байж болно (тэгвэл дараагийн ажил шууд товлогдоно).
+   * @param {{ light: object|null, more: boolean }} o
+   *   light = түрээсгүй хөнгөн алхмын (meet, access) эхэлсэн үеийн урилга: энэ хооронд өөр ажил урилгад гар хүрсэн бол үр дүнг ХАЯНА —
+   *           түүний «илгээж байна» тэмдгийг дарвал гурав дахь ажил давхар илгээнэ
+   *   more  = энэ хүсэлтэд дараагийн хөнгөн алхмыг үргэлжлүүлэх хугацаа байгаа; захидал бол түрээсийг нь ЭНЭ бичилтээр авна
+   * @returns {Promise<{ c: object, go: ReturnType<typeof planNext> | null } | null>} go = шууд үргэлжлүүлэх алхам; null = баримт устсан
+   */
+  async function record(id, patch, settings, { light, more }) {
     for (let i = 0; ; i += 1) {
       const cur = await store.get(id);
       if (!cur) return null;
-      if (light && (cur.c.inv.state !== 'sent' || cur.c.inv.gen !== light.gen || cur.c.inv.sig !== light.sig)) return { c: cur.c, then: { op: 'none' } };
-      const after = { ...cur.c, inv };
-      const then = planInvite(after, settings, now());
+      if (light && (cur.c.inv.state !== 'sent' || cur.c.inv.gen !== light.gen || cur.c.inv.sig !== light.sig)) return { c: cur.c, go: null };
+      const fields = { ...patch };
+      let after = { ...cur.c, ...patch };
+      const then = planNext(after, settings, now());
+      const go = more && LIGHT.has(then.op) ? then : null;
+      let at = then.op === 'wait' ? then.at : now();
+      if (go && go.op === 'letter') {
+        const key = LETTERS[go.who];
+        fields[key] = claimLetter(after[key], after, go.want, now());
+        at = fields[key].leaseUntil;
+      }
       const base = schedule(after, now()).nextAt;
-      after.nextAt = then.op === 'none' ? base : Math.min(base, then.op === 'wait' ? then.at : now());
+      fields.nextAt = then.op === 'none' ? base : Math.min(base, at);
+      after = { ...after, ...fields };
       try {
-        await store.put(id, { inv, nextAt: after.nextAt }, cur.updateTime);
-        return { c: after, then };
+        await store.put(id, fields, cur.updateTime);
+        return { c: after, go };
       } catch (e) {
         if (e && e.isNotFound) return null;
         if (!conflict(e)) throw e;
         // Байнга өөрчлөгдөж байвал (бараг боломжгүй) үр дүнг ямар ч байсан бичээд, шалгагчид шууд дахин өгнө
-        if (i >= 4) { await store.putInvite(id, inv, { nextAt: now() }); return { c: after, then: { op: 'none' } }; }
+        if (i >= 4) { await store.putResult(id, { ...patch, nextAt: now() }); return { c: { ...cur.c, ...patch }, go: null }; }
       }
     }
   }
@@ -197,7 +239,7 @@ export function createRunner(deps) {
    * @param {string} id
    * @param {{ startedAt?: number, force?: boolean, ver?: number }} [opts]
    *   force = админ «Одоо шалгах»: UB Beauty-ээс заавал уншина (аль эрт дууссан үзлэгийг ч), дахин оролдох завсрыг үл тооно (түрээсийг
-   *           БИШ), урилга календарьт байгаа эсэхийг мөн тулгана
+   *           БИШ; урилга, захидал хоёуланд), урилга календарьт байгаа эсэхийг мөн тулгана
    *   ver   = үйлчлүүлэгчийн түлхүүрийн хувилбар: баримтынхтай зөрвөл «бүртгэл алга»
    * @returns {Promise<{ c: ReturnType<typeof readConsult>, settings: any } | null>} null = бүртгэл алга
    */
@@ -218,27 +260,39 @@ export function createRunner(deps) {
       return null;
     }
     if (opts.force) {
-      next = { ...next, inv: { ...next.inv, nextTry: 0, checks: 0 } };
+      const retry = (l) => ({ ...l, fail: { ...l.fail, next: 0 } });
+      next = { ...next, inv: { ...next.inv, nextTry: 0, checks: 0 }, letterCustomer: retry(next.letterCustomer), letterDoctor: retry(next.letterDoctor) };
       // Хүн календариас гараар устгасан урилгыг (манай санд «илгээсэн» хэвээр) дахин илгээнэ
       if (next.inv.state === 'sent' && wantedInvite(next, settings, now()) && await lost(next)) next.inv = { ...next.inv, sig: '' };
     }
-    let plan = planInvite(next, settings, now());
-    if (plan.op === 'sync') {
-      // Илгээхийн өмнө тохиргоог ШИНЭЭР уншина: өөр instance-ийн 15 секундын хуучин хуулбар дөнгөж сольсон эмчийн хаягийг буцааж болохгүй
+    let plan = planNext(next, settings, now());
+    if (plan.op !== 'none' && plan.op !== 'wait') {
+      // Ажлын өмнө тохиргоог ШИНЭЭР уншина: өөр instance-ийн 15 секундын хуучин хуулбар дөнгөж сольсон эмчийн хаягийг буцааж болохгүй
       settings = await store.settings(true);
-      plan = planInvite(next, settings, now());
+      plan = planNext(next, settings, now());
     }
-    const send = plan.op === 'sync' || plan.op === 'cancel';
     const first = next.inv.gen === 0;
-    if (send) next = { ...next, inv: claim(next, plan.op) };
+    // Хүнд хүрэх ажил бүрийн түрээс
+    let lease = 0;
+    const claimed = {};
+    if (plan.op === 'sync' || plan.op === 'cancel') {
+      claimed.inv = claim(next, plan.op);
+      lease = claimed.inv.leaseUntil;
+    } else if (plan.op === 'letter') {
+      const key = LETTERS[plan.who];
+      claimed[key] = claimLetter(next[key], next, plan.want, now());
+      lease = claimed[key].leaseUntil;
+    }
+    next = { ...next, ...claimed };
     next = { ...next, ...schedule(next, now()) };
     // Ажил дундаа тасарвал (функц унтарсан) түрээс дуусмагц шалгагч үргэлжлүүлнэ
-    const soon = send ? next.inv.leaseUntil : plan.op === 'wait' ? plan.at : 0;
+    const soon = lease || (plan.op === 'wait' ? plan.at : 0);
     if (soon) next.nextAt = Math.min(next.nextAt, soon);
 
-    if (send || opts.force || c.nextAt <= now() || facts(next) !== facts(c)) {
+    if (lease || opts.force || c.nextAt <= now() || facts(next) !== facts(c)) {
+      const all = { inv: next.inv, letterCustomer: next.letterCustomer, letterDoctor: next.letterDoctor };
       try {
-        await store.put(id, { ...stateFields(next), ...(send || opts.force ? { inv: next.inv } : {}) }, updateTime);
+        await store.put(id, { ...stateFields(next), ...(opts.force ? all : claimed) }, updateTime);
       } catch (e) {
         if (!conflict(e)) throw e;
         // Өөр ажил түрүүлж өөрчилсөн: түүнийг нь гүйцээг, одоогийн байдлыг л буцаана
@@ -246,14 +300,16 @@ export function createRunner(deps) {
         return cur ? { c: cur.c, settings } : null;
       }
     }
-    let op = plan;
-    for (let step = 0; op.op !== 'none' && op.op !== 'wait'; step += 1) {
-      const done = await record(id, await act(next, op, first, startedAt), settings, LIGHT.has(op.op) ? next.inv : null);
+    let op = plan.op === 'none' || plan.op === 'wait' ? null : plan;
+    for (let step = 1; op; step += 1) {
+      const patch = op.op === 'letter' ? { [LETTERS[op.who]]: (await post(next, op)).letter } : { inv: await act(next, op, first, startedAt) };
+      // Урилга дахин өөрчлөгдөх (шинэ цаг, хаяг) бол шинэ түрээс хэрэгтэй → дараагийн удаа
+      const done = await record(id, patch, settings, {
+        light: op.op === 'meet' || op.op === 'access' ? next.inv : null, more: step < MAX_STEPS && now() - startedAt <= LIGHT_BUDGET_MS,
+      });
       if (!done) return null;
       next = done.c;
-      // Урилга явсны дараах хөнгөн алхмуудыг (Meet холбоос, нээлттэй болгох) хугацаа байвал шууд хийнэ; шинэ илгээлт = шинэ түрээс → дараагийн удаа
-      if (step >= 2 || !LIGHT.has(done.then.op) || now() - startedAt > LIGHT_BUDGET_MS) break;
-      op = done.then;
+      op = done.go;
     }
     return { c: next, settings };
   }
@@ -323,8 +379,8 @@ export function createRunner(deps) {
   }
 
   /**
-   * Админ «Дахин илгээх»: урилга хараахан яваагүй / хуучирсан бол түүнийг илгээнэ (`how: 'invite'`); явсан бол Google ижил урилгыг
-   * дахин илгээдэггүй тул Meet холбоостой өөрийн захидлыг үйлчлүүлэгчид явуулна (`how: 'mail'`).
+   * Админ «Дахин илгээх»: урилга, захидлын аль нэг нь хараахан яваагүй / хуучирсан бол түүнийг илгээнэ (`how: 'invite'`); хоёулаа явсан бол
+   * Google ижил урилгыг дахин илгээдэггүй тул урилгын захидлыг үйлчлүүлэгчид дахин явуулна (`how: 'mail'`). Google-ийн алдааг шиднэ.
    */
   async function resend(id, opts = {}) {
     const before = await store.get(id);
@@ -332,22 +388,28 @@ export function createRunner(deps) {
     if (before.c.state !== 'booked' || before.c.endMs <= now()) return { error: 'closed' };
     const r = await advance(id, { startedAt: opts.startedAt, force: true });
     if (!r) return { error: 'not_found' };
-    if (r.c.inv.sentAt > before.c.inv.sentAt) return { ...r, how: 'invite' };
-    if (r.c.state !== 'booked' || r.c.inv.state !== 'sent' || !r.c.inv.meet) return { ...r, how: 'none' };
+    const fresh = (c) => c.inv.sentAt > before.c.inv.sentAt || (c.letterCustomer.state === 'sent' && c.letterCustomer.at > before.c.letterCustomer.at);
+    if (fresh(r.c)) return { ...r, how: 'invite' };
     const got = await store.get(id);
     if (!got) return { error: 'not_found' };
     const { c } = got;
+    const want = wantedLetter(c, r.settings, 'customer', now());
+    if (!want) return { ...r, c, how: 'none' };
     if (c.mails >= MAX_MAILS) return { error: 'too_many' };
     if (now() - c.mailAt < MAIL_GAP_MS) return { error: 'too_soon' };
-    // Захидлыг давхардахаас хамгаалах тэмдэг Google-д байхгүй: илгээхийн ӨМНӨ тоолно, автоматаар ДАХИН ОРОЛДОХГҮЙ
+    if (c.letterCustomer.leaseUntil > now()) return { error: 'busy' };
+    // Илгээхийн ӨМНӨ тоолно: давхардахаас хамгаалах тэмдэг Google-д байхгүй
+    const claimed = { ...c, mails: c.mails + 1, mailAt: now(), letterCustomer: claimLetter(c.letterCustomer, c, want, now()) };
     try {
-      await store.put(id, { mails: c.mails + 1, mailAt: now() }, got.updateTime);
+      await store.put(id, { mails: claimed.mails, mailAt: claimed.mailAt, letterCustomer: claimed.letterCustomer }, got.updateTime);
     } catch (e) {
       if (!conflict(e)) throw e;
       return { error: 'busy' };
     }
-    await mailer.send({ to: c.email, ...visitMail({ firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, link: c.inv.meet }) });
-    return { c: { ...c, mails: c.mails + 1, mailAt: now() }, settings: r.settings, how: 'mail' };
+    const { letter, error } = await post(claimed, { who: 'customer', want, kind: 'again' });
+    await store.putResult(id, { letterCustomer: letter });
+    if (error) throw error;
+    return { c: { ...claimed, letterCustomer: letter }, settings: r.settings, how: 'mail' };
   }
 
   return { advance, start, fixEmail, resend };

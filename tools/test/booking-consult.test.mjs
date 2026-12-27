@@ -198,7 +198,7 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   e.fub.pay(bid(1));
   await p.poll();
   assert.match(p.done(), /Төлбөр төлөгдөж, таны онлайн үзлэг 1-р сарын 10 \(Ням\) 13:00-д баталгаажлаа\./);
-  assert.match(p.done(), /урилгыг bold@example\.com хаяг руу илгээлээ\. Захидал sales\.skinaid@gmail\.com хаягаас ирнэ — олдохгүй бол Spam/);
+  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ\. sales\.skinaid@gmail\.com хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга\. Холбоос нь ижил\. Олдохгүй бол Spam/);
   assert.ok(!/Хаяг: Тэнгис|Таныг хүлээж байна/.test(p.done()), 'эмнэлгийн байрны хаяг онлайн үзлэгт хэрэггүй');
   const a = p.$('#ub-done a[target="_blank"]');
   assert.match(a.href, /^https:\/\/meet\.google\.com\//);
@@ -452,7 +452,7 @@ test('«И-мэйл засах»: төлөхөөс өмнө ч, дараа ч; E
   assert.match(p.text('[data-cs-note]'), /zuv@gmail\.com гэж бичих гэсэн үү/);
   p.$('#cs-email').value = 'zuv@gmail.com';
   await p.click('[data-cs-save]');
-  assert.match(p.done(), /урилгыг zuv@gmail\.com хаяг руу илгээлээ/);
+  assert.match(p.done(), /Урилгыг zuv@gmail\.com хаяг руу илгээлээ/);
   assert.deepEqual(e.g.invitations.slice(1).map((x) => [x.kind, x.to]), [['cancel', ['shine@example.org']], ['invite', ['zuv@gmail.com']]]);
   await p.click('[data-cs-edit]');
   p.$('#cs-email').value = 'gurav@example.org';
@@ -473,7 +473,7 @@ test('хаягаа бичиж БАЙХАД төлбөр орсон, урилга
   p.type('#cs-email', 'shine@exam');
   e.fub.pay(bid(1));
   await p.poll();
-  assert.match(p.done(), /онлайн үзлэг .* баталгаажлаа.*урилгыг bold@example\.com хаяг руу илгээлээ/);
+  assert.match(p.done(), /онлайн үзлэг .* баталгаажлаа.*Урилгыг bold@example\.com хаяг руу илгээлээ/);
   assert.equal(p.$('#cs-email').value, 'shine@exam');
   p.type('#cs-email', 'shine@example.org');
   // Хадгалж байх агшинд: давхар дарахад нэг л хүсэлт, талбар түгжигдэнэ
@@ -486,7 +486,7 @@ test('хаягаа бичиж БАЙХАД төлбөр орсон, урилга
   assert.equal(p.consultCalls.filter((c) => c.action === 'fix-email').length, 1);
   go();
   await flush();
-  assert.match(p.done(), /урилгыг shine@example\.org хаяг руу илгээлээ/);
+  assert.match(p.done(), /Урилгыг shine@example\.org хаяг руу илгээлээ/);
   assert.equal(p.$('#cs-email'), null);
   assert.equal(p.d.activeElement, p.$('[data-cs-edit]'));
   assert.deepEqual(e.g.invitations.map((x) => [x.kind, x.to[0]]), [['invite', GUEST.email], ['cancel', GUEST.email], ['invite', 'shine@example.org']]);
@@ -503,7 +503,7 @@ test('хаягаа бичиж БАЙХАД төлбөр орсон, урилга
   assert.equal(q.$('[data-cs-save]').disabled, true);
   go();
   await flush();
-  assert.match(q.done(), /урилгыг shine@example\.org хаяг руу илгээлээ/);
+  assert.match(q.done(), /Урилгыг shine@example\.org хаяг руу илгээлээ/);
   // Байдал нь шинэчлэгдэхэд бичиж буй талбар дахин зурагдахгүй (утсан дээр гар хаагдахгүй)
   const g = await consultEnv();
   const r = await booked(t, g);
@@ -626,13 +626,13 @@ test('байдал асуух давталт нэг л байна: таб сол
   await e.connect();
   await e.runner.fixEmail(bid(1), 'zassan@example.org', { admin: true });
   await p.wait(20000);
-  assert.match(p.done(), /урилгыг z•••@example\.org хаяг руу илгээлээ/);
+  assert.match(p.done(), /Урилгыг z•••@example\.org хаяг руу илгээлээ/);
   await p.click('[data-cs-edit]');
   assert.equal(p.$('#cs-email').value, '', 'далдалсан хаягийг засварлуулахгүй');
   // Анх бичсэн хаягаа буцааж тавих нь жинхэнэ өөрчлөлт
   p.type('#cs-email', GUEST.email);
   await p.click('[data-cs-save]');
-  assert.match(p.done(), /урилгыг bold@example\.com хаяг руу илгээлээ/);
+  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ/);
   assert.equal(e.doc(bid(1)).email, GUEST.email);
 });
 
@@ -701,7 +701,7 @@ test('эмнэлэг цагийг гараар баталгаажуулдаг г
   assert.match(p.done(), /Хүсэлтийг хүлээн авлаа\..*Цаг баталгаажмагц Google Meet-ийн урилга bold@example\.com хаягаар очно/);
   e.fub.set(bid(1), { status: 'confirmed' });
   await p.wait(5000);
-  assert.match(p.done(), /урилгыг bold@example\.com хаяг руу илгээлээ/);
+  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ/);
   const b = await page(t, e, { hash: link(e) });
   await b.click('[data-cs-pick]');
   await b.choose();

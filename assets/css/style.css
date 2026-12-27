@@ -932,6 +932,7 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .ub__pay .ub__visit { margin: 0; }
 .ub__visit > div:empty { display: none; }
 .ub__visit .field { width: 100%; }
+.ub__visit p > .btn { margin-top: 6px; }
 .ub__next { margin-top: 12px; }
 .field .ub__alert { margin-top: 4px; overflow-wrap: anywhere; }
 @media (max-width: 640px) {

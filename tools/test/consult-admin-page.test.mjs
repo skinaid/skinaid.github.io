@@ -24,7 +24,9 @@ function wrap(name, src) {
 // core.js-ээс зөвхөн Firebase-ийн холболтыг орлуулна
 const core = read('core.js').replace(/^import .*$/gm, '').replace(/^const app = .*$/m, '').replace(/^attachAppCheck.*$/m, '')
   .replace(/^export const (auth|db) = .*$/gm, 'export const $1 = {};').replace(/^export \{ ADMIN_EMAILS \};$/m, `export const ADMIN_EMAILS = ['${ADMIN}'];`);
-const FILES = ['ui.js', 'lib.js', 'nav-icons.js', 'consult-api.js', 'consult-lib.js', 'm-consult-settings.js', 'm-consult-visits.js', 'm-consult.js', 'module-nav.js', 'admin.js'];
+const FILES = [
+  'ui.js', 'lib.js', 'nav-icons.js', 'consult-api.js', 'consult-lib.js', 'm-consult-settings.js', 'm-consult-visits.js', 'm-consult-preview.js', 'm-consult.js', 'module-nav.js', 'admin.js',
+];
 const SCRIPT = `(() => { const __m = window.__m; ${[wrap('core.js', core), ...FILES.map((f) => wrap(f, read(f)))].join('\n')} })();`;
 const flush = async (n = 60) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
 /** Тест өөрөө нээх хаалт: серверийн хариуг барихад */
@@ -61,7 +63,7 @@ async function admin(t, e) {
   w.clearTimeout = (id) => { waits.delete(id); };
   const handler = createConsultAdminHandler({
     google: e.google, calendar: e.calendar, mailer: e.mailer, fs: e.fs, meet: e.meet, visits: e.admin, now: e.now, log: () => {},
-    status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true }), verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
+    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true }), verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
   });
   w.fetch = async (url, init) => {
     assert.equal(url, '/api/consult-admin');
@@ -95,6 +97,8 @@ async function admin(t, e) {
   p.opened = () => p.$('#csVisitDetail')?.closest('[data-id]').dataset.id ?? '';
   p.act = (name) => p.click(`#csVisits [data-act="${name}"]`);
   p.fact = (name) => p.text(p.$$('#csVisitDetail dt').find((x) => x.textContent === name)?.nextElementSibling);
+  /** «SkinAid-ийн урилга» мөр: хүн бүр нэг мөр */
+  p.letters = () => p.$$('#csVisitDetail .cs-lines > span').map((x) => p.text(x).replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/, 'T'));
   p.note = () => [p.text('#csVisitNote'), ['ok', 'err'].find((k) => p.$('#csVisitNote').classList.contains(`is-${k}`)) ?? ''];
   p.dialog = () => (p.$('dialog[open]') ? p.text('#dlgTitle') : '');
   p.answer = (v) => p.click(`dialog[open] [data-v="${v}"]`);
@@ -158,7 +162,8 @@ test('«Дахин ачаалах»: нээлттэй дэлгэрэнгүй м�
   await e.pass(5 * MIN);
   await p.click('#csReload');
   assert.deepEqual([p.badges(2)[0], p.fact('Төлбөр')], ['Баталгаажсан', 'Төлсөн']);
-  assert.match(p.fact('Урилга'), /илгээсэн$/);
+  assert.match(p.fact('Google Calendar-ийн урилга'), /-д илгээсэн$/);
+  assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн']);
   assert.equal(p.$('#cs-visit-email').value, 'hagas@bichsen', 'бичиж байсан хаяг алга болохгүй');
   await p.act('email-cancel');
   // Үйлдэл явж байхад дарсан: дуусмагц уншина
@@ -237,7 +242,7 @@ test('гарахад нээлттэй цонх хаагдаж, үйлчлүүл�
   await p.act('resend');
   await p.answer('ok');
   await p.tick(60);
-  assert.match(p.note()[0], /захидлыг bold@example\.com хаяг руу илгээлээ/);
+  assert.equal(p.note()[0], 'SkinAid-ийн урилгыг bold@example.com хаяг руу дахин илгээлээ.');
   await p.act('email');
   p.type('#cs-visit-email', 'shine@example.org');
   await p.submit('.cs-edit');
@@ -278,4 +283,79 @@ test('тохиргоо хадгалсны хариу алдагдсан: «ха�
   assert.equal(p.dialog(), 'Хадгалаагүй өөрчлөлтийг хаях уу?');
   await p.answer('ok');
   assert.deepEqual([p.$('#cs-notice-h').value, p.$('[data-nav="consult"]').classList.contains('has-dirty')], ['6', false]);
+});
+
+test('дэлгэрэнгүй: загвартай урилга яваагүй / очсон эсэх нь тодорхойгүй бол тэр чигээр нь хэлнэ, анхааруулга нь «Урилга дахин илгээх»-ээр арилна', async (t) => {
+  const e = await consultEnv();
+  await e.register(bid(1));
+  await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
+  e.fub.pay(bid(1));
+  e.g.failNext.push({ match: (u) => u.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  await e.pass(5 * MIN);
+  await e.pass(5 * MIN);
+  const p = await admin(t, e);
+  await p.open(2);
+  assert.deepEqual([p.fact('SkinAid-ийн урилга'), p.letters()], ['', []], 'төлөөгүй: мөр гарахгүй');
+  await p.open(1);
+  assert.match(p.fact('Google Calendar-ийн урилга'), /-д илгээсэн$/);
+  assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн, очсон эсэх тодорхойгүй', 'Эмчид: T-д илгээсэн']);
+  assert.match(p.fact('SkinAid-ийн урилга'), /^Үйлчлүүлэгчид: /);
+  assert.match(p.text(p.row(1)), /үйлчлүүлэгчид очсон эсэх тодорхойгүй\. .*«Урилга дахин илгээх» дарна уу\./);
+  await p.act('resend');
+  assert.equal(p.text('#dlgBody'), 'Бат Болд: bold@example.com хаяг руу Google Meet холбоостой урилга очно.');
+  await p.answer('ok');
+  assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн']);
+  assert.ok(!/тодорхойгүй/.test(p.text(p.row(1))));
+});
+
+test('«Урилгын загвар»: нээхэд л уншина; гурван захидал, календарийн бичвэр; хадгалсан мэдэгдэл шууд орно; уншигдахгүй бол хэлж дахин оролдуулна; гарахад цэвэр', async (t) => {
+  const e = await world();
+  const p = await admin(t, e);
+  const box = p.$('#csPreview');
+  // jsdom `toggle` үйл явдлыг хожуу (таймераар) өгдөг: flush дангаараа заримдаа түрүүлдэг
+  const toggle = async (open) => { const fired = new Promise((r) => box.addEventListener('toggle', r, { once: true })); box.open = open; await fired; await flush(); };
+  const mail = () => p.$('#csPreviewMail').getAttribute('srcdoc') ?? '';
+  assert.deepEqual([p.count('preview'), mail(), p.$('#csPreviewBody').hidden], [0, '', true]);
+  await toggle(true);
+  assert.deepEqual([p.count('preview'), p.$('#csPreviewBody').hidden, p.text('#csPreviewMsg')], [1, false, '']);
+  assert.match(p.text('#csPreviewSubject'), /^Онлайн үзлэгийн урилга: 1-р сарын 11, 14:00$/);
+  assert.ok(mail().includes('Сайн байна уу,&nbsp;Сараа?') && mail().includes('data:image/png;base64,') && !/ТУРШИЛТ|cid:/.test(mail()));
+  assert.equal(p.text('#csPreviewTitle'), 'SkinAid — Онлайн үзлэг');
+  assert.match(p.text('#csPreviewText'), /Үйлчлүүлэгч: Жишээ Сараа/);
+  for (const [key, subject] of [['doctor', /^Онлайн үзлэг товлогдлоо: /], ['moved', /^Цаг өөрчлөгдлөө: /], ['customer', /^Онлайн үзлэгийн урилга: /]]) {
+    await p.click(`[data-cs-mail="${key}"]`);
+    assert.match(p.text('#csPreviewSubject'), subject);
+    assert.deepEqual(p.$$('[data-cs-mail][aria-pressed="true"]').map((b) => b.dataset.csMail), [key]);
+  }
+  await p.click('[data-cs-device="desktop"]');
+  assert.deepEqual([p.$('#csPreviewMail').classList.contains('is-phone'), p.$('[data-cs-device="desktop"]').getAttribute('aria-pressed')], [false, 'true']);
+  await p.click('[data-cs-device="phone"]');
+  assert.ok(p.$('#csPreviewMail').classList.contains('is-phone'));
+  assert.equal(p.count('preview'), 1, 'сонголт солиход дахин уншихгүй');
+  // Тохиргоонд хадгалсан мэдэгдэл загварт шууд харагдана
+  p.type('#cs-refund', 'Төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана, өөр тохиолдолд буцаахгүй.');
+  await p.submit('#csSettingsForm');
+  assert.equal(p.text('#csSetStatus'), 'Хадгалагдлаа.');
+  assert.ok(mail().includes('Төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана'));
+  // Уншигдахгүй бол: шалтгаан, «Дахин оролдох»; хуучин загвар үлдэхгүй
+  p.hold = (b) => (b.action === 'preview' ? new TypeError('offline') : null);
+  await p.click('#csReload');
+  assert.deepEqual([p.$('#csPreviewLoad').hidden, p.$('#csPreviewBody').hidden, mail()], [false, true, '']);
+  assert.match(p.text('#csPreviewLoadMsg'), /^Загварыг уншиж чадсангүй\. Сүлжээний алдаа/);
+  p.hold = null;
+  await p.click('#csPreviewRetry');
+  assert.deepEqual([p.$('#csPreviewLoad').hidden, p.$('#csPreviewBody').hidden], [true, false]);
+  // Хаалттай үед «Дахин ачаалах» уншихгүй; хүсэлт явж байхад гарсан бол хожуу хариу зурахгүй
+  await toggle(false);
+  const n = p.count('preview');
+  await p.click('#csReload');
+  assert.equal(p.count('preview'), n);
+  const slow = gate();
+  p.hold = (b) => (b.action === 'preview' ? slow.wait : null);
+  await toggle(true);
+  await p.signOut();
+  slow.open();
+  await flush();
+  assert.deepEqual([box.open, mail(), p.text('#csPreviewSubject'), p.text('#csPreviewText'), p.$('#csPreviewBody').hidden], [false, '', '', '', true]);
+  assert.equal(e.g.mails.length, 2, 'загвар харах нь юу ч илгээхгүй (хоёр нь захиалгынх)');
 });

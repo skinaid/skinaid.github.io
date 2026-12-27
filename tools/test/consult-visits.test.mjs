@@ -901,7 +901,7 @@ test('store: үзлэгийн id-ийн хэлбэр шалгагдана; ху�
   await assert.rejects(() => e.store.put(ID, { email: 'x' }, ''), TypeError);
   await e.store.touch(ID, 5);
   assert.equal(e.doc(ID), null, 'touch байхгүй баримт үүсгэхгүй');
-  await assert.rejects(() => e.store.putInvite(ID, {}), (x) => x.isNotFound === true);
+  await assert.rejects(() => e.store.putResult(ID, { inv: {} }), (x) => x.isNotFound === true);
   // Тохиргооны кэш: 15 секунд, шинэ instance шууд шинийг уншина
   assert.equal((await e.store.settings()).mode, 'test');
   e.setSettings({ mode: 'off' });

@@ -8,13 +8,18 @@
  *   lapsed    — төлөгдөлгүй цуцлагдсан (хугацаа дууссан)
  *   cancelled — баталгаажсаны / төлсний ДАРАА цуцлагдсан → урилгыг цуцална
  * Урилгын төлөв (`inv.state`): none · sending (илгээж буй / үр дүн нь тодорхойгүй) · sent · failed · cancelled.
+ * Урилга Google Calendar-аар очмогц (Meet холбоос нь бэлэн) ижил мэдээлэлтэй УРИЛГЫН ЗАХИДАЛ (invite-mail.js) үйлчлүүлэгч, эмч хоёрт тус
+ * тусдаа явна. Сүүлчийн захидлын төлөв (`letterCustomer.state`, `letterDoctor.state`): none · sending · sent · unsure (хариу ирээгүй:
+ * очсон байж болно); Google татгалзсан оролдлого тусдаа — `fail`.
  *
  * Гол зарчим:
  *   · Үнэний эх = UB Beauty. Хөтөч юу гэж хэлснээс үл хамаарна.
  *   · ЗӨВХӨН тодорхой хариугаар урагшилна: уншиж чадаагүй, захиалга олдоогүй (404) бол төлөвийг ӨӨРЧЛӨХГҮЙ — түлхүүр солигдох,
  *     түр саатал бүх үйлчлүүлэгчид «цуцлагдлаа» гэсэн захидал явуулах шалтгаан болох ёсгүй.
  *   · Урилга хэрэгтэй эсэхийг `sig` (цаг, эмч, хоёр хаяг) шийднэ: бичвэрийн загвар өөрчлөгдсөнөөс болж хуучин урилгууд дахин
- *     илгээгдэхгүй; цаг, эмч, хаяг өөрчлөгдвөл л шинэчилнэ.
+ *     илгээгдэхгүй; цаг, эмч, хаяг өөрчлөгдвөл л шинэчилнэ. Захидал ч ижил (хүлээн авагч тус бүрийн `sig`).
+ *   · Google захидлын давхардлыг таньдаггүй: очсон эсэх нь тодорхойгүй (`unsure`) захидлыг автоматаар ДАХИН явуулахгүй, админд
+ *     тэмдэглэнэ — календарийн урилга нь аль хэдийн очсон, админ «Дахин илгээх» дарж болно. Тодорхой татгалзсаныг л дахин оролдоно.
  */
 import { cleanEmail, isConsultService, maskEmail } from '../../../assets/js/consult-rules.js';
 import { sha256hex } from './crypto.js';
@@ -45,6 +50,10 @@ const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 
+/** Хүлээн авагч → баримтын талбар. Дараалал = илгээх дараалал */
+export const LETTERS = Object.freeze({ customer: 'letterCustomer', doctor: 'letterDoctor' });
+const LETTER = ['none', 'sending', 'sent', 'unsure'];
+
 export const NO_INVITE = Object.freeze({
   state: 'none', gen: 0, sig: '', at: 0, meet: '', sentAt: 0, tries: 0, err: '', nextTry: 0, leaseUntil: 0, checks: 0, access: '', accessErr: '',
 });
@@ -65,6 +74,29 @@ function readInvite(v) {
     checks: num(d.checks),
     access: d.access === 'open' ? 'open' : '',
     accessErr: str(d.accessErr, 80),
+  };
+}
+
+/** Хүнд хамгийн сүүлд ОЧСОН (эсвэл очсон байж болох) захидал */
+function readLast(v) {
+  const d = obj(v);
+  return {
+    state: LETTER.includes(d.state) ? d.state : 'none',
+    sig: str(d.sig, 64),
+    start: num(d.start),             // захидалд бичигдсэн эхлэх цаг,
+    doc: str(d.doc, 36),             //   эмч,
+    to: str(d.to, 24),               //   хаягийн баримт (хаягийг нь давхар хадгалахгүй)
+    at: num(d.at),
+  };
+}
+function readLetter(v) {
+  const d = obj(v);
+  const f = obj(d.fail);
+  return {
+    ...readLast(d),
+    leaseUntil: num(d.leaseUntil),
+    back: readLast(d.back),          // «sending» үед: үүнээс ӨМНӨХ захидал — Google татгалзвал түүн рүү буцна
+    fail: { sig: str(f.sig, 64), at: num(f.at), tries: num(f.tries), err: str(f.err, 80), next: num(f.next) },   // татгалзсан оролдлого
   };
 }
 
@@ -95,6 +127,8 @@ export function readConsult(id, data) {
     // at = сүүлд АМЖИЛТТАЙ уншсан; err, since = сүүлийн уншилт амжилтгүй болсон шалтгаан, хэзээнээс хойш тасралтгүй
     ub: { status: str(u.status, 30), pay: str(u.pay, 30), at: num(u.at), err: str(u.err, 20), since: num(u.since) },
     inv: readInvite(d.inv),
+    letterCustomer: readLetter(d.letterCustomer),
+    letterDoctor: readLetter(d.letterDoctor),
     createdAt: num(d.createdAt),
     bookedAt: num(d.bookedAt),
     cancelledAt: num(d.cancelledAt),
@@ -158,6 +192,87 @@ export function planInvite(c, settings, nowMs) {
   if (!inv.meet) return { op: 'meet' };
   if (settings.openMeet && inv.access !== 'open') return { op: 'access' };
   return { op: 'none' };
+}
+
+const mark = (v) => sha256hex(JSON.stringify(['consult-letter.v1', ...v])).slice(0, 24);
+/**
+ * Хүлээн авагчид очсон байх ёстой захидал. Календарийн урилга нь ЯГ одоогийн мэдээлэлтэй, Meet холбоостойгоо бэлэн болоогүй бол null.
+ * Нэгийнх нь өөрчлөлт нөгөөд нь захидал болохгүй: үйлчлүүлэгч хаягаа зассанд эмчид дахин бичихгүй.
+ */
+export function wantedLetter(c, settings, who, nowMs) {
+  const want = wantedInvite(c, settings, nowMs);
+  if (!want || c.inv.state !== 'sent' || c.inv.sig !== want.sig || !c.inv.meet) return null;
+  const to = who === 'doctor' ? want.guests[1] ?? '' : c.email;
+  if (!to) return null;
+  return { to, addr: mark(['addr', to]), sig: mark([who, c.startMs, c.endMs, who === 'doctor' ? '' : c.doctorId, to, c.inv.meet]) };
+}
+/** Сүүлчийн захидлын төлөв. Түрээс нь дууссан «sending» = ажил дундаа тасарсан: захидал явсан байж болно */
+export const letterState = (l, nowMs) => (l.state === 'sending' && l.leaseUntil <= nowMs ? 'unsure' : l.state);
+
+/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай харьцуулна; өөр хаяг = шинэ хүн */
+function letterKind(c, who, want) {
+  const l = c[LETTERS[who]];
+  if (!l.sig || l.to !== want.addr) return { kind: 'new' };
+  const newDoctor = who === 'customer' && l.doc !== c.doctorId;
+  if (l.start !== c.startMs) return { kind: 'moved', was: l.start, newDoctor };
+  return { kind: newDoctor ? 'doctor' : 'updated' };
+}
+
+/**
+ * Захидалтай холбоотой ДАРААГИЙН ажил: `letter` (`who`, `want`, хувилбар нь) — явуулна · wait — өөр ажил явуулж байна / дараа дахин
+ * оролдоно (`at`) · none. Нэг хүний захидал бүтэлгүйтсэн нь нөгөөгийнхийг саатуулахгүй.
+ */
+export function planLetter(c, settings, nowMs) {
+  let at = 0;
+  const wait = (t) => { at = at ? Math.min(at, t) : t; };
+  for (const who of Object.keys(LETTERS)) {
+    const want = wantedLetter(c, settings, who, nowMs);
+    const l = c[LETTERS[who]];
+    if (!want || (l.sig === want.sig && l.state !== 'sending')) continue;                    // хэрэггүй / энэ захидал аль хэдийн явсан
+    // Түрээс: өөр ажил илгээж байна; эсвэл өмнөх захидал Google талд ХОЖУУ явж болно — шинэ нь түүнээс түрүүлж очихгүй
+    if (l.leaseUntil > nowMs) wait(l.leaseUntil);
+    else if (l.sig === want.sig) continue;
+    else if (l.fail.sig === want.sig && l.fail.next > nowMs) wait(l.fail.next);
+    else return { op: 'letter', who, want, ...letterKind(c, who, want) };
+  }
+  return at ? { op: 'wait', at } : { op: 'none' };
+}
+
+/** Илгээхийн ӨМНӨХ тэмдэг. Энэ мөчөөс захидал «очсон байж болох»-д тооцогдоно: ажил дундаа тасарвал дахин явуулахгүй */
+export const claimLetter = (l, c, want, nowMs) => ({
+  state: 'sending', sig: want.sig, start: c.startMs, doc: c.doctorId, to: want.addr, at: nowMs, leaseUntil: nowMs + LEASE_MS,
+  back: { ...readLast(l), state: l.state === 'sending' ? 'unsure' : l.state }, fail: l.fail,
+});
+/** Google хүлээж авсан */
+export const letterSent = (l, nowMs) => readLetter({ ...readLast(l), state: 'sent', at: nowMs });
+/**
+ * Хариу ирээгүй. Яг энэ захидал өмнө нь ТОДОРХОЙ очсон байсан бол (админ дахин илгээсэн) тэр нь хүчинтэй хэвээр. Түрээс аль ч тохиолдолд
+ * үлдэнэ: захидал Google талд хожуу явж болох тул энэ хооронд цаг шилжвэл шинэ захидал түүнээс хойно очих ёстой.
+ */
+export const letterUnsure = (l) => readLetter({ ...(l.back.state === 'sent' && l.back.sig === l.sig ? l.back : { ...readLast(l), state: 'unsure' }), leaseUntil: l.leaseUntil });
+/** Google тодорхой татгалзсан: юу ч яваагүй → өмнөх захидал хүчинтэй хэвээр, завсарлаад дахин оролдоно */
+export function letterRefused(l, err, connection, nowMs) {
+  const tries = (l.fail.sig === l.sig ? l.fail.tries : 0) + 1;
+  return readLetter({ ...l.back, fail: { sig: l.sig, at: nowMs, tries, err, next: nowMs + retryDelay(tries, connection) } });
+}
+/** Админд: `failed` / `waiting` = одоогийн мэдээлэлтэй захидал хараахан яваагүй (өмнөх нь очсон байж болно) */
+export function letterView(c, settings, who, nowMs) {
+  const l = c[LETTERS[who]];
+  const want = wantedLetter(c, settings, who, nowMs);
+  if (!want || l.sig === want.sig) return { state: letterState(l, nowMs), at: l.at, err: '' };
+  return l.fail.sig === want.sig ? { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries } : { state: 'waiting', at: 0, err: '' };
+}
+
+/**
+ * Дараагийн НЭГ алхам: урилга, Meet холбоос → хоёр захидал → уулзалтыг нээлттэй болгох. Нэгнийх нь хүлээлт (дахин оролдох завсар)
+ * нөгөөг саатуулахгүй.
+ */
+export function planNext(c, settings, nowMs) {
+  const invite = planInvite(c, settings, nowMs);
+  if (invite.op === 'sync' || invite.op === 'cancel' || invite.op === 'meet') return invite;
+  const letter = planLetter(c, settings, nowMs);
+  if (letter.op === 'letter' || invite.op === 'none') return letter;
+  return letter.op === 'wait' && invite.op === 'wait' && letter.at < invite.at ? letter : invite;
 }
 
 /** Google татгалзсаны дараах завсар. Холболт тасарсан бол 5 минут тутам (эзэмшигч дахин холбомогц хуримтлагдсан урилга явна). */
@@ -226,6 +341,10 @@ export function flagsOf(c, settings, nowMs) {
     if (want && !want.doctor) f.push('doctor_email');
     if (current && !c.inv.meet && nowMs - c.inv.sentAt > 10 * MIN) f.push('no_meet');
     if (current && settings.openMeet && c.inv.access !== 'open' && c.inv.accessErr) f.push('meet_closed');
+    // Үйлчлүүлэгчийн урилгын захидал (календарийн урилга нь очсон тул яаралтай биш): дахин дахин татгалзсан / очсон эсэх тодорхойгүй
+    const letter = letterView(c, settings, 'customer', nowMs);
+    if (letter.state === 'failed' && letter.tries > 1) f.push('letter_failed');
+    if (letter.state === 'unsure') f.push('letter_unsure');
   }
   // Зочдод урилга очсон (`sig`) эсвэл очсон байж болзошгүй (`sending`) бол л: огт яваагүй урилгыг «цуцалж чадсангүй» гэхгүй
   if (ahead && c.state === 'cancelled' && (c.inv.sig || c.inv.state === 'sending') && c.inv.state !== 'cancelled' && c.inv.tries > 1) f.push('cancel_failed');

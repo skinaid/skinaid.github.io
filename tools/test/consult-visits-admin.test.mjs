@@ -92,7 +92,7 @@ test('visits, visit: жагсаалтад и-мэйл, утас алга; дэл
   assert.equal((await act(e, { action: 'visit-email', id: bid(1), email: 'буруу' })).body.error, 'bad_email');
 });
 
-test('visit-resend: урилга яваагүй бол урилгыг, явсан бол Meet холбоостой захидлыг ЗӨВХӨН үйлчлүүлэгчид; завсар, дээд тоо; төлөөгүй / өнгөрсөнд үгүй', async () => {
+test('visit-resend: урилга яваагүй бол урилгыг, явсан бол загвартай урилгыг ЗӨВХӨН үйлчлүүлэгчид; завсар, дээд тоо; төлөөгүй / өнгөрсөнд үгүй', async () => {
   const e = await consultEnv();
   await e.register(ID);
   assert.deepEqual((await act(e, { action: 'visit-resend', id: ID })).body, { ok: false, error: 'closed' }, 'төлөөгүй');
@@ -105,27 +105,28 @@ test('visit-resend: урилга яваагүй бол урилгыг, явса�
   e.clock.t += 1_000;
   let r = (await act(e, { action: 'visit-resend', id: ID })).body;
   assert.deepEqual([r.how, r.visit.invite], ['invite', 'sent'], 'завсар хүлээхгүй шууд илгээнэ');
-  assert.equal(e.g.invitations.length, 1);
+  assert.deepEqual([e.g.invitations.length, e.g.mails.map((m) => m.to)], [1, [GUEST.email, DOC1_MAIL]]);
+  assert.deepEqual(r.visit.letters, { customer: { state: 'sent', at: e.clock.t, err: '' }, doctor: { state: 'sent', at: e.clock.t, err: '' } });
   e.clock.t += 5_000;
   r = (await act(e, { action: 'visit-resend', id: ID })).body;
   assert.deepEqual([r.how, r.visit.mails], ['mail', 1]);
   assert.equal(e.g.invitations.length, 1, 'Google-ийн урилга давтагдахгүй');
-  assert.equal(e.g.mails.length, 1);
-  assert.equal(e.g.mails[0].to, GUEST.email);
-  const parts = e.g.mailParts(e.g.mails[0].mime);
-  assert.match(parts.subject, /^SkinAid: Онлайн үзлэгийн холбоос \(/);
+  assert.deepEqual(e.g.mails.slice(2).map((m) => m.to), [GUEST.email]);
+  const parts = e.g.mailParts(e.g.mails[2].mime);
+  assert.match(parts.subject, /^Онлайн үзлэгийн урилга: /);
+  assert.ok(parts['text/plain'].includes('Урилгыг танд дахин илгээж байна.'));
   assert.ok(parts['text/plain'].includes(e.doc(ID).inv.meet) && parts['text/html'].includes(e.doc(ID).inv.meet));
   assert.equal((await act(e, { action: 'visit-resend', id: ID })).body.error, 'too_soon');
   for (let i = 1; i < MAX_MAILS; i += 1) { e.clock.t += 2 * MIN; assert.equal((await act(e, { action: 'visit-resend', id: ID })).body.how, 'mail'); }
   e.clock.t += 2 * MIN;
-  assert.deepEqual([(await act(e, { action: 'visit-resend', id: ID })).status, e.g.mails.length], [429, MAX_MAILS]);
+  assert.deepEqual([(await act(e, { action: 'visit-resend', id: ID })).status, e.g.mails.length], [429, 2 + MAX_MAILS]);
   // Захидал Google-д татгалзагдвал тоологдсон хэвээр (давхар явуулахгүй), алдаа дээш гарна
   const f = await consultEnv();
   await booked(f);
   f.clock.t += MIN;
   f.g.failNext.push({ match: (u) => u.includes('gmail'), status: 500, body: {} });
   await assert.rejects(() => act(f, { action: 'visit-resend', id: ID }), (x) => x.name === 'GoogleError');
-  assert.deepEqual([f.doc(ID).mails, f.g.mails.length], [1, 0]);
+  assert.deepEqual([f.doc(ID).mails, f.g.mails.length, f.doc(ID).letterCustomer.state], [1, 2, 'sent']);
   f.clock.t = T0 + 3 * DAY;
   assert.equal((await act(f, { action: 'visit-resend', id: ID })).body.error, 'closed', 'өнгөрсөн үзлэг');
 });
@@ -152,7 +153,7 @@ test('admin-api: үйлдлүүд нэвтрэлтийн АРД; танигда�
   const seen = [];
   let allow = true;
   const handler = createConsultAdminHandler({
-    google: e.google, calendar: e.calendar, meet: e.meet, mailer: e.mailer, fs: e.fs, now: e.now, log: () => {}, status: () => ({}),
+    google: e.google, calendar: e.calendar, meet: e.meet, mailer: e.mailer, fs: e.fs, now: e.now, log: () => {}, status: () => ({}), settings: () => e.store.settings(true),
     visits: { handle: async (body, admin, startedAt) => { seen.push([body.action, admin.email, startedAt]); return { status: 418, body: { ok: false, error: 'x' } }; } },
     verifyIdToken: async () => { if (!allow) throw new Error('no'); return { email: ADMIN.email, uid: 'u' }; },
   });
