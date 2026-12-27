@@ -1,24 +1,26 @@
 /* ==========================================================================
    SKIN AID — admin.js (ES module, backoffice-ийн эхлэл)
    Google нэвтрэлт (allowlist) → модулиуд: Захиалга (realtime), Тохиргоо, Нүүр хуудас, Үйлчилгээ/Багц, Эмчилгээний хуудас,
-   Messenger AI.
+   Messenger AI, Онлайн үзлэг.
    Hash routing (#/bookings …), утсан дээр доод navigation bar, хадгалаагүй өөрчлөлтийн хамгаалалт (ui.js).
    Модулиуд: core.js (Firebase, туслах), ui.js (dialog, snackbar, save bar, алдааны хураангуй), lib.js (цэвэр функц),
-   m-bookings.js, m-settings.js, m-home.js, m-catalog.js, m-pages.js, m-messenger.js (+ messenger-lib.js).
+   m-bookings.js, m-settings.js, m-home.js, m-catalog.js, m-pages.js, m-messenger.js (+ messenger-lib.js),
+   m-consult.js (+ consult-lib.js; цэс рүү ороход л ачаална).
    ========================================================================== */
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
-import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=0c4177b0';
-import * as contentEditor from './m-content.js?v=1ecba166';
-import * as bookings from './m-bookings.js?v=106027d0';
-import * as settings from './m-settings.js?v=dfe98e2e';
-import * as home from './m-home.js?v=08f2675a';
-import * as catalog from './m-catalog.js?v=0a6613d2';
+import { ICON, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=00e79e4b';
+import * as contentEditor from './m-content.js?v=9446ae6a';
+import * as bookings from './m-bookings.js?v=0b1c8fec';
+import * as settings from './m-settings.js?v=6ac5af85';
+import * as home from './m-home.js?v=8abb3e9e';
+import * as catalog from './m-catalog.js?v=a3cd8e32';
 import { renderPages } from './m-pages.js?v=26a525a2';
-import * as messenger from './m-messenger.js?v=25b0c018';
+import * as messenger from './m-messenger.js?v=052b49ca';
+import * as consult from './m-consult.js?v=058ac361';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=5b78397c';
-import * as desk from './m-desk.js?v=26aee1ef';
+import * as desk from './m-desk.js?v=1adc7b5f';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
@@ -80,12 +82,13 @@ function teardown() {
   desk.reset();
   bookings.teardown();
   messenger.teardown();
+  consult.teardown();
   resetForms();   // хадгалах мөр нэвтрэх хуудсан дээр үлдэхгүй, дараагийн нэвтрэлт цэвэр эхэлнэ
   updateTitle({ view: '', newCount: 0 });
 }
 
-/* ---------- Hash routing: #/bookings, #/settings, #/home, #/catalog, #/pages, #/messenger ---------- */
-const VIEWS = ['desk', 'bookings', 'settings', 'home', 'catalog', 'pages', 'messenger'];
+/* ---------- Hash routing: #/bookings, #/settings, #/home, #/catalog, #/pages, #/messenger, #/consult ---------- */
+const VIEWS = ['desk', 'bookings', 'settings', 'home', 'catalog', 'pages', 'messenger', 'consult'];
 let firstRoute = true;
 const viewFromHash = () => { if (location.hash === '#/home/hero') return 'home-hero'; if (location.hash === '#/content') return 'home';   // хуучин «Мэдээлэл засах» холбоос
   const v = (location.hash.match(/^#\/([a-z]+)/) || [])[1]; return VIEWS.includes(v) ? v : (v ? 'bookings' : 'desk'); };
@@ -102,6 +105,7 @@ function route() {
   updateTitle({ view: h1 ? h1.textContent : '' });
   setCurrentView(view === 'home-hero' ? 'home' : view === 'home' ? 'content' : view);
   if (view === 'home') contentEditor.mount();
+  if (view === 'consult') consult.show();   // эхний удаа орохдоо л серверээс төлөв уншина
   if (!firstRoute && h1) {   // цэс сольсон: шинэ хэсгийн гарчиг руу фокус (дэлгэц уншигч, гарын хэрэглэгч)
     h1.tabIndex = -1;
     h1.focus({ preventScroll: true });

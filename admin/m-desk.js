@@ -1,8 +1,8 @@
 import { collection, doc, query, orderBy, limit, getDocs, getDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { $, $$, db, esc, session, errText, fmtDate, msOf, ADMIN_EMAILS } from './core.js?v=2c361933';
-import { dialog, registerForm, snack } from './ui.js?v=0c4177b0';
+import { dialog, registerForm, snack } from './ui.js?v=00e79e4b';
 import { dayKey } from './lib.js?v=380592c0';
-import { deskSnapshot } from './m-bookings.js?v=106027d0';
+import { deskSnapshot } from './m-bookings.js?v=0b1c8fec';
 import { visits, cases, summarize, kinds, channels, statuses, ages, origins, caseStates, attendance, uuid } from './desk-lib.js?v=945f58a4';
 
 const options = (labels) => Object.entries(labels).map(([key,text]) => `<option value="${esc(key)}">${esc(text)}</option>`).join('');

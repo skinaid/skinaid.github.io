@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=af1991e9">
-  <link rel="stylesheet" href="/admin/admin.css?v=dbc641f6">
+  <link rel="stylesheet" href="/admin/admin.css?v=26d9ef29">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -61,6 +61,7 @@
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
         <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/bookings" data-nav="bookings"><span class="nav__ic" data-icon="bookings"></span><span class="nav__label">Захиалга</span><span class="nav__short" aria-hidden="true">Захиалга</span><span class="count" id="newCount"><span class="sr-only">, шинэ: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
+        <a href="#/consult" data-nav="consult"><span class="nav__ic" data-icon="video"></span><span class="nav__label">Онлайн үзлэг</span><span class="nav__short" aria-hidden="true">Онлайн</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/messenger" data-nav="messenger"><span class="nav__ic" data-icon="chat"></span><span class="nav__label">Messenger AI</span><span class="nav__short" aria-hidden="true">Чат</span><span class="nav__dirty sr-only"></span></a>
         <span class="nav__group" aria-hidden="true">Вэбсайт</span>
         <a href="#/home" data-nav="home" data-nav-also="content"><span class="nav__ic" data-icon="home"></span><span class="nav__label">Нүүр хуудас</span><span class="nav__short" aria-hidden="true">Нүүр</span><span class="nav__dirty sr-only"></span></a>
@@ -76,6 +77,13 @@
       <div id="moduleTools"></div>
       <nav data-sections="home" aria-label="Нүүр хуудасны хэсгүүд" hidden>
         <a href="#/home">Бичвэр ба зураг</a><a href="#/home/hero">Эхний баннер ба зөвлөгөө</a>
+      </nav>
+      <nav data-sections="consult" aria-label="Онлайн үзлэгийн хэсгүүд" hidden>
+        <button type="button" data-jump="csSetupH">Бэлтгэл</button>
+        <button type="button" data-jump="csGoogleH">Google холболт</button>
+        <button type="button" data-jump="csInviteH">Туршилтын урилга</button>
+        <button type="button" data-jump="csMailH">Туршилтын захидал</button>
+        <button type="button" data-jump="csPreview">Урилгын бичвэр</button>
       </nav>
       <nav data-sections="settings" aria-label="Тохиргооны хэсгүүд" hidden>
         <button type="button" data-jump="siteContactH">Ажлын цаг, холбоо барих</button>
@@ -153,6 +161,99 @@
         <div class="actions actions--center">
           <button class="btn btn--outline btn--sm" type="button" id="bkMore" hidden>Цааш ачаалах (хуучин захиалгууд)</button>
         </div>
+      </section>
+
+      <!-- Модуль: Онлайн үзлэг — 1-р шат: урилга илгээх Google хаягийн холболт, туршилтын урилга / захидал (POST /api/consult-admin) -->
+      <section class="view" id="view-consult" aria-labelledby="h-consult" hidden>
+        <div class="main__head">
+          <div><h1 id="h-consult">Онлайн үзлэг</h1><p>Онлайн үзлэгийн урилга, асуумжийг эндээс удирдана. Одоогоор <strong>1-р шат</strong>: урилга илгээх Google хаягийг холбож, туршилтын урилгаар шалгана. Сайтын захиалгын хэсэгт өөрчлөлт ороогүй — үйлчлүүлэгчид юу ч харагдахгүй.</p></div>
+          <button class="btn btn--outline btn--sm" type="button" id="csReload">Дахин ачаалах</button>
+        </div>
+        <div class="hm-load" id="csLoad" role="alert" hidden><span id="csLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="csRetry">Дахин оролдох</button></div>
+        <p class="ms-modebar" id="csBar" role="status" hidden></p>
+
+        <div class="panel">
+          <h2 id="csSetupH" tabindex="-1">1. Бэлтгэл</h2>
+          <p>Эзэмшигч нэг удаа хийнэ: Google Cloud-д «OAuth client» үүсгэж, гурван утгыг Vercel-д оруулна. Утгыг энд хэзээ ч харуулахгүй — зөвхөн оруулсан эсэхийг.</p>
+          <ul class="ms-cfg" id="csConfig"></ul>
+          <div class="cs-copy">
+            <span>Google Cloud-ийн «Authorized redirect URIs»-д бүртгэх хаяг:</span>
+            <code id="csRedirect">https://www.skinaid.mn/api/consult-google</code>
+            <button class="btn btn--outline btn--sm" type="button" id="csCopy">Хуулах</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel__head"><h2 id="csGoogleH" tabindex="-1">2. Google холболт</h2><span class="badge" id="csGoogleBadge" data-ub="idle">—</span></div>
+          <p>Урилга, захидал үргэлж <strong id="csSender">sales.skinaid@gmail.com</strong> хаягаас явна. Тэр хаягаараа нэг удаа зөвшөөрөл өгнө. Нууц үгийг энд хэзээ ч асуухгүй, хадгалахгүй.</p>
+          <p class="status" id="csGoogleInfo" role="status"></p>
+          <div class="actions">
+            <button class="btn btn--primary" type="button" id="csConnect" disabled>Google холбох</button>
+            <button class="btn btn--danger-ghost btn--sm" type="button" id="csDisconnect" hidden>Салгах</button>
+            <span class="status" id="csGoogleStatus" role="status"></span>
+          </div>
+          <p class="hint cs-need" id="csConnectHint" hidden></p>
+          <details class="note cs-note">
+            <summary>Google-ийн дэлгэц дээр юу гарах вэ</summary>
+            <p>1. Хаяг сонгох дэлгэц дээр дээрх илгээх хаягийг сонгоно (өөр хаягаар холбогдохгүй).</p>
+            <p>2. «Google энэ аппыг шалгаагүй» гэсэн анхааруулга гарвал «Advanced» → «Go to … (unsafe)»-г дарна — энэ бол эмнэлгийн өөрийн апп.</p>
+            <p>3. Хоёр зөвшөөрлийг <strong>хоёуланг нь</strong> чагтална: календарийн тэмдэглэл үүсгэх, захидал илгээх. Шууданг уншихгүй.</p>
+            <p>Тэр хаягийн нууц үгийг солих эсвэл зөвшөөрлийг цуцлахад холболт тасарна — энд улаанаар харагдаж, «Дахин холбох» дарахад сэргэнэ.</p>
+          </details>
+        </div>
+
+        <form class="panel" id="csInviteForm" novalidate>
+          <h2 id="csInviteH" tabindex="-1">3. Туршилтын урилга</h2>
+          <p>Доорх хаяг руу «ТУРШИЛТ» гэсэн календарийн урилга (Google Meet холбоостой) илгээнэ. Захиалга, төлбөр үүсэхгүй. Өөрийн хоёр хаягийг бичээрэй — нэгийг нь үйлчлүүлэгч, нөгөөг нь эмч гэж үзнэ.</p>
+          <div class="form__grid">
+            <div class="field">
+              <label for="cs-mail1">И-мэйл хаяг 1</label>
+              <input id="cs-mail1" type="email" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ner@gmail.com" aria-describedby="csInviteStatus">
+            </div>
+            <div class="field">
+              <label for="cs-mail2">И-мэйл хаяг 2 <small>(заавал биш)</small></label>
+              <input id="cs-mail2" type="email" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="csInviteStatus">
+            </div>
+          </div>
+          <div class="actions">
+            <button class="btn btn--primary" type="submit" id="csInviteSend" disabled>Туршилтын урилга илгээх</button>
+            <span class="status" id="csInviteStatus" role="status"></span>
+          </div>
+          <p class="hint cs-need" id="csInviteHint" hidden></p>
+          <details class="note cs-note" open>
+            <summary>Урилга ирсний дараа шалгах 4 зүйл</summary>
+            <p>1. Захидал ирсэн үү (Spam хавтсыг ч үзнэ)? «Хэнээс» мөрөнд ямар нэр, хаяг харагдаж байна?</p>
+            <p>2. Урилгад «Google Meet-ээр нэгдэх» товч байна уу?</p>
+            <p>3. Уригдсан хаягаараа нэвтэрсэн утаснаас Meet-д <strong>хүлээлгүй</strong> шууд орж байна уу?</p>
+            <p>4. Уригдаагүй өөр хаягаар ороход юу болж байна вэ («зөвшөөрөл хүсэх» гарах уу)?</p>
+          </details>
+          <h3 class="cs-sub" id="csTestsH" tabindex="-1">Сүүлийн туршилтын урилгууд</h3>
+          <p class="hint" id="csTestsMeta"></p>
+          <div class="cs-tests" id="csTests"></div>
+        </form>
+
+        <form class="panel" id="csMailForm" novalidate>
+          <h2 id="csMailH" tabindex="-1">4. Туршилтын захидал</h2>
+          <p>Төлбөр баталгаажсаны дараа үйлчлүүлэгчид очих «Асуумж бөглөх» захидал хэрхэн харагдахыг шалгана. Асуумжийн хуудас дараагийн шатанд нэмэгдэх тул товч нь одоохондоо сайтын нүүр хуудсыг нээнэ.</p>
+          <div class="form__grid">
+            <div class="field">
+              <label for="cs-mail3">И-мэйл хаяг</label>
+              <input id="cs-mail3" type="email" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ner@gmail.com" aria-describedby="csMailStatus">
+            </div>
+          </div>
+          <div class="actions">
+            <button class="btn btn--outline" type="submit" id="csMailSend" disabled>Туршилтын захидал илгээх</button>
+            <span class="status" id="csMailStatus" role="status"></span>
+          </div>
+          <p class="hint cs-need" id="csMailHint" hidden></p>
+        </form>
+
+        <details class="panel" id="csPreview">
+          <summary>Урилгын бичвэр (үйлчлүүлэгч, эмчид очих хэлбэр)</summary>
+          <p class="hint">Жишээ нэр, цагтай. Өвчин, зовиурын мэдээлэл урилгад хэзээ ч орохгүй. Эмнэлгийн агуулгатай мөрүүдийг эмч хянана.</p>
+          <p class="cs-preview__title" id="csPreviewTitle"></p>
+          <pre class="cs-preview" id="csPreviewBody"></pre>
+        </details>
       </section>
 
       <!-- Модуль: Тохиргоо -->
@@ -655,6 +756,6 @@
   <script src="/admin/pages-status.js?v=486b1bce"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=d0eaf336"></script>
+  <script type="module" src="/admin/admin.js?v=557fe954"></script>
 </body>
 </html>

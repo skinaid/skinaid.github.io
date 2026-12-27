@@ -54,6 +54,35 @@ export function blobConfig(env = process.env) {
   };
 }
 
+/**
+ * «Онлайн үзлэг» — Google-ийн холболт (api/_lib/consult/). Эзэмшигч Vercel-д гурван утга оруулна (README «Онлайн үзлэг»):
+ *   `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` — урилга илгээх Google хаягаар үүсгэсэн «OAuth client»-ийнх;
+ *   `CONSULT_TOKEN_KEY` — санамсаргүй ≥ 32 тэмдэгт (Google-ийн refresh token-ийг шифрлэх, `state`-д гарын үсэг зурах эх түлхүүр).
+ * Буруу хэлбэртэй утга = тохируулаагүй. Утгууд зөвхөн consult/google-oauth.js, consult/crypto.js-ээр дамжина.
+ */
+export function consultConfig(env = process.env) {
+  const clientId = t(env, 'GOOGLE_OAUTH_CLIENT_ID');
+  const clientSecret = t(env, 'GOOGLE_OAUTH_CLIENT_SECRET');
+  const tokenKey = t(env, 'CONSULT_TOKEN_KEY');
+  return {
+    // Хэлбэрийг сул шалгана (Google-ийн client ID-ийн хэлбэр өөрчлөгдөж болно); төгсгөл нь л заавал таарна
+    clientId: /^[0-9A-Za-z][0-9A-Za-z._-]{8,118}\.apps\.googleusercontent\.com$/.test(clientId) ? clientId : '',
+    clientSecret: /^[\x21-\x7e]{16,200}$/.test(clientSecret) ? clientSecret : '',
+    tokenKey: /^[\x21-\x7e]{32,200}$/.test(tokenKey) ? tokenKey : '',
+  };
+}
+
+/** Admin «Онлайн үзлэг»-т харагдах тохиргооны төлөв — ЗӨВХӨН boolean, утга биш */
+export function consultStatus(env = process.env) {
+  const c = consultConfig(env);
+  return {
+    clientId: Boolean(c.clientId),
+    clientSecret: Boolean(c.clientSecret),
+    tokenKey: Boolean(c.tokenKey),
+    serverAuth: Boolean(gcpConfig(env).mode),
+  };
+}
+
 /** Admin «Тохиргоо»-д харагдах тохиргооны төлөв — ЗӨВХӨН boolean, утга биш */
 export function configStatus(env = process.env) {
   const m = metaConfig(env);
