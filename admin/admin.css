@@ -1131,6 +1131,7 @@ html.navsheet-open { overflow: hidden; }
 .navsheet__panel { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; max-height: 85vh; border-radius: 24px 24px 0 0; background: #fff; padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / .1), 0 8px 10px -6px rgb(0 0 0 / .1); }
 .navsheet__head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f3f4; padding: calc(2 * var(--u)) calc(4 * var(--u)); }
 .navsheet__title { font-size: .8125rem; line-height: calc(18 / 13); font-weight: 600; color: #202124; }
+.navsheet__title:focus-visible { outline: none; box-shadow: none; }   /* цонхны эхний фокус (товч биш): хүрээ зурахгүй */
 .navsheet__close { display: grid; place-items: center; width: calc(10 * var(--u)); height: calc(10 * var(--u)); padding: 0; border-radius: 8px; color: var(--tb-ink); transition: background-color .15s ease; }
 .navsheet__close:hover { background: #f1f3f4; }
 .navsheet .ic { width: calc(5 * var(--u)); height: calc(5 * var(--u)); }

@@ -96,6 +96,16 @@ test('admin.css: шинэ цэсний дүрмүүд бий, өнгө бүр н
   for (const old of ['moduleClose', 'moduleTitle', 'moduleTools', 'rail-names', 'module-menu']) assert.equal(HTML.includes(old), false, `index.html-д хуучин цэсний үлдэгдэл: ${old}`);
 });
 
+test('утасны «Цэс» цонх: хуруу, хулганаар нээхэд эхний фокус нь гарчиг (товч биш, хүрээгүй) — Safari ✕ дээр хүрээ зурахгүй', () => {
+  assert.match(NAV, /<p class="navsheet__title">Цэс<\/p><button class="navsheet__close"/, 'гарчигт байнгын tabindex өгөхгүй: өгвөл гараар нээхэд ч хөтөч ✕-ийн оронд гарчгийг фокуслана');
+  assert.match(NAV, /^function openSheet\(e\) \{$/m, 'openSheet нь click үйл явдлыг авна');
+  assert.match(NAV, /^moreTab\?\.addEventListener\('click', openSheet\);$/m, '«Цэс» табын click шууд openSheet рүү очно');
+  assert.match(NAV, /\n  const title = \$\('\.navsheet__title', sheet\);\n  if \(e\?\.detail\) title\.tabIndex = -1; else title\.removeAttribute\('tabindex'\);\n  sheet\.showModal\(\);\n  if \(e\?\.detail\) title\.focus\(\{ preventScroll: true \}\);\n/, 'хуруу / хулганаар нээсэн бол (e.detail > 0) гарчгийг фокуслана; гараар нээсэн бол хөтчийн анхдагч — ✕');
+  assert.match(CSS, /\.navsheet__title:focus-visible \{ outline: none; box-shadow: none; \}/, 'гарчиг дээр фокусын хүрээ зурахгүй');
+  const ring = CSS.indexOf('.navsheet :focus-visible'), own = CSS.indexOf('.navsheet__title:focus-visible');
+  assert.ok(ring >= 0 && own > ring, 'гарчгийн дүрэм ерөнхий фокусын дүрмийн дараа байж түүнийг дарна');
+});
+
 test('admin.js цэсийг холбосон: хаяг солигдоход showModuleMenu, гарахад resetModuleMenu', () => {
   assert.match(NAV, /^export function showModuleMenu\(name\)/m);
   assert.match(NAV, /^export function resetModuleMenu\(\)/m);
