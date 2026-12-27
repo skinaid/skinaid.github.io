@@ -19,7 +19,7 @@ import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=052b49ca';
 import * as consult from './m-consult.js?v=058ac361';
 
-import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=0dc4f9ac';
+import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=c3638063';
 import * as desk from './m-desk.js?v=c2127274';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');

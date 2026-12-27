@@ -230,7 +230,7 @@ function paintTabs() {
 const watch = new MutationObserver(paintTabs);
 for (const mod of all) watch.observe(mod.link, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true, subtree: true });
 
-function openSheet() {
+function openSheet(e) {
   const body = $('.navsheet__body', sheet);
   body.replaceChildren(...all.map((mod) => {
     const sec = el('<section class="navsheet__sec"></section>');
@@ -250,7 +250,13 @@ function openSheet() {
     sec.append(cap, ...copies(mod, 'navsheet__item', false));
     return sec;
   }));
+  // Цонх нээгдэхэд хөтөч фокус авч чадах эхний зүйлийг фокуслодог — ердийн үед ✕ товч. Гараар (Enter / Space) нээсэн бол
+  // тэр хэвээр: фокус хаана байгаа нь харагдах ёстой. Хуруу, хулганаар нээсэн бол (e.detail > 0) Safari / iPhone тэр товч
+  // дээр фокусын хүрээ зурдаг тул эхний фокусыг гарчиг дээр тавина (товч биш, хүрээгүй; tabindex-ийг зөвхөн тэр үед өгнө).
+  const title = $('.navsheet__title', sheet);
+  if (e?.detail) title.tabIndex = -1; else title.removeAttribute('tabindex');
   sheet.showModal();
+  if (e?.detail) title.focus({ preventScroll: true });
   body.scrollTop = 0;
   document.documentElement.classList.add('navsheet-open');   // арын хуудас гүйлгэгдэхгүй
   moreTab.setAttribute('aria-expanded', 'true');
