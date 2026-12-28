@@ -4,11 +4,12 @@
    Өгөгдөл = «Захиалга»-д ачаалсан мөрүүд (Firestore bookings) + онлайн мөрийн амьд төлөв (UB Beauty, санах ойд).
    Нэр, утас энд хэрэглэгдэхгүй. Өдрийг Улаанбаатарын цагаар тооцно (lib.js dayKey).
    ========================================================================== */
-import { dayKey, isOnline } from './lib.js?v=380592c0';
+import { dayKey, isOnline } from './lib.js?v=ed36d419';
 
-/** Тоймын төлөв (ubBadge-ийн нарийн төлвийг 5 бүлэгт нэгтгэнэ). expired = төлбөрөө төлөөгүй, хугацаа дуусаж
- *  автоматаар цуцлагдсан (UB Beauty payStatus 'expired') — жинхэнэ цуцлалтаас тусад нь тоолно. */
-export const DASH_STATES = { confirmed: 'Баталгаажсан', pending: 'Хүлээгдэж буй', expired: 'Төлөөгүй (хугацаа дууссан)', cancelled: 'Цуцалсан', unknown: 'Төлөв уншаагүй' };
+/** Тоймын төлөв (ubBadge-ийн нарийн төлвийг 5 бүлэгт нэгтгэнэ). expired = төлбөр ОРООГҮЙ тул цуцлагдсан — жинхэнэ
+ *  цуцлалтаас тусад нь тоолно. UB Beauty үүнийг хоёр янзаар буцаадаг: payStatus 'expired' (бөөн цуцлалт) ба 'cancelled'
+ *  (15 минут дуусахад нэхэмжлэлийг хаасан — ихэнх нь). Мөнгө орсон бол paid / refund_required / refunded байдаг. */
+export const DASH_STATES = { confirmed: 'Баталгаажсан', pending: 'Хүлээгдэж буй', expired: 'Төлбөр төлөөгүй', cancelled: 'Цуцалсан', unknown: 'Төлөв уншаагүй' };
 export const DASH_PERIODS = [7, 30, 90];
 const WEEKDAYS = ['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'];
 const UB_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,7 +31,7 @@ export function dashState(b, live) {
     if (!live || live.found !== true) return 'unknown';
     if (live.status === 'confirmed') return 'confirmed';
     if (live.status === 'pending_payment' || live.status === 'pending_confirmation') return 'pending';
-    if (live.status === 'cancelled') return live.payStatus === 'expired' ? 'expired' : 'cancelled';
+    if (live.status === 'cancelled') return live.payStatus === 'expired' || live.payStatus === 'cancelled' ? 'expired' : 'cancelled';
     return 'unknown';
   }
   if (b.status === 'new' || b.status === 'contacted') return 'pending';
@@ -74,8 +75,8 @@ export const PAY_KINDS = {
   refund: 'Төлсөн боловч цуцлагдсан',
   refunded: 'Буцаан олгосон',
   waiting: 'Төлбөр хүлээж буй',
-  expired: 'Хугацаа дууссан (төлөөгүй)',
-  unpaid: 'Төлөхөөс өмнө цуцалсан',
+  expired: 'Төлбөр төлөөгүй (хугацаа дууссан)',
+  unpaid: 'Онлайн төлбөргүй, цуцалсан',
   free: 'Урьдчилгаагүй баталгаажсан',
 };
 /** Тоймын мөрийн төлбөрийн бүлэг; хүсэлт, төлөв уншаагүй онлайн мөр = '' */
@@ -89,6 +90,80 @@ export function payKind(r) {
   if (p === 'pending' || r.state === 'pending') return 'waiting';
   if (r.state === 'cancelled') return 'unpaid';
   return 'free';
+}
+
+/** Төлбөрийн дүнгийн бүлэг, захиалга хийсэн цагийн бүлэг — төлөлтийн хувийг харьцуулна */
+export const PAY_BANDS = [
+  { key: 'low', label: '50,000₮ хүртэл', test: (a) => a <= 50000 },
+  { key: 'mid', label: '50,001–100,000₮', test: (a) => a > 50000 && a <= 100000 },
+  { key: 'high', label: '100,000₮-өөс дээш', test: (a) => a > 100000 },
+];
+export const PAY_HOURS = [
+  { key: 'day', label: 'Өдөр 07–19 цаг', test: (h) => h >= 7 && h < 19 },
+  { key: 'eve', label: 'Орой 19–22 цаг', test: (h) => h >= 19 && h < 22 },
+  { key: 'night', label: 'Шөнө 22–07 цаг', test: (h) => h >= 22 || h < 7 },
+];
+const ubHour = (ms) => new Date(ms + 8 * 36e5).getUTCHours();
+
+/**
+ * Онлайн төлбөрийн зам ХҮНЭЭР: нэг хүн төлж чадалгүй 2–4 удаа захиалдаг тул захиалгын тоо асуудлыг хэтрүүлж харуулна.
+ * Ижил утас = нэг хүн (утас зөвхөн энэ функц дотор түлхүүр болно — буцаах утганд нэр, утас ОРОХГҮЙ).
+ *   direct — төлөлгүй алдсан оролдлогогүй; recovered — төлөөгүй оролдлогынхоо дараа захиалгаа баталгаажуулсан;
+ *   waiting — яг одоо төлбөр хүлээж буй; lost — төлөөгүй, дараа нь ч баталгаажуулаагүй (эргэн холбогдох хүн).
+ * @param {{ from: string, to: string }} range захиалга ҮҮССЭН өдөр (УБ), хоёр талдаа орно
+ */
+export function payJourney(bookings, getLive, msOf, { from, to }) {
+  const people = new Map();
+  let unread = 0;
+  for (const b of bookings) {
+    if (!isOnline(b)) continue;
+    const l = getLive(b.ubId);
+    const ms = msOf(b.createdAt) || 0;
+    if (!ms) continue;
+    const day = dayKey(ms);
+    if (day < from) continue;
+    const state = dashState(b, l);
+    if (state === 'unknown') { if (day <= to) unread++; continue; }
+    const phone = String(l.phone || '').replace(/\D/g, '').slice(-8);
+    const key = phone.length === 8 ? phone : `id:${b.id}`;
+    if (!people.has(key)) people.set(key, []);
+    people.get(key).push({
+      id: b.id, ubId: b.ubId, ms, state, inRange: day <= to,
+      service: String(b.service || l.service || '').trim(),
+      slot: `${b.date || l.date} ${b.time || l.time}`,   // анх сонгосон цаг (хуулбараас) — дараа нь зөөсөн ч харьцуулагдана
+      amount: typeof l.amount === 'number' && l.amount > 0 ? l.amount : 0,
+    });
+  }
+  const out = { attempts: 0, people: 0, unpaid: 0, pending: 0, cancelled: 0, direct: 0, recovered: 0, waiting: 0, lost: 0, sameSlot: 0, lostSum: 0, unread, cases: [],
+    bands: PAY_BANDS.map(({ key, label }) => ({ key, label, n: 0, paid: 0 })), hours: PAY_HOURS.map(({ key, label }) => ({ key, label, n: 0, paid: 0 })) };
+  for (const list of people.values()) {
+    const mine = list.filter((x) => x.inRange);
+    if (!mine.length) continue;
+    list.sort((a, b) => a.ms - b.ms);
+    out.people++;
+    out.attempts += mine.length;
+    for (const x of mine) {
+      if (x.state === 'pending' || x.state === 'cancelled') out[x.state]++;
+      const paid = x.state === 'confirmed' ? 1 : 0;
+      // Төлсөн эсвэл төлөөгүй нь тодорхой захиалга л харьцуулалтад орно
+      if ((paid || x.state === 'expired') && x.amount) { const i = PAY_BANDS.findIndex((p) => p.test(x.amount)); out.bands[i].n++; out.bands[i].paid += paid; }
+      if (paid || x.state === 'expired') { const i = PAY_HOURS.findIndex((p) => p.test(ubHour(x.ms))); out.hours[i].n++; out.hours[i].paid += paid; }
+    }
+    const failed = mine.filter((x) => x.state === 'expired');
+    if (!failed.length) { out.direct++; continue; }
+    out.unpaid += failed.length;
+    const after = list.filter((x) => x.ms > failed[0].ms);
+    // Яг ижил үйлчилгээ, цагийг дахин авсан = бодлоо өөрчлөөгүй, төлж амжаагүй шинж
+    if (failed.some((f) => list.some((x) => x.ms > f.ms && x.slot === f.slot && x.service === f.service))) out.sameSlot++;
+    if (after.some((x) => x.state === 'confirmed')) { out.recovered++; continue; }
+    if (after.some((x) => x.state === 'pending')) { out.waiting++; continue; }
+    const last = failed.at(-1);
+    out.lost++;
+    out.lostSum += last.amount;
+    out.cases.push({ id: last.id, ubId: last.ubId, tries: failed.length, ms: last.ms, service: last.service, slot: last.slot, amount: last.amount });
+  }
+  out.cases.sort((a, b) => b.ms - a.ms);
+  return out;
 }
 
 /** Ангиллаар тоолж, эхний `top`-ыг үлдээгээд үлдсэнийг «Бусад»-д нийлүүлнэ */
@@ -111,24 +186,41 @@ export function ranked(rows, field, top = 6) {
  * @param {{ days?: number, now?: number, capped?: boolean }} opt
  *   capped: ачаалсан мөр хязгаартаа хүрсэн (хуучин захиалга ачаалаагүй байж болно)
  */
-export function dashStats(rows, { days = 30, now = Date.now(), capped = false } = {}) {
+/** 'YYYY-MM' ± n сар */
+export function addMonths(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+}
+export const monthEnd = (month) => addDays(`${addMonths(month, 1)}-01`, -1);
+export const monthName = (month) => `${Number(month.slice(5))}-р сар`;
+
+/**
+ * `month` ('YYYY-MM') өгвөл хуанлийн тэр сар (дуусаагүй бол өнөөдөр хүртэл), үгүй бол сүүлийн `days` хоног.
+ * Сарын өмнөх хугацаа = өмнөх сар; сар дуусаагүй бол өмнөх сарын мөн тооны эхний өдрүүд.
+ */
+export function dashStats(rows, { days: want = 30, month = '', now = Date.now(), capped = false } = {}) {
   const today = dayKey(now);
-  const start = addDays(today, -(days - 1));
-  const prevStart = addDays(start, -days);
-  const prevEnd = addDays(start, -1);
+  const partial = Boolean(month) && today < monthEnd(month);
+  const start = month ? `${month}-01` : addDays(today, -(want - 1));
+  const end = month && !partial ? monthEnd(month) : today;
+  const days = month ? Number(end.slice(8)) : want;
+  const prevMonth = month ? addMonths(month, -1) : '';
+  const prevStart = month ? `${prevMonth}-01` : addDays(start, -days);
+  const prevLast = month ? monthEnd(prevMonth) : addDays(start, -1);
+  const prevEnd = partial && addDays(prevStart, days - 1) < prevLast ? addDays(prevStart, days - 1) : prevLast;
   const dated = rows.filter((r) => r.createdDay);
   const oldest = dated.reduce((m, r) => (r.createdDay < m ? r.createdDay : m), today);
   // Хязгаарт хүрсэн бол ачаалсан хамгийн хуучин өдөр (тэр өдөр ч дутуу байж болно) хугацааны эхнээс хойш байвал дутуу
   const covers = (from) => !capped || oldest < from;
-  const period = dated.filter((r) => r.createdDay >= start && r.createdDay <= today);
+  const period = dated.filter((r) => r.createdDay >= start && r.createdDay <= end);
   const prev = dated.filter((r) => r.createdDay >= prevStart && r.createdDay <= prevEnd);
 
   // Ирсэн захиалга: ≤ 31 хоногт өдрөөр, түүнээс урт бол 7 хоногоор (сүүлийнх нь өнөөдрөөр дуусна)
   const step = days > 31 ? 7 : 1;
   const buckets = [];
-  for (let end = today; end >= start; end = addDays(end, -step)) {
-    const from = step === 1 ? end : (addDays(end, -(step - 1)) < start ? start : addDays(end, -(step - 1)));
-    buckets.unshift({ from, to: end, online: 0, web: 0 });
+  for (let to = end; to >= start; to = addDays(to, -step)) {
+    const from = step === 1 ? to : (addDays(to, -(step - 1)) < start ? start : addDays(to, -(step - 1)));
+    buckets.unshift({ from, to, online: 0, web: 0 });
   }
   for (const r of period) {
     const bk = buckets.find((x) => r.createdDay >= x.from && r.createdDay <= x.to);
@@ -156,7 +248,10 @@ export function dashStats(rows, { days = 30, now = Date.now(), capped = false } 
   }
   const confirmed = status.confirmed;
   return {
-    today, start, days, step,
+    today, start, end, days, step, month,
+    // Хугацааны нэр: «30 хоногт» / «12-р сард»; өмнөх нь «өмнөх 30 хоногт» / «11-р сарын эхний 28 хоногт»
+    per: month ? `${monthName(month)}д` : `${days} хоногт`,
+    prevPer: month ? (partial ? `${monthName(prevMonth)}ын эхний ${days} хоногт` : `${monthName(prevMonth)}д`) : `өмнөх ${days} хоногт`,
     complete: covers(start),
     total: period.length,
     online: period.filter((r) => r.online).length,

@@ -11,11 +11,12 @@
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=c5fa361e';
-import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=380592c0';
-import { initDash, paintDash, resetDash } from './bk-dash.js?v=4446bd2b';
+import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=ed36d419';
+import { initDash, paintDash, resetDash } from './bk-dash.js?v=4cd4fbca';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
 const PAGE = 300;
+const DASH_MAX = 1500;       // тойм өөрөө нэмж ачаалах дээд тоо (Firestore-ийн уншилт); цааш нь «Цааш ачаалах»
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';   // UB Beauty OS → Ирсэн захиалгууд (бүрэн жагсаалт, цуцлах, шилжүүлэх)
 const LIVE_CHUNK = 25;          // нэг хүсэлтэд уншуулах дугаар (api/_lib/admin-bookings-api.js ADMIN_BOOKINGS_MAX_IDS)
 const LIVE_STALE_MS = 60000;    // мөр нээхэд амьд утга үүнээс хуучин бол дахин уншина
@@ -58,7 +59,8 @@ const live = new Map();
 let liveGen = 0;                 // teardown-ы дараа ирсэн хуучин хариуг хаяна
 const viewOf = (b) => (isOnline(b) ? withLive(b, live.get(b.ubId)) : b);
 // Тоймын «Төлвийг уншуулах»: өнгөрсөн цагийн онлайн мөрийн төлвийг хэрэглэгч хүссэн үед л UB Beauty-ээс уншина
-initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }) });
+initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }), onLoadVisits: async (key) => (await postLive(key.length === 7 ? { month: key } : { day: key })).stats || { error: 'ub' },
+  onNeedMore: () => { if (pageLimit >= DASH_MAX || bookings.length < pageLimit) return false; pageLimit += PAGE; more.disabled = true; start(); return true; } });
 const passFilter = (b) => filter === 'all' || (filter === 'online' ? isOnline(b) : !isOnline(b) && b.status === filter);
 
 /* ---------- Шүүлтийн chip, хайлт ---------- */
@@ -351,7 +353,7 @@ setInterval(() => {
 }, 60000);
 
 /* ---------- Онлайн захиалгын амьд утга (UB Beauty-ээс, серверээр дамжиж) ---------- */
-async function fetchLive(ids) {
+async function postLive(body) {
   if (!session.user) throw new Error('unauthorized');
   let token;
   try { token = await session.user.getIdToken(); } catch (_) { throw new Error('unauthorized'); }
@@ -359,13 +361,17 @@ async function fetchLive(ids) {
   const timer = setTimeout(() => ctl.abort(), 35000);   // функцийн дээд хугацаа 30 с
   let res;
   try {
-    res = await fetch('/api/admin-bookings', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ ids }), cache: 'no-store', signal: ctl.signal });
+    res = await fetch('/api/admin-bookings', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body), cache: 'no-store', signal: ctl.signal });
   } catch (_) { throw new Error(ctl.signal.aborted ? 'client_timeout' : 'network'); } finally { clearTimeout(timer); }
   let j = null;
   try { j = await res.json(); } catch (_) { j = null; }
   // JSON биш хариу: 404/405/501 (localhost, GitHub Pages) = функц энэ хаяг дээр алга
   if (!j || typeof j !== 'object' || (!j.ok && typeof j.error !== 'string')) throw new Error([404, 405, 501].includes(res.status) ? 'no_server' : 'server_error');
   if (!res.ok || !j.ok) throw new Error(j.error);
+  return j;
+}
+async function fetchLive(ids) {
+  const j = await postLive({ ids });
   return j.bookings && typeof j.bookings === 'object' ? j.bookings : {};
 }
 function paintLive(ids) {

@@ -284,8 +284,9 @@ test('сан: npm install хийсэн бол бодит API манай хэрэ
 test('архитектур (admin захиалгын амьд төлөв): уншигч ЗӨВХӨН GET, юу ч хадгалахгүй/логлохгүй/илгээхгүй; зөвхөн api/admin-bookings.js хүрнэ; Messenger-ийн зам хүрэхгүй', () => {
   const importers = (target) => API.filter((f) => localImports(f).includes(target));
   const r = src[UB_READER];
-  // Уншигч: нэг л зам (`/bookings/${id}`), нэг л арга (GET) — үүсгэх, өөрчлөх, төлбөр шалгах хүсэлтгүй
-  assert.deepEqual([...r.matchAll(/\/bookings[^`'"]*/g)].map((m) => m[0]), ['/bookings/${id}']);
+  // Уншигч: хоёр л зам (захиалга, өдрийн ирцийн тоо), нэг л арга (GET) — үүсгэх, өөрчлөх, төлбөр шалгах хүсэлтгүй
+  assert.deepEqual([...r.matchAll(/\bget\(`([^`]*)`/g)].map((m) => m[1]), ['/bookings/${id}', '/attendance?date=${day}', '/attendance?month=${month}']);
+  assert.deepEqual([...r.matchAll(/`(\/bookings[^`'"]*)`\)/g)].map((m) => m[1]), ['/bookings/${id}']);
   assert.deepEqual([...r.matchAll(/method:\s*['"`](\w+)['"`]/g)].map((m) => m[1]), ['GET']);
   assert.ok(!/POST|PUT|PATCH|DELETE|Idempotency|\bbody\s*:/.test(r), 'уншигч бичих хүсэлт явуулахгүй');
   assert.equal((r.match(/fetchImpl\(/g) || []).length, 1, 'нэг л сүлжээний дуудлага');

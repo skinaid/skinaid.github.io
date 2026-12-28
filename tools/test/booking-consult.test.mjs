@@ -39,7 +39,8 @@ async function page(t, e, o = {}) {
   const d = w.document;
   for (const [k, v] of Object.entries(o.storage ?? {})) w.sessionStorage.setItem(k, v);
   w.Date.now = () => e.clock.t;
-  w.matchMedia = () => ({ matches: true });
+  w.matchMedia = () => ({ matches: !o.desktop });
+  if (o.desktop) w.innerWidth = 1280;
   const scrolls = [];                                     // хуудсыг хаана аваачсан: ['ub-done', 'start']
   w.HTMLElement.prototype.scrollIntoView = function scroll(at) { scrolls.push([this.id, at?.block]); };
   w.HTMLFormElement.prototype.reportValidity = w.HTMLFormElement.prototype.checkValidity;
@@ -57,7 +58,7 @@ async function page(t, e, o = {}) {
   const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, headers: new Headers() });
   const view = (r) => ({
     id: r.id, status: r.status, start: iso(r.startMs), end: iso(r.endMs), label: label(r.startMs), date: ubDate(r.startMs), service: { id: r.service, name: r.service === CONSULT_SERVICE_ID ? 'Онлайн үзлэг' : 'Арьсны үзлэг' },
-    doctor: r.doctor, sms_sent: false, payment: r.pay ? { provider: 'qpay', status: r.pay, amount: 30000, hold_expires_at: iso(r.hold), qr_text: 'x', qr_image: 'QUJD', short_url: null, deeplinks: [] } : null,
+    doctor: r.doctor, sms_sent: false, payment: r.pay ? { provider: 'qpay', status: r.pay, amount: 30000, hold_expires_at: iso(r.hold), qr_text: 'x', qr_image: 'QUJD', short_url: o.shortUrl ?? null, deeplinks: o.banks ?? [] } : null,
   });
   w.fetch = async (u, init) => {
     if (/^\/api\/consult(\?|$)/.test(u) && init.method === undefined) {
@@ -1295,4 +1296,27 @@ test('нэр, хаягт HTML / скрипт орсон ч хуудсанд ко
   await p.poll();
   assert.match(p.done(), /илгээлээ/);
   assert.equal(p.$('#ub-done a[target="_blank"]'), null);
+});
+
+test('Төлбөрийн дэлгэц: утсан дээр банкны апп → баримт → нугалсан QR; компьютер дээр QR ил; холбоосгүй бол QR ил', async (t) => {
+  const banks = [{ name: 'Khan bank', description: 'Хаан банк', link: 'khanbank://q?qPay_QRcode=x' }];
+  const open = async (o) => {
+    const p = await page(t, await consultEnv(), o);
+    await p.pick(OTHER);
+    await p.choose();
+    p.fill();
+    await p.send();
+    return p;
+  };
+  const before = (p, a, b) => Boolean(p.$(a).compareDocumentPosition(p.$(b)) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+  const phone = await open({ banks, shortUrl: 'https://s.qpay.mn/x' });
+  assert.equal(phone.$('.ub__bank').getAttribute('href'), banks[0].link);
+  assert.ok(before(phone, '.ub__bank', '.ub__receipt') && before(phone, '.ub__receipt', '.ub__qr-img'));
+  assert.equal(phone.$('.ub__qr-img').closest('details').open, false);
+  assert.deepEqual(phone.scrolls.at(-1), ['ub-done', 'start']);
+  const desk = await open({ banks, shortUrl: 'https://s.qpay.mn/x', desktop: true });
+  assert.equal(desk.$('.ub__qr-img').closest('details'), null);
+  assert.ok(desk.$('.ub__bank').closest('details') && before(desk, '.ub__receipt', '.ub__qr-img'));
+  const bare = await open({});
+  assert.equal(bare.$('.ub__qr-img').closest('details'), null, 'QR цорын ганц зам үед нуухгүй');
 });

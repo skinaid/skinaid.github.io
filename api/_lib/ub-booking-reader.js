@@ -4,7 +4,7 @@
  * цаг, үйлчлүүлэгчийн нэр, утсыг эмнэлгийн admin-д ХАРУУЛАХ зорилготой.
  *
  * Хил хязгаар (tools/test/messenger-architecture.test.mjs, admin-bookings-api.test.mjs):
- *   · ЗӨВХӨН `GET /bookings/{id}` — захиалга үүсгэхгүй, өөрчлөхгүй, төлбөр шалгахгүй (QPay руу хүсэлт явуулахгүй).
+ *   · ЗӨВХӨН `GET /bookings/{id}` ба `GET /attendance?date=|month=` (ирцийн ТОО, нэр-утасгүй) — захиалга үүсгэхгүй, өөрчлөхгүй, төлбөр шалгахгүй (QPay руу хүсэлт явуулахгүй).
  *   · Юу ч ХАДГАЛАХГҮЙ, юу ч ЛОГЛОХГҮЙ: store.js / firestore-ийн бичилт / outbound-ийг импортлохгүй. Нэр, утас зөвхөн
  *     admin-ий хөтөч рүү буцах хариунд (no-store) — эзэмшигчийн шийдвэр 2026-12-03: «хадгалахгүй, UB Beauty-ээс уншина».
  *   · Энэ файлыг ЗӨВХӨН api/admin-bookings.js импортолно. Messenger AI-ийн зам (webhook, pipeline, агент, engine,
@@ -29,6 +29,13 @@ const PAY_STATUS = new Set(['pending', 'paid', 'expired', 'cancelled', 'refund_r
 const ERROR_BY_CODE = { INVALID_KEY: 'key', CHANNEL_PAUSED: 'paused', CLINIC_UNAVAILABLE: 'paused', RATE_LIMITED: 'rate' };
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+/** Өдрийн ирцийн тоо (UB Beauty docs/API-WEB-CHANNEL.md §2.4) — бүх талбар бүхэл тоо байх ёстой */
+const DAY_KEYS = ['waiting', 'scheduled', 'checked_in', 'in_progress', 'completed', 'no_show', 'cancelled', 'unpaid'];
+const counts = (v) => {
+  const o = obj(v);
+  if (!o || !DAY_KEYS.every((k) => Number.isInteger(o[k]) && o[k] >= 0)) return null;
+  return Object.fromEntries(DAY_KEYS.map((k) => [k, o[k]]));
+};
 const line = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
 /**
@@ -66,6 +73,34 @@ export function createUbBookingReader(deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? UB_READ_TIMEOUT_MS;
 
+  /** Нэг GET: `{ status, json }` эсвэл тогтмол алдааны код `{ error }` (404-ийг дуудагч өөрөө тайлна) */
+  async function get(path, ms = timeoutMs) {
+    const cfg = ubSyncConfig(env);
+    if (!cfg.key) return { error: 'key' };
+    let res;
+    try {
+      res = await fetchImpl(`${cfg.apiBase}${path}`, {
+        method: 'GET',
+        headers: { 'X-Api-Key': cfg.key, Accept: 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(ms),
+      });
+    } catch {
+      return { error: 'network' };
+    }
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    if (!res.ok && res.status !== 404) {
+      const code = obj(obj(json)?.error)?.code;
+      return { error: (typeof code === 'string' && Object.hasOwn(ERROR_BY_CODE, code) && ERROR_BY_CODE[code]) || 'ub' };
+    }
+    return { status: res.status, json };
+  }
+
   return {
     /** Нууц түлхүүр Vercel-д тохируулагдсан эсэх */
     configured: () => Boolean(ubSyncConfig(env).key),
@@ -79,31 +114,47 @@ export function createUbBookingReader(deps = {}) {
      */
     async read(id) {
       if (typeof id !== 'string' || !UUID_RE.test(id)) return { found: false };
-      const cfg = ubSyncConfig(env);
-      if (!cfg.key) return { error: 'key' };
-      let res;
-      try {
-        res = await fetchImpl(`${cfg.apiBase}/bookings/${id}`, {
-          method: 'GET',
-          headers: { 'X-Api-Key': cfg.key, Accept: 'application/json' },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch {
-        return { error: 'network' };
+      const r = await get(`/bookings/${id}`);
+      if (r.error) return { error: r.error };
+      if (r.status === 404) return { found: false };
+      return liveView(obj(r.json)?.booking, id) ?? { error: 'ub' };
+    },
+
+    /**
+     * Нэг өдрийн (УБ) ирцийн тоо: сайтаас ирсэн `web`, бусад `other`. UB Beauty-д энэ endpoint хараахан гараагүй бол
+     * 404 → `{ error: 'not_supported' }`.
+     * @param {string} day YYYY-MM-DD
+     */
+    async readDay(day) {
+      if (typeof day !== 'string' || !YMD_RE.test(day)) return { error: 'ub' };
+      const r = await get(`/attendance?date=${day}`);
+      if (r.error) return { error: r.error };
+      if (r.status === 404) return { error: 'not_supported' };
+      const web = counts(obj(r.json)?.web);
+      const other = counts(obj(r.json)?.other);
+      return web && other && obj(r.json).date === day ? { web, other } : { error: 'ub' };
+    },
+
+    /**
+     * Сарын ирц: нийт `web`, `other` ба `days` (өдөр → { web, other }). Нэг хүсэлт — өдөр бүр дуудахгүй.
+     * @param {string} month YYYY-MM
+     */
+    async readMonth(month) {
+      if (typeof month !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) return { error: 'ub' };
+      const r = await get(`/attendance?month=${month}`, timeoutMs * 2);
+      if (r.error) return { error: r.error };
+      if (r.status === 404) return { error: 'not_supported' };
+      const j = obj(r.json);
+      const web = counts(j?.web);
+      const other = counts(j?.other);
+      if (!web || !other || j.month !== month || !Array.isArray(j.days) || j.days.length > 31) return { error: 'ub' };
+      const days = {};
+      for (const x of j.days) {
+        const d = { web: counts(obj(x)?.web), other: counts(obj(x)?.other) };
+        if (!d.web || !d.other || typeof x.date !== 'string' || !YMD_RE.test(x.date) || !x.date.startsWith(month)) return { error: 'ub' };
+        days[x.date] = d;
       }
-      let json = null;
-      try {
-        json = await res.json();
-      } catch {
-        json = null;
-      }
-      if (res.status === 404) return { found: false };
-      if (!res.ok) {
-        const code = obj(obj(json)?.error)?.code;
-        return { error: (typeof code === 'string' && Object.hasOwn(ERROR_BY_CODE, code) && ERROR_BY_CODE[code]) || 'ub' };
-      }
-      return liveView(obj(json)?.booking, id) ?? { error: 'ub' };
+      return { web, other, days };
     },
   };
 }

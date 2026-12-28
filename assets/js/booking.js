@@ -449,7 +449,7 @@ function setup(form) {
   // хаана; хугацаанаас хожуу бэлэн болбол consultReady
   function loadConsult(known) {
     const load = async () => {
-      const { createConsult } = await import('./booking-consult.js?v=b4e7fd0e');
+      const { createConsult } = await import('./booking-consult.js?v=709afb2b');
       if (consult) return;                                     // «дахин ачаалах» дарсан: хоёр дахь хувь үүсгэвэл товч хоёр удаа ажиллана
       consult = createConsult({
         form, el, key: consultKey, esc, tel: TEL, phone: PHONE_TXT, sync: syncSubmit, reveal: () => reveal(true),
@@ -1229,19 +1229,28 @@ function setup(form) {
       ? `<img class="ub__qr-img" src="data:image/png;base64,${pay.qr_image.replace(/\s/g, '')}" alt="QPay QR код" width="220" height="220">`
       : '';
     const banks = links.length ? `<div class="ub__banks" role="list">${links.map((d) => `<a role="listitem" class="ub__bank" href="${esc(d.link)}">${d.logo && /^https:\/\//.test(d.logo) ? `<img src="${esc(d.logo)}" alt="" loading="lazy">` : ''}<span>${esc(d.description || d.name)}</span></a>`).join('')}</div>` : '';
+    // Утсан дээр хүн өөрийн дэлгэцийг өөрөө уншуулж чадахгүй: банкны апп эхэнд, баримт доор, QR нь нугалаастай (өөр төхөөрөмжөөр төлөхөд).
+    // Банк ч, QPay холбоос ч ирээгүй бол QR цорын ганц зам — нугалахгүй.
+    const phone1st = mobile() && Boolean(banks || pay.short_url);
+    const qrBox = qr ? `<div class="ub__qr">${qr}<span>Банкны апп эсвэл QPay-ээр QR-ийг уншуулна уу</span></div>` : '';
+    const qpay = pay.short_url ? `<a class="btn ${phone1st && banks ? 'btn--outline' : 'btn--primary'} btn--sm" href="${esc(pay.short_url)}" target="_blank" rel="noopener">QPay холбоосоор төлөх</a>` : '';
     el.done.innerHTML = `<div class="ub__pay">
       <strong>Цаг тань хадгалагдаж байна. Хугацаа дуусахаас өмнө төлнө үү.</strong>
       <p class="ub__pay-amount">Төлөх дүн: <b>${money(pay.amount)}</b> <span class="ub__countdown" data-ub-countdown>${mmss(until - Date.now())}</span></p>
       ${visit ? visit.payHtml() : ''}
-      ${html}
-      <div class="ub__pay-ways">
-        ${qr ? `<div class="ub__qr">${qr}<span>Банкны апп эсвэл QPay-ээр QR-ийг уншуулна уу</span></div>` : ''}
-        <div class="ub__pay-links">
-          ${mobile() && banks ? `<p class="ub__hint">Банкны аппаа сонгож төлнө үү:</p>${banks}` : ''}
-          ${pay.short_url ? `<a class="btn btn--primary btn--sm" href="${esc(pay.short_url)}" target="_blank" rel="noopener">QPay холбоосоор төлөх</a>` : ''}
-          ${!mobile() && banks ? `<details class="ub__bank-details"><summary>Банкны аппын холбоосууд</summary>${banks}</details>` : ''}
+      ${phone1st ? `<div class="ub__pay-links">
+          ${banks ? `<p class="ub__hint">Банкны аппаа сонгож төлнө үү. Төлсний дараа энэ хуудас руу буцаж ирээрэй.</p>${banks}` : ''}
+          ${qpay}
         </div>
-      </div>
+        ${html}
+        ${qrBox ? `<details class="ub__bank-details"><summary>Өөр утсаар төлөх бол QR код харах</summary>${qrBox}</details>` : ''}` : `${html}
+      <div class="ub__pay-ways">
+        ${qrBox}
+        <div class="ub__pay-links">
+          ${qpay}
+          ${banks ? `<details class="ub__bank-details"><summary>Банкны аппын холбоосууд</summary>${banks}</details>` : ''}
+        </div>
+      </div>`}
       <p class="ub__paystatus" data-ub-paystatus role="status">Төлбөр төлөгдмөгц энд баталгаажна (автоматаар шалгаж байна).</p>
       <div class="form__channels">
         <button type="button" class="btn btn--outline btn--sm" data-ub-check>Төлбөр шалгах</button>
@@ -1250,7 +1259,7 @@ function setup(form) {
       </div>
     </div>`;
     if (visit) visit.paint();
-    reveal(Boolean(visit));
+    reveal(Boolean(visit) || phone1st);
     const cd = el.done.querySelector('[data-ub-countdown]');
     S.pay.tick = setInterval(() => {
       if (!S.pay) return;

@@ -82,7 +82,7 @@ test('ubBadge: UB Beauty-ийн төлөв + төлбөр → тэмдэг (өн
   assert.equal(badge({ ...LIVE, payStatus: null }), 'ok:Баталгаажсан');
   assert.equal(badge({ ...LIVE, status: 'pending_payment', payStatus: 'pending' }), 'wait:Төлбөр хүлээж буй');
   assert.equal(badge({ ...LIVE, status: 'pending_confirmation', payStatus: null }), 'wait:Ресепшн батлаагүй');
-  assert.equal(badge({ ...LIVE, status: 'cancelled', payStatus: 'cancelled' }), 'off:Цуцлагдсан');
+  assert.equal(badge({ ...LIVE, status: 'cancelled', payStatus: 'cancelled' }), 'off:Төлөөгүй · цуцлагдсан');
   assert.equal(badge({ ...LIVE, status: 'cancelled', payStatus: 'expired' }), 'off:Төлөөгүй · цуцлагдсан');
   assert.equal(badge({ ...LIVE, status: 'cancelled', payStatus: null }), 'off:Цуцлагдсан');
   // Мөнгө орсон мөртлөө цуцлагдсан — анхаарах ёстой (warn)

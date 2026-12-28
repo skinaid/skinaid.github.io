@@ -84,7 +84,8 @@ export function ubBadge(live) {
     // Цуцлагдсаны дараа мөнгө орсон / төлсөн захиалгыг цуцалсан — эмнэлэг анхаарах ёстой
     if (pay === 'refund_required') return { tone: 'warn', text: 'Цуцлагдсан · буцаан олгох' };
     if (pay === 'paid') return { tone: 'warn', text: 'Цуцлагдсан · төлбөр төлсөн' };
-    if (pay === 'expired') return { tone: 'off', text: 'Төлөөгүй · цуцлагдсан' };
+    // 'cancelled' = QPay нэхэмжлэл төлөгдөөгүй хаагдсан: UB Beauty 15 минутын хугацаа дуусахад ингэж тэмдэглэдэг
+    if (pay === 'expired' || pay === 'cancelled') return { tone: 'off', text: 'Төлөөгүй · цуцлагдсан' };
     return { tone: 'off', text: 'Цуцлагдсан' };
   }
   return { tone: 'idle', text: 'Төлөв тодорхойгүй' };
@@ -115,6 +116,7 @@ export function liveErrorText(code) {
     not_configured: 'UB Beauty-ийн нууц түлхүүр серверт тохируулаагүй байна.',
     paused: 'UB Beauty-ийн вэб суваг түр зогссон байна.',
     rate: 'Хэт олон хүсэлт илгээгдлээ. Хэсэг хүлээгээд дахин оролдоно уу.',
+    not_supported: 'UB Beauty-ийн ирцийн тоо хараахан нээгдээгүй байна (UB Beauty талын шинэчлэл нийтлэгдсэний дараа гарна).',
     no_server: 'Энэ хаяг дээр серверийн функц алга — www.skinaid.mn/admin дээр л уншигдана.',
     unauthorized: 'Нэвтрэлтийн хугацаа дууссан. Хуудсаа дахин ачаална уу.',
     forbidden: 'Энэ бүртгэлд эрх алга.',

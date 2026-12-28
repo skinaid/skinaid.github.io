@@ -11,16 +11,16 @@ import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from
 import { auth, ADMIN_EMAILS, $, $$, errText, session, updateTitle } from './core.js?v=2c361933';
 import { ICON, clearNotices, dialog, setCurrentView, anyDirty, busyText, leaveBusy, refreshDirty, resetForms } from './ui.js?v=c5fa361e';
 import * as contentEditor from './m-content.js?v=0b4d5173';
-import * as bookings from './m-bookings.js?v=b3e3c16a';
+import * as bookings from './m-bookings.js?v=cb7588a1';
 import * as settings from './m-settings.js?v=ca20a7a2';
 import * as home from './m-home.js?v=0226cd38';
-import * as catalog from './m-catalog.js?v=35abbd22';
+import * as catalog from './m-catalog.js?v=62ebad2a';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=155f4f45';
-import * as consult from './m-consult.js?v=cf16973f';
+import * as consult from './m-consult.js?v=b4e094f9';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=c3638063';
-import * as desk from './m-desk.js?v=2904fec6';
+import * as desk from './m-desk.js?v=a9fafefd';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';

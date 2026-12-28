@@ -14,8 +14,8 @@ import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './con
 import {
   addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText, payText,
   resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=d133c5b2';
-import { telHref } from './lib.js?v=380592c0';
+} from './consult-lib.js?v=29c380b2';
+import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
