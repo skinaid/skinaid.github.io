@@ -948,6 +948,8 @@ body:has(.ub__pay) :is(.mobile-bar, .totop) { display: none; }
   .ub__receipt { grid-template-columns: 1fr; gap: 2px; }
   .ub__receipt dd { margin-bottom: 6px; }
 }
+/* Хамгийн нарийн утас (280px): «Төлбөр төлж захиалах» хуудсыг тэлэхгүй */
+@media (max-width: 340px) { .ub .form__foot .btn { max-width: 100%; padding-inline: 20px; white-space: normal; line-height: 1.25; } }
 
 /* Нүүрний hero товч: admin-аас урт текст (≤30 тэмдэгт) өгөхөд утсан дээр хальж тасрахгүй */
 @media (max-width: 640px) { .hero__actions .btn { white-space: normal; text-align: center; } }

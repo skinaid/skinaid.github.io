@@ -328,10 +328,10 @@ test('«Нээлттэй» болгох: дутууг нь тэр дор нь х
   // Эмч өөрөө нэвтэрч баталгаажуулаагүй хаяг хангалтгүй; баталгаажсан нь болно (томоор бичсэн ч)
   p.type('#cs-alert-email', 'meden@example.org');
   p.type(`#cs-doc-${DOC2.id}`, 'hoyor@example.org');
-  assert.match(p.text('#csModeNote'), /^Одоогоор нээх боломжгүй\. Дутуу: и-мэйл бичсэн эмч бүр хаягаа баталгаажуулаагүй байна/);
+  assert.match(p.text('#csModeNote'), /^Одоогоор нээх боломжгүй\. Дутуу: хаягаа баталгаажуулаагүй эмч байна/);
   await p.submit('#csSettingsForm');
   await p.answer('ok');
-  assert.match(p.text('#csSetStatus'), /Дутуу: и-мэйл бичсэн эмч бүр хаягаа баталгаажуулаагүй/);
+  assert.match(p.text('#csSetStatus'), /Дутуу: хаягаа баталгаажуулаагүй эмч байна/);
   // Баталгаажсан хаягийг «Туршилт» дээр хадгалсны дараа л «Нээх» бэлэн болно
   await pick('test');
   p.type(`#cs-doc-${DOC2.id}`, DOC2_MAIL.toUpperCase());
