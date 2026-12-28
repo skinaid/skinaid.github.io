@@ -1,19 +1,22 @@
 /* ==========================================================================
-   SKIN AID admin — Онлайн үзлэг → «Захиалгууд»: ирэх / өнгөрсөн үзлэг, урилга ба асуумжийн байдал, анхаарах зүйлс, дэлгэрэнгүй.
+   SKIN AID admin — Онлайн үзлэг → «Захиалгууд»: ирэх, өнгөрсөн, шийдэх зүйлтэй үзлэг; урилга ба асуумжийн байдал, дэлгэрэнгүй.
    Уншилт, үйлдэл бүр серверээр (consult-api.js) — Firestore-д хөтчөөс хүрэхгүй. Утасны дугаарыг сервер UB Beauty-ээс тухайн
    мөчид уншиж өгдөг: ЗӨВХӨН дэлгэцэнд, хаана ч хадгалахгүй. Дэлгэцэнд гарах бүх утга = textContent (XSS хамгаалалт).
    Асуумжийн хариулт, зураг эмчийн хуудсанд л (DOCTOR_PAGE): хэн нээснийг бүртгэдэг.
    Цаг шилжүүлэх, цуцлах = UB Beauty OS; урилгыг сервер өөрөө тааруулна.
+   «Шийдэх» жагсаалтад бүртгэлгүй орсон захиалга мөн гарна (`lost`): манай санд үзлэг нь байхгүй, зөвхөн UB Beauty-д бий.
+   Жагсаалт бүр шийдэх зүйлийн тоотой ирнэ → m-consult.js (`consult-sum`); үйлдлийн дараа дахин тоолуулна (`consult-recount`).
    ========================================================================== */
 import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  addresses, dayMark, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, noteLines, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult,
-  visitErrMsg, visitsMeta,
+  addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText, payText,
+  resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
 } from './consult-lib.js?v=d133c5b2';
 import { telHref } from './lib.js?v=380592c0';
+import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
 /** Эмчийн хуудас (online.js): `#`-ийн дараа үзлэгийн дугаар */
@@ -27,7 +30,7 @@ const ERASE = {
   },
   all: {
     button: 'Мэдээллийг устгах', title: 'Энэ үзлэгийн бүх мэдээллийг устгах уу?', done: 'Үзлэгийн мэдээллийг устгалаа.',
-    body: ['Нэр, и-мэйл, асуумжийн хариулт, зураг, календарийн тэмдэглэл бүрмөсөн устана. Буцааж болохгүй.', 'UB Beauty дахь захиалга, төлбөр болон аль хэдийн илгээсэн захидлууд үлдэнэ.'],
+    body: ['Нэр, и-мэйл, асуумжийн хариулт, зураг, календарийн тэмдэглэл бүрмөсөн устана. Буцааж болохгүй.', 'UB Beauty дахь захиалга, төлбөр, мөн аль хэдийн илгээсэн захидлууд үлдэнэ.', 'Үйлчлүүлэгч мэдээллээ устгуулахыг хүссэн бол захидлыг нь sales.skinaid хаягийн «Илгээсэн» хавтас, эмчийн шуудангаас гараар устгана уу.'],
   },
   sample: { button: 'Устгах', title: 'Туршилтын асуумжийг устгах уу?', done: 'Туршилтын асуумжийг устгалаа.', body: 'Бичсэн хариулт, оруулсан зураг бүрмөсөн устана. Буцааж болохгүй.' },
 };
@@ -35,10 +38,13 @@ const eraseOf = (v) => (v.erase === 'all' && v.sample ? ERASE.sample : v.erase =
 /** Цэс рүү буцаж ороход жагсаалт үүнээс хуучин бол дахин уншина */
 const STALE_MS = 60_000;
 
-const el = { list: $('#csVisits'), meta: $('#csVisitsMeta'), tabs: $$('[data-cs-when]'), title: $('#csVisitsH') };
+const el = { list: $('#csVisits'), meta: $('#csVisitsMeta'), tabs: $$('[data-cs-when]'), title: $('#csVisitsH'), more: $('#csVisitsMore') };
 
 let rows = null;       // null = уншаагүй
-let more = false;
+let more = false;      // эхний хэсэг нь л ирсэн, үргэлжлэлийг нь авах боломжгүй
+let next = 0;          // өнгөрсөн жагсаалтын үргэлжлэл эхлэх цаг (0 = төгссөн)
+let paged = false;     // үргэлжлэлийг нь ачаалсан
+let stopped = false;   // сайт захиалга авахаа түр зогсоосон (шалтгаан нь хуудасны дээд мөрөнд: m-consult.js)
 let tab = 'ahead';
 let error = '';
 let readAt = 0;
@@ -46,10 +52,10 @@ let opened = '';       // задалсан үзлэг (нэг л)
 let detail = null;     // түүний дэлгэрэнгүй; null = уншиж байна / уншигдаагүй
 let detailError = '';
 let editing = false;
-let draft = '';        // и-мэйл засаж байгаа утга: жагсаалт дахин зурагдахад бичсэн нь алга болохгүй
+let draft = '';        // бичиж байгаа и-мэйл: жагсаалт дахин зурагдахад алга болохгүй
 let note = ['', ''];   // дэлгэрэнгүйн төлөвийн мөр [текст, өнгө]
 let busy = false;      // нэг удаад нэг үйлдэл
-let loading = false;   // жагсаалт уншиж байна
+let loading = '';      // уншиж байна: 'list' = жагсаалт, 'more' = өнгөрсний дараагийн хэсэг
 let again = false;     // үйлдлийн дундуур «Дахин ачаалах» дарсан, эсвэл үйлдэл нь явж байсан уншилтыг хаясан → дуусмагц уншина
 let gen = 0;           // жагсаалтын хуучин хариуг хаяна
 let openGen = 0;       // дэлгэрэнгүйн хуучин хариуг хаяна
@@ -71,11 +77,12 @@ function phoneLink(phone) {
   a.href = telHref(phone);
   return a;
 }
-function editForm() {
+/** И-мэйл бичих мөр: засах, эсвэл бүртгэлгүй үзлэгийг бүртгэх */
+function mailForm(text, saveText) {
   const f = row('form', 'cs-edit');
   f.noValidate = true;
   const field = row('div', 'field');
-  const label = row('label', '', 'Шинэ и-мэйл хаяг');
+  const label = row('label', '', text);
   label.htmlFor = 'cs-visit-email';
   const input = row('input');
   Object.assign(input, { id: 'cs-visit-email', type: 'email', inputMode: 'email', maxLength: 254, autocomplete: 'off', spellcheck: false, value: draft, disabled: busy });
@@ -83,10 +90,31 @@ function editForm() {
   input.setAttribute('aria-describedby', 'csVisitNote');
   input.addEventListener('input', () => { draft = input.value; input.removeAttribute('aria-invalid'); });
   field.append(label, input);
-  const save = button('btn--primary', 'Хадгалах', 'email-save', busy);
+  const save = button('btn--primary', saveText, 'email-save', busy);
   save.type = 'submit';
-  f.append(field, save, button('btn--ghost', 'Болих', 'email-cancel', busy));
+  f.append(field, save);
+  if (editing) f.append(button('btn--ghost', 'Болих', 'email-cancel', busy));
   return f;
+}
+/** Дэлгэрэнгүйн товчнууд, үйлдлийн үр дүнгийн мөр */
+function actions(...buttons) {
+  const box = row('div', 'actions');
+  const status = row('span', 'status');
+  status.id = 'csVisitNote';
+  status.setAttribute('role', 'status');
+  setStatus(status, note[0], note[1]);
+  box.append(...buttons, status);
+  return box;
+}
+/** Бүртгэлгүй орсон захиалга: и-мэйлийг нь утсаар асууж бүртгэнэ, эсвэл утсаар шийдээд жагсаалтаас хасна */
+function lostEl(v, box) {
+  const dl = row('dl', 'bk__facts');
+  fact(dl, 'Утас', phoneLink(v.phone));
+  box.append(dl, row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
+    : 'Үйлчлүүлэгч рүү залгаж, и-мэйлийг нь асуугаад энд бичнэ үү. Бүртгэмэгц урилга, асуумж өөрөө очно.'));
+  if (!v.over) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
+  box.append(actions(button('btn--outline', 'Шийдсэн, жагсаалтаас хасах', 'lost-done', busy)));
+  return box;
 }
 function detailEl(v) {
   const box = row('div', 'cs-visit__detail');
@@ -96,13 +124,14 @@ function detailEl(v) {
     if (detailError) box.append(button('btn--outline', 'Дахин оролдох', 'open-again'));
     return box;
   }
+  if (detail.lost) return lostEl(detail, box);
   const d = detail;
   const can = visitActions(d, Date.now());
   const dl = row('dl', 'bk__facts');
   if (!d.sample) {
     fact(dl, 'Утас', phoneLink(d.phone));
     fact(dl, 'И-мэйл', d.email || '—');
-    fact(dl, 'Эмч', d.doctor || '—', row('small', 'cs-soft', d.doctorEmail ? ` · ${d.doctorEmail}` : ' · и-мэйл оруулаагүй'));
+    fact(dl, 'Эмч', d.doctor || '—', row('small', 'cs-soft', ` · ${doctorMail(d)}`));
     fact(dl, 'Төлбөр', payText(d.pay), d.state === 'cancelled' || d.state === 'lapsed' ? row('small', 'cs-soft', ` · ${VISIT_WHY[d.why] || ''}`) : '');
   }
   const paper = tabLink(d.formUrl, FORM_PREFIX, 'Асуумж нээх');
@@ -118,6 +147,7 @@ function detailEl(v) {
     if (d.form) line.append(tabLink(DOCTOR_PAGE + d.id, DOCTOR_PAGE, 'Хариулт, зураг харах'));
     fact(dl, 'Асуумж', line);
   }
+  fact(dl, 'Эмч уншсан эсэх', openedText(d, when));
   const link = meetLink(d.meet);
   if (link) {
     const line = row('span', 'cs-meet');
@@ -149,28 +179,25 @@ function detailEl(v) {
     c.append(row('summary', '', `Чагталж зөвшөөрсөн нөхцөл (${when(d.consent.at)})`), row('p', '', d.consent.refund), row('p', '', d.consent.reschedule));
     box.append(c);
   }
-  if (editing && can.email) box.append(editForm());
-  const acts = row('div', 'actions');
-  if (can.check) acts.append(button('btn--outline', 'Одоо шалгах', 'check', busy));
-  if (can.email && !editing) acts.append(button('btn--outline', 'И-мэйл засах', 'email', busy));
-  if (can.resend) acts.append(button('btn--outline', 'Урилга дахин илгээх', 'resend', busy));
-  if (eraseOf(d)) acts.append(button('btn--danger-ghost', eraseOf(d).button, 'erase', busy));
-  const status = row('span', 'status');
-  status.id = 'csVisitNote';
-  status.setAttribute('role', 'status');
-  setStatus(status, note[0], note[1]);
-  acts.append(status);
-  box.append(acts);
+  if (editing && can.email) box.append(mailForm('Шинэ и-мэйл хаяг', 'Хадгалах'));
+  box.append(actions(...[
+    can.ack && button('btn--outline', 'Шийдсэн гэж тэмдэглэх', 'ack', busy),
+    can.check && button('btn--outline', 'Одоо шалгах', 'check', busy),
+    can.email && !editing && button('btn--outline', 'И-мэйл засах', 'email', busy),
+    can.resend && button('btn--outline', onHold(d) ? 'Урилга илгээх' : 'Урилга дахин илгээх', 'resend', busy),
+    eraseOf(d) && button('btn--danger-ghost', eraseOf(d).button, 'erase', busy),
+  ].filter(Boolean)));
   if (d.sample) return box;
   const tip = row('p', 'hint');
-  tip.append('Цагийг шилжүүлэх, цуцлахыг ', tabLink(OS_BOOKINGS, OS_BOOKINGS, 'UB Beauty OS', ''), ' дээр хийнэ. Урилга 15–30 минутын дотор өөрөө шинэчлэгдэнэ; «Одоо шалгах» дарвал тэр дор нь.');
+  tip.append('Цаг өөрчлөх, цуцлахыг ', tabLink(OS_BOOKINGS, OS_BOOKINGS, 'UB Beauty OS', ''),
+    ' дээр хийнэ. Цагийг өөрчлөхдөө энэ захиалгыг ЗӨӨНӨ үү: цуцлаад шинээр захиалбал урилга, асуумж очихгүй. Урилга 15–30 минутын дотор (өнгөрсөн үзлэгийнх 3 цагийн дотор) өөрөө шинэчлэгдэнэ; «Одоо шалгах» дарвал тэр дор нь.');
   box.append(tip);
   return box;
 }
 function visitEl(v) {
   const box = row('article', 'cs-visit');
   box.dataset.id = v.id;
-  const flags = flagRows(v.flags);
+  const flags = flagRows(v.flags, v.acked);
   if (flags.some((f) => f.urgent)) box.classList.add('is-urgent');
   const isOpen = v.id === opened;
   const sum = row('button', 'cs-visit__sum');
@@ -200,8 +227,10 @@ function paint() {
   const a = document.activeElement;
   const mine = a && el.list.contains(a) ? { id: a.closest('[data-id]')?.dataset.id, act: a.dataset.act, input: a.id === 'cs-visit-email' } : null;
   for (const t of el.tabs) { const on = t.dataset.csWhen === tab; t.classList.toggle('is-active', on); t.setAttribute('aria-pressed', String(on)); }
-  el.meta.textContent = error || (rows ? visitsMeta(rows, tab === 'past', more) : session.user ? 'Ачаалж байна…' : '');
+  el.meta.textContent = error || (rows ? `${visitsMeta(rows, tab, more || next > 0, stopped)} Шинэчилсэн ${when(readAt).slice(11)}.` : session.user ? 'Ачаалж байна…' : '');
   el.meta.classList.toggle('is-err', Boolean(error));
+  el.more.hidden = !next;
+  el.more.disabled = busy || Boolean(loading);
   el.list.replaceChildren(...(rows || []).map(visitEl));
   if (!mine) return;
   const box = $$('[data-id]', el.list).find((x) => x.dataset.id === mine.id);
@@ -212,7 +241,25 @@ function paint() {
 function accept(v) {
   if (!v || typeof v !== 'object' || v.id !== opened) return;
   detail = v;
-  rows = (rows || []).map((r) => (r.id === v.id ? { ...r, ...v } : r));
+  rows = (rows || []).map((r) => (r.id === v.id ? v : r));
+}
+function close() { opened = ''; detail = null; editing = false; draft = ''; }
+/** Жагсаалтын хариу → мөрүүд. Нээсэн үзлэг нь жагсаалтаас гарсан бол хаагдана */
+function take(j) {
+  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: ['unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
+  more = j.more === true;
+  next = Number(j.next) || 0;
+  paged = false;
+  told(j);
+  const still = rows.find((r) => r.id === opened);
+  if (!still || (detail && detail.lost && !still.lost)) close(); else if (still.lost) detail = still;
+}
+/** Уншсан цаг, шийдэх зүйлийн тоо (цэс, «Шийдэх» таб: m-consult.js) */
+function told(j) {
+  error = '';
+  readAt = Date.now();
+  stopped = Array.isArray(j.stopped) && j.stopped.length > 0;
+  window.dispatchEvent(new CustomEvent('consult-sum', { detail: j }));
 }
 
 /* ---------- Унших ---------- */
@@ -221,31 +268,64 @@ export async function load() {
   if (!session.user) return;
   if (busy) { again = true; return; }
   const mine = ++gen;
-  const id = detail ? opened : '';
-  loading = true;
-  if (!rows) paint();
+  const id = detail && !detail.lost ? opened : '';
+  loading = 'list';
+  if (!rows) paint(); else el.more.disabled = true;
   try {
     const [j, d] = await Promise.all([api('visits', { when: tab }), id ? api('visit', { id }).catch(() => null) : null]);
     if (mine !== gen) return;
-    rows = Array.isArray(j.visits) ? j.visits : [];
-    more = j.more === true;
-    error = '';
-    readAt = Date.now();
-    if (!rows.some((r) => r.id === opened)) { opened = ''; detail = null; editing = false; } else if (d) accept(d.visit);
+    take(j);
+    if (d) accept(d.visit);
   } catch (e) {
     if (mine !== gen) return;
     error = `Захиалгуудыг уншиж чадсангүй. ${errMsg(e)}`;
   }
-  loading = false;
+  loading = '';
   paint();
 }
-/** admin цэс рүү буцаж ороход */
-export function refresh() { if (Date.now() - readAt > STALE_MS) load(); }
+/** Өнгөрсөн жагсаалтын үргэлжлэл */
+async function loadMore() {
+  if (!session.user || busy || loading || !next) return;
+  const mine = ++gen;
+  loading = 'more';
+  el.more.disabled = true;
+  let first = null;     // шинээр нэмэгдсэн эхний үзлэг
+  try {
+    const j = await api('visits', { when: 'past', before: next });
+    if (mine !== gen) return;
+    const fresh = (Array.isArray(j.visits) ? j.visits : []).filter((v) => !rows.some((r) => r.id === v.id));   // зааг дээрх нь хоёуланд нь ирдэг
+    rows = [...rows, ...fresh];
+    next = Number(j.next) || 0;
+    paged = true;
+    told(j);
+    first = fresh[0] || null;
+  } catch (e) {
+    if (mine !== gen) return;
+    error = `Үргэлжлэлийг уншиж чадсангүй. ${errMsg(e)}`;
+  }
+  loading = '';
+  paint();
+  refocus(el.more.hidden && first ? $(`[data-id="${first.id}"] [data-act="open"]`, el.list) : el.more);
+}
+/** Хадгалаагүй бичсэн и-мэйл байна уу */
+const unsaved = () => Boolean(detail) && (detail.lost ? draft.trim() !== '' : editing && draft.trim().toLowerCase() !== detail.email);
+/**
+ * Цэс рүү, хөтчийн таб руу буцаж ирэхэд: хуучирсан жагсаалтыг дахин уншина. Бичиж байгаа, цааш ачаалсан жагсаалтыг хөндөхгүй.
+ * @returns {boolean} уншиж эхэлсэн эсэх
+ */
+export function refresh() {
+  if (Date.now() - readAt <= STALE_MS || (rows && (paged || editing || unsaved()))) return false;
+  load();
+  return true;
+}
 async function open(id) {
   const mine = ++openGen;
+  close();
   opened = id;
-  detail = null; detailError = ''; editing = false; note = ['', ''];
+  detailError = ''; note = ['', ''];
+  detail = rows.find((r) => r.id === id && r.lost) || null;
   paint();
+  if (detail) return;
   try {
     const j = await api('visit', { id });
     if (mine !== openGen) return;
@@ -258,8 +338,9 @@ async function open(id) {
 }
 export function teardown() {
   gen += 1; openGen += 1;
-  rows = null; more = false; tab = 'ahead'; error = ''; readAt = 0; opened = ''; detail = null; detailError = ''; editing = false; draft = ''; note = ['', ''];
-  busy = false; loading = false; again = false;
+  rows = null; more = false; next = 0; paged = false; stopped = false; tab = 'ahead'; error = ''; readAt = 0; detailError = ''; note = ['', ''];
+  busy = false; loading = ''; again = false;
+  close();
   paint();
 }
 
@@ -270,7 +351,8 @@ export function teardown() {
  */
 async function run(startText, fn, back) {
   if (busy || !session.user) return;
-  if (loading) { again = true; loading = false; }
+  // Дараагийн хэсгийг уншиж байсан бол эхнээс нь дахин уншихгүй: ачаалсан жагсаалт, нээсэн үзлэг хаагдана («Цааш ачаалах»-ыг дахин дарна)
+  if (loading) { again = loading === 'list'; loading = ''; }
   gen += 1;                      // явж буй жагсаалтын уншилт энэ үйлдлийн үр дүнг дарахгүй
   const mine = openGen;
   busy = true;
@@ -291,7 +373,7 @@ async function run(startText, fn, back) {
   const box = $(`[data-id="${opened}"]`, el.list);
   const target = (box && ($(`[data-act="${back}"]`, box) || $('#cs-visit-email', box) || $('[data-act="open"]', box))) || el.title;
   if (box && box.contains(document.activeElement)) target.focus({ preventScroll: true }); else refocus(target);
-  if (again) { again = false; load(); }
+  if (again) { again = false; load(); } else window.dispatchEvent(new Event('consult-recount'));
 }
 /** И-мэйл засах хэсгийг хаагаад фокусыг «И-мэйл засах» товч руу (мөрийн гарчиг руу үсрэхгүй) */
 function closeEdit(text = '') {
@@ -303,23 +385,40 @@ function closeEdit(text = '') {
 }
 /** Бичээд хадгалаагүй и-мэйл байвал хаяхын өмнө асууна → үргэлжлүүлж болох эсэх */
 async function mayLeave() {
-  if (!editing || !detail || draft.trim().toLowerCase() === detail.email) return true;
+  if (!unsaved()) return true;
   const mine = openGen;
   const yes = await dialog({ title: 'Бичсэн и-мэйл хаягийг хаях уу?', body: 'Шинэ хаягийг бичсэн боловч хадгалаагүй байна.', confirm: 'Хаях', cancel: 'Үргэлжлүүлэн засах', danger: true });
   return yes && mine === openGen && !busy;
 }
 async function resend(v) {
-  const yes = await dialog({ title: 'Урилгыг дахин илгээх үү?', body: `${addresses(v, v.resendTo, true)} хаяг руу Google Meet холбоостой урилга очно.`, confirm: 'Илгээх', cancel: 'Болих' });
+  const held = onHold(v);
+  const yes = await dialog({
+    title: held ? 'Төлбөр бүртгэгдээгүй ч урилга илгээх үү?' : 'Урилгыг дахин илгээх үү?',
+    body: [`${addresses(v, v.resendTo, true)} хаяг руу Google Meet холбоостой урилга очно.`, held ? 'Төлбөрийг нь шалгасан, эсвэл төлбөргүй үзэхээр тохирсон бол л илгээнэ үү.' : ''],
+    confirm: 'Илгээх', cancel: 'Болих',
+  });
   if (!yes || opened !== v.id) return;
   run('Илгээж байна…', async () => { const j = await api('visit-resend', { id: v.id, to: v.resendTo }); accept(j.visit); return resendResult(j.how, addresses(j.visit, j.who), j.visit); }, 'resend');
 }
-async function saveEmail(v) {
+/** Бичсэн хаяг; буруу бол талбарыг тэмдэглээд '' */
+function typed() {
   const input = $('#cs-visit-email', el.list);
   const email = input.value.trim();
-  if (!EMAIL_RE.test(email)) { input.setAttribute('aria-invalid', 'true'); note = [ERR.bad_email, 'err']; setStatus($('#csVisitNote', el.list), note[0], note[1]); input.focus(); return; }
+  if (EMAIL_RE.test(email)) return email;
+  input.setAttribute('aria-invalid', 'true');
+  note = [ERR.bad_email, 'err'];
+  setStatus($('#csVisitNote', el.list), note[0], note[1]);
+  input.focus();
+  return '';
+}
+/** Түгээмэл алдаатай хаяг («gmail.con»): цонхонд нэмж асууна */
+const doubt = (email) => { const hint = emailHint(email); return hint ? `АНХААР: ${hint} биш үү? Хаягийг дахин шалгана уу.` : ''; };
+async function saveEmail(v) {
+  const email = typed();
+  if (!email) return;
   if (email.toLowerCase() === v.email) { closeEdit('Хаяг өөрчлөгдөөгүй.'); return; }
-  const body = v.state !== 'booked' ? `Төлбөр баталгаажмагц урилга ${email} хаяг руу очно.`
-    : [`Урилга ${email} хаяг руу очно.`, v.sentAt ? `Хуучин хаяг (${v.email}) руу «цуцлагдлаа» гэсэн мэдэгдэл очно.` : ''];
+  const body = v.state !== 'booked' ? [`Төлбөр баталгаажмагц урилга ${email} хаяг руу очно.`, doubt(email)]
+    : [`Урилга ${email} хаяг руу очно.`, v.sentAt ? `Хуучин хаяг (${v.email}) руу «цуцлагдлаа» гэсэн мэдэгдэл очно.` : '', doubt(email)];
   const yes = await dialog({ title: 'И-мэйл хаягийг солих уу?', body, confirm: 'Солих', cancel: 'Болих' });
   if (!yes || opened !== v.id || !editing) return;
   draft = email;
@@ -331,6 +430,29 @@ async function saveEmail(v) {
     return [`И-мэйлийг солилоо.${j.visit.state !== 'booked' ? '' : sent ? ` Урилгыг ${j.visit.email} хаяг руу илгээлээ.` : ' Урилга удахгүй очно.'}`, 'ok'];
   }, 'email');
 }
+/** Бүртгэлгүй үзлэгийг бүртгэнэ: мөр нь ердийн үзлэг болно */
+async function adopt(v) {
+  const email = typed();
+  if (!email) return;
+  const yes = await dialog({ title: 'Энэ үзлэгийг бүртгэх үү?', body: [`Урилга, асуумж ${email} хаяг руу очно.`, doubt(email)], confirm: 'Бүртгэх', cancel: 'Болих' });
+  if (!yes || opened !== v.id) return;
+  draft = email;
+  run('Бүртгэж байна…', async () => {
+    let j;
+    try { j = await api('unlinked-adopt', { id: v.id, email }); } catch (e) { return [lostErrMsg(e), 'err']; }
+    draft = '';
+    accept(j.visit);
+    return adoptResult(j.visit);
+  }, 'check');
+}
+async function drop(v) {
+  const yes = await dialog({ title: 'Жагсаалтаас хасах уу?', body: ['Энэ үзлэгт систем урилга, асуумж илгээхгүй.', 'Үйлчлүүлэгч, эмчтэй утсаар тохирсон бол л хасна уу.'], confirm: 'Хасах', cancel: 'Болих' });
+  if (!yes || opened !== v.id) return;
+  run('Хасаж байна…', async () => {
+    try { take(await api('unlinked-done', { id: v.id })); } catch (e) { return [lostErrMsg(e), 'err']; }
+    return ['Жагсаалтаас хаслаа.', 'ok'];
+  }, 'lost-done');
+}
 /** Юу устахыг нэрлэж асууна. Манай бичлэг тэр дороо устана; зургийн сан, Google хариу өгөөгүй бол үлдэгдлийг нь сервер дараа гүйцээнэ */
 async function erase(v) {
   const o = eraseOf(v);
@@ -341,7 +463,7 @@ async function erase(v) {
     if (j.how === 'changed') { accept(j.visit); return ['Энэ хооронд үзлэгийн төлөв өөрчлөгдсөн тул юу ч устгаагүй. Дахин дарж, юу устахыг уншаад баталгаажуулна уу.', '']; }
     if (j.how !== 'all') { accept(j.visit); return eraseResult(o.done, j.left); }
     rows = (rows || []).filter((r) => r.id !== v.id);
-    opened = ''; detail = null; editing = false;
+    close();
     window.dispatchEvent(new CustomEvent('consult-erased', { detail: v.id }));   // m-consult.js: устсан туршилтын асуумжийн холбоос үлдэхгүй
     return eraseResult(o.done, j.left);
   }, 'erase');
@@ -353,25 +475,29 @@ el.list.addEventListener('click', async (e) => {
   const act = b.dataset.act;
   if (act === 'open') {
     if (busy || !(await mayLeave())) return;
-    if (opened === id) { openGen += 1; opened = ''; detail = null; editing = false; paint(); } else open(id);
+    if (opened === id) { openGen += 1; close(); paint(); } else open(id);
     return;
   }
   if (act === 'open-again') { open(id); return; }
   if (!detail || busy) return;
   if (act === 'copy-meet' || act === 'copy-form') { if (await copyText(act === 'copy-meet' ? detail.meet : detail.formUrl)) say('Холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true }); return; }
   if (act === 'check') run('Шалгаж байна…', async () => { const j = await api('visit-check', { id }); accept(j.visit); return visitCheckResult(j.visit, Date.now()); }, 'check');
+  else if (act === 'ack') run('Тэмдэглэж байна…', async () => { const j = await api('visit-ack', { id }); accept(j.visit); return ['Шийдсэн гэж тэмдэглэлээ. Өөр зүйл гарвал дахин мэдэгдэнэ.', 'ok']; }, 'ack');
+  else if (act === 'lost-done') drop(detail);
   else if (act === 'resend') resend(detail);
   else if (act === 'erase') erase(detail);
   else if (act === 'email') { editing = true; draft = detail.email; note = ['', '']; paint(); $('#cs-visit-email', el.list)?.focus(); }
   else if (act === 'email-cancel') closeEdit();
 });
-el.list.addEventListener('submit', (e) => { e.preventDefault(); if (detail && !busy) saveEmail(detail); });
+el.list.addEventListener('submit', (e) => { e.preventDefault(); if (detail && !busy) (detail.lost ? adopt : saveEmail)(detail); });
+el.more.addEventListener('click', loadMore);
 for (const t of el.tabs) {
   t.addEventListener('click', async () => {
     if (busy || t.dataset.csWhen === tab || !(await mayLeave())) return;
     tab = t.dataset.csWhen;
     openGen += 1;
-    rows = null; opened = ''; detail = null; editing = false; error = '';
+    rows = null; next = 0; error = '';
+    close();
     load();
   });
 }

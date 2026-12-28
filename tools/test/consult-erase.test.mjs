@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
+import { KEEP_CLOSED_MS } from '../../api/_lib/consult/flow.js';
 import { STATUS_FRESH_MS } from '../../api/_lib/consult/public-api.js';
 import { MAX_SAMPLES } from '../../api/_lib/consult/visits-admin.js';
 import { FORM_PAGE, readFormToken } from '../../api/_lib/consult/tokens.js';
@@ -365,6 +366,29 @@ test('устгахын яг өмнө үзлэг өөрчлөгдсөн (цаг �
   shift(c, () => ({ state: 'booked', cancelledAt: 0 }));
   await c.sweep();
   assert.deepEqual(whole(c), kept);
+});
+
+test('ресепшн огноог андуурч өнгөрсөн жил рүү зөөсөн: бүртгэл, хариулт, зураг тэр дороо УСТАХГҮЙ; засмагц хэвэндээ орно, засаагүй бол 90 хоногийн дараа устна', async () => {
+  const e = await booked();
+  await fill(e);
+  const { startMs, endMs } = e.fub.rows.get(ID);
+  const there = () => [e.doc(ID).state, e.doc(ID).form.state, e.formDoc(ID).photos.length, e.photos.of(ID).length];
+  const wrong = { startMs: startMs - 370 * DAY, endMs: endMs - 370 * DAY };
+  e.fub.set(ID, wrong);
+  await e.pass(HOUR);
+  assert.deepEqual([there(), e.live().length], [['booked', 'sent', 2, 2], 0], 'зочдын календарьт байсан цаг нь цуцлагдана');
+  e.fub.set(ID, { startMs, endMs });
+  await e.pass(HOUR);
+  assert.deepEqual([there(), e.live().map((x) => Date.parse(x.start.dateTime))], [['booked', 'sent', 2, 2], [startMs]]);
+  e.fub.set(ID, wrong);
+  await e.pass(HOUR);
+  const { movedAt } = e.doc(ID);
+  e.clock.t = movedAt + KEEP_CLOSED_MS - MIN;
+  await e.sweep();
+  assert.deepEqual(there(), ['booked', 'sent', 2, 2]);
+  e.clock.t += 2 * MIN;
+  await e.sweep();
+  assert.deepEqual(await vanished(e), [null, null, 0, 0]);
 });
 
 test('төлөөгүй бүртгэлийг устгахад гурван баримт нь хамт алга болно', async () => {

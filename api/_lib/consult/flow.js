@@ -469,7 +469,8 @@ export function flagsOf(c, settings, nowMs) {
   if (c.state === 'awaiting' && nowMs - c.createdAt > HOUR) f.push('stuck');
   if (ahead && c.state === 'booked' && !c.sample) {
     // UB Beauty төлбөргүйгээр баталгаажуулсан (ресепшн гараар, эсвэл урьдчилсан төлбөргүй горим): урилга ажилтны зөвшөөрлийг хүлээнэ
-    if (c.ub.pay !== 'paid') f.push(onHold(c) ? 'on_hold' : 'unpaid');
+    if (onHold(c)) f.push('on_hold');
+    else if (c.ub.pay !== 'paid') f.push('unpaid');
     const want = wantedInvite(c, settings, nowMs);
     const current = want && c.inv.state === 'sent' && c.inv.sig === want.sig;
     // Дахин дахин бүтэлгүйтсэн, эсвэл баталгаажаад 20 минут болоход нэг ч урилга яваагүй. `sig` = зочдод ӨМНӨХ урилга нь байгаа

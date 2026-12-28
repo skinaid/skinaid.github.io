@@ -400,7 +400,8 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   const e = await consultEnv({ photos: true });
   await e.register(ID);
   const untouched = e.doc(ID).form;
-  assert.deepEqual([(await e.ask('open', ID)).json.form.state, (await e.ask('open', ID)).json.form.why], ['closed', 'unpaid']);
+  const first = (await e.ask('open', ID)).json;
+  assert.deepEqual([first.form.state, first.form.why, first.draft], ['closed', 'unpaid', '']);
   assert.deepEqual(brief(await e.upload(ID, photoOf())), [409, 'closed']);
   assert.deepEqual(e.doc(ID).form, untouched, 'хаалттай үед юу ч бичихгүй');
   e.fub.pay(ID);
@@ -408,10 +409,12 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   await twoPhotos(e);
   const { endMs } = e.fub.rows.get(ID);
   e.clock.t = endMs + OPEN_AFTER_MS;
-  assert.equal((await e.ask('open', ID)).json.form.open, true);
+  const open = (await e.ask('open', ID)).json;
+  assert.deepEqual([open.form.open, open.draft], [true, draftKey(TOKEN_KEY, ID)]);
   e.clock.t += 1;
-  const late = (await e.ask('open', ID)).json.form;
+  const { form: late, draft } = (await e.ask('open', ID)).json;
   assert.deepEqual([late.state, late.why, late.photos, late.room], ['closed', 'over', [], { skin: 0, label: 0 }]);
+  assert.equal(draft, '', 'төхөөрөмж дээр үлдсэн ноорог цаашид тайлагдахгүй (нууцлалын бодлого)');
   for (const r of [await submit(e), await e.upload(ID, photoOf()), await e.ask('add', ID)]) assert.deepEqual(brief(r), [409, 'closed']);
   const sent = { state: 'booked', endMs, form: readForm({ state: 'sent', roundAt: 5, ask: endMs + 10 * DAY }) };
   assert.deepEqual([formOpen(sent, endMs + 10 * DAY + OPEN_ASKED_MS), formOpen(sent, endMs + 10 * DAY + OPEN_ASKED_MS + 1)], [true, false]);
@@ -419,8 +422,8 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   await twoPhotos(c);
   c.fub.set(ID, { status: 'cancelled' });
   await c.pass(20 * MIN);
-  const gone = (await c.ask('open', ID)).json.form;
-  assert.deepEqual([gone.state, gone.why, gone.photos], ['closed', 'cancelled', []]);
+  const gone = (await c.ask('open', ID)).json;
+  assert.deepEqual([gone.form.state, gone.form.why, gone.form.photos, gone.draft], ['closed', 'cancelled', [], '']);
 });
 
 test('дүрэм (цэвэр): өрөө, эмчийн хүсэлт, «Үзлэг хийсэн», устгах цаг', () => {
@@ -647,6 +650,7 @@ test('нууцлалын бодлого, асуумжийн зөвшөөрөл: 
     [KEEP_UNSURE_MS, 3, /тодорхойгүй бол товлосон цагаас хойш 3 хоног хүртэл/],
     [KEEP_CANCELLED_MS, 7, /Цуцлагдсан үзлэгийн хариулт, зураг 7 хоног/],
     [KEEP_CLOSED_MS, 90, /бүртгэл нь 90 хоногийн дараа/],
+    [KEEP_CLOSED_MS, 90, /хугацаа нь дууссаны дараа төлсөн бол буцаалтыг шийдвэрлэхийн тулд 90 хоног хүртэл/],
     [KEEP_DRAFT_MS, 3, /илгээгээгүй зураг үзлэгээс хойш 3 хоног/],
     [OPEN_ASKED_MS, 7, /дахин хүссэн бол хүсэлтээс хойш 7 хоног/],
   ]) {
@@ -654,6 +658,7 @@ test('нууцлалын бодлого, асуумжийн зөвшөөрөл: 
     assert.match(keep, words);
   }
   assert.match(PRIVACY.lines.find(([k]) => k === 'Хадгалах хугацаа')[1], /үзлэгээс хойш 12 сар/);
+  assert.match(keep, /эмчийн шуудан, календарьт үлдэнэ: автоматаар устдаггүй/);
   assert.match(say('Хаана'), /Японд/);
   assert.match(PRIVACY.lines.find(([k]) => k === 'Хаана хадгалах вэ')[1], /Япон/);
   assert.ok(read('online-uzleg/asuumj/index.html').includes('href="/privacy#online-uzleg"'));

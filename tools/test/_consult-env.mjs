@@ -171,8 +171,7 @@ export async function consultEnv(o = {}) {
   };
   e.setSettings = (v) => ffs.seed(SETTINGS_DOC, { v: 1, mode: 'test', minNoticeH: 3, openMeet: false, doctors: [{ ...DOC1, email: DOC1_MAIL }, { ...DOC2, email: DOC2_MAIL }], ...v }, encodeFields);
   e.setSettings(o.settings ?? {});
-  /** Эмч нар аль хэдийн нэг удаа нэвтэрсэн (settings.js `ok`) */
-  /** Эмчийн хуудсанд нэвтэрч баталгаажсан хаягууд */
+  /** Эмчийн хуудсанд нэвтэрч баталгаажсан хаягууд (settings.js `ok`) */
   e.setSeen = (seen) => ffs.seed(DOCTORS_DOC, { v: 1, seen }, encodeFields);
   e.setSeen(o.seen ?? [DOC1_MAIL, DOC2_MAIL]);
   if (o.connected !== false) await e.connect();
@@ -196,6 +195,12 @@ export async function consultEnv(o = {}) {
     const r = await e.post({ action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, ...over });
     if (!r.json.ok) throw new Error(`register: ${JSON.stringify(r.json)}`);
     return r.json.token;
+  };
+  /** Бүртгүүлээгүй захиалга: UB Beauty-д орж төлөгдсөн, сайтын хуулбар нь л үлдсэн (unlinked.js) */
+  e.stray = (id, booking = {}, { service = 'Онлайн үзлэг', at = clock.t } = {}) => {
+    e.fub.book(id, { status: 'confirmed', pay: 'paid', ...booking });
+    ffs.seed(`bookings/ub_${id}`, { source: 'ub', status: 'new', ubId: id, service, date: '2027-01-12', time: '10:00', doctor: DOC1.name, createdAt: new Date(at) }, encodeFields);
+    return id;
   };
   e.status = async (id, token, o2) => (await e.post({ action: 'status', id, token }, o2)).json;
   e.sweep = async (cron = e.cron) => { const res = await cron(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } })); return { status: res.status, json: await res.json() }; };

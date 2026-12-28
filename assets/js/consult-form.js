@@ -859,7 +859,7 @@ async function open() {
     r = await call('open');
   } catch (e) { failScreen(e.code); return; }
   if (r.version !== FORM_VERSION && r.form.open && renew(r.version)) return;
-  if (!S.draft) S.draft = await openDraft(S.id, r.draft);
+  if (!S.draft || (r.draft && !S.draft.works)) S.draft = await openDraft(S.id, r.draft);
   S.view = r.form;
   const saved = (r.form.open && await S.draft.load()) || {};
   S.photos = fromServer(saved.thumbs ?? {});

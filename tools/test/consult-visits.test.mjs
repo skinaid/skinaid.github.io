@@ -9,6 +9,7 @@ import {
 } from '../../api/_lib/consult/flow.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { createConsultStore } from '../../api/_lib/consult/store.js';
+import { createConsultCron, GOOGLE_CHECK_MS, JOBS_UNTIL_MS, PARK_MS, RETRY_MS } from '../../api/_lib/consult/sweep.js';
 import { createConsultRuntime } from '../../api/_lib/consult/wiring.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
 import { bid, consultEnv, CRON_SECRET, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0, TOKEN_KEY, UB_KEY } from './_consult-env.mjs';
@@ -799,6 +800,53 @@ test('«Холбоостой хүн шууд орно» асаалттай: уу
   assert.equal(off.g.calls.filter((c) => c.url.includes('meet.googleapis')).length, 0);
 });
 
+test('«Холбоостой хүн шууд орно» үед хаягаа зассан: буруу хаягт очсон холбоосоор хэн ч орохгүй — хуучныг цуцалж, ШИНЭ өрөөтэй урилга; хаалттай горимд, эсвэл үзлэг эхлэх дөхсөн бол өрөө хэвээр', async () => {
+  const start = async (settings) => {
+    const e = await consultEnv({ settings, scopes: [SCOPES.calendar, SCOPES.gmail, SCOPES.meet] });
+    const token = await e.register(ID);
+    e.fub.pay(ID);
+    await e.pass(5 * MIN);
+    e.room = e.doc(ID).inv.meet;
+    e.g.invitations.length = 0;
+    e.g.mails.length = 0;
+    e.clock.t += 20_000;
+    e.fix = async (email) => (await e.post({ action: 'fix-email', id: ID, token, email })).json.visit;
+    return e;
+  };
+  const sent = (e) => e.g.invitations.map((x) => [x.kind, x.to]);
+  const a = await start({ openMeet: true });
+  assert.equal(a.doc(ID).inv.access, 'open');
+  assert.equal((await a.fix('zuv@example.com')).invite.state, 'sent');
+  const { inv } = a.doc(ID);
+  assert.deepEqual([inv.gen, inv.access, inv.meet === a.room, a.live().length], [2, 'open', false, 1]);
+  assert.deepEqual(sent(a), [['cancel', [GUEST.email, DOC1_MAIL]], ['invite', ['zuv@example.com', DOC1_MAIL]]], 'эмч ч шинэ өрөөний урилгатай');
+  assert.deepEqual(a.g.mails.map((m) => m.to).sort(), [DOC1_MAIL, 'zuv@example.com'].sort());
+  for (const m of a.g.mails) { const text = a.g.mailParts(m.mime)['text/plain']; assert.ok(text.includes(inv.meet) && !text.includes(a.room), m.to); }
+  await a.pass(2 * HOUR);
+  assert.deepEqual([a.g.invitations.length, a.g.mails.length, a.doc(ID).inv.gen], [2, 2, 2], 'нэг засварт нэг удаа');
+  // Хуучныг цуцалсны дараа Google хариу өгөөгүй: түрээс дуусмагц үргэлжилнэ, урилга давхардахгүй
+  const b = await start({ openMeet: true });
+  b.g.failNext.push({ match: (u, init) => init.method === 'POST' && u.includes('/events'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  await b.fix('zuv@example.com');
+  await b.pass(15 * MIN);
+  assert.deepEqual([sent(b).map(([kind]) => kind), b.live().length, b.doc(ID).inv.state, b.doc(ID).inv.meet === b.room], [['cancel', 'invite'], 1, 'sent', false]);
+  // Нээлттэй өрөөтэй урилга явсны дараа тохиргоог унтраасан: хуучин холбоос нээлттэй хэвээр тул мөн солино
+  const c = await start({ openMeet: true });
+  c.setSettings({});
+  c.clock.t += 20_000;
+  await c.fix('zuv@example.com');
+  assert.deepEqual([c.doc(ID).inv.gen, c.doc(ID).inv.access, c.doc(ID).inv.meet === c.room], [2, '', false]);
+  // Хаалттай горим; үзлэг эхлэхэд 20 минут үлдсэн (эмч өрөөндөө орсон байж болно): зөвхөн үйлчлүүлэгчийн урилга солигдоно
+  const same = [['cancel', [GUEST.email]], ['invite', ['zuv@example.com']]];
+  const shut = await start({});
+  await shut.fix('zuv@example.com');
+  assert.deepEqual([sent(shut), shut.doc(ID).inv.gen, shut.doc(ID).inv.meet === shut.room], [same, 1, true]);
+  const near = await start({ openMeet: true });
+  near.clock.t = VISIT_AT - 20 * MIN;
+  await near.fix('zuv@example.com');
+  assert.deepEqual([sent(near), near.doc(ID).inv.gen, near.doc(ID).inv.meet === near.room], [same, 1, true]);
+});
+
 test('урилгыг календариас ГАРААР устгасан: автоматаар дахин илгээхгүй; админ «Одоо шалгах» дарахад шинээр илгээнэ', async () => {
   const e = await consultEnv();
   await e.register(ID);
@@ -860,7 +908,7 @@ test('хадгалах хугацаа: хийгдсэн үзлэг 12 сарын
   assert.deepEqual([b.live().length, b.doc(ID), b.g.invitations.length], [0, null, mails]);
 });
 
-test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бол 503; нэг үзлэгийн алдаа бусдыг зогсоохгүй; бүртгэлд тоо, цаг л; Google-ийг өдөрт нэг удаа шалгана', async () => {
+test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бол 503; нэг үзлэгийн алдаа бусдыг зогсоохгүй; бүртгэлд тоо, цаг л; Google-ийг цагт нэг удаа шалгана', async () => {
   const e = await consultEnv();
   for (const h of [{}, { Authorization: 'Bearer буруу' }, { Authorization: CRON_SECRET }, { Authorization: `Bearer ${CRON_SECRET}x` }]) {
     const headers = new Headers();
@@ -887,7 +935,10 @@ test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бо
   const n = tokens();
   e.clock.t += 5 * MIN;
   await e.sweep();
-  assert.equal(tokens(), n, 'өдөрт нэг л удаа шинэ token авч шалгана');
+  assert.equal(tokens(), n, 'цагт нэг л удаа шинэ token авч шалгана');
+  e.clock.t += GOOGLE_CHECK_MS;
+  await e.sweep();
+  assert.equal(tokens(), n + 1);
   // Сан ажиллахгүй бол 500, дэлгэрэнгүйгүй
   e.ffs.failNext.push({ match: (u) => u.endsWith(':runQuery'), status: 503, body: { error: { code: 503, status: 'UNAVAILABLE' } } });
   e.ffs.failNext.push({ match: (u) => u.endsWith(':runQuery'), status: 503, body: { error: { code: 503, status: 'UNAVAILABLE' } } });
@@ -895,6 +946,35 @@ test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бо
   const down = await e.sweep();
   assert.equal(down.status, 500);
   assert.equal(down.json.ok, false);
+});
+
+test('нэг үзлэг байнга алдаа өгвөл: эхний хоёр удаад дараагийн ажиллагаанд, гурав дахиасаа хагас цагийн дараа дахин; амжилт тоог тэглэнэ', async () => {
+  const e = await consultEnv();
+  await e.register(ID);
+  for (const [fails, wait] of [[1, RETRY_MS], [2, RETRY_MS], [3, PARK_MS], [4, PARK_MS]]) {
+    e.ffs.failNext.push({ match: (u, init) => init.method === 'GET' && u.endsWith(`/consults/${ID}`), status: 500, body: { error: { code: 500, status: 'INTERNAL' } } });
+    e.clock.t = Math.max(e.clock.t, e.doc(ID).nextAt);
+    const at = e.clock.t;
+    assert.equal((await e.sweep()).json.failed, 1);
+    assert.deepEqual([e.doc(ID).fails, e.doc(ID).nextAt - at], [fails, wait]);
+  }
+  e.fub.pay(ID);
+  e.clock.t = e.doc(ID).nextAt;
+  assert.equal((await e.sweep()).json.done, 1);
+  assert.deepEqual([e.doc(ID).fails, e.g.invitations.length], [0, 1]);
+});
+
+test('шалгагчийн нэмэлт ажлууд: нэгнийх нь алдаа нөгөөг, тоон бүртгэлийг зогсоохгүй; хугацаа тулбал үлдсэнийг дараагийн ажиллагаанд', async () => {
+  let t = T0;
+  const [ran, logs, saved] = [[], [], []];
+  const cron = (jobs) => createConsultCron({
+    store: { due: async () => [], sweepInfo: async () => ({ day: 5 }), saveSweep: async (x) => { saved.push(x); }, park: async () => {} },
+    runner: { advance: async () => {} }, google: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: (m) => logs.push(m), jobs,
+  })(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
+  const r = await cron({ one: async () => { ran.push('one'); throw new TypeError('нууц'); }, two: async (info) => { ran.push(info); } });
+  assert.deepEqual([r.status, ran, saved.length, logs], [200, ['one', { day: 5 }], 1, ['[consult] шалгагч: one амжилтгүй (TypeError)']]);
+  await cron({ slow: async () => { ran.push('slow'); t += JOBS_UNTIL_MS; }, later: async () => { ran.push('later'); } });
+  assert.equal(ran.at(-1), 'slow');
 });
 
 test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл CONSULT_TOKEN_KEY алга болсон ч автомат шалгагч (устгал, анхааруулга) ажиллана; сангийн эрхгүй бол үгүй', async () => {

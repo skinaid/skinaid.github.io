@@ -1292,10 +1292,18 @@ html.navsheet-open { overflow: hidden; }
 .cs-block { margin: 18px 0 16px; }
 .cs-block legend.cs-sub { margin: 0 0 8px; padding: 0; }
 .ms-mode:has(input:disabled) { opacity: .6; cursor: default; }
+/* Эмчийн хаягийн байдал (consult-lib.js doctorState) */
+.cs-doc[data-state="ok"] { color: var(--ok); font-weight: 700; }
+.cs-doc[data-state="wait"] { color: var(--warn); }
+.cs-doc[data-state="gone"] { color: var(--err); }
+.cs-drop { justify-self: start; align-self: flex-start; }
 /* Захиалгууд. Жагсаалт дахин зурагдахад (paint) Safari гүйлгээг өөрөө «засаж», нээсэн мөрийг дэлгэцээс гаргадаг */
 #view-consult { overflow-anchor: none; }
 #view-consult p a { color: var(--purple); font-weight: 700; }
 .cs-when { margin: 0; }
+.cs-when .chip.has-n:not(.is-active) { border-color: var(--err); color: var(--err); font-weight: 700; }
+#csBar.is-err { background: var(--err-bg); color: var(--err); }
+.cs-more { margin-top: 12px; }
 .cs-soft { color: var(--muted); font-size: 12px; font-weight: 500; }
 .cs-visits { container-type: inline-size; display: grid; gap: 8px; margin-top: 8px; }
 .cs-visit { border: 1px solid var(--line); border-left: 4px solid var(--purple-200); border-radius: 14px; overflow: hidden; background: #fff; }

@@ -325,7 +325,7 @@ export function createConsult(h) {
     if (waiting && (!view || view.state === 'awaiting')) return `<p>Цаг баталгаажмагц онлайн үзлэгийн урилга ${mailText()} хаягаар очно.</p>`;
     // «awaiting» = төлбөрийг хөтөч түрүүлж мэдсэн, сервер хараахан уншиж амжаагүй
     if (!view || view.state === 'booked' || view.state === 'awaiting') {
-      const missed = `15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.`;
+      const missed = `15 минутын дотор ирэхгүй бол ${call7600} руу ажлын цагаар залгана уу.`;
       if (view && view.invite.state === 'sent' && MEET.test(view.invite.meet)) {
         return `${formHtml()}<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
           <p><a class="btn ${toFill() ? 'btn--outline' : 'btn--primary'} btn--sm" href="${esc(view.invite.meet)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>`;

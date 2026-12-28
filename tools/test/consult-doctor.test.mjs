@@ -60,6 +60,30 @@ test('эмч зөвхөн өөрийнхөө үзлэгийг харна: өөр
   assert.deepEqual(r.json.past.map((v) => v.id), [ID2]);
 });
 
+test('үзлэгт өөр хүн, хүүхэд орох; хаяг засахаас өмнөх холбоосоор ирсэн асуумж: эмч, админд нээхээс нь ӨМНӨ тэмдэгтэй, нэр нь үзлэгийн баримтад орохгүй', async () => {
+  const CHILD = { ...ANSWERS, who: 'other', whoName: 'Дорж Сараа', age: '7', guardian: 'Дорж Болд', relation: 'father', guardianOk: true };
+  const e = await consultEnv({ photos: true });
+  const token = {};
+  for (const id of [ID, ID2]) { token[id] = await e.register(id); e.fub.pay(id); }
+  await e.pass(5 * MIN);
+  const fix = (id) => e.post({ action: 'fix-email', id, token: token[id], email: 'zuv@example.org' });
+  const fill = async (id, answers, ver) => {
+    for (let i = 0; i < 2; i += 1) await e.upload(id, photoOf(), { token: e.link(id, ver) });
+    assert.equal((await e.ask('submit', id, { v: FORM_VERSION, answers }, { token: e.link(id, ver) })).json.form.state, 'sent');
+  };
+  const marks = async (id) => { const { form } = (await e.see(DOC1_MAIL, 'list')).json.ahead.find((v) => v.id === id); return [form.other, form.child, form.oldLink]; };
+  const admin = async (id) => (await e.admin.handle({ action: 'visit', id }, { email: ADMIN }, e.now())).body.visit.form.oldLink;
+  await fill(ID, CHILD, 1);
+  assert.deepEqual([await marks(ID), await admin(ID)], [[true, true, false], false]);
+  assert.ok(!JSON.stringify(e.doc(ID)).includes('Сараа') && !JSON.stringify(e.doc(ID)).includes('Дорж'));
+  await fix(ID);
+  assert.deepEqual([await marks(ID), await admin(ID)], [[true, true, true], true], 'асуумжийг хуучин хаягийн эзэн бөглөсөн байж болно');
+  // Хаягаа засаад, шинэ холбоосоор бөглөсөн; 18 хүрсэн өөр хүн
+  await fix(ID2);
+  await fill(ID2, { ...ANSWERS, who: 'other', whoName: 'Дорж Сараа' }, 2);
+  assert.deepEqual([await marks(ID2), await admin(ID2)], [[true, false, false], false]);
+});
+
 test('хариулт, зураг: бүрэн мөрүүд, зөвхөн илгээсэн зураг; үйлчлүүлэгчийн и-мэйл, утас эмчид гарахгүй; нээснийг бүртгэнэ', async () => {
   const e = await sent();
   const draft = (await e.upload(ID, photoOf())).json.photo;

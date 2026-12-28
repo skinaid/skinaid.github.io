@@ -5,7 +5,7 @@
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flagsOf, LEASE_MS, LETTERS, letterView, readConsult, resendPlan } from '../../api/_lib/consult/flow.js';
+import { claimLetter, flagsOf, LEASE_MS, LETTERS, letterState, letterView, planLetter, readConsult, resendPlan, wantedLetter, willRepeat } from '../../api/_lib/consult/flow.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0 } from './_consult-env.mjs';
 import { SCOPES } from './_fake-google.mjs';
@@ -237,6 +237,36 @@ test('хариу ирээгүй (очсон байж болно): түрээс �
   await m.pass(20 * MIN);
   assert.deepEqual(letters(m, 1), [[GUEST.email, 'Цаг өөрчлөгдлөө'], [DOC1_MAIL, 'Цаг өөрчлөгдлөө']]);
   assert.deepEqual(await flags(m), []);
+});
+
+test('тодорхойгүй захидлын ДАВТАЛТ татгалзагдсан: анхных нь «тодорхойгүй» хэвээр, дахин оролдоно; Google ээлжлэн алдаа өгсөн ч очсон байж болох захидал ХОЁРООС хэтрэхгүй', async () => {
+  const e = await consultEnv();
+  for (const how of [lost(), refused]) failMail(e, how, GUEST.email);
+  await booked(e);
+  await e.pass(5 * MIN);
+  const { letterCustomer: l } = e.doc(ID);
+  assert.deepEqual([l.state, l.again, l.fail.tries, letters(e)], ['unsure', 0, 1, [FIRST[1]]]);
+  await e.pass(10 * MIN);
+  assert.deepEqual([letters(e), e.doc(ID).letterCustomer.state, await flags(e)], [[FIRST[1], FIRST[0]], 'sent', []]);
+  const m = await consultEnv();
+  for (const how of [lost(), refused, lost(), refused]) failMail(m, how, GUEST.email);
+  await booked(m);
+  await m.pass(DAY - 3 * HOUR, 15 * MIN);
+  assert.deepEqual([letters(m), attempts(m), m.g.failNext.length, await flags(m)], [[FIRST[1]], 4, 1, ['letter_unsure']], 'хоёр дахь тодорхойгүйгээс хойш өөрөө илгээхгүй');
+});
+
+test('очсон захидлыг админ дахин илгээж байх зуур функц унтарсан: өмнөх нь очсон хэвээр тул өөрөө ДАХИН илгээхгүй, тэмдэггүй', async () => {
+  const e = await consultEnv();
+  await booked(e);
+  const S = await e.store.settings(true);
+  const c = readConsult(ID, e.doc(ID));
+  const claimed = claimLetter(c.letterCustomer, c, wantedLetter(c, S, 'customer', e.now()), e.now());
+  const later = e.now() + LEASE_MS + 1;
+  assert.deepEqual([letterState(claimed, e.now()), letterState(claimed, later), willRepeat(claimed, later), planLetter({ ...c, letterCustomer: claimed }, S, later).op], ['sending', 'sent', false, 'none']);
+  assert.deepEqual(flagsOf({ ...c, letterCustomer: claimed }, S, later), []);
+  // Анхных нь тодорхойгүй байсан бол давтана
+  const first = claimLetter(readConsult(ID, {}).letterCustomer, c, wantedLetter(c, S, 'customer', e.now()), e.now());
+  assert.deepEqual([letterState(first, later), willRepeat(first, later), planLetter({ ...c, letterCustomer: first }, S, later).op], ['unsure', true, 'letter']);
 });
 
 test('5xx = явсан байж болно (Gmail илгээчихээд алдаа хариулж болно): ганц удаа давтана, түрээс үлдэнэ — хуучин цагтай нь шинээс хойно очихгүй', async () => {

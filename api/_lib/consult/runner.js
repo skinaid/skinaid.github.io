@@ -37,6 +37,8 @@ export const UB_FRESH_MS = 3_000;
 export const MAX_MAILS = 5;
 export const MAIL_GAP_MS = 60_000;
 const DAY = 86_400_000;
+/** Үзлэг эхлэхэд үүнээс бага үлдсэн бол Meet өрөөг солихгүй (fixEmail) */
+const KEEP_ROOM_MS = 30 * 60_000;
 /**
  * Урилга явсны дараа НЭГ хүсэлтэд үргэлжлүүлэн хийж болох алхмууд: Meet холбоос, хоёр захидал, нээлттэй болгох. Хүсэлт эхэлснээс хойш энэ
  * хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ: Google-ийн нэг хүсэлт 12 с хүртэл үргэлжилж болох бөгөөд үйлчлүүлэгчийн хөтөч Meet
@@ -547,7 +549,8 @@ export function createRunner(deps) {
 
   /**
    * И-мэйл засах. Урилга явсан байсан бол хуучин хаягт цуцалсан, шинэ хаягт урилга очно (advance → sync). Уулзалт «холбоостой хүн шууд орно»
-   * горимд бол хуучин хаягийн эзэн холбоосоороо орж чадахгүй байх ёстой: шинэ өрөөтэй урилга үүснэ (`renewAt`).
+   * горимд бол хуучин хаягийн эзэн холбоосоороо орж чадахгүй байх ёстой: шинэ өрөөтэй урилга үүснэ (`renewAt`). Үзлэг эхлэх дөхсөн, явж
+   * байгаа бол үгүй: эмч тэр өрөөндөө орчихсон, шинэ холбоосоо харахгүй хүлээж суух байсан.
    * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ admin?: boolean, startedAt?: number, ver?: number }} [opts]
    */
   async function fixEmail(id, email, opts = {}) {
@@ -563,7 +566,7 @@ export function createRunner(deps) {
         const retry = c.inv.state === 'failed' ? { inv: { ...c.inv, tries: 0, nextTry: 0 } } : {};
         // Өмнөх хаягт очсон асуумжийн холбоос хүчингүй болно: шинэ захидалд шинэ холбоос явна
         const form = { ...c.form, ver: Math.min(c.form.ver + 1, MAX_VERSION) };
-        const renew = c.inv.gen > 0 && (c.inv.access === 'open' || (await store.settings()).openMeet) ? { renewAt: now() } : {};
+        const renew = c.inv.gen > 0 && now() < c.startMs - KEEP_ROOM_MS && (c.inv.access === 'open' || (await store.settings()).openMeet) ? { renewAt: now() } : {};
         await store.put(id, { email, fixes: c.fixes + (opts.admin ? 0 : 1), nextAt: Math.min(c.nextAt, now()), form, ...retry, ...renew }, updateTime);
         break;
       } catch (e) {

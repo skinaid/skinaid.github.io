@@ -193,7 +193,8 @@ export function createFormHandler(deps) {
       if (!ver) return fail(403, 'bad_token');
       switch (body.action) {
         case 'open':
-          return await change(body.id, ver, async (got) => view(got.c, got.doc, { draft: draftKey(tokenKey, body.id) }));
+          // Ноорог асуумж нээлттэй байх хугацаанд л тайлагдана
+          return await change(body.id, ver, async (got) => view(got.c, got.doc, { draft: formOpen(got.c, now()) ? draftKey(tokenKey, body.id) : '' }));
         case 'submit':
           return await submit(body.id, ver, body);
         case 'add':

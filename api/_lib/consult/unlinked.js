@@ -106,7 +106,7 @@ export function createUnlinked({ store, ub, now = Date.now }) {
     /** Одоогийн жагсаалт, эртнээс нь */
     list: async () => readUnlinked((await store.unlinked()).data).list.sort((a, b) => a.startMs - b.startMs),
     /** Шийдсэн / бүртгэсэн: дахин гарч ирэхгүй (`seen`-ээс өмнөх хуулбарыг дахин уншдаггүй) */
-    drop: (id) => change((rows) => rows.filter((x) => x.id !== id)),
+    drop: (ids) => change((rows) => rows.filter((x) => !ids.includes(x.id))),
     tell: (ids, told) => change((rows) => rows.map((x) => (ids.includes(x.id) ? { ...x, told } : x))),
   };
 }

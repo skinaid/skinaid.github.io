@@ -5,10 +5,11 @@
  *                      арилгаж чадаагүй үлдэгдлийн тоо (`stuck`).
  *   · settings-save  — `{ settings, stamp }`: уншсан хувилбар хэвээр бол л хадгална, үгүй бол `conflict`. «Нээлттэй» болгоход холболт, эмчийн
  *                      хаягийг ТЭР ДОР НЬ шалгана: дутуу бол юу ч хадгалахгүй, `not_open` + `missing` (settings.js openingGaps).
- *   · alerts         — `{ count }`: шийдэх зүйлтэй үзлэгийн тоо (цэсэнд).
- *   · visits         — `{ when, before? }`: жагсаалт (и-мэйл, утасгүй). ahead = ирэх · past = өнгөрсөн (`before`-оос өмнөх хэсэг; `next`-ийг буцааж
- *                      өгнө) · alert = шийдэх зүйлтэй нь, хэзээнийх нь ч хамаагүй, мөн бүртгэлгүй орсон захиалгууд (`unlinked`, unlinked.js):
- *                      нэр, утсыг нь UB Beauty-ээс тэр дор нь уншина.
+ *   · alerts         — `{ count, stopped }` (цэсний тоо): шийдэх зүйлтэй үзлэг, бүртгэлгүй орсон захиалга. `stopped` = нээлттэй атлаа сайт захиалга
+ *                      авахаа түр зогсоосон шалтгаан (settings.js blockers): энэ нь өөрөө нэг шийдэх зүйл.
+ *   · visits         — `{ when, before? }`: жагсаалт (и-мэйл, утасгүй), дээрх хоёр тоотой. ahead = ирэх · past = өнгөрсөн (`before`-оос өмнөх хэсэг;
+ *                      `next`-ийг буцааж өгнө) · alert = шийдэх зүйлтэй нь, хэзээнийх нь ч хамаагүй, мөн бүртгэлгүй орсон захиалгууд (`unlinked`,
+ *                      unlinked.js): нэр, утсыг нь UB Beauty-ээс тэр дор нь уншина.
  *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, урилга ба хоёр захидлын байдал. УТАСНЫ ДУГААР манай санд байхгүй тул UB Beauty-ээс ТЭР
  *                      ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
  *   · visit-check    — UB Beauty, Google-ийг яг одоо шалгаж, хийх ажил байвал хийнэ (урилга явж болно).
@@ -28,7 +29,7 @@ import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules
 import { uuid } from './crypto.js';
 import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, readConsult, resendPlan, schedule } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
-import { account, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor } from './settings.js';
+import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { formUrl, testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -53,12 +54,12 @@ const STUCK_LIMIT = 20;
 /** Туршилтын холбоос: `#`-ийн дараах хэсэг сервер, статистик руу явдаггүй. Хөтчид: assets/js/booking.js */
 export const TEST_LINK = 'https://www.skinaid.mn/#onlain-uzleg=';
 
-const STATUS = { not_found: 404, closed: 409, busy: 409, not_open: 409, exists: 409, too_many: 429, too_soon: 429, not_ready: 503 };
+const STATUS = { not_found: 404, closed: 409, busy: 409, not_open: 409, too_many: 429, too_soon: 429, not_ready: 503 };
 const ok = (body) => ({ status: 200, body: { ok: true, ...body } });
 const no = (error, more = {}, status = STATUS[error] ?? 400) => ({ status, body: { ok: false, error, ...more } });
 
 /**
- * @param {{ store: any, runner: any, unlinked: { list(): Promise<any[]>, drop(id: string): Promise<void> },
+ * @param {{ store: any, runner: any, unlinked: { list(): Promise<any[]>, drop(ids: string[]): Promise<void> },
  *   ub: { configured(): boolean, read(id: string): Promise<any>, doctors(serviceId: string): Promise<any> }, google: { status(): Promise<any> },
  *   tokenKey: string, cronReady: () => boolean, formsReady: () => boolean, now?: () => number }} deps
  */
@@ -124,11 +125,16 @@ export function createVisitsAdmin(deps) {
     });
   }
 
+  /** Урилга, асуумж хүргэхэд хэрэгтэй гурав: Google, зургийн сан, шалгагч */
+  async function health() {
+    const [sweep, google] = await Promise.all([store.sweepInfo(), deps.google.status()]);
+    return { forms: deps.formsReady(), google, sweepAt: Number.isSafeInteger(sweep.at) ? sweep.at : 0 };
+  }
   /** Энэ тохиргоогоор бүх үйлчлүүлэгчид нээхэд юу дутуу вэ */
   async function gaps(settings) {
-    const [sweep, google, list] = await Promise.all([store.sweepInfo(), deps.google.status(), ub.configured() ? ub.doctors(CONSULT_SERVICE_ID) : { error: 'key' }]);
+    const [ready, list] = await Promise.all([health(), ub.configured() ? ub.doctors(CONSULT_SERVICE_ID) : { error: 'key' }]);
     return openingGaps({
-      ub: ub.configured(), forms: deps.formsReady(), google, sweepAt: Number.isSafeInteger(sweep.at) ? sweep.at : 0, alertEmail: settings.alertEmail,
+      ...ready, ub: ub.configured(), alertEmail: settings.alertEmail,
       doctors: Array.isArray(list.doctors) ? list.doctors.map((d) => ({ ...d, ...savedDoctor(settings, d.id) })) : null,
     }, now());
   }
@@ -171,36 +177,35 @@ export function createVisitsAdmin(deps) {
 
   /** Шийдэх зүйлтэй үзлэгүүд. Сангийн тоо хуучирсан байж болно (эмч дөнгөж нэвтэрсэн г.м.): энд дахин тооцно */
   async function toSettle(settings) {
-    const [rows, missing] = await Promise.all([store.alerts(ALERT_LIMIT), unlinked.list()]);
-    return { list: rows.map((r) => r.c).filter((c) => alertsOf(c, settings, now()).length), missing, more: rows.length === ALERT_LIMIT };
+    const [rows, missing, ready] = await Promise.all([store.alerts(ALERT_LIMIT), unlinked.list(), settings.mode === 'on' ? health() : null]);
+    const list = rows.map((r) => r.c).filter((c) => alertsOf(c, settings, now()).length);
+    const stopped = ready ? blockers(ready, now()) : [];
+    return { list, missing, more: rows.length === ALERT_LIMIT, sum: { count: list.length + missing.length + (stopped.length ? 1 : 0), stopped } };
   }
-  async function alerts() {
-    const { list, missing } = await toSettle(await rules());
-    return ok({ count: list.length + missing.length });
-  }
-  async function alertList() {
-    const settings = await rules();
-    const { list, missing, more } = await toSettle(settings);
+  async function alertList(settings) {
+    const { list, missing, more, sum } = await toSettle(settings);
     const t = now();
     const ahead = list.filter((c) => c.endMs > t).sort((a, b) => a.startMs - b.startMs);
     const past = list.filter((c) => c.endMs <= t).sort((a, b) => b.startMs - a.startMs);
-    // Нэр, утас санд хадгалагдахгүй. Энэ хооронд цуцлагдсан бол шийдэх зүйлгүй (шалгагч удахгүй жагсаалтаас нь өөрөө хасна)
+    // Нэр, утас санд хадгалагдахгүй. Энэ хооронд цуцлагдсан бол шийдэх зүйлгүй: шалгагчийг хүлээлгүй хасна — тоо нь жагсаалттайгаа таарна
     const live = await Promise.all(missing.slice(0, UNLINKED_READS).map((x) => readLive(x.id)));
-    const open = missing.map((x, i) => ({ x, b: live[i] ?? {} })).filter(({ b }) => b.found !== false && b.status !== 'cancelled');
+    const gone = missing.filter((x, i) => live[i] && (live[i].found === false || live[i].status === 'cancelled')).map((x) => x.id);
+    if (gone.length) await unlinked.drop(gone);
     return ok({
-      when: 'alert', visits: [...ahead, ...past].map((c) => row(c, settings)), more, next: 0,
-      unlinked: open.map(({ x, b }) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: b.name ?? '', phone: b.phone ?? '', over: x.endMs <= t })),
+      when: 'alert', visits: [...ahead, ...past].map((c) => row(c, settings)), more, next: 0, ...sum, count: sum.count - gone.length,
+      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t }))
+        .filter((x) => !gone.includes(x.id)),
     });
   }
 
   async function visits(body) {
-    if (body.when === 'alert') return alertList();
     const settings = await rules();
+    if (body.when === 'alert') return alertList(settings);
     const past = body.when === 'past';
     const before = past && Number.isSafeInteger(body.before) && body.before > 0 ? body.before : 0;
-    const rows = await (past ? store.past(PAST_LIMIT, before || undefined) : store.ahead(AHEAD_LIMIT));
+    const [rows, { sum }] = await Promise.all([past ? store.past(PAST_LIMIT, before || undefined) : store.ahead(AHEAD_LIMIT), toSettle(settings)]);
     const last = past && rows.length === PAST_LIMIT ? rows.at(-1).c.endMs : 0;
-    return ok({ when: past ? 'past' : 'ahead', visits: rows.map((r) => row(r.c, settings)), more: !past && rows.length === AHEAD_LIMIT, next: last === before ? 0 : last });
+    return ok({ when: past ? 'past' : 'ahead', visits: rows.map((r) => row(r.c, settings)), more: !past && rows.length === AHEAD_LIMIT, next: last === before ? 0 : last, ...sum });
   }
 
   /** Бүртгэлгүй орсон захиалга: зөвхөн жагсаалтад байгаа нь */
@@ -210,7 +215,7 @@ export function createVisitsAdmin(deps) {
     if (!(await unlinked.list()).some((x) => x.id === body.id)) return no('not_found');
     const r = await runner.adopt(body.id, email, { startedAt });
     if (r.error && r.error !== 'exists') return no(r.error);
-    await unlinked.drop(body.id);
+    await unlinked.drop([body.id]);
     const got = r.error ? await store.get(body.id) : r;                          // өөр ажилтан түрүүлсэн: түүний бүртгэл
     return got ? detail(got.c, r.settings ?? await rules()) : no('not_found');
   }
@@ -227,7 +232,7 @@ export function createVisitsAdmin(deps) {
         case 'settings-save':
           return settingsSave(body, admin);
         case 'alerts':
-          return alerts();
+          return ok((await toSettle(await rules())).sum);
         case 'visits':
           return visits(body);
         case 'form-sample':
@@ -241,8 +246,8 @@ export function createVisitsAdmin(deps) {
       }
       if (body.action === 'unlinked-adopt') return adopt(body, startedAt);
       if (body.action === 'unlinked-done') {
-        await unlinked.drop(body.id);
-        return alertList();
+        await unlinked.drop([body.id]);
+        return alertList(await rules());
       }
       if (body.action === 'visit-erase') {
         if (body.how !== 'form' && body.how !== 'all') return no('bad_request');

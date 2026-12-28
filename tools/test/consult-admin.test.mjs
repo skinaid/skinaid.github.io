@@ -8,9 +8,9 @@ import { consultStatus } from '../../api/_lib/config.js';
 import { CALLBACK_RESULTS } from '../../api/_lib/consult/google-callback.js';
 import { CONSULT_REDIRECT_URI, GOOGLE_AUTH_URL } from '../../api/_lib/consult/google-oauth.js';
 import { MAX_MAILS } from '../../api/_lib/consult/runner.js';
-import { cleanSettings, MAX_MIN_NOTICE_H, MODES, NOTICE_LIMITS, openingGaps, readSettings, SWEEP_LATE_MS as SERVER_LATE_MS } from '../../api/_lib/consult/settings.js';
+import { blockers, cleanSettings, MAX_MIN_NOTICE_H, MODES, NOTICE_LIMITS, openingGaps, readSettings, SWEEP_LATE_MS as SERVER_LATE_MS } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL } from '../../api/_lib/consult/texts.js';
-import { NOTES } from '../../api/_lib/consult/flow.js';
+import { NOTES, URGENT as SERVER_URGENT } from '../../api/_lib/consult/flow.js';
 import { FORM_PAGE, DOCTOR_PAGE } from '../../api/_lib/consult/tokens.js';
 import { MAX_SAMPLES, VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
 import {
@@ -20,6 +20,7 @@ import {
   SWEEP_LATE_MS, GAP, gapsText, modeDialog, modeNote, openGaps,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
   eraseErrMsg, eraseResult, formText, NOTE, noteLines, sampleErrMsg, sampleGate,
+  adoptResult, doctorMail, doctorState, lostErrMsg, MODE_NOW, onHold, openedText, STOP, stopText, URGENT,
 } from '../../admin/consult-lib.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -51,9 +52,9 @@ test('алдааны код бүрт монгол тайлбар: сервери
   const more = new Set([
     ...[...VISITS_API.matchAll(/\bno\('([a-z_]+)'/g)].map((m) => m[1]),
     ...[...stripComments(read('api/_lib/consult/runner.js')).split('async function fixEmail')[1].matchAll(/error: '([a-z_]+)'/g)].map((m) => m[1]),
-    ...[...stripComments(read('api/_lib/consult/settings.js')).matchAll(/(?:error: |bad\()'([a-z_]+)'/g)].map((m) => m[1]).filter((c) => /^(bad_|not_)/.test(c)),
+    ...[...stripComments(read('api/_lib/consult/settings.js')).matchAll(/(?:error: |bad\()'([a-z_]+)'/g)].map((m) => m[1]),
   ]);
-  for (const code of ['conflict', 'not_found', 'bad_email', 'bad_settings', 'not_open', 'closed', 'busy', 'too_many', 'too_soon']) assert.ok(more.has(code), `серверт «${code}» байх ёстой`);
+  for (const code of ['conflict', 'not_found', 'bad_email', 'sender_email', 'dup_email', 'bad_settings', 'not_open', 'closed', 'busy', 'too_many', 'too_soon']) assert.ok(more.has(code), `серверт «${code}» байх ёстой`);
   for (const code of more) {
     if (internal.includes(code)) continue;
     for (const text of [errMsg({ apiCode: code }), visitErrMsg({ apiCode: code })]) { assert.match(text, MONGOLIAN, code); assert.notEqual(text, ERR.server_error, code); }
@@ -72,6 +73,10 @@ test('алдааны код бүрт монгол тайлбар: сервери
     for (const code of ['network', 'client_timeout', 'server_error']) { assert.match(say({ apiCode: code }), /тодорхойгүй — .*«Дахин ачаалах» дарж .*шалгана уу\.$/, code); assert.ok(!say({ apiCode: code }).includes('Одоо шалгах'), code); }
     for (const code of ['busy', 'not_found', 'store_error', 'unauthorized']) assert.equal(say({ apiCode: code }), ERR[code], code);
   }
+  // Бүртгэлгүй үзлэг: мөн адил; «олдсонгүй» = өөр цонхноос шийдсэн, «завгүй» = UB Beauty уншигдаагүй
+  for (const code of ['network', 'client_timeout', 'server_error', 'not_found']) assert.match(lostErrMsg({ apiCode: code }), /«Дахин ачаалах» дарж шалгана уу\.$/, code);
+  assert.match(lostErrMsg({ apiCode: 'busy' }), /^UB Beauty-ээс уншиж чадсангүй/);
+  for (const code of ['closed', 'bad_email', 'store_error']) assert.equal(lostErrMsg({ apiCode: code }), ERR[code], code);
   // Хөтчийн модулиудын өөрөө үүсгэдэг код бүр ERR-д бий
   for (const m of ALL.matchAll(/codeErr\('([a-z_]+)'/g)) assert.ok(Object.hasOwn(ERR, m[1]), m[1]);
   // Танихгүй / буруу код → ерөнхий тайлбар (объектын өвлөгдсөн шинж чанар руу орохгүй)
@@ -122,7 +127,13 @@ test('төлөвийн мөр, тохиргооны мөрүүд, туршилт
   assert.match(barText({ config: full, google: null })[0], /уншиж чадсангүй/);
   assert.match(barText({ config: full, google: { connected: false, broken: true } })[0], /ТАСАРСАН/);
   assert.match(barText({ config: full, google: { connected: false, broken: false } })[0], /холбогдоогүй/);
-  assert.deepEqual(barText({ config: full, google: { connected: true, broken: false, email: 'sales.skinaid@gmail.com' } }), ['Google холбогдсон: sales.skinaid@gmail.com. Туршилтын урилгаар шалгахад бэлэн.', true]);
+  assert.deepEqual(barText({ config: full, google: { connected: true, broken: false, email: 'sales.skinaid@gmail.com' } }), ['Google холбогдсон: sales.skinaid@gmail.com. Урилга, захидал илгээхэд бэлэн.', true]);
+  // Нээлттэй атлаа сайт захиалга авахаа түр зогсоосон: бусад бүх төлөвөөс түрүүнд, шалтгаан бүрийг нэрлэнэ
+  assert.deepEqual(Object.keys(STOP).sort(), blockers({}, 1e12).sort());
+  assert.deepEqual([stopText([]), stopText(undefined), stopText(['constructor'])], ['', '', '']);
+  const [halted, green] = barText({ config: full, google: { connected: true, email: 'x' }, stopped: ['forms', 'checker'] });
+  assert.ok(!green && halted.startsWith('Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН: ') && halted.includes(STOP.forms) && halted.includes(STOP.checker) && !halted.includes(STOP.google), halted);
+  assert.ok(barText({ config: full, google: { connected: true, email: 'x' }, stopped: [] })[1]);
   // Тохиргооны мөр = серверийн consultStatus()-ийн түлхүүрүүд; Vercel-д оруулах нэрийг яг зөв заана
   assert.deepEqual(CONFIG_ROWS.map((r) => r[0]).sort(), Object.keys(consultStatus({})).sort());
   const names = Object.fromEntries(CONFIG_ROWS.map((r) => [r[0], r[2]]));
@@ -329,8 +340,14 @@ test('admin/index.html: цэс, хуудас, модулиудын хэрэгл�
   assert.match(admin, /if \(view === 'consult'\) consult\.show\(\);/);
   assert.match(admin, /consult\.teardown\(\);/);
   assert.match(admin, /import \* as consult from '\.\/m-consult\.js\?v=[0-9a-f]{8}';/);
-  // Нэвтрэх үед (бусад модуль шиг) шууд ачаалахгүй — цэс рүү ороход л серверээс уншина
+  // Нэвтрэх үед (бусад модуль шиг) шууд ачаалахгүй — цэс рүү ороход л; шийдэх зүйлийн тоог л уншина
   assert.ok(!/consult\.load\(\)/.test(admin));
+  assert.match(admin, /messenger\.load\(\);\s*consult\.start\(\);\s*\}\);/);
+  assert.match(MODULE, /export function start\(\) \{ if \(!started\) readSum\(\); \}/);
+  // Тоо нь нэвтэрсэн, харагдаж байгаа үед л дахин уншигдана
+  assert.match(HTML, /<span class="count" id="csCount"><span class="sr-only">, шийдэх: <\/span><span data-n>0<\/span><\/span>/);
+  assert.deepEqual([...MODULE.matchAll(/setInterval\(([^;]+);/g)].map((m) => m[1]), ['() => { if (watching()) readSum()'], 'цагаар ажиллах ганц зүйл');
+  assert.match(MODULE, /const watching = \(\) => Boolean\(session\.user\) && document\.visibilityState === 'visible';/);
 });
 
 test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгүй; сервер рүү ЗӨВХӨН /api/consult-admin; шилжих хаяг ЗӨВХӨН Google-ийн зөвшөөрлийн хаяг', () => {
@@ -367,7 +384,7 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   assert.deepEqual(used, served);
   // Салгах, цуцлахын өмнө баталгаажуулна; цонхны хоёр товч ижил утгатай байж болохгүй («Цуцлах» / «Болих» хоёулаа «болих» гэж уншигдана)
   assert.equal((MODULE.match(/await dialog\(/g) || []).length, 3, 'салгах, цуцлах, хадгалаагүй өөрчлөлттэй үед дахин ачаалах');
-  assert.equal((VISITS.match(/await dialog\(/g) || []).length, 4, 'урилга дахин илгээх, и-мэйл солих, бичсэн хаягийг хаях, мэдээлэл устгах');
+  assert.equal((VISITS.match(/await dialog\(/g) || []).length, 6, 'урилга дахин илгээх, и-мэйл солих, бичсэн хаягийг хаях, мэдээлэл устгах, бүртгэлгүй үзлэгийг бүртгэх, хасах');
   for (const m of ALL.matchAll(/await dialog\(\{[^}]*confirm: '([^']+)', cancel: '([^']+)'/g)) assert.ok(!['Цуцлах', 'Болих'].includes(m[1]) || m[2] !== 'Цуцлах', `${m[1]} / ${m[2]}`);
   assert.match(MODULE, /confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх'/);
   assert.match(MODULE, /confirm: 'Салгах', cancel: 'Болих'/);
@@ -420,7 +437,8 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   const body = flow.slice(flow.indexOf('export function flagsOf'));
   const flags = [...new Set([...body.slice(0, body.indexOf('\n}')).matchAll(/push\('([a-z_]+)'\)/g)].map((m) => m[1]))].sort();
   assert.ok(flags.length >= 10, flags.join());
-  assert.deepEqual(Object.keys(FLAGS).sort(), flags);
+  assert.deepEqual(Object.keys(FLAGS).sort(), [...flags, 'unlinked'].sort(), '`unlinked` = бүртгэлгүй орсон захиалга: үзлэг биш, жагсаалтын өөрийнх нь мөр');
+  assert.deepEqual(URGENT, [...SERVER_URGENT, 'unlinked'], 'улаан мөр = серверийн тоолдог зүйл');
   for (const map of [VISIT_STATE, INVITE_STATE]) for (const [k, [label, kind]] of Object.entries(map)) { assert.match(label, MONGOLIAN, k); assert.ok(['ok', 'wait', 'off', 'err'].includes(kind), k); }
   for (const map of [FLAGS, VISIT_WHY, PAY]) for (const [k, v] of Object.entries(map)) assert.match(v, MONGOLIAN, k);
   // Яагаад дууссан: decide()-ийн тавьдаг шалтгаан бүр
@@ -442,6 +460,9 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
     { text: FLAGS.refund, urgent: true }, { text: FLAGS.stuck, urgent: false }, { text: 'Анхаарах зүйл: new_flag', urgent: false }, { text: 'Анхаарах зүйл: __proto__', urgent: false },
   ]);
   for (const junk of [null, undefined, 'refund', {}]) assert.deepEqual(flagRows(junk), []);
+  // «Шийдсэн» гэж тэмдэглэсэн нь: мөр нь үлдэнэ, улаан биш; дараа нь ӨӨР зүйл гарвал тэр нь улаан
+  assert.deepEqual(flagRows(['refund', 'missing', 'stuck'], ['refund']), [{ text: `Шийдсэн. ${FLAGS.refund}`, urgent: false }, { text: FLAGS.missing, urgent: true }, { text: FLAGS.stuck, urgent: false }]);
+  assert.deepEqual(visitBadges({ lost: true, flags: ['unlinked'] }), [['Бүртгэлгүй', 'err']]);
   assert.deepEqual([payText('paid'), payText('toString'), payText(null)], ['Төлсөн', '—', '—']);
 
   // Асуумж: зургийн сан холбогдоогүй бол (`forms: false`) огт хэлэхгүй; хүлээж буй → ирсэн → зураг дахин хүссэн; яаралтай шинж улаан
@@ -472,6 +493,11 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   assert.deepEqual([line({}), line({}, 3_000), line({ forms: false }), line({ state: 'awaiting' })], ['Хараахан ирээгүй', 'Ирээгүй', '', '']);
   assert.deepEqual([line({ form }), line({ form: { ...form, photos: 0, asked: true } }), line({ wipedAt: 7 }), line({ wipedAt: 7, form })],
     ['T5-д ирсэн, 3 зурагтай', 'T5-д ирсэн, зураггүй. Эмч зураг дахин хүссэн', 'T7-д хариулт, зургийг устгасан', 'T5-д ирсэн, 3 зурагтай']);
+  assert.match(line({ form: { ...form, oldLink: true } }), /^T5-д ирсэн, 3 зурагтай\. Хаяг засахаас ӨМНӨХ холбоосоор ирсэн/);
+  // Эмч хариултыг нээсэн үү; эмчийн хаяг яагаад хоосон байна
+  assert.deepEqual([openedText({ form: null, openedAt: 0 }, at), openedText({ form, openedAt: 0 }, at), openedText({ form, openedAt: 4 }, at), openedText({ form, openedAt: 4, sample: true }, at)], ['', 'Хараахан нээгээгүй', 'T4-д нээсэн', '']);
+  assert.deepEqual([doctorMail({ doctorEmail: 'e@example.org', doctorWaits: false }), doctorMail({ doctorEmail: '', doctorWaits: false })], ['e@example.org', 'и-мэйл оруулаагүй']);
+  assert.match(doctorMail({ doctorEmail: '', doctorWaits: true }), /баталгаажуулаагүй.*\/admin\/online/);
   // Сануулга, мэдэгдэл: серверийн NOTES-ийн нэр бүрт мөр; яваагүйг харуулахгүй, очсон эсэх нь тодорхойгүйг нуухгүй
   assert.deepEqual(Object.keys(NOTE).sort(), Object.keys(NOTES).sort());
   assert.deepEqual(noteLines({ day: { state: 'sent', at: 1 }, soon: { state: 'none', at: 0 }, photos: { state: 'unsure', at: 2 }, form: { state: 'sending', at: 3 } }, at),
@@ -479,13 +505,15 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const junk of [null, undefined, {}]) assert.deepEqual(noteLines(junk, at), []);
 
   // Боломжтой үйлдэл: серверийн canFix / resend-ийн нөхцөлтэй ижил
-  assert.deepEqual(visitActions(v, 1_000), { check: true, email: true, resend: true });
-  assert.deepEqual(visitActions(v, 2_500), { check: true, email: false, resend: true }, 'үзлэг эхэлсэн: и-мэйл засахгүй, холбоос илгээж болно');
-  assert.deepEqual(visitActions(v, 3_000), { check: true, email: false, resend: false });
-  assert.deepEqual(visitActions({ ...v, state: 'awaiting' }, 1_000), { check: true, email: true, resend: false });
-  for (const state of ['lapsed', 'cancelled']) assert.deepEqual(visitActions({ ...v, state }, 1_000), { check: true, email: false, resend: false });
-  assert.deepEqual(visitActions(null, 1), { check: false, email: false, resend: false });
-  assert.deepEqual(visitActions({ ...v, sample: true }, 1_000), { check: false, email: false, resend: false }, 'зохиомол үзлэгт захиалга, урилга байхгүй');
+  const can = (x, t) => Object.entries(visitActions(x, t)).filter(([, yes]) => yes).map(([name]) => name).join();
+  assert.deepEqual(visitActions(v, 1_000), { check: true, email: true, resend: true, ack: false });
+  assert.equal(can(v, 2_500), 'check,email,resend', 'үзлэг эхэлсэн ч дуустал: хаягийг засаж, холбоосыг илгээж болно');
+  assert.equal(can(v, 3_000), 'check');
+  assert.equal(can({ ...v, state: 'awaiting' }, 1_000), 'check,email');
+  for (const state of ['lapsed', 'cancelled']) assert.equal(can({ ...v, state }, 1_000), 'check', state);
+  assert.equal(can({ ...v, state: 'cancelled', alerts: ['refund'] }, 9_000), 'check,ack', '«Шийдсэн»: цаг нь өнгөрсөн, цуцлагдсан ч');
+  assert.equal(can({ ...v, alerts: [] }, 9_000), 'check');
+  for (const none of [null, { ...v, sample: true, alerts: ['refund'] }]) assert.equal(can(none, 1_000), '', 'зохиомол үзлэгт захиалга, урилга байхгүй');
 
   const letters = (customer, doctor) => ({ ...v, invite: 'sent', meet: 'https://meet.google.com/a', letters: { customer: { state: customer }, doctor: { state: doctor } } });
   assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', 'sent')), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
@@ -523,13 +551,23 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const v of [null, undefined, { ...seen, ubError: 'timeout' }]) assert.match(visitCheckResult(v, 1_000).join('|'), /^UB Beauty-ээс уншиж ЧАДСАНГҮЙ.*дахин дарна уу\.\|err$/);
   for (const ubError of ['key', 'paused']) assert.match(visitCheckResult({ ...seen, ubError }, 1_000)[0], /Хөгжүүлэгчид хэлнэ үү\.$/);
   assert.match(visitCheckResult({ ...seen, invite: 'none', flags: ['missing'] }, 1_000).join('|'), /ОЛДСОНГҮЙ.*\|err$/);
+  // Төлбөргүй баталгаажсан: урилга ажилтныг хүлээж байна — «ажил явж байна» гэвэл хэзээ ч ирэхгүйг хүлээнэ
+  const held = { ...seen, invite: 'none', flags: ['on_hold'], email: 'a@example.com' };
+  assert.deepEqual([onHold(held), onHold(seen), onHold(null)], [true, false, false]);
+  assert.match(visitCheckResult(held, 1_000).join('|'), /төлбөр бүртгэгдээгүй хэвээр.*\|$/);
+  assert.match(adoptResult(held).join('|'), /^Бүртгэлээ\. Төлбөр бүртгэгдээгүй.*«Урилга илгээх» дарна уу\.\|$/);
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'sent' }), ['Бүртгэлээ. Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'failed' }), ['Бүртгэлээ. Урилга удахгүй очно.', '']);
 
   const day = 86_400_000;
   const noon = Date.parse('2027-01-12T04:00:00Z');   // Улаанбаатарт 12:00
   assert.deepEqual([dayMark(noon + 3_600_000, noon), dayMark(noon + day, noon), dayMark(noon + 2 * day, noon), dayMark(noon - day, noon), dayMark(0, noon), dayMark(NaN, noon)], ['Өнөөдөр', 'Маргааш', '', '', '', '']);
   assert.equal(dayMark(Date.parse('2027-01-12T16:30:00Z'), noon), 'Маргааш', 'Улаанбаатарын 00:30 = маргааш (UTC-ээр мөн өдөр)');
-  assert.deepEqual([visitsMeta(null), visitsMeta([], false), visitsMeta([], true), visitsMeta([1, 2], false, false), visitsMeta([1, 2], false, true)],
-    ['', 'Ирэх онлайн үзлэг алга.', 'Өнгөрсөн онлайн үзлэг алга.', '2 үзлэг.', 'Эхний 2 үзлэгийг харуулж байна.']);
+  assert.deepEqual([visitsMeta(null), visitsMeta([], 'ahead'), visitsMeta([], 'past'), visitsMeta([], 'alert'), visitsMeta([1, 2], 'ahead', false), visitsMeta([1, 2], 'alert', true), visitsMeta([1, 2], 'past', true)],
+    ['', 'Ирэх онлайн үзлэг алга.', 'Өнгөрсөн онлайн үзлэг алга.', 'Шийдэх зүйл алга.', '2 үзлэг.', 'Эхний 2 үзлэгийг харуулж байна.', 'Сүүлийн 2 үзлэг.']);
+  // Тоо нь 1 атлаа жагсаалт хоосон (сайт захиалга авахаа зогсоосон): «Шийдэх зүйл алга» гэхгүй, хаанаас харахыг хэлнэ
+  assert.match(visitsMeta([], 'alert', false, true), /^Шийдэх үзлэг алга\. Сайт захиалга авахаа зогсоосон .*дээд талын улаан мөр/);
+  assert.equal(visitsMeta([], 'ahead', false, true), 'Ирэх онлайн үзлэг алга.');
 });
 
 test('Google-ийн богино код, Meet-ийг нээлттэй болгох үр дүн: юу хийхийг хэлнэ, кодыг нуухгүй', () => {
@@ -594,7 +632,7 @@ test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаяг�
   // Хөтчийн шалгалт = серверийн cleanSettings: аль нэг нь зөвшөөрч, нөгөө нь татгалздаг тохиолдол байх ёсгүй
   const limits = { minNoticeH: MAX_MIN_NOTICE_H, notice: NOTICE_LIMITS };
   const EMAIL_RE = new RegExp(/export const EMAIL_RE = \/(.+)\/;/.exec(CALLS)[1]);
-  const good = { mode: 'test', minNoticeH: 3, openMeet: false, notices: { refund: 'Төлсөн төлбөрийг буцаан олгохгүй.', reschedule: 'Нэг өдрийн өмнө 7600-0505 руу залгана уу.' }, doctors: [{ id: A, name: 'А', email: 'a@example.com' }, { id: B, name: 'Б', email: '' }] };
+  const good = { mode: 'test', minNoticeH: 3, openMeet: false, alertEmail: '', notices: { refund: 'Төлсөн төлбөрийг буцаан олгохгүй.', reschedule: 'Нэг өдрийн өмнө 7600-0505 руу залгана уу.' }, doctors: [{ id: A, name: 'А', email: 'a@example.com' }, { id: B, name: 'Б', email: '' }] };
   const cur = readSettings({});
   const server = (v) => cleanSettings(v, cur, { nowMs: 1, by: 'x@example.com' });
   assert.deepEqual(settingsErrors(good, limits, EMAIL_RE), []);
@@ -603,7 +641,7 @@ test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаяг�
     [{ minNoticeH: -1 }, 'minNoticeH'], [{ minNoticeH: 1.5 }, 'minNoticeH'], [{ minNoticeH: MAX_MIN_NOTICE_H + 1 }, 'minNoticeH'], [{ minNoticeH: NaN }, 'minNoticeH'],
     [{ notices: { ...good.notices, refund: 'богино' } }, 'refund'], [{ notices: { ...good.notices, reschedule: 'х'.repeat(NOTICE_LIMITS.max + 1) } }, 'reschedule'],
     [{ notices: { ...good.notices, refund: `${good.notices.refund} <b>` } }, 'refund'],
-    [{ doctors: [{ id: A, name: 'А', email: 'буруу' }] }, A], [{ doctors: [{ id: A, name: 'А', email: 'a@b' }] }, A],
+    [{ doctors: [{ id: A, name: 'А', email: 'буруу' }] }, A], [{ doctors: [{ id: A, name: 'А', email: 'a@b' }] }, A], [{ alertEmail: 'буруу' }, 'alertEmail'],
   ];
   for (const [patch, field] of cases) {
     const v = { ...good, ...patch };
@@ -615,13 +653,18 @@ test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаяг�
     assert.equal(r.field, field);
     assert.ok(settingsField(field), field);
   }
-  for (const edge of [{ minNoticeH: 0 }, { minNoticeH: MAX_MIN_NOTICE_H }, { notices: { refund: 'х'.repeat(NOTICE_LIMITS.min), reschedule: 'х'.repeat(NOTICE_LIMITS.max) } }]) {
+  for (const edge of [{ alertEmail: 'ner@example.com' }, { minNoticeH: 0 }, { minNoticeH: MAX_MIN_NOTICE_H }, { notices: { refund: 'х'.repeat(NOTICE_LIMITS.min), reschedule: 'х'.repeat(NOTICE_LIMITS.max) } }]) {
     assert.deepEqual(settingsErrors({ ...good, ...edge }, limits, EMAIL_RE), []);
     assert.equal(server({ ...good, ...edge }).error, undefined, JSON.stringify(edge).slice(0, 60));
   }
-  assert.deepEqual(['minNoticeH', 'refund', 'reschedule', 'openMeet', A].map(settingsField), ['cs-notice-h', 'cs-refund', 'cs-reschedule', 'cs-openmeet', `cs-doc-${A}`]);
+  // Нэг хаягийг хоёр эмчид, илгээгч хаягийг эмчид: зөвхөн сервер барьдаг, гэхдээ аль талбар болохыг хэлдэг
+  for (const [email, code] of [['a@example.com', 'dup_email'], [CONSULT_SENDER_EMAIL, 'sender_email']]) {
+    const r = server({ ...good, doctors: [good.doctors[0], { id: B, name: 'Б', email }] });
+    assert.deepEqual([r.error, settingsField(r.field), settingsErrMsg({ apiCode: r.error })], [code, `cs-doc-${B}`, ERR[code]]);
+  }
+  assert.deepEqual(['minNoticeH', 'refund', 'reschedule', 'openMeet', 'alertEmail', A].map(settingsField), ['cs-notice-h', 'cs-refund', 'cs-reschedule', 'cs-openmeet', 'cs-alert-email', `cs-doc-${A}`]);
   for (const junk of ['mode', 'doctors', 'constructor', '', null, undefined, '"><img']) assert.equal(settingsField(junk), '', String(junk));
-  for (const id of ['cs-notice-h', 'cs-refund', 'cs-reschedule', 'cs-openmeet']) assert.equal((HTML.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
+  for (const id of ['cs-notice-h', 'cs-refund', 'cs-reschedule', 'cs-openmeet', 'cs-alert-email']) assert.equal((HTML.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
   assert.ok(HTML.includes(`min="0" max="${MAX_MIN_NOTICE_H}" step="1"`));
   assert.equal((HTML.match(new RegExp(`<textarea id="cs-(refund|reschedule)" maxlength="${NOTICE_LIMITS.max}" data-count-chars`, 'g')) || []).length, 2);
   // Горимууд: HTML-д аль нь ч сонгоогүй — уншиж дуустал худал горим харуулахгүй
@@ -632,30 +675,49 @@ test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаяг�
   for (const code of ['conflict', 'bad_email', 'bad_settings', 'not_open', 'store_error', 'unauthorized']) assert.equal(settingsErrMsg({ apiCode: code }), ERR[code], code);
 });
 
-test('«Нээлттэй»: админд харуулах дутуу зүйлс = серверийн шалгалт; нээх, хаахыг заавал асууна', () => {
+test('эмчийн хаягийн байдал: эмч өөрөө нэвтэрч баталгаажуулах хүртэл ногоон болохгүй; ажлаас гарсан эмчийн эрх үлдсэнийг хэлнэ', () => {
+  const d = { email: 'a@example.com', ok: true, gone: false };
+  assert.deepEqual([doctorState(d, ''), doctorState({ ...d, email: '', ok: false }, '')], [['', ''], ['', '']]);
+  assert.deepEqual(doctorState(d, 'a@example.com'), ['✓ Баталгаажсан', 'ok']);
+  const kinds = [[{ ...d, ok: false }, 'a@example.com', /^Эмчийг хүлээж байна: .*\/admin\/online .*урилга, үйлчлүүлэгчийн мэдээлэл очихгүй/], [d, 'b@example.com', /^Хадгалсны дараа эмч .*баталгаажуулна\.$/]];
+  for (const [doctor, email, text] of kinds) { assert.equal(doctorState(doctor, email)[1], 'wait'); assert.match(doctorState(doctor, email)[0], text); }
+  for (const ok of [true, false]) { assert.equal(doctorState({ ...d, ok, gone: true }, d.email)[1], 'gone'); assert.match(doctorState({ ...d, ok, gone: true }, d.email)[0], /нээх эрхтэй хэвээр.*хаягийг нь хасна уу/); }
+  assert.deepEqual(doctorState({ ...d, gone: true }, ''), ['', '']);
+});
+
+test('«Нээлттэй»: админд харуулах дутуу зүйлс = серверийн шалгалт; горим солих бүрийг асууна', () => {
   const now = 1_000_000_000;
   assert.equal(SWEEP_LATE_MS, SERVER_LATE_MS);
-  const people = { full: [{ email: 'a@example.com' }], none: [], half: [{ email: 'a@example.com' }, { email: '' }], gone: [{ email: 'a@example.com' }, { email: '', gone: true }] };
+  const a = { email: 'a@example.com', ok: true };
+  const people = { full: [a], none: [], half: [a, { email: '', ok: false }], gone: [a, { email: '', ok: false, gone: true }], waits: [a, { email: 'b@example.com', ok: false }], left: [a, { email: 'b@example.com', ok: false, gone: true }] };
   let n = 0;
+  const seen = new Set();
   for (const ub of [true, false]) for (const err of ['', 'ub']) for (const forms of [true, false]) for (const at of [now, now - SWEEP_LATE_MS, now - SWEEP_LATE_MS - 1, 0])
-    for (const g of [{ connected: true }, { connected: false, broken: true }]) for (const who of Object.keys(people)) {
-      const here = openGaps({ ready: { ub, forms, cron: true }, doctorsError: ub ? err : 'key', sweep: { at } }, g, people[who], now);
-      const there = openingGaps({ ub, forms, google: g, sweepAt: at, doctors: ub && !err ? people[who].filter((d) => !d.gone) : null }, now);
-      assert.deepEqual(here, there, JSON.stringify([ub, err, forms, at, g, who]));
-      for (const c of there) assert.match(GAP[c], MONGOLIAN, c);
+    for (const g of [{ connected: true }, { connected: false, broken: true }]) for (const who of Object.keys(people)) for (const alertEmail of ['ner@example.com', '']) {
+      const here = openGaps({ ready: { ub, forms, cron: true }, doctorsError: ub ? err : 'key', sweep: { at } }, g, people[who], now, alertEmail);
+      const there = openingGaps({ ub, forms, google: g, sweepAt: at, alertEmail, doctors: ub && !err ? people[who].filter((d) => !d.gone) : null }, now);
+      assert.deepEqual(here, there, JSON.stringify([ub, err, forms, at, g, who, alertEmail]));
+      for (const c of there) { assert.match(GAP[c], MONGOLIAN, c); seen.add(c); }
       n += 1;
     }
-  assert.equal(n, 256);
+  assert.equal(n, 768);
+  assert.deepEqual([...seen].sort(), Object.keys(GAP).sort());
   assert.equal(gapsText(['google', 'doctors', 'constructor', 5]), `Дутуу: ${GAP.google}; ${GAP.doctors}.`);
   for (const none of [[], null, undefined, 'google', ['x']]) assert.equal(gapsText(none), '');
   assert.equal(settingsErrMsg({ apiCode: 'not_open', body: { missing: ['checker'] } }), `${ERR.not_open} Дутуу: ${GAP.checker}.`);
   assert.deepEqual(modeNote('on', 'test', ['ub']), [`Одоогоор нээх боломжгүй. Дутуу: ${GAP.ub}.`, true]);
   assert.deepEqual([modeNote('on', 'test', []), modeNote('on', 'off', null), modeNote('on', 'on', ['google'])].map((x) => x[1]), [false, false, false]);
   assert.match(modeNote('on', 'on', null)[0], /Бүх үйлчлүүлэгчид нээлттэй/);
-  assert.match(modeNote('off', 'on', [])[0], /урилга, асуумжгүй/);
-  for (const m of ['off', 'test']) assert.deepEqual(modeNote(m, 'test', []), ['', false]);
-  for (const [to, from] of [['on', 'on'], ['off', 'test'], ['test', 'off'], ['off', 'off']]) assert.equal(modeDialog(to, from), null, `${from} → ${to}`);
-  assert.deepEqual([modeDialog('on', 'off').confirm, modeDialog('on', 'test').confirm, modeDialog('off', 'on').confirm, modeDialog('test', 'on').danger], ['Нээх', 'Нээх', 'Хаах', true]);
+  assert.deepEqual(Object.keys(MODE_NOW), [...MODES]);
+  for (const m of MODES) {
+    assert.match(MODE_NOW[m], MONGOLIAN);
+    if (m !== 'on') assert.deepEqual(modeNote(m, m, []), ['', false], m);
+    for (const from of MODES) assert.equal(modeDialog(m, from) === null, m === from, `${from} → ${m}: солих бүрийг асууна`);
+  }
+  // «Унтраалттай» = зарахгүй; «Туршилт» = энгийн хүн ХУУЧИН журмаар захиалсаар байна: хоёрын ялгааг хадгалахаас өмнө, асуулт дээр нь хэлнэ
+  for (const from of ['on', 'test']) { assert.match(modeNote('off', from, [])[0], /захиалах боломжгүй болно/); assert.match(modeDialog('off', from).body, /захиалах боломжгүй болж, оронд нь утасны дугаар/); }
+  for (const from of ['on', 'off']) { assert.match(modeNote('test', from, [])[0], /ХУУЧИН журмаар захиална.*«Унтраалттай»-г сонгоно/); assert.match(modeDialog('test', from).body, /ХУУЧИН журмаар захиалж, төлбөрөө төлнө.*«Унтраалттай»-г сонгоно/); }
+  assert.deepEqual(['on', 'off', 'test'].map((m) => [modeDialog(m, m === 'on' ? 'test' : 'on').confirm, modeDialog(m, m === 'on' ? 'test' : 'on').danger === true]), [['Нээх', false], ['Зогсоох', true], ['Шилжих', true]]);
   assert.match(modeDialog('on', 'test').body, /төлбөрөө төлнө.*эмчийн засвар.*хуульчийн хариу/);
 });
 
@@ -663,7 +725,7 @@ test('захиалга, тохиргооны модуль: хуучин хари
   // Нэг удаад нэг үйлдэл; гарсны дараах хариуг хаяна
   assert.match(VISITS, /async function run\([^)]*\) \{\s*if \(busy \|\| !session\.user\) return;/);
   assert.match(VISITS, /if \(mine !== openGen\) return;/);
-  assert.match(VISITS, /export function teardown\(\) \{\s*gen \+= 1; openGen \+= 1;\s*rows = null;/);
+  assert.match(VISITS, /export function teardown\(\) \{\s*gen \+= 1; openGen \+= 1;\s*rows = null;[^}]*\sclose\(\);/);
   assert.match(MODULE, /visits\.teardown\(\);/);
   // Тохиргоо: уншсан хувилбарыг (stamp) буцааж явуулна; уншаагүй бол хадгалахгүй; хадгалах мөр (registerForm) холбогдсон
   assert.match(SETTINGS, /api\('settings-save', \{ settings: v, stamp: server\.stamp \}\)/);

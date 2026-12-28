@@ -20,7 +20,7 @@ const digest = async (s) => new Uint8Array(await crypto.subtle.digest('SHA-256',
 
 /**
  * @param {string} id үзлэгийн дугаар
- * @param {string} secret серверийн өгсөн түлхүүр
+ * @param {string} secret серверийн өгсөн түлхүүр; хоосон = асуумж хаагдсан: ноорог тайлагдахгүй, шинээр хадгалахгүй, арилгаж л болно
  * @returns {Promise<{ works: boolean, load(): Promise<any>, save(data: any, until: number): Promise<void>, clear(): Promise<void> }>}
  */
 export async function openDraft(id, secret) {
@@ -28,7 +28,7 @@ export async function openDraft(id, secret) {
   let name = '';
   try {
     name = PREFIX + toBase64((await digest(`cs-form-name.v1.${id}`)).subarray(0, 12));
-    key = await crypto.subtle.importKey('raw', await digest(`cs-form-draft.v1.${id}.${secret}`), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    if (secret) key = await crypto.subtle.importKey('raw', await digest(`cs-form-draft.v1.${id}.${secret}`), 'AES-GCM', false, ['encrypt', 'decrypt']);
     localStorage.setItem(`${PREFIX}?`, '');     // бичиж болох эсэх; доорх цэвэрлэгээнд арилна
     for (const k of Object.keys(localStorage).filter((x) => x.startsWith(PREFIX))) {
       if (!(Number(localStorage.getItem(k).split('.')[0]) > Date.now())) localStorage.removeItem(k);

@@ -63,7 +63,7 @@
         <span class="nav__group" aria-hidden="true">Өдөр тутмын ажил</span>
         <a href="#/desk" data-nav="desk"><span class="nav__ic" data-icon="desk"></span><span class="nav__label">Ажлын тойм</span><span class="nav__short" aria-hidden="true">Тойм</span><span class="nav__dirty sr-only"></span></a>
         <a href="#/bookings" data-nav="bookings"><span class="nav__ic" data-icon="bookings"></span><span class="nav__label">Захиалга</span><span class="nav__short" aria-hidden="true">Захиалга</span><span class="count" id="newCount"><span class="sr-only">, шинэ: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
-        <a href="#/consult" data-nav="consult"><span class="nav__ic" data-icon="video"></span><span class="nav__label">Онлайн үзлэг</span><span class="nav__short" aria-hidden="true">Онлайн</span><span class="nav__dirty sr-only"></span></a>
+        <a href="#/consult" data-nav="consult"><span class="nav__ic" data-icon="video"></span><span class="nav__label">Онлайн үзлэг</span><span class="nav__short" aria-hidden="true">Онлайн</span><span class="count" id="csCount"><span class="sr-only">, шийдэх: </span><span data-n>0</span></span><span class="nav__dirty sr-only"></span></a>
         <a href="#/messenger" data-nav="messenger"><span class="nav__ic" data-icon="chat"></span><span class="nav__label">Messenger AI</span><span class="nav__short" aria-hidden="true">Чат</span><span class="nav__dirty sr-only"></span></a>
         <span class="nav__group" aria-hidden="true">Вэбсайт</span>
         <a href="#/home" data-nav="home" data-nav-also="content"><span class="nav__ic" data-icon="home"></span><span class="nav__label">Нүүр хуудас</span><span class="nav__short" aria-hidden="true">Нүүр</span><span class="nav__dirty sr-only"></span></a>
@@ -168,7 +168,7 @@
       <!-- Модуль: Онлайн үзлэг — захиалгууд, тохиргоо, урилга илгээх Google хаягийн холболт, туршилт (POST /api/consult-admin) -->
       <section class="view" id="view-consult" aria-labelledby="h-consult" hidden>
         <div class="main__head">
-          <div><h1 id="h-consult">Онлайн үзлэг</h1><p>Төлбөр төлөгдмөгц үйлчлүүлэгч, эмч хоёрт урилга өөрөө очиж, үйлчлүүлэгч асуумж, зургаа илгээнэ. Хариулт, зургийг <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> үзнэ. Одоогоор шинэ маягт зөвхөн <strong>туршилтын холбоосоор</strong> харагдана.</p></div>
+          <div><h1 id="h-consult">Онлайн үзлэг</h1><p>Төлбөр төлөгдмөгц үйлчлүүлэгч, эмч хоёрт урилга өөрөө очиж, үйлчлүүлэгч асуумж, зургаа илгээнэ. Хариулт, зургийг <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> үзнэ. <strong id="csNow"></strong></p></div>
           <button class="btn btn--outline btn--sm" type="button" id="csReload">Дахин ачаалах</button>
         </div>
         <div class="hm-load" id="csLoad" role="alert" hidden><span id="csLoadMsg"></span> <button class="btn btn--outline btn--sm" type="button" id="csRetry">Дахин оролдох</button></div>
@@ -180,10 +180,12 @@
             <div class="chips cs-when" role="group" aria-label="Аль үзлэгүүд">
               <button class="chip is-active" type="button" data-cs-when="ahead" aria-pressed="true">Ирэх</button>
               <button class="chip" type="button" data-cs-when="past" aria-pressed="false">Өнгөрсөн</button>
+              <button class="chip" type="button" data-cs-when="alert" aria-pressed="false">Шийдэх</button>
             </div>
           </div>
           <p class="hint" id="csVisitsMeta" role="status"></p>
           <div class="cs-visits" id="csVisits"></div>
+          <button class="btn btn--outline btn--sm cs-more" type="button" id="csVisitsMore" hidden>Цааш ачаалах</button>
         </div>
 
         <form class="panel" id="csSettingsForm" novalidate>
@@ -193,11 +195,11 @@
           <ul class="ms-cfg" id="csReady"></ul>
           <div id="csSetBody">
             <fieldset class="ms-modes cs-block">
-              <legend class="cs-sub">Сайт дээрх шинэ маягт</legend>
+              <legend class="cs-sub">Сайт дээрх захиалга</legend>
               <div class="ms-radios">
-                <label class="ms-mode"><input type="radio" name="cs-mode" value="off"><span><strong>Унтраалттай</strong><small>Сайт өмнөх хэвээр, шинэ үзлэгт урилга явахгүй. Аль хэдийн бүртгэгдсэн үзлэгүүд үргэлжилнэ.</small></span></label>
-                <label class="ms-mode"><input type="radio" name="cs-mode" value="test"><span><strong>Туршилт</strong><small>Зөвхөн доорх туршилтын холбоосоор орсон хүнд харагдана.</small></span></label>
-                <label class="ms-mode"><input type="radio" name="cs-mode" value="on"><span><strong>Нээлттэй</strong><small>Сайтад орсон бүх үйлчлүүлэгчид шинэ маягтаар захиална.</small></span></label>
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="off"><span><strong>Унтраалттай</strong><small>Сайтаас онлайн үзлэг захиалах боломжгүй, оронд нь утасны дугаар харагдана. Бүртгэгдсэн үзлэгүүд үргэлжилнэ.</small></span></label>
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="test"><span><strong>Туршилт</strong><small>Шинэ маягт зөвхөн доорх туршилтын холбоосоор гарна. Бусад хүн и-мэйл, урилга, асуумжгүй хуучин журмаар захиална.</small></span></label>
+                <label class="ms-mode"><input type="radio" name="cs-mode" value="on"><span><strong>Нээлттэй</strong><small>Бүх үйлчлүүлэгч шинэ маягтаар захиална. Урилга, асуумж хүргэх боломжгүй болбол сайт захиалга авахаа өөрөө түр зогсооно.</small></span></label>
               </div>
               <p class="hint cs-need" id="csModeNote" role="status" hidden></p>
               <div id="csTestLinkBox" hidden>
@@ -206,9 +208,17 @@
               </div>
             </fieldset>
             <h3 class="cs-sub">Эмч нарын и-мэйл</h3>
-            <p class="hint">Урилга, цагийн өөрчлөлт, цуцлалт, асуумж ирсэн мэдэгдэл энэ хаягт очно. Эмч Google Meet болон <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> энэ хаягаараа нэвтэрдэг тул утсан дээрээ ашигладаг Google хаягийг нь бичнэ үү.</p>
+            <p class="hint">Урилга, цагийн өөрчлөлт, цуцлалт, асуумж ирсэн мэдэгдэл энэ хаягт очно. Эмч Google Meet болон <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> энэ хаягаараа нэвтэрдэг тул утсан дээрээ ашигладаг Google хаягийг нь бичнэ үү. Хадгалсны дараа эмч эмчийн хуудсанд нэг удаа нэвтэрч хаягаа баталгаажуулна.</p>
             <div class="form__grid cs-block" id="csDoctors"></div>
             <p class="hint is-err" id="csDoctorsNote" hidden></p>
+            <h3 class="cs-sub">Ажилтанд очих мэдэгдэл</h3>
+            <div class="form__grid cs-block">
+              <div class="field">
+                <label for="cs-alert-email">Мэдэгдэл авах и-мэйл</label>
+                <p class="hint" id="cs-alert-email-hint">Буцаалт хийх, урилга яваагүй, яаралтай шинж тэмдэглэсэн зэрэг шийдэх зүйл гарвал тэр дор нь энэ хаягт захидал очно. Өдөр бүр шалгадаг хаягаа бичнэ үү.</p>
+                <input id="cs-alert-email" type="email" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ner@gmail.com" aria-describedby="cs-alert-email-hint">
+              </div>
+            </div>
             <h3 class="cs-sub">Захиалгын нөхцөл</h3>
             <div class="form__grid cs-block">
               <div class="field">

@@ -85,6 +85,7 @@ onAuthStateChanged(auth, async (user) => {
   renderPages(null);
   catalog.load();
   messenger.load();
+  consult.start();
 });
 function teardown() {
   session.user = null;

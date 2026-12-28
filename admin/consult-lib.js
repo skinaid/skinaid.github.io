@@ -24,6 +24,8 @@ export const ERR = {
   not_ready: 'Зургийн хадгалах сан холбогдоогүй тул асуумж ажиллахгүй байна — «1. Бэлтгэл» хэсгийг үзнэ үү.',
   bad_settings: 'Тохиргооны утга буруу байна. Тэмдэглэсэн талбарыг шалгана уу.',
   bad_email: 'И-мэйл хаяг буруу байна (жишээ: ner@gmail.com).',
+  sender_email: 'Энэ бол урилга ИЛГЭЭДЭГ хаяг. Эмчийн өөрийнх нь Google хаягийг бичнэ үү.',
+  dup_email: 'Энэ хаягийг өөр эмчид бичсэн байна. Эмч бүрд өөрийнх нь хаягийг бичнэ үү.',
   closed: 'Энэ үзлэг цуцлагдсан, төлөгдөөгүй эсвэл цаг нь өнгөрсөн тул энэ үйлдлийг хийх боломжгүй.',
   busy: 'Энэ үзлэг дээр өөр ажил явж байна. Түр хүлээгээд (2 минут хүртэл) дахин оролдоно уу.',
   too_soon: 'Урилгыг дөнгөж сая дахин илгээсэн. Нэг минутын дараа оролдоно уу.',
@@ -256,16 +258,29 @@ export function googleResult(code, g) {
   return { ok: code === 'ok', warn: false, text: own(GOOGLE_RESULT, code) || GOOGLE_RESULT.error };
 }
 
+/** Нээлттэй үед сайт захиалга авахаа өөрөө түр зогсоосон шалтгаан (серверийн settings.js blockers) → юу хийх вэ */
+export const STOP = {
+  google: 'Google холболт тасарсан, «Google холболт» хэсэгт «Дахин холбох» дарна уу',
+  forms: 'асуумж, зургийн хадгалах сан холбогдоогүй, хөгжүүлэгчид хэлнэ үү',
+  checker: 'автомат шалгагч ажиллахгүй байна, хөгжүүлэгчид хэлнэ үү',
+};
+/** '' = хэвийн */
+export function stopText(codes) {
+  const why = (Array.isArray(codes) ? codes : []).map((c) => own(STOP, c)).filter(Boolean);
+  return why.length ? `Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН: ${why.join('; ')}. Засагдмагц өөрөө үргэлжилнэ.` : '';
+}
 /** Холболтын төлөвийн мөр: [текст, асаалттай эсэх]. data = `state` үйлдлийн хариу (эсвэл null) */
 export function barText(data) {
   if (!data) return ['', false];
+  const stop = stopText(data.stopped);
+  if (stop) return [stop, false];
   if (!configOk(data)) return ['Бэлтгэл дутуу: Vercel дээр оруулах утгууд бүрэн биш байна.', false];
   const g = data.google;
   if (!g) return ['Холболтын төлөвийг уншиж чадсангүй. «Дахин ачаалах» дарна уу.', false];
   if (g.broken) return ['Google холболт ТАСАРСАН — урилга, захидал илгээгдэхгүй. «Дахин холбох» дарна уу.', false];
   if (!g.connected) return ['Google холбогдоогүй байна — «Google холбох» дарж зөвшөөрөл өгнө үү.', false];
   if (expiring(g)) return [`Google холбогдсон: ${g.email}. АНХААР: зөвшөөрөл хугацаатай — «2. Google холболт» хэсгийн анхааруулгыг үзнэ үү.`, false];
-  return [`Google холбогдсон: ${g.email}. Туршилтын урилгаар шалгахад бэлэн.`, true];
+  return [`Google холбогдсон: ${g.email}. Урилга, захидал илгээхэд бэлэн.`, true];
 }
 
 /* ---------- Meet-ийг «холбоостой хүн шууд орно» болгох (заавал биш боломж — api/_lib/consult/meet.js) ---------- */
@@ -323,17 +338,20 @@ export const VISIT_WHY = {
   clinic: 'UB Beauty-д цуцалсан.',
   service: 'UB Beauty-д өөр үйлчилгээ болгож өөрчилсөн.',
 };
-/** Анхаарах зүйлс (серверийн flagsOf) → ажилтанд хэлэх өгүүлбэр. Утгаараа: юу болсон + юу хийх вэ */
+/** Анхаарах зүйлс (серверийн flagsOf + `unlinked` = бүртгэлгүй орсон захиалга) → ажилтанд хэлэх өгүүлбэр. Утгаараа: юу болсон + юу хийх вэ */
 export const FLAGS = {
   refund: 'БУЦААЛТ ШААРДЛАГАТАЙ: цаг цуцлагдсаны дараа төлбөр орсон. Үйлчлүүлэгчтэй холбогдож, төлбөрийг UB Beauty-ээс шийднэ үү.',
-  paid_cancelled: 'Төлбөрөө төлсөн үзлэг цуцлагдсан. Өөр цаг санал болгох эсвэл төлбөрийг буцаахыг шийднэ үү.',
+  paid_cancelled: 'Төлбөрөө төлсөн үзлэг цуцлагдсан. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.',
   unpaid: 'UB Beauty-д цаг баталгаажсан ч ТӨЛБӨР БҮРТГЭГДЭЭГҮЙ байна. Үзлэгээс өмнө төлбөрийг шалгана уу.',
+  on_hold: 'УРИЛГА ЯВААГҮЙ: цаг баталгаажсан ч төлбөр бүртгэгдээгүй. Төлбөрийг шалгаад, үзлэгийг нээж «Урилга илгээх» дарна уу.',
+  never_invited: 'ТӨЛСӨН Ч УРИЛГА ОЧООГҮЙ, үзлэгийн цаг өнгөрсөн. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү. Өөр цаг авбал UB Beauty-д зөөнө: урилга өөрөө очно.',
+  unlinked: 'БҮРТГЭЛГҮЙ ҮЗЛЭГ: и-мэйл нь манайд алга тул урилга, асуумж очоогүй.',
   missing: 'UB Beauty-д энэ захиалга олдсонгүй. Урилгыг автоматаар цуцлаагүй — UB Beauty-ээс шалгана уу.',
   ub_error: 'UB Beauty-ээс уншиж чадахгүй байна: төлбөр, цагийн өөрчлөлт энд тусахгүй. Хөгжүүлэгчид хэлнэ үү.',
   stuck: 'Нэг цагаас удаан төлбөр хүлээж байна. UB Beauty-ээс шалгана уу.',
   invite_failed: 'УРИЛГА ЯВААГҮЙ БАЙНА. Систем өөрөө дахин оролдож байгаа; үзлэг ойртсон бол үйлчлүүлэгч рүү утасдана уу.',
   update_failed: 'ӨӨРЧЛӨЛТ ОЧООГҮЙ: зочдод өмнөх урилга нь л байна (цаг, эмч эсвэл хаяг өөрчлөгдсөн). Систем өөрөө дахин оролдож байгаа; үзлэг ойртсон бол утсаар мэдэгдэнэ үү.',
-  doctor_email: 'Эмчийн и-мэйл тохируулаагүй тул урилга ЗӨВХӨН үйлчлүүлэгчид очсон. «Тохиргоо»-нд хаягийг нь нэмбэл эмчид мөн очно.',
+  doctor_email: 'ЭМЧ ЭНЭ ҮЗЛЭГИЙГ МЭДЭХГҮЙ байна: баталгаажсан и-мэйл нь алга. Эмч рүү залгаж цагийг нь хэлээд, «Тохиргоо» хэсэгт хаягийг нь шалгана уу.',
   no_meet: 'Google Meet холбоос үүсээгүй байна. «Одоо шалгах» дарна уу; дахин гарвал хөгжүүлэгчид хэлнэ үү.',
   meet_closed: 'Уулзалтыг «холбоостой хүн шууд орно» болгож чадсангүй: үйлчлүүлэгч урилга авсан Google хаягаараа нэвтэрч орно.',
   cancel_failed: 'Урилгыг цуцалж чадсангүй (дахин оролдож байгаа). Үйлчлүүлэгч, эмчид утсаар мэдэгдэнэ үү.',
@@ -345,10 +363,18 @@ export const FLAGS = {
   ask_failed: 'Эмч зураг дахин хүссэн ч захидал нь үйлчлүүлэгчид очоогүй байж болзошгүй. Утасдаж, урилгынх нь «Асуумж бөглөх» товчоор орж зургаа нэмэхийг хэлнэ үү.',
   wipe_late: 'Устгасан асуумжийн зургийн файлыг хадгалах сангаас хараахан арилгаж чадаагүй байна. Систем өөрөө дахин оролдож байгаа; нэг өдрөөс удвал хөгжүүлэгчид хэлнэ үү.',
 };
-/** Яаралтай (улаан) тэмдэглэгээ */
-const URGENT = ['refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'update_failed', 'cancel_failed', 'urgent'];
-/** `flags` → [{ text, urgent }] (танихгүй кодыг ч нуухгүй) */
-export const flagRows = (flags) => (Array.isArray(flags) ? flags : []).map((f) => ({ text: own(FLAGS, f) || `Анхаарах зүйл: ${String(f)}`, urgent: URGENT.includes(f) }));
+/** Ажилтан заавал шийдэх (улаан) тэмдэглэгээ: цэсний тоо, «Шийдэх» жагсаалт. Серверийн flow.js URGENT + `unlinked` */
+export const URGENT = [
+  'refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent', 'unlinked',
+];
+/** `flags` → [{ text, urgent }] (танихгүй кодыг ч нуухгүй). acked = «Шийдсэн» гэж тэмдэглэсэн нь: үлдэх ч улаан биш */
+export function flagRows(flags, acked) {
+  return (Array.isArray(flags) ? flags : []).map((f) => {
+    const text = own(FLAGS, f) || `Анхаарах зүйл: ${String(f)}`;
+    const done = Array.isArray(acked) && acked.includes(f);
+    return { text: done ? `Шийдсэн. ${text}` : text, urgent: !done && URGENT.includes(f) };
+  });
+}
 const pair = (map, key, other) => own(map, key) || [other, 'idle'];
 /** Хийгдсэн үзлэг — хийснийх нь дараа захиалгыг нь цуцалсан (төлбөр буцаасан) байсан ч */
 const finished = (v) => v.doneAt > 0 && (v.state === 'booked' || v.state === 'cancelled');
@@ -364,6 +390,7 @@ function formBadge(v, nowMs) {
 /** Мөрийн тэмдгүүд: [[шошго, өнгө], …]. Урилгыг төлбөр хүлээж буй / төлөөгүй / дууссан үед харуулахгүй (хэрэггүй нь ойлгомжтой) */
 export function visitBadges(v, nowMs = 0) {
   if (!v) return [pair(VISIT_STATE, '', 'Тодорхойгүй')];
+  if (v.lost) return [['Бүртгэлгүй', 'err']];
   const flags = Array.isArray(v.flags) ? v.flags : [];
   const sample = v.sample === true;   // зохиомол үзлэг: урилгагүй, «Баталгаажсан» гэвэл жинхэнэ үзлэг шиг харагдана
   const done = finished(v);
@@ -380,10 +407,14 @@ export function visitBadges(v, nowMs = 0) {
   else if (v.test === true) out.push(['Туршилт', 'idle']);
   return out;
 }
+/** Эмч хариултыг нээсэн үү ('' = асуумж ирээгүй, эсвэл зохиомол үзлэг). v = дэлгэрэнгүй */
+export const openedText = (v, when) => (!v.form || v.sample ? '' : v.openedAt ? `${when(v.openedAt)}-д нээсэн` : 'Хараахан нээгээгүй');
+/** Дэлгэрэнгүйн «Эмч» мөрийн хаяг: урилга энэ хаягт очдог; хоосон бол яагаад */
+export const doctorMail = (v) => v.doctorEmail || (v.doctorWaits ? 'хаягаа баталгаажуулаагүй: www.skinaid.mn/admin/online-д нэг удаа нэвтэрнэ' : 'и-мэйл оруулаагүй');
 /** Дэлгэрэнгүйн «Асуумж» мөр ('' = хамаагүй). Хариулт нь админд гарахгүй — эмчийн хуудсанд. when = огноо форматлагч */
 export function formText(v, nowMs, when) {
   const f = v.form;
-  if (f) return `${when(f.at)}-д ирсэн, ${f.photos > 0 ? `${f.photos} зурагтай` : 'зураггүй'}${f.asked ? '. Эмч зураг дахин хүссэн' : ''}`;
+  if (f) return `${when(f.at)}-д ирсэн, ${f.photos > 0 ? `${f.photos} зурагтай` : 'зураггүй'}${f.asked ? '. Эмч зураг дахин хүссэн' : ''}${f.oldLink ? '. Хаяг засахаас ӨМНӨХ холбоосоор ирсэн: өөр хүн бөглөсөн байж болзошгүй' : ''}`;
   if (v.wipedAt) return `${when(v.wipedAt)}-д хариулт, зургийг устгасан`;
   if (v.state !== 'booked' || v.forms !== true) return '';
   return Number(v.endMs) > nowMs ? 'Хараахан ирээгүй' : 'Ирээгүй';
@@ -399,13 +430,17 @@ export const PAY = {
   pending: 'Хүлээгдэж буй', paid: 'Төлсөн', expired: 'Хугацаа дууссан', cancelled: 'Цуцлагдсан', refund_required: 'Буцаалт шаардлагатай', refunded: 'Буцаасан',
 };
 export const payText = (v) => own(PAY, v) || '—';
+/** Төлбөргүй баталгаажсан: анхны урилга ажилтныг хүлээж байна */
+export const onHold = (v) => !!v && Array.isArray(v.flags) && v.flags.includes('on_hold');
 /** Ямар үйлдэл боломжтой вэ. Туршилтын асуумжид захиалга, урилга, хаяг байхгүй */
 export function visitActions(v, nowMs) {
   const real = !!v && v.sample !== true;
+  const ahead = real && Number(v.endMs) > nowMs;
   return {
     check: real,
-    email: real && Number(v.startMs) > nowMs && (v.state === 'awaiting' || v.state === 'booked'),
-    resend: real && v.state === 'booked' && Number(v.endMs) > nowMs,
+    email: ahead && (v.state === 'awaiting' || v.state === 'booked'),
+    resend: ahead && v.state === 'booked',
+    ack: real && Array.isArray(v.alerts) && v.alerts.length > 0,
   };
 }
 /**
@@ -418,6 +453,7 @@ export function visitCheckResult(v, nowMs) {
     return [`UB Beauty-ээс уншиж ЧАДСАНГҮЙ: төлбөр, цаг шинэчлэгдээгүй — энд өмнөх уншилт харагдаж байна. ${ask}`, 'err'];
   }
   if (Array.isArray(v.flags) && v.flags.includes('missing')) return ['UB Beauty-ээс шалгалаа: энэ захиалга тэнд ОЛДСОНГҮЙ — дээрх мэдээлэл өмнөх уншилт.', 'err'];
+  if (onHold(v)) return ['UB Beauty-ээс шалгалаа: төлбөр бүртгэгдээгүй хэвээр тул урилга хүлээгдэж байна.', ''];
   // Урилга хэрэгтэй (баталгаажсан) эсвэл цуцлах ёстой (цуцлагдсан) ч Google талын ажил дуусаагүй
   const left = Number(v.endMs) > nowMs && (v.state === 'booked' ? v.invite !== 'sent' : v.state === 'cancelled' && !['none', 'cancelled'].includes(v.invite));
   if (left && v.error) return ['UB Beauty-ээс шалгалаа, харин урилгын ажил Google талд ДУУСААГҮЙ — «Шалтгаан» мөр, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
@@ -477,6 +513,18 @@ export function eraseResult(done, left) {
   const rest = [has('photos') && 'зургийн файлыг хадгалах сангаас', has('calendar') && 'календарийн тэмдэглэлийг Google-ээс'].filter(Boolean);
   return rest.length ? [`${done} Харин ${rest.join(', ')} арилгаж амжсангүй: систем өөрөө дахин оролдож дуусгана.`, ''] : [done, 'ok'];
 }
+/** Бүртгэлгүй үзлэгийг бүртгэх, жагсаалтаас хасах үеийн алдаа */
+export function lostErrMsg(e) {
+  if (e && e.apiCode === 'not_found') return 'Энэ үзлэг жагсаалтад алга: өөр цонхноос бүртгэсэн эсвэл хассан байж болзошгүй. «Дахин ачаалах» дарж шалгана уу.';
+  if (e && e.apiCode === 'busy') return 'UB Beauty-ээс уншиж чадсангүй. Түр хүлээгээд дахин оролдоно уу.';
+  if (!maybeSent(e)) return errMsg(e);
+  return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Үйлдэл хийгдсэн эсэх тодорхойгүй — хуудасны дээд талын «Дахин ачаалах» дарж шалгана уу.`;
+}
+/** Бүртгэсний дараа → [өгүүлбэр, өнгө]. v = шинэ дэлгэрэнгүй */
+export function adoptResult(v) {
+  if (onHold(v)) return ['Бүртгэлээ. Төлбөр бүртгэгдээгүй тул урилга хүлээгдэж байна: төлбөрийг шалгаад «Урилга илгээх» дарна уу.', ''];
+  return v && v.invite === 'sent' ? [`Бүртгэлээ. Урилгыг ${v.email} хаяг руу илгээлээ.`, 'ok'] : ['Бүртгэлээ. Урилга удахгүй очно.', ''];
+}
 /** «Туршилтын асуумж үүсгэх» үеийн алдаа */
 export function sampleErrMsg(e) {
   if (e && e.apiCode === 'too_many') return 'Туршилтын асуумж хэт олон байна (дээд тал нь 5). «Захиалгууд»-ын «Ирэх» жагсаалтаас хуучныг нь устгаад дахин дарна уу.';
@@ -495,11 +543,15 @@ export function dayMark(ms, nowMs) {
   if (!Number.isFinite(ms) || ms <= 0) return '';
   return DAY_KEY(ms) === DAY_KEY(nowMs) ? 'Өнөөдөр' : DAY_KEY(ms) === DAY_KEY(nowMs + 86_400_000) ? 'Маргааш' : '';
 }
-/** Жагсаалтын дээрх мөр */
-export function visitsMeta(list, past, more) {
+const NOTHING = { ahead: 'Ирэх онлайн үзлэг алга.', past: 'Өнгөрсөн онлайн үзлэг алга.', alert: 'Шийдэх зүйл алга.' };
+/**
+ * Жагсаалтын дээрх мөр. more = үргэлжлэл байгаа (өнгөрсөнд доорх товчоор, бусдад зөвхөн эхнийх нь); stopped = сайт захиалга авахаа түр
+ * зогсоосон: «Шийдэх»-ийн тоонд орсон ч үзлэг биш
+ */
+export function visitsMeta(list, tab, more, stopped) {
   if (!Array.isArray(list)) return '';
-  if (!list.length) return past ? 'Өнгөрсөн онлайн үзлэг алга.' : 'Ирэх онлайн үзлэг алга.';
-  return more ? `Эхний ${list.length} үзлэгийг харуулж байна.` : `${list.length} үзлэг.`;
+  if (!list.length) return tab === 'alert' && stopped ? 'Шийдэх үзлэг алга. Сайт захиалга авахаа зогсоосон шалтгааныг хуудасны дээд талын улаан мөрөөс харна уу.' : NOTHING[tab];
+  return more ? (tab === 'past' ? `Сүүлийн ${list.length} үзлэг.` : `Эхний ${list.length} үзлэгийг харуулж байна.`) : `${list.length} үзлэг.`;
 }
 
 /* ---------- Тохиргоо ---------- */
@@ -533,6 +585,8 @@ export const GAP = {
   forms: 'асуумж, зургийн хадгалах сан холбогдоогүй («1. Бэлтгэл» хэсгийг үзнэ)',
   checker: 'автомат шалгагч ажиллахгүй байна',
   doctors: 'эмч нарын зарим нь (эсвэл бүгд) и-мэйлгүй байна',
+  signin: 'и-мэйл бичсэн эмч бүр хаягаа баталгаажуулаагүй байна (хадгалсны дараа эмч www.skinaid.mn/admin/online-д нэг удаа нэвтэрнэ)',
+  alert: 'мэдэгдэл авах и-мэйл бичээгүй байна',
 };
 export function gapsText(codes) {
   const list = (Array.isArray(codes) ? codes : []).filter((c) => own(GAP, c)).map((c) => GAP[c]);
@@ -540,9 +594,10 @@ export function gapsText(codes) {
 }
 /**
  * Сервер (settings.js openingGaps) хадгалах үед яг ийм дүрмээр шалгана; энд хадгалахаас өмнө харуулна.
- * @param s `settings-get`-ийн хариу  @param g Google-ийн төлөв (null = уншаагүй)  @param doctors маягт дээрх хаягтайгаа { email, gone }
+ * @param s `settings-get`-ийн хариу  @param g Google-ийн төлөв (null = уншаагүй)  @param doctors маягт дээрх хаягтайгаа { email, ok, gone }
+ * @param alertEmail маягт дээрх мэдэгдэл авах хаяг
  */
-export function openGaps(s, g, doctors, nowMs) {
+export function openGaps(s, g, doctors, nowMs, alertEmail) {
   const live = (Array.isArray(doctors) ? doctors : []).filter((d) => d && !d.gone);
   const known = Boolean(s.ready && s.ready.ub === true && !s.doctorsError);
   return [
@@ -551,8 +606,16 @@ export function openGaps(s, g, doctors, nowMs) {
     ...(s.ready && s.ready.forms === true ? [] : ['forms']),
     ...(nowMs - Number((s.sweep && s.sweep.at) || 0) <= SWEEP_LATE_MS ? [] : ['checker']),
     ...(known && (!live.length || live.some((d) => !d.email)) ? ['doctors'] : []),
+    ...(known && live.some((d) => d.email && !d.ok) ? ['signin'] : []),
+    ...(alertEmail ? [] : ['alert']),
   ];
 }
+/** Хуудасны дээрх тайлбар: одоо сайт дээр юу болж байна вэ (хадгалсан горимоор) */
+export const MODE_NOW = {
+  off: 'Одоо УНТРААЛТТАЙ: сайтаас онлайн үзлэг захиалах боломжгүй.',
+  test: 'Одоо ТУРШИЛТ: шинэ маягт зөвхөн туршилтын холбоосоор гарна, бусад хүн хуучин журмаар захиална.',
+  on: 'Одоо бүх үйлчлүүлэгчид НЭЭЛТТЭЙ.',
+};
 /** Горимын доорх мөр → [бичвэр, анхааруулга уу]. gaps = openGaps (Google-ийн төлөв уншигдаагүй бол null) */
 export function modeNote(mode, savedMode, gaps) {
   if (mode === 'on') {
@@ -560,42 +623,65 @@ export function modeNote(mode, savedMode, gaps) {
     if (!gaps) return ['', false];
     return gaps.length ? [`Одоогоор нээх боломжгүй. ${gapsText(gaps)}`, true] : ['Холболт бүрэн. «Хадгалах» дарж, асуултад «Нээх» гэж хариулснаар сайтад гарна.', false];
   }
-  return savedMode === 'on' ? ['Хадгалсны дараа шинэ үйлчлүүлэгчид онлайн үзлэгийг урилга, асуумжгүй хуучин журмаар захиална.', true] : ['', false];
+  if (mode === savedMode) return ['', false];
+  return mode === 'off' ? ['Хадгалсны дараа сайтаас онлайн үзлэг захиалах боломжгүй болно. Бүртгэгдсэн үзлэгүүд хэвээр үргэлжилнэ.', true]
+    : ['Хадгалсны дараа энгийн үйлчлүүлэгч онлайн үзлэгийг и-мэйл, урилга, асуумжгүй ХУУЧИН журмаар захиална. Захиалга огт авахгүй бол «Унтраалттай»-г сонгоно.', true];
 }
-/** Нээх, хаахыг баталгаажуулах цонх (null = асуухгүй) */
+/** Горим солих бүрд асуух цонх (null = солиогүй): аль ч шилжилт сайт дээр ЮУ зарагдахыг өөрчилнө */
 export function modeDialog(mode, savedMode) {
-  if (mode === savedMode || (mode !== 'on' && savedMode !== 'on')) return null;
-  return mode === 'on' ? {
-    title: 'Онлайн үзлэгийг бүх үйлчлүүлэгчид нээх үү?',
-    body: 'Сайтад орсон хүн бүр шинэ маягтаар захиалж, төлбөрөө төлнө. Жинхэнэ үйлчлүүлэгчийн асуумж, зураг ирж эхэлнэ. Асуумжид эмчийн засвар орсон, хуульчийн хариу ирсэн эсэхийг эхлээд шалгаарай.',
-    confirm: 'Нээх', cancel: 'Болих',
-  } : {
-    title: 'Шинэ маягтыг хаах уу?',
-    body: 'Шинэ үйлчлүүлэгчид онлайн үзлэгийг урилга, асуумжгүй хуучин журмаар захиална. Онлайн үзлэг огт авахгүй бол UB Beauty-д үйлчилгээг нь хаагаарай. Бүртгэгдсэн үзлэгүүд хэвээр үргэлжилнэ.',
-    confirm: 'Хаах', cancel: 'Болих', danger: true,
+  if (mode === savedMode) return null;
+  if (mode === 'on') {
+    return {
+      title: 'Онлайн үзлэгийг бүх үйлчлүүлэгчид нээх үү?',
+      body: 'Сайтад орсон хүн бүр шинэ маягтаар захиалж, төлбөрөө төлнө. Жинхэнэ үйлчлүүлэгчийн асуумж, зураг ирж эхэлнэ. Асуумжид эмчийн засвар орсон, хуульчийн хариу ирсэн эсэхийг эхлээд шалгаарай.',
+      confirm: 'Нээх', cancel: 'Болих',
+    };
+  }
+  if (mode === 'off') {
+    return {
+      title: 'Онлайн үзлэгийн захиалгыг зогсоох уу?',
+      body: 'Сайтаас онлайн үзлэг захиалах боломжгүй болж, оронд нь утасны дугаар харагдана. Бүртгэгдсэн үзлэг, урилга, асуумж хэвээр үргэлжилнэ.',
+      confirm: 'Зогсоох', cancel: 'Болих', danger: true,
+    };
+  }
+  return {
+    title: '«Туршилт» горимд шилжих үү?',
+    body: 'Шинэ маягт зөвхөн туршилтын холбоосоор гарна. Бусад үйлчлүүлэгч онлайн үзлэгийг и-мэйл, урилга, асуумжгүй ХУУЧИН журмаар захиалж, төлбөрөө төлнө. Захиалга огт авахгүй бол «Унтраалттай»-г сонгоно.',
+    confirm: 'Шилжих', cancel: 'Болих', danger: true,
   };
+}
+/**
+ * Нэг эмчийн хаягийн доорх мөр → [бичвэр, төрөл ('ok' | 'wait' | 'gone' | '')]. d = хадгалсан { email, ok, gone }, email = маягт дээрх.
+ * Хаяг эмч өөрөө нэвтэрч байж хүчинтэй болдог (settings.js doctorEmail).
+ */
+export function doctorState(d, email) {
+  if (!email) return ['', ''];
+  if (d.gone) return ['Энэ эмч онлайн үзлэг авахаа больсон ч хуучин үзлэгүүдийнхээ хариулт, зургийг нээх эрхтэй хэвээр. Ажлаас гарсан бол хаягийг нь хасна уу. Товлосон үзлэг нь байвал UB Beauty-д өөр эмч рүү зөөнө үү.', 'gone'];
+  if (email !== d.email) return ['Хадгалсны дараа эмч www.skinaid.mn/admin/online хаягаар нэг удаа нэвтэрч баталгаажуулна.', 'wait'];
+  return d.ok ? ['✓ Баталгаажсан', 'ok'] : ['Эмчийг хүлээж байна: www.skinaid.mn/admin/online хаягаар энэ Google хаягаараа нэг удаа нэвтэрнэ. Түүнээс нааш эмчид урилга, үйлчлүүлэгчийн мэдээлэл очихгүй.', 'wait'];
 }
 /** Эмч нарын хаягийн тойм ('' = бүгд бүрэн) */
 export function doctorsNote(doctors) {
   const list = (Array.isArray(doctors) ? doctors : []).filter((d) => d && !d.gone);
   const miss = list.filter((d) => !d.email);
   if (!list.length || !miss.length) return '';
-  return `${miss.length === list.length ? 'Нэг ч эмчийн' : `${miss.map((d) => d.name).join(', ')} — ${miss.length} эмчийн`} и-мэйл оруулаагүй байна: тэдэнд урилга ОЧИХГҮЙ, зөвхөн үйлчлүүлэгчид очно.`;
+  return `${miss.length === list.length ? 'Нэг ч эмчийн' : `${miss.map((d) => d.name).join(', ')} — ${miss.length} эмчийн`} и-мэйл оруулаагүй байна: тэдэнд урилга ОЧИХГҮЙ, «Нээлттэй» үед сайт тэдний цагийг санал болгохгүй.`;
 }
 /** Маягтын алдааны талбар (серверийн `field`) → элементийн id; эмчийн хаяг бол `cs-doc-<id>` */
 export function settingsField(field) {
-  const known = { minNoticeH: 'cs-notice-h', refund: 'cs-refund', reschedule: 'cs-reschedule', openMeet: 'cs-openmeet' };
+  const known = { minNoticeH: 'cs-notice-h', refund: 'cs-refund', reschedule: 'cs-reschedule', openMeet: 'cs-openmeet', alertEmail: 'cs-alert-email' };
   if (own(known, field)) return known[field];
   return /^[0-9a-f-]{36}$/.test(String(field || '')) ? `cs-doc-${field}` : '';
 }
 /**
  * Хадгалахын өмнөх шалгалт (сервер мөн шалгана): [{ field, msg }]
- * @param {{ minNoticeH: number, notices: { refund: string, reschedule: string }, doctors: { id: string, name: string, email: string }[] }} v
+ * @param {{ minNoticeH: number, alertEmail: string, notices: { refund: string, reschedule: string }, doctors: { id: string, name: string, email: string }[] }} v
  * @param {{ minNoticeH: number, notice: { min: number, max: number } }} limits @param {RegExp} emailRe
  */
 export function settingsErrors(v, limits, emailRe) {
   const errs = [];
   for (const d of v.doctors) if (d.email && !emailRe.test(d.email)) errs.push({ field: d.id, msg: `${d.name}: и-мэйл хаяг буруу байна (жишээ: ner@gmail.com).` });
+  if (v.alertEmail && !emailRe.test(v.alertEmail)) errs.push({ field: 'alertEmail', msg: 'Мэдэгдэл авах и-мэйл буруу байна (жишээ: ner@gmail.com).' });
   if (!Number.isInteger(v.minNoticeH) || v.minNoticeH < 0 || v.minNoticeH > limits.minNoticeH) errs.push({ field: 'minNoticeH', msg: `Хэдэн цагийн өмнө: 0-ээс ${limits.minNoticeH} хүртэлх бүхэл тоо бичнэ үү.` });
   for (const [field, name] of [['refund', '1-р мэдэгдэл'], ['reschedule', '2-р мэдэгдэл']]) {
     const t = v.notices[field];
