@@ -20,7 +20,7 @@ import {
   SWEEP_LATE_MS, GAP, gapsText, modeDialog, modeNote, openGaps,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
   eraseErrMsg, eraseResult, formText, NOTE, noteLines, sampleErrMsg, sampleGate,
-  adoptResult, doctorMail, doctorState, lostErrMsg, MODE_NOW, onHold, openedText, STOP, stopText, URGENT,
+  ackResult, adoptResult, doctorMail, doctorState, lostErrMsg, MODE_NOW, onHold, openedText, openFlags, STOP, stopText, URGENT,
 } from '../../admin/consult-lib.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -128,6 +128,11 @@ test('төлөвийн мөр, тохиргооны мөрүүд, туршилт
   assert.match(barText({ config: full, google: { connected: false, broken: true } })[0], /ТАСАРСАН/);
   assert.match(barText({ config: full, google: { connected: false, broken: false } })[0], /холбогдоогүй/);
   assert.deepEqual(barText({ config: full, google: { connected: true, broken: false, email: 'sales.skinaid@gmail.com' } }), ['Google холбогдсон: sales.skinaid@gmail.com. Урилга, захидал илгээхэд бэлэн.', true]);
+  // Зөвшөөрөл хэвээр ч Google ажиллахгүй байна (client secret солигдсон г.м.): ногоон болохгүй, шалтгаан нь холболтын хэсэгт
+  const sick = { connected: true, broken: false, email: 'sales.skinaid@gmail.com', fault: 'http_401_invalid_client' };
+  assert.deepEqual([barText({ config: full, google: sick })[1], /АЖИЛЛАХГҮЙ БАЙНА/.test(barText({ config: full, google: sick })[0])], [false, true]);
+  assert.deepEqual(googleInfo(sick), [`Холбосон хаяг: sales.skinaid@gmail.com. ОДООГООР АЖИЛЛАХГҮЙ БАЙНА: ${GOOGLE_REASON.invalid_client}`, 'err']);
+  assert.deepEqual(googleInfo({ ...sick, fault: '' }), ['Холбосон хаяг: sales.skinaid@gmail.com', '']);
   // Нээлттэй атлаа сайт захиалга авахаа түр зогсоосон: бусад бүх төлөвөөс түрүүнд, шалтгаан бүрийг нэрлэнэ
   assert.deepEqual(Object.keys(STOP).sort(), blockers({}, 1e12).sort());
   assert.deepEqual([stopText([]), stopText(undefined), stopText(['constructor'])], ['', '', '']);
@@ -462,7 +467,7 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const junk of [null, undefined, 'refund', {}]) assert.deepEqual(flagRows(junk), []);
   // «Шийдсэн» гэж тэмдэглэсэн нь: мөр нь үлдэнэ, улаан биш; дараа нь ӨӨР зүйл гарвал тэр нь улаан
   assert.deepEqual(flagRows(['refund', 'missing', 'stuck'], ['refund']), [{ text: `Шийдсэн. ${FLAGS.refund}`, urgent: false }, { text: FLAGS.missing, urgent: true }, { text: FLAGS.stuck, urgent: false }]);
-  assert.deepEqual(visitBadges({ lost: true, flags: ['unlinked'] }), [['Бүртгэлгүй', 'err']]);
+  assert.deepEqual([visitBadges({ lost: true, flags: ['unlinked'] }), visitBadges({ lost: true, refund: true, flags: ['refund'] })], [[['Бүртгэлгүй', 'err']], [['Оройтож төлсөн', 'err']]]);
   assert.deepEqual([payText('paid'), payText('toString'), payText(null)], ['Төлсөн', '—', '—']);
 
   // Асуумж: зургийн сан холбогдоогүй бол (`forms: false`) огт хэлэхгүй; хүлээж буй → ирсэн → зураг дахин хүссэн; яаралтай шинж улаан
@@ -511,9 +516,12 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   assert.equal(can(v, 3_000), 'check');
   assert.equal(can({ ...v, state: 'awaiting' }, 1_000), 'check,email');
   for (const state of ['lapsed', 'cancelled']) assert.equal(can({ ...v, state }, 1_000), 'check', state);
-  assert.equal(can({ ...v, state: 'cancelled', alerts: ['refund'] }, 9_000), 'check,ack', '«Шийдсэн»: цаг нь өнгөрсөн, цуцлагдсан ч');
-  assert.equal(can({ ...v, alerts: [] }, 9_000), 'check');
-  for (const none of [null, { ...v, sample: true, alerts: ['refund'] }]) assert.equal(can(none, 1_000), '', 'зохиомол үзлэгт захиалга, урилга байхгүй');
+  assert.equal(can({ ...v, state: 'cancelled', flags: ['refund'], acked: [] }, 9_000), 'check,ack', '«Шийдсэн»: цаг нь өнгөрсөн, цуцлагдсан ч');
+  for (const x of [{ flags: [] }, { flags: ['refund'], acked: ['refund'] }, { flags: ['no_form', 'toString'] }, { flags: null }]) assert.equal(can({ ...v, ...x }, 9_000), 'check');
+  assert.deepEqual(openFlags({ flags: ['refund', 'no_form', 'missing', 'urgent'], acked: ['missing'] }), ['refund', 'urgent'], 'улаан, шийдээгүй нь л');
+  for (const none of [null, undefined, {}]) assert.deepEqual(openFlags(none), []);
+  assert.deepEqual([ackResult({ flags: ['refund', 'no_form'], acked: ['refund'] })[1], ackResult({ flags: ['refund', 'urgent'], acked: ['refund'] })[1]], ['ok', 'err']);
+  for (const none of [null, { ...v, sample: true, flags: ['refund'] }]) assert.equal(can(none, 1_000), '', 'зохиомол үзлэгт захиалга, урилга байхгүй');
 
   const letters = (customer, doctor) => ({ ...v, invite: 'sent', meet: 'https://meet.google.com/a', letters: { customer: { state: customer }, doctor: { state: doctor } } });
   assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', 'sent')), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
@@ -693,14 +701,14 @@ test('«Нээлттэй»: админд харуулах дутуу зүйлс 
   let n = 0;
   const seen = new Set();
   for (const ub of [true, false]) for (const err of ['', 'ub']) for (const forms of [true, false]) for (const at of [now, now - SWEEP_LATE_MS, now - SWEEP_LATE_MS - 1, 0])
-    for (const g of [{ connected: true }, { connected: false, broken: true }]) for (const who of Object.keys(people)) for (const alertEmail of ['ner@example.com', '']) {
+    for (const g of [{ connected: true, fault: '' }, { connected: true, fault: 'http_401_invalid_client' }, { connected: false, broken: true }]) for (const who of Object.keys(people)) for (const alertEmail of ['ner@example.com', '']) {
       const here = openGaps({ ready: { ub, forms, cron: true }, doctorsError: ub ? err : 'key', sweep: { at } }, g, people[who], now, alertEmail);
-      const there = openingGaps({ ub, forms, google: g, sweepAt: at, alertEmail, doctors: ub && !err ? people[who].filter((d) => !d.gone) : null }, now);
+      const there = openingGaps({ ub, forms, google: g, googleFault: g.fault, sweepAt: at, alertEmail, doctors: ub && !err ? people[who].filter((d) => !d.gone) : null }, now);
       assert.deepEqual(here, there, JSON.stringify([ub, err, forms, at, g, who, alertEmail]));
       for (const c of there) { assert.match(GAP[c], MONGOLIAN, c); seen.add(c); }
       n += 1;
     }
-  assert.equal(n, 768);
+  assert.equal(n, 1152);
   assert.deepEqual([...seen].sort(), Object.keys(GAP).sort());
   assert.equal(gapsText(['google', 'doctors', 'constructor', 5]), `Дутуу: ${GAP.google}; ${GAP.doctors}.`);
   for (const none of [[], null, undefined, 'google', ['x']]) assert.equal(gapsText(none), '');

@@ -41,26 +41,32 @@ export function createStaffAlerts(deps) {
     const [rows, missing] = await Promise.all([store.alerts(LIMIT, 'news'), unlinked.list()]);
     const items = [];
     const undo = [];
-    for (const { c, updateTime } of rows) {
-      const codes = alertsOf(c, settings, now()).filter((f) => !c.told.includes(f));
-      if (!codes.length) continue;
-      try {
-        await store.put(c.id, { told: [...c.told, ...codes], news: 0 }, updateTime);
-      } catch (e) {
-        if (e && (e.isPrecondition || e.isNotFound)) continue;                   // өөр ажил зэрэг өөрчилсөн: дараагийн ажиллагаанд
-        throw e;
+    let broken = null;
+    try {
+      for (const { c, updateTime } of rows) {
+        const codes = alertsOf(c, settings, now()).filter((f) => !c.told.includes(f));
+        if (!codes.length) continue;
+        try {
+          await store.put(c.id, { told: [...c.told, ...codes], news: 0 }, updateTime);
+        } catch (e) {
+          if (e && (e.isPrecondition || e.isNotFound)) continue;                 // өөр ажил зэрэг өөрчилсөн: дараагийн ажиллагаанд
+          throw e;
+        }
+        undo.push(() => store.putResult(c.id, { told: c.told, news: codes.length }));
+        items.push({ startMs: c.startMs, doctor: c.doctorName, codes });
       }
-      undo.push(() => store.putResult(c.id, { told: c.told, news: codes.length }));
-      items.push({ startMs: c.startMs, doctor: c.doctorName, codes });
-    }
-    const fresh = missing.filter((x) => !x.told);
-    if (fresh.length) {
-      const ids = fresh.map((x) => x.id);
-      await unlinked.tell(ids, true);
-      undo.push(() => unlinked.tell(ids, false));
-      items.push(...fresh.map((x) => ({ startMs: x.startMs, doctor: x.doctor, codes: ['unlinked'] })));
+      const fresh = missing.filter((x) => !x.told);
+      if (fresh.length) {
+        const ids = fresh.map((x) => x.id);
+        await unlinked.tell(ids, true);
+        undo.push(() => unlinked.tell(ids, false));
+        items.push(...fresh.map((x) => ({ startMs: x.startMs, doctor: x.doctor, codes: [x.refund ? 'refund' : x.endMs <= now() ? 'never_invited' : 'unlinked'] })));
+      }
+    } catch (e) {
+      broken = e;                                                                // сан дундаа алдаа өгсөн: тэмдэглэж амжсаныг нь заавал явуулна
     }
     if (items.length) await post(settings.alertEmail, { kind: 'news', items: items.sort((a, b) => a.startMs - b.startMs) }, () => Promise.all(undo.map((f) => f())));
+    if (broken) throw broken;
   }
 
   /** @param {{ day?: number }} info шалгагчийн баримт: `day` = сүүлд явсан өдрийн дугаар */

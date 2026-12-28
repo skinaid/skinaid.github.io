@@ -10,7 +10,8 @@ import { readSettings } from '../../api/_lib/consult/settings.js';
 import { ADMIN_PAGE, MAX_ROWS, STAFF_TEXT, staffMail } from '../../api/_lib/consult/staff-mail.js';
 import { UNLINKED_DOC } from '../../api/_lib/consult/store.js';
 import { NOTICE_REFUND } from '../../api/_lib/consult/texts.js';
-import { COPIES, KEEP_MS, LOOK_BACK_MS, READS, readUnlinked, REREAD_MS, WAIT_MS } from '../../api/_lib/consult/unlinked.js';
+import { COPIES, KEEP_MS, LATE_PAY_MS, LOOK_BACK_MS, LOST_MS, READS, readUnlinked, REREAD_MS, ROOM, WAIT_MS } from '../../api/_lib/consult/unlinked.js';
+import { encodeFields } from '../../api/_lib/firestore.js';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
 import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, photoOf, SENDER, T0 } from './_consult-env.mjs';
 
@@ -19,6 +20,8 @@ const act = async (e, body) => (await e.admin.handle(body, { email: 'hello@skina
 const alertList = async (e) => (await act(e, { action: 'visits', when: 'alert' })).body;
 const doc = (e) => e.ffs.read(UNLINKED_DOC);
 const ids = async (e) => (await e.unlinked.list()).map((x) => x.id);
+/** UB Beauty-ээс хараахан батлаагүй */
+const todo = (e) => doc(e).todo.map((x) => x.id);
 /** Ажилтны хаягт очсон захидлууд; news = зөвхөн шийдэх зүйлийн тухай (өглөөнийх биш) */
 const staff = (e) => e.g.mails.filter((m) => m.to === STAFF).map((m) => e.g.mailParts(m.mime));
 const news = (e) => staff(e).filter((m) => m.subject.startsWith('Шийдэх зүйл'));
@@ -34,7 +37,7 @@ const readsOf = (e, id) => e.fub.calls.filter((c) => c.url.endsWith(`/bookings/$
 
 // ── Бүртгэлгүй орсон захиалга ────────────────────────────────────────────────
 
-test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 минутын дараа жагсаалтад; бүртгэлтэй, өөр үйлчилгээ, төлөгдөөгүй, цуцлагдсан нь орохгүй; баримтад нэр, утас алга', async () => {
+test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 минутын дараа жагсаалтад; бүртгэлтэй, өөр үйлчилгээ, төлөгдөөгүй, нээхээс өмнө дууссан нь орохгүй; баримтад нэр, утас алга', async () => {
   const e = await open();
   await e.register(bid(1), {}, { startMs: T0 + 2 * DAY });                                 // манайд бүртгэлтэй
   e.stray(bid(1), { startMs: T0 + 2 * DAY });
@@ -43,7 +46,7 @@ test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 
   e.stray(bid(4), { startMs: T0 + 2 * DAY, status: 'cancelled', pay: 'expired' });
   e.stray(bid(5), { startMs: T0 + 3 * DAY, status: 'pending_payment', pay: 'pending' });
   e.stray(bid(6), { startMs: T0 + 2 * DAY }, { service: 'Арьсны үзлэг' });
-  e.stray(bid(7), { startMs: T0 - 10 * MIN });                                               // тулгах үед цаг нь аль хэдийн өнгөрсөн
+  e.stray(bid(7), { startMs: T0 - 30 * MIN });                                               // модулийг нээхээс өмнө дууссан: эмнэлэг өөрөө шийдсэн
   e.stray(bid(8), { startMs: T0 + 2 * DAY }, { source: 'site' });                            // сайтын холбоо барих маягт
   await e.pass(WAIT_MS - 5 * MIN);
   assert.deepEqual([await ids(e), readsOf(e, bid(2))], [[], 0], 'төлбөр, бүртгэл нь замдаа байж болно');
@@ -51,8 +54,8 @@ test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 
   assert.deepEqual(await ids(e), [bid(2)], 'бүртгэлтэй нь нэг ч удаа гарч ирэхгүй: ажилтанд худал мэдэгдэх байсан');
   await e.pass(5 * MIN);
   assert.deepEqual(await ids(e), [bid(2)]);
-  assert.deepEqual(readUnlinked(doc(e)).list, [{ id: bid(2), startMs: T0 + 2 * DAY, endMs: T0 + 2 * DAY + 20 * MIN, doctor: DOC1.name, at: readUnlinked(doc(e)).list[0].at, told: false }]);
-  assert.deepEqual([readsOf(e, bid(6)), readsOf(e, bid(8)), doc(e).todo], [0, 0, [bid(5)]], 'онлайн гэсэн нэргүйг UB Beauty-ээс асуухгүй; төлбөр хүлээж буй нь дараа дахин');
+  assert.deepEqual(readUnlinked(doc(e)).list, [{ id: bid(2), startMs: T0 + 2 * DAY, endMs: T0 + 2 * DAY + 20 * MIN, doctor: DOC1.name, refund: false, told: false, next: T0 + WAIT_MS + REREAD_MS }]);
+  assert.deepEqual([readsOf(e, bid(6)), readsOf(e, bid(8)), todo(e)], [0, 0, [bid(4), bid(5)]], 'онлайн гэсэн нэргүйг UB Beauty-ээс асуухгүй; төлбөр хүлээж буй, хожуу төлж болох нь дараа дахин');
   assert.equal((await e.store.copies(0, T0, 1))[0].at, T0 + 1, 'сангийн цаг микросекундтэй: сүүлчийн хуулбар дараагийн удаа дахин орж ирэхгүй');
   for (const s of ['Болд', GUEST.phone, '@']) assert.ok(!JSON.stringify(doc(e)).includes(s), s);
   // Хувийн мэдээлэлтэй холбоо барих маягт ижил цуглуулгад байдаг: сангаас зөвхөн дөрвөн талбар уншина
@@ -61,7 +64,95 @@ test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 
   // Хожуу төлсөн: дараагийн ажиллагаанд орно; төлөөгүй хугацаа дууссан бол алга болно
   e.fub.pay(bid(5));
   await e.pass(5 * MIN);
-  assert.deepEqual([await ids(e), doc(e).todo], [[bid(2), bid(5)], []]);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(2), bid(5)], [bid(4)]]);
+  await e.pass(LATE_PAY_MS);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(2), bid(5)], []]);
+});
+
+test('бүртгэлгүй: шалгагч зогссон хооронд цаг нь өнгөрсөн, цаг нь чөлөөлөгдсөний ДАРАА төлсөн, төлсөн ч эмнэлэг баталгаажуулаагүй — гурвуулаа жагсаалт, тоо, захидалд', async () => {
+  const e = await open({ settings: { alertEmail: STAFF } });
+  e.stray(bid(1), { startMs: T0 + 2 * HOUR });
+  e.stray(bid(2), { startMs: T0 + 3 * DAY, status: 'cancelled', pay: 'refund_required' });
+  e.stray(bid(3), { startMs: T0 + 4 * DAY, status: 'pending_confirmation', pay: 'paid' });
+  e.stray(bid(4), { startMs: T0 + 5 * DAY, status: 'cancelled', pay: 'expired' });
+  e.stray(bid(5), { startMs: T0 + 5 * DAY, status: 'pending_confirmation', pay: null });
+  e.clock.t += DAY;                                                                          // энэ хугацаанд шалгагч нэг ч удаа ажиллаагүй
+  await e.sweep();
+  assert.deepEqual((await e.unlinked.list()).map((x) => [x.id, x.refund]), [[bid(1), false], [bid(2), true], [bid(3), false]]);
+  const j = await alertList(e);
+  assert.deepEqual([j.count, j.unlinked.map((x) => [x.id, x.over, x.refund])], [3, [[bid(1), true, false], [bid(2), false, true], [bid(3), false, false]]]);
+  assert.equal(news(e).length, 1);
+  for (const code of ['never_invited', 'refund', 'unlinked']) assert.ok(news(e)[0]['text/plain'].includes(STAFF_TEXT[code]), code);
+  const adopt = async (n) => (await act(e, { action: 'unlinked-adopt', id: bid(n), email: 'shine@example.org' })).body;
+  assert.equal((await adopt(2)).error, 'closed', 'цаг нь чөлөөлөгдсөн: урилга явахгүй');
+  // Баталгаажаагүй байхад бүртгэсэн: урилга нь UB Beauty-д баталгаажмагц
+  assert.deepEqual([(await adopt(3)).visit.state, e.g.invitations.length], ['awaiting', 0]);
+  e.fub.set(bid(3), { status: 'confirmed' });
+  await e.pass(35 * MIN);
+  assert.deepEqual([e.doc(bid(3)).state, e.g.invitations.length], ['booked', 1]);
+  // Буцаалтыг UB Beauty-д шийдсэн
+  e.fub.set(bid(2), { pay: 'refunded' });
+  await e.pass(REREAD_MS);
+  assert.deepEqual(await ids(e), [bid(1)]);
+});
+
+test('бүртгэлгүй: хугацаа дууссанаас хойш төлбөр орсон; жагсаалтад байсан нь буцаалт болж хувирсан — шинэ зүйл гэж дахин мэдэгдэнэ', async () => {
+  const e = await open({ settings: { alertEmail: STAFF } });
+  e.stray(bid(1), { startMs: T0 + 2 * DAY, status: 'cancelled', pay: 'expired' });
+  e.stray(bid(2), { startMs: T0 + 3 * DAY });
+  await e.pass(HOUR);
+  assert.deepEqual([await ids(e), news(e).length], [[bid(2)], 1]);
+  e.fub.set(bid(1), { pay: 'refund_required' });
+  e.fub.set(bid(2), { status: 'cancelled', pay: 'refund_required' });
+  await e.pass(REREAD_MS + 5 * MIN);
+  assert.deepEqual((await e.unlinked.list()).map((x) => [x.id, x.refund, x.told]), [[bid(1), true, true], [bid(2), true, true]]);
+  const later = news(e).slice(1).map((m) => m['text/plain']);
+  assert.equal(later.join().split(STAFF_TEXT.refund).length - 1, 2);
+  assert.ok(!later.join().includes(STAFF_TEXT.unlinked));
+  // Ажилтан жагсаалтыг нээх агшинд UB Beauty-д шийдэгдсэн: шууд хасагдана
+  e.fub.set(bid(1), { pay: 'refunded' });
+  assert.deepEqual([(await alertList(e)).unlinked.map((x) => x.id), await ids(e)], [[bid(2)], [bid(2)]]);
+});
+
+test('бүртгэлгүй: UB Beauty бүх захиалгыг «алга» гэсэн (түлхүүр түр буруу солигдсон) ч жагсаалт хоосрохгүй, ажилтан нээхэд ч; шинийг нь 2 хоног дахин асууна', async () => {
+  const e = await open();
+  e.stray(bid(1), { startMs: T0 + 5 * DAY });
+  await e.pass(30 * MIN);
+  e.stray(bid(2), { startMs: T0 + 6 * DAY });
+  const rows = [...e.fub.rows];
+  e.fub.rows.clear();
+  await e.pass(5 * HOUR);
+  assert.deepEqual([(await alertList(e)).unlinked.map((x) => [x.id, x.name, x.phone]), await ids(e), todo(e)], [[[bid(1), '', '']], [bid(1)], [bid(2)]]);
+  for (const [k, v] of rows) e.fub.rows.set(k, v);
+  await e.pass(REREAD_MS + 5 * MIN);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(1), bid(2)], []]);
+  e.fub.rows.delete(e.stray(bid(3), { startMs: T0 + 6 * DAY }));                              // үнэхээр байхгүй захиалгын хуулбар
+  await e.pass(DAY, 30 * MIN);
+  assert.deepEqual(todo(e), [bid(3)]);
+  await e.pass(LOST_MS, 30 * MIN);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(1), bid(2)], []]);
+});
+
+test('бүртгэлгүй: эмнэлгийн баталгаа хүлээж буй олон захиалга ард нь байгаа төлсөн хүнийг хаахгүй; баримт дүүрсэн ч хуучин нь хаягдахгүй, шинийг дараа уншина', async () => {
+  const e = await open();
+  const waiting = Array.from({ length: READS + 4 }, (_, i) => e.stray(bid(500 + i), { startMs: T0 + 3 * DAY, status: 'pending_confirmation', pay: null }, { at: T0 - DAY + i }));
+  e.stray(bid(1), { startMs: T0 + 2 * DAY });
+  await e.pass(WAIT_MS + 5 * MIN);
+  assert.deepEqual([await ids(e), new Set(todo(e))], [[bid(1)], new Set(waiting)]);
+  await e.pass(3 * DAY + HOUR, 30 * MIN);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(1)], []], 'төлөөгүй, цаг нь өнгөрсөн: шийдэх зүйлгүй');
+
+  const f = await open();
+  const full = Array.from({ length: ROOM - 1 }, (_, i) => ({ id: bid(3_000 + i), startMs: T0 + 9 * DAY, endMs: T0 + 9 * DAY + 20 * MIN, doctor: 'А', refund: false, told: true, next: T0 + 8 * DAY }));
+  f.ffs.seed(UNLINKED_DOC, { v: 1, since: T0, seen: T0, todo: [], list: full }, encodeFields);
+  for (const n of [1, 2, 3]) f.stray(bid(n), { startMs: T0 + n * DAY }, { at: T0 + n * 1_000 });
+  await f.pass(WAIT_MS + 10 * MIN);
+  assert.deepEqual([(await ids(f)).length, (await ids(f))[0]], [ROOM, bid(1)]);
+  await f.unlinked.drop(full.slice(0, 5).map((x) => x.id));
+  await f.pass(10 * MIN);
+  assert.deepEqual([(await ids(f)).length, (await ids(f)).slice(0, 3)], [ROOM - 5 + 2, [bid(1), bid(2), bid(3)]]);
+  const known = f.ffs.calls.filter((c) => c.url.endsWith(':batchGet')).map((c) => c.body.documents.length);
+  assert.ok(Math.max(...known) <= 30 + READS, `ажиллагаа бүрд бүх жагсаалтыг уншвал сангийн үнэгүй хязгаар дуусна: ${Math.max(...known)}`);
 });
 
 test('бүртгэлгүй: UB Beauty-д зөөсөн, цуцалсан, өөр үйлчилгээ болгосон, өөрөө бүртгүүлсэн нь жагсаалтад тусна; цаг нь өнгөрсөн ч шийдэх хүртэл 30 хоног үлдэнэ', async () => {
@@ -77,7 +168,9 @@ test('бүртгэлгүй: UB Beauty-д зөөсөн, цуцалсан, өөр 
   e.fub.set(bid(3), { service: 'oor-uilchilgee' });
   e.fub.rows.delete(bid(4));
   await e.pass(REREAD_MS + 5 * MIN);
-  assert.deepEqual((await e.unlinked.list()).map((x) => [x.id, x.startMs, x.doctor]), [[bid(5), T0 + 5 * DAY, DOC1.name], [bid(1), T0 + 9 * DAY, DOC2.name]]);
+  assert.deepEqual((await e.unlinked.list()).map((x) => [x.id, x.startMs, x.doctor]), [[bid(4), T0 + 4 * DAY, DOC1.name], [bid(5), T0 + 5 * DAY, DOC1.name], [bid(1), T0 + 9 * DAY, DOC2.name]],
+    '«алга» гэсэн нь үлдэнэ: ажилтан өөрөө хасна');
+  await e.unlinked.drop([bid(4)]);
   // Үйлчлүүлэгч хуудсаа дахин нээгээд өөрөө бүртгүүлсэн
   const r = await e.post({ action: 'start', id: bid(1), rev: e.rev, agree: true, ...GUEST });
   assert.equal(r.json.ok, true, JSON.stringify(r.json));
@@ -102,11 +195,11 @@ test('бүртгэлгүй: UB Beauty түр уншигдаагүй нь алд�
   for (const [i, id] of [...bad, ...good].entries()) e.stray(id, { startMs: T0 + 2 * DAY + i * HOUR }, { at: T0 - MIN + i });
   e.hooks.beforeUb = async (url) => { if (bad.some((id) => url.endsWith(id))) throw new TypeError('fetch failed'); };
   await e.pass(WAIT_MS);
-  assert.deepEqual([await ids(e), readsOf(e, good[0]), doc(e).todo.length], [[], 0, READS + 2], `нэг ажиллагаанд UB Beauty-ээс ≤ ${READS} уншина`);
+  assert.deepEqual([await ids(e), readsOf(e, good[0]), todo(e).length], [[], 0, READS + 2], `нэг ажиллагаанд UB Beauty-ээс ≤ ${READS} уншина`);
   await e.pass(5 * MIN);
-  assert.deepEqual([await ids(e), new Set(doc(e).todo)], [good, new Set(bad)]);
+  assert.deepEqual([await ids(e), new Set(todo(e))], [good, new Set(bad)]);
   e.hooks.beforeUb = null;
-  await e.pass(5 * MIN);
+  await e.pass(10 * MIN);
   assert.deepEqual(await ids(e), [...bad, ...good]);
 
   // 100-аас олон хуулбар нэг дор (модулийг анх нээхэд хуучин бүх захиалгыг тулгана): хэсэг хэсгээр, бүгдийг
@@ -138,19 +231,30 @@ test('бүртгэлгүй: өөрчлөлтгүй бол санд бичихг�
   assert.deepEqual(await ids(e), [bid(4)]);
 });
 
-test('бүртгэлгүй: «Туршилт» горимд ажиллахгүй (ердийн зочид хуучин журмаар захиалдаг); нээхэд өмнөх, цаг нь болоогүй захиалгууд гарч ирнэ; юу ч байхгүй үед санд бичихгүй', async () => {
+test('бүртгэлгүй: «Туршилт» горимд ажиллахгүй (ердийн зочид хуучин журмаар захиалдаг); нээхэд өмнөх, цаг нь болоогүй захиалгууд гарч ирнэ, дууссан нь үгүй; юу ч байхгүй үед санд бичихгүй', async () => {
   const e = await consultEnv({ photos: true });
   e.stray(bid(1), { startMs: T0 + 4 * DAY });
+  e.stray(bid(2), { startMs: T0 + 10 * MIN });
   await e.pass(HOUR);
   assert.equal(doc(e), null);
   e.setSettings({ mode: 'on' });
   await e.pass(10 * MIN);
   assert.deepEqual(await ids(e), [bid(1)]);
   await e.unlinked.drop([bid(1)]);
+  // Хааж, туршилт руу буцаагаад дахин нээсэн: завсарт хуучин журмаар болж өнгөрснийг эмнэлэг өөрөө шийдсэн
+  e.setSettings({ mode: 'test' });
+  await e.pass(10 * MIN);
+  e.stray(bid(3), { startMs: e.now() + 20 * MIN });
+  e.stray(bid(4), { startMs: e.now() + 5 * DAY });
+  await e.pass(2 * HOUR);
+  assert.deepEqual(await ids(e), []);
+  e.setSettings({ mode: 'on' });
+  await e.pass(10 * MIN);
+  assert.deepEqual([await ids(e), todo(e)], [[bid(4)], []]);
   const idle = await open();
   await idle.pass(HOUR);
   const writes = () => idle.ffs.calls.filter((c) => c.url.endsWith(':commit') && JSON.stringify(c.body).includes(UNLINKED_DOC)).length;
-  assert.deepEqual([doc(idle), writes()], [null, 0]);
+  assert.deepEqual([doc(idle).since, writes()], [T0, 1], 'ажиглаж эхэлсэн цагийг л нэг удаа');
 });
 
 test('бүртгэлгүйг бүртгэх: утсаар асуусан и-мэйлээр урилга, асуумж ердийнхөөрөө явна; нэр UB Beauty-ээс; хоёр ажилтан зэрэг дарсан ч нэг урилга; буруу үед юу ч үүсэхгүй', async () => {
@@ -196,10 +300,11 @@ test('«Шийдсэн» дарах агшинд шалгагч ижил үзл�
   e.fub.set(bid(1), { status: 'cancelled' });
   await e.pass(20 * MIN);
   clash = 99;
-  assert.deepEqual(await act(e, { action: 'visit-ack', id: bid(1) }), { status: 409, body: { ok: false, error: 'busy' } });
+  const ack = { action: 'visit-ack', id: bid(1), codes: ['paid_cancelled'] };
+  assert.deepEqual(await act(e, ack), { status: 409, body: { ok: false, error: 'busy' } });
   assert.deepEqual([e.doc(bid(1)).ack, e.doc(bid(1)).alert], [[], 1]);
   clash = 1;
-  assert.deepEqual((await act(e, { action: 'visit-ack', id: bid(1) })).body.visit.acked, ['paid_cancelled']);
+  assert.deepEqual((await act(e, ack)).body.visit.acked, ['paid_cancelled']);
   assert.deepEqual([clash, e.doc(bid(1)).ack, e.doc(bid(1)).alert], [0, ['paid_cancelled'], 0]);
 });
 
@@ -213,8 +318,8 @@ test('«Шийдсэн»: одоо гарсан зүйл тооноос хаса
   e.fub.rows.delete(bid(1));
   await e.pass(20 * MIN);
   assert.deepEqual([await count(), e.doc(bid(1)).alert, (await alertList(e)).visits.map((v) => [v.id, v.flags, v.acked])], [1, 1, [[bid(1), ['missing'], []]]]);
-  const r = await act(e, { action: 'visit-ack', id: bid(1) });
-  assert.deepEqual([r.body.visit.flags, r.body.visit.acked, r.body.visit.alerts], [['missing'], ['missing'], []]);
+  const r = await act(e, { action: 'visit-ack', id: bid(1), codes: ['missing'] });
+  assert.deepEqual([r.body.visit.flags, r.body.visit.acked], [['missing'], ['missing']]);
   assert.deepEqual([await count(), e.doc(bid(1)).alert, (await alertList(e)).visits], [0, 0, []]);
   await e.pass(HOUR);
   assert.equal(await count(), 0, 'дараагийн шалгалт буцааж тоолохгүй');
@@ -222,11 +327,39 @@ test('«Шийдсэн»: одоо гарсан зүйл тооноос хаса
   e.fub.book(bid(1), { startMs: T0 + 5 * DAY, status: 'cancelled', pay: 'paid' });
   await e.pass(35 * MIN);
   assert.deepEqual([await count(), e.doc(bid(1)).ack], [1, []]);
-  await act(e, { action: 'visit-ack', id: bid(1) });
+  await act(e, { action: 'visit-ack', id: bid(1), codes: ['paid_cancelled'] });
   e.fub.rows.delete(bid(1));
   await e.pass(35 * MIN);
   assert.deepEqual([await count(), e.doc(bid(1)).ack], [1, ['paid_cancelled']], 'арилаад дахин «олдсонгүй» болсон');
-  assert.equal((await act(e, { action: 'visit-ack', id: bid(9) })).status, 404);
+  assert.equal((await act(e, { action: 'visit-ack', id: bid(9), codes: ['missing'] })).status, 404);
+});
+
+test('«Шийдсэн» нь ажилтны ХАРСАН зүйлд л: хуудсыг нь уншсанаас хойш нэмэгдсэн төлсөн-цуцлагдсан, яаралтай шинж нь тоо, захидалд хэвээр', async () => {
+  const e = await open({ settings: { alertEmail: STAFF } });
+  const count = async () => (await act(e, { action: 'alerts' })).body.count;
+  await e.register(bid(1), {}, { startMs: T0 + 5 * DAY });
+  e.fub.pay(bid(1));
+  await e.pass(5 * MIN);
+  e.fub.rows.delete(bid(1));
+  await e.pass(20 * MIN);
+  assert.deepEqual((await act(e, { action: 'visit', id: bid(1) })).body.visit.flags, ['missing']);
+  // Ажилтан дэлгэцээ харж байх хооронд үйлчлүүлэгч асуумждаа яаралтай шинж тэмдэглэсэн
+  const { c, updateTime } = await e.store.get(bid(1));
+  await e.store.put(bid(1), { form: { ...c.form, state: 'sent', at: e.now(), urgent: true } }, updateTime);
+  const seen = await act(e, { action: 'visit-ack', id: bid(1), codes: ['missing'] });
+  assert.deepEqual([seen.body.visit.flags, seen.body.visit.acked, await count(), e.doc(bid(1)).alert], [['missing', 'urgent'], ['missing'], 1, 1]);
+  await e.pass(35 * MIN);
+  assert.ok(staff(e).some((m) => m['text/plain'].includes(STAFF_TEXT.urgent)), 'хараагүй зүйл нь захидлаар ч очно');
+  // Харж байсан зүйл нь энэ хооронд арилсан: оронд нь гарсныг тэмдэглэхгүй
+  e.fub.book(bid(1), { startMs: T0 + 5 * DAY, status: 'cancelled', pay: 'paid' });
+  await e.pass(35 * MIN);
+  assert.deepEqual((await act(e, { action: 'visit-ack', id: bid(1), codes: ['missing'] })).body.visit.acked, []);
+  assert.equal(await count(), 1);
+  // Юуг шийдсэнийг хэлээгүй, танихгүй код: юу ч тэмдэглэхгүй
+  for (const codes of [undefined, null, [], 'missing', ['paid_cancelled', 'unpaid'], ['toString'], [7]]) {
+    assert.deepEqual(await act(e, { action: 'visit-ack', id: bid(1), codes }), { status: 400, body: { ok: false, error: 'bad_request' } }, JSON.stringify(codes));
+  }
+  assert.deepEqual(e.doc(bid(1)).ack, []);
 });
 
 test('«Шийдэх» жагсаалт: ирэх нь ойрынхоосоо, дараа нь өнгөрсөн; бүртгэлгүйн нэр, утас UB Beauty-ээс тэр дор нь; цуцлагдсан нь шууд хасагдана; сайт зогссон нь нэг зүйл', async () => {
@@ -239,7 +372,7 @@ test('«Шийдэх» жагсаалт: ирэх нь ойрынхоосоо, �
   await e.pass(DAY + HOUR, 15 * MIN);
   const j = await alertList(e);
   assert.deepEqual([j.when, j.visits.map((v) => v.id), j.count, j.stopped, j.more, j.next], ['alert', [bid(2), bid(1), bid(3)], 5, [], false, 0]);
-  assert.deepEqual(j.unlinked[0], { id: bid(5), startMs: T0 + 3 * DAY, endMs: T0 + 3 * DAY + 20 * MIN, doctor: DOC1.name, name: 'Б.Болд', phone: '77001122', over: false });
+  assert.deepEqual(j.unlinked[0], { id: bid(5), startMs: T0 + 3 * DAY, endMs: T0 + 3 * DAY + 20 * MIN, doctor: DOC1.name, name: 'Б.Болд', phone: '77001122', over: false, refund: false });
   // «alerts» (цэсний тоо) нь ижил тоо, хувийн мэдээлэлгүй
   assert.deepEqual((await act(e, { action: 'alerts' })).body, { ok: true, count: 5, stopped: [] });
   for (const when of ['ahead', 'past']) { const v = (await act(e, { action: 'visits', when })).body; assert.deepEqual([v.count, v.stopped, v.unlinked], [5, [], undefined], when); }
@@ -320,7 +453,7 @@ test('мэдэгдэл: ажилтан аль хэдийн «Шийдсэн» з
   for (const n of [1, 2]) e.fub.set(bid(n), { status: 'cancelled' });
   await e.pass(20 * MIN);
   assert.deepEqual([e.doc(bid(1)).news, staff(e).length], [1, 0]);
-  await act(e, { action: 'visit-ack', id: bid(1) });
+  await act(e, { action: 'visit-ack', id: bid(1), codes: ['paid_cancelled'] });
   e.setSettings({ mode: 'on', alertEmail: STAFF });
   await e.pass(10 * MIN);
   assert.deepEqual(news(e).map((m) => m.subject), ['Шийдэх зүйл: онлайн үзлэг, 1-р сарын 15, 10:00']);
@@ -366,6 +499,43 @@ test('мэдэгдэл: Google татгалзвал (яваагүй нь тод�
   await c.pass(15 * MIN);
   assert.equal(staff(c).length, 1);
   for (const x of [a, b, c]) for (const line of x.logs) assert.ok(!/@|9911|Болд/.test(line), line);
+});
+
+test('мэдэгдэл: сан дундаа алдаа өгсөн ч «мэдэгдсэн» гэж тэмдэглэж амжсан нь тэр захидалд, үлдсэн нь дараагийн ажиллагаанд — нэг нь ч алга болохгүй', async () => {
+  const marks = (init, id) => { const w = JSON.parse(init.body).writes?.[0]; return String(w?.updateMask?.fieldPaths) === 'told,news' && w.update.name.endsWith(id); };
+  let down = '';
+  const e = await open({ settings: { alertEmail: STAFF }, wrap: { fs: (f) => async (url, init) => (down && String(url).endsWith(':commit') && marks(init, down)
+    ? new Response(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE' } }), { status: 503 }) : f(url, init)) } });
+  for (const n of [1, 2]) { await e.register(bid(n), { email: `z${n}@example.com` }, { startMs: T0 + (4 + n) * DAY }); e.fub.pay(bid(n)); }
+  e.stray(bid(3), { startMs: T0 + 8 * DAY });
+  await e.pass(5 * MIN);
+  for (const n of [1, 2]) e.fub.set(bid(n), { status: 'cancelled' });
+  down = bid(2);
+  await e.pass(20 * MIN);
+  const said = () => news(e).map((m) => ['1-р сарын 15', '1-р сарын 16', '1-р сарын 18'].filter((d) => m['text/plain'].includes(d)));
+  const before = said().flat();
+  assert.ok(before.includes('1-р сарын 15') && !before.includes('1-р сарын 16') && e.doc(bid(1)).told.length === 1 && e.doc(bid(2)).told.length === 0, JSON.stringify(said()));
+  assert.ok(e.logs.some((x) => x.includes('alerts амжилтгүй')), e.logs.join());
+  down = '';
+  await e.pass(10 * MIN);
+  assert.deepEqual(said().flat().sort(), ['1-р сарын 15', '1-р сарын 16', '1-р сарын 18'], 'тус бүр яг нэг удаа');
+});
+
+test('төлсөн ч UB Beauty-д баталгаажаагүй: 20 минутын дараа улаан сануулга, ажилтанд захидал; цаг нь өнгөрсөн ч алга болохгүй; баталгаажмагц урилга явж, сануулга арилна', async () => {
+  const e = await open({ settings: { alertEmail: STAFF } });
+  const count = async () => (await act(e, { action: 'alerts' })).body.count;
+  for (const n of [1, 2]) await e.register(bid(n), { email: `z${n}@example.com` }, { startMs: T0 + (1 + n) * DAY, status: 'pending_confirmation' });
+  for (const n of [1, 2]) e.fub.set(bid(n), { pay: 'paid' });
+  await e.pass(15 * MIN);
+  assert.deepEqual([await count(), news(e).length], [0, 0], 'UB Beauty төлбөрийг дөнгөж бүртгэсэн байж болно');
+  await e.pass(10 * MIN);
+  assert.deepEqual([(await alertList(e)).visits.map((v) => [v.id, v.state, v.flags]), news(e).length], [[[bid(1), 'awaiting', ['paid_waiting']], [bid(2), 'awaiting', ['paid_waiting']]], 1]);
+  assert.ok(news(e)[0]['text/plain'].includes(STAFF_TEXT.paid_waiting));
+  e.fub.set(bid(1), { status: 'confirmed' });
+  await e.pass(35 * MIN);
+  assert.deepEqual([e.doc(bid(1)).state, e.g.invitations.length, await count()], ['booked', 1, 1]);
+  await e.pass(20 * DAY, 6 * HOUR);
+  assert.deepEqual((await alertList(e)).visits.map((v) => [v.id, v.flags]), [[bid(2), ['paid_waiting']]], 'төлсөн хүн мартагдахгүй');
 });
 
 test('өглөөний захидал: 09:00-оос нэг удаа — өнөөдрийн үзлэгүүд, асуумж ирсэн эсэх, шийдээгүй тоо; юу ч байхгүй өдөр явахгүй; татгалзвал дараагийн ажиллагаанд', async () => {
@@ -440,7 +610,7 @@ test('цэвэр: төлсөн атлаа нэг ч урилга очоогүй,
   assert.deepEqual(alertFields({ ...c, told: ['never_invited'] }, S, T0 + HOUR), { alert: 1, news: 0, ack: [], told: ['never_invited'] });
   const junk = readConsult(bid(1), { ack: 'x', told: [1, null, 'Буруу', 'ok_code'], alert: -1, news: 'x', fails: 1.5 });
   assert.deepEqual([junk.ack, junk.told, junk.alert, junk.news, junk.fails], [[], ['ok_code'], 0, 0, 0]);
-  assert.deepEqual(readUnlinked({ seen: 'x', todo: ['x', bid(1), null], list: [{ id: bid(2), startMs: 5, doctor: 7, told: 'x', phone: '99112233' }, { id: 'x' }, null] }),
-    { seen: 0, todo: [bid(1)], list: [{ id: bid(2), startMs: 5, endMs: 0, doctor: '', at: 0, told: false }] });
-  for (const v of [null, undefined, 'x', []]) assert.deepEqual(readUnlinked(v), { seen: 0, todo: [], list: [] });
+  assert.deepEqual(readUnlinked({ since: -1, seen: 'x', todo: ['x', bid(1), { id: bid(1), at: 5, next: 'x', phone: '1' }, { id: 'x' }, null], list: [{ id: bid(2), startMs: 5, doctor: 7, told: 'x', refund: 1, phone: '99112233' }, { id: 'x' }, null] }),
+    { since: 0, seen: 0, todo: [{ id: bid(1), at: 5, next: 0 }], list: [{ id: bid(2), startMs: 5, endMs: 0, doctor: '', refund: false, told: false, next: 0 }] });
+  for (const v of [null, undefined, 'x', []]) assert.deepEqual(readUnlinked(v), { since: 0, seen: 0, todo: [], list: [] });
 });

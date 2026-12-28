@@ -23,7 +23,8 @@ export const RETRY_MS = 4 * 60_000;
 export const PARK_MS = 30 * 60_000;
 /**
  * Google-ийн холболтыг цаг тутам шинэ token авч шалгана: тасарсан бол дараагийн захиалгаас өмнө сайт зарахаа зогсоож (settings.js blockers),
- * админд харагдана. Удаан (6 сар) ашиглаагүй зөвшөөрлийг Google өөрөө хүчингүй болгодог — энэ шалгалт түүнээс мөн сэргийлнэ.
+ * админд харагдана. Бүтэлгүйтсэн бол сэргэтэл нь ажиллагаа бүрд дахин (`googleBad` = хэзээнээс хойш). Удаан (6 сар) ашиглаагүй зөвшөөрлийг
+ * Google өөрөө хүчингүй болгодог — энэ шалгалт түүнээс мөн сэргийлнэ.
  */
 export const GOOGLE_CHECK_MS = 3_600_000;
 
@@ -39,16 +40,18 @@ export function createConsultCron(deps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((m) => console.warn(m));
 
-  /** @returns {Promise<{ googleAt: number, google: string }>} */
+  /** @returns {Promise<{ googleAt: number, google: string, googleBad: number }>} */
   async function checkGoogle(last) {
-    if (!google.configured() || (Number.isSafeInteger(last.googleAt) && now() - last.googleAt < GOOGLE_CHECK_MS)) {
-      return { googleAt: Number.isSafeInteger(last.googleAt) ? last.googleAt : 0, google: typeof last.google === 'string' ? last.google : '' };
+    const time = (v) => (Number.isSafeInteger(v) ? v : 0);
+    const bad = time(last.googleBad);
+    if (!google.configured() || (!bad && now() - time(last.googleAt) < GOOGLE_CHECK_MS)) {
+      return { googleAt: time(last.googleAt), google: typeof last.google === 'string' ? last.google : '', googleBad: bad };
     }
     try {
       await google.getAccessToken({ fresh: true });
-      return { googleAt: now(), google: 'ok' };
+      return { googleAt: now(), google: 'ok', googleBad: 0 };
     } catch (e) {
-      return { googleAt: now(), google: e instanceof GoogleError ? googleCode(e) : kindOf(e) };
+      return { googleAt: now(), google: e instanceof GoogleError ? googleCode(e) : kindOf(e), googleBad: bad || now() };
     }
   }
 

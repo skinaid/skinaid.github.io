@@ -19,7 +19,7 @@
  *                 шалгагч — sweep.js — ижил ажлыг хийнэ). Баталгаажсан бол асуумжийн хувийн холбоосыг мөн өгнө (`formUrl`).
  *                 Нэг захиалгад минутад POLLS_MAX удаа, саяхны хариу нь STATUS_FRESH_MS хүчинтэй: сангийн өдрийн үнэгүй уншилтыг
  *                 (сайт, чаттай хамтын) нэг хүн дуусгаж чадахгүй.
- *   · fix-email { id, token, email } — үйлчлүүлэгч и-мэйлээ засна (үзлэг дуусахаас өмнө, хязгаартай тоогоор).
+ *   · fix-email { id, token, email } — үйлчлүүлэгч и-мэйлээ засна (үзлэг дуусахаас өмнө, хязгаартай тоогоор). `status`-тай хамтын хязгаартай.
  * Хариунд и-мэйл далдлагдсан; утас, овог нэр, алдааны дэлгэрэнгүй байхгүй. Лог = тогтмол мессеж + код.
  *
  * Горим (settings.js): «Туршилт» — зөвхөн туршилтын холбоостой зочинд (`key`), «Нээлттэй» — бүгдэд (`key` хамаагүй), урилга хүргэх
@@ -28,7 +28,7 @@
 import { cleanEmail, cleanName, cleanPhone } from '../../../assets/js/consult-rules.js';
 import { publicView } from './flow.js';
 import { clientIp, createLimiter } from './limit.js';
-import { blockers, noticeRev } from './settings.js';
+import { blockers, noticeRev, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { customerToken, formUrl, readCustomerToken, testKeyOk } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -77,7 +77,7 @@ export function createConsultPublicHandler(deps) {
   async function deliverable() {
     if (health && now() - health.at < HEALTH_MS && now() >= health.at) return health.ok;
     const [google, sweep] = await Promise.all([deps.google.status(), store.sweepInfo()]);
-    health = { at: now(), ok: !blockers({ google, forms: deps.formsReady(), sweepAt: Number(sweep.at) || 0 }, now()).length };
+    health = { at: now(), ok: !blockers({ google, forms: deps.formsReady(), ...sweepHealth(sweep, google, now()) }, now()).length };
     return health.ok;
   }
 
@@ -146,8 +146,10 @@ export function createConsultPublicHandler(deps) {
     if (!ver) return fail(403, 'bad_token');
     const email = cleanEmail(body.email);
     if (!email) return fail(400, 'bad_email');
+    const key = `${body.id}:${ver}`;
+    if (!polls.take(key)) return fail(429, 'busy');
     const r = await runner.fixEmail(body.id, email, { startedAt, ver });
-    answers.delete(`${body.id}:${ver}`);
+    answers.delete(key);
     return r.error ? refuse(r.error) : json(visit(r));
   }
 

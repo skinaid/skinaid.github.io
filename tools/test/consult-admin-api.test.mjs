@@ -20,7 +20,7 @@ import { createGoogleConnection, GOOGLE_TOKEN_URL, OAUTH_DOC, PENDING_DOC } from
 import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { createMailer, GMAIL_SEND_URL } from '../../api/_lib/consult/mailer.js';
 import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
-import { readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
+import { GOOGLE_DEAD_MS, readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, inviteDescription, inviteTitle } from '../../api/_lib/consult/texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from '../../api/_lib/consult/tokens.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -178,7 +178,7 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   assert.equal(r.json.sender, 'sales.skinaid@gmail.com');
   assert.equal(r.json.redirectUri, 'https://www.skinaid.mn/api/consult-google');
   assert.deepEqual(r.json.limits, { guests: MAX_TEST_GUESTS, perHour: MAX_TESTS_PER_HOUR });
-  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false });
+  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false, fault: '' });
   assert.deepEqual(r.json.tests, { left: MAX_TESTS_PER_HOUR, recent: [] });
   assert.ok(e.ffs.calls.every((c) => c.method === 'GET' || c.method === undefined), 'зөвхөн уншина');
   assert.equal(e.g.calls.length, 0);
@@ -191,7 +191,7 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   c.g.calls.length = 0;
   const s = (await c.post({ action: 'state' })).json;
   assert.deepEqual(s.config, { clientId: true, clientSecret: true, tokenKey: true, serverAuth: true });
-  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false });
+  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false, fault: '' });
   // Google ХУГАЦААТАЙ зөвшөөрөл олгосон (Google Cloud төсөл «Testing» горимд = 7 хоног) → дуусах цаг admin-д харагдана
   const t = env();
   await connect(t, { refreshExpiresIn: 604_799 });
@@ -226,6 +226,10 @@ test('state: «Нээлттэй» атлаа сайт захиалга авах�
   assert.deepEqual(await stopped(), ['checker']);
   delete e.sweep.at;
   assert.deepEqual(await stopped(), ['checker'], 'нэг ч удаа ажиллаагүй');
+  // Зөвшөөрөл хэвээр ч шалгагч token авч чадахгүй байна: шалтгааны код нь холболтын хэсэгт
+  Object.assign(e.sweep, { at: e.now(), googleAt: e.now() + 1, google: 'http_401_invalid_client', googleBad: e.now() - GOOGLE_DEAD_MS });
+  const sick = (await e.post({ action: 'state' })).json;
+  assert.deepEqual([sick.stopped, sick.google.connected, sick.google.fault], [['google'], true, 'http_401_invalid_client']);
   for (const mode of ['off', 'test']) { e.saved.mode = mode; assert.deepEqual(await stopped(), [], mode); }
   const bare = env();
   bare.saved.mode = 'on';

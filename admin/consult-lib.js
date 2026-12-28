@@ -135,6 +135,7 @@ export function googleInfo(g, when = () => '') {
   if (g.connected === true) {
     const d = when(g.connectedAt);
     const base = `Холбосон хаяг: ${typeof g.email === 'string' ? g.email : ''}${d ? ` · ${d}` : ''}`;
+    if (g.fault) return [`${base}. ОДООГООР АЖИЛЛАХГҮЙ БАЙНА: ${googleCodeMsg(g.fault)}`, 'err'];
     return expiring(g) ? [`${base}. ${expiryNote(when(g.expiresAt))}`, 'err'] : [base, ''];
   }
   return ['Одоогоор холбоогүй.', ''];
@@ -261,7 +262,7 @@ export function googleResult(code, g) {
 
 /** Нээлттэй үед сайт захиалга авахаа өөрөө түр зогсоосон шалтгаан (серверийн settings.js blockers) → юу хийх вэ */
 export const STOP = {
-  google: 'Google холболт тасарсан, «Google холболт» хэсэгт «Дахин холбох» дарна уу',
+  google: 'Google холболт ажиллахгүй байна, шалтгаан, засах арга нь «Google холболт» хэсэгт бий',
   forms: 'асуумж, зургийн хадгалах сан холбогдоогүй, хөгжүүлэгчид хэлнэ үү',
   checker: 'автомат шалгагч ажиллахгүй байна, хөгжүүлэгчид хэлнэ үү',
 };
@@ -280,6 +281,7 @@ export function barText(data) {
   if (!g) return ['Холболтын төлөвийг уншиж чадсангүй. «Дахин ачаалах» дарна уу.', false];
   if (g.broken) return ['Google холболт ТАСАРСАН — урилга, захидал илгээгдэхгүй. «Дахин холбох» дарна уу.', false];
   if (!g.connected) return ['Google холбогдоогүй байна — «Google холбох» дарж зөвшөөрөл өгнө үү.', false];
+  if (g.fault) return ['Google холболт АЖИЛЛАХГҮЙ БАЙНА — урилга, захидал илгээгдэхгүй. Шалтгаан нь «2. Google холболт» хэсэгт бий.', false];
   if (expiring(g)) return [`Google холбогдсон: ${g.email}. АНХААР: зөвшөөрөл хугацаатай — «2. Google холболт» хэсгийн анхааруулгыг үзнэ үү.`, false];
   return [`Google холбогдсон: ${g.email}. Урилга, захидал илгээхэд бэлэн.`, true];
 }
@@ -347,6 +349,7 @@ export const FLAGS = {
   on_hold: 'УРИЛГА ЯВААГҮЙ: цаг баталгаажсан ч төлбөр бүртгэгдээгүй. Төлбөрийг шалгаад, үзлэгийг нээж «Урилга илгээх» дарна уу.',
   never_invited: 'ТӨЛСӨН Ч УРИЛГА ОЧООГҮЙ, үзлэгийн цаг өнгөрсөн. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү. Өөр цаг авбал UB Beauty-д зөөнө: урилга өөрөө очно.',
   unlinked: 'БҮРТГЭЛГҮЙ ҮЗЛЭГ: и-мэйл нь манайд алга тул урилга, асуумж очоогүй.',
+  paid_waiting: 'ТӨЛСӨН Ч БАТАЛГААЖААГҮЙ: UB Beauty-д захиалгыг баталгаажуулна уу, түүний дараа урилга өөрөө очно. Үзлэг хийх боломжгүй бол үйлчлүүлэгч рүү залгаж, буцаалтыг шийднэ.',
   missing: 'UB Beauty-д энэ захиалга олдсонгүй. Урилгыг автоматаар цуцлаагүй — UB Beauty-ээс шалгана уу.',
   ub_error: 'UB Beauty-ээс уншиж чадахгүй байна: төлбөр, цагийн өөрчлөлт энд тусахгүй. Хөгжүүлэгчид хэлнэ үү.',
   stuck: 'Нэг цагаас удаан төлбөр хүлээж байна. UB Beauty-ээс шалгана уу.',
@@ -366,8 +369,10 @@ export const FLAGS = {
 };
 /** Ажилтан заавал шийдэх (улаан) тэмдэглэгээ: цэсний тоо, «Шийдэх» жагсаалт. Серверийн flow.js URGENT + `unlinked` */
 export const URGENT = [
-  'refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent', 'unlinked',
+  'refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent', 'unlinked',
 ];
+/** Шийдээгүй улаан тэмдгүүдийн код */
+export const openFlags = (v) => (Array.isArray(v && v.flags) ? v.flags : []).filter((f) => URGENT.includes(f) && !(Array.isArray(v.acked) && v.acked.includes(f)));
 /** `flags` → [{ text, urgent }] (танихгүй кодыг ч нуухгүй). acked = «Шийдсэн» гэж тэмдэглэсэн нь: үлдэх ч улаан биш */
 export function flagRows(flags, acked) {
   return (Array.isArray(flags) ? flags : []).map((f) => {
@@ -391,7 +396,7 @@ function formBadge(v, nowMs) {
 /** Мөрийн тэмдгүүд: [[шошго, өнгө], …]. Урилгыг төлбөр хүлээж буй / төлөөгүй / дууссан үед харуулахгүй (хэрэггүй нь ойлгомжтой) */
 export function visitBadges(v, nowMs = 0) {
   if (!v) return [pair(VISIT_STATE, '', 'Тодорхойгүй')];
-  if (v.lost) return [['Бүртгэлгүй', 'err']];
+  if (v.lost) return [v.refund ? ['Оройтож төлсөн', 'err'] : ['Бүртгэлгүй', 'err']];
   const flags = Array.isArray(v.flags) ? v.flags : [];
   const sample = v.sample === true;   // зохиомол үзлэг: урилгагүй, «Баталгаажсан» гэвэл жинхэнэ үзлэг шиг харагдана
   const done = finished(v);
@@ -441,9 +446,13 @@ export function visitActions(v, nowMs) {
     check: real,
     email: ahead && (v.state === 'awaiting' || v.state === 'booked'),
     resend: ahead && v.state === 'booked',
-    ack: real && Array.isArray(v.alerts) && v.alerts.length > 0,
+    ack: real && openFlags(v).length > 0,
   };
 }
+/** «Шийдсэн»-ий үр дүн: дэлгэрэнгүйг уншсанаас хойш өөр зүйл нэмэгдсэн бол тэр нь шийдээгүй хэвээр. v = шинэ дэлгэрэнгүй */
+export const ackResult = (v) => (openFlags(v).length
+  ? ['Тэмдэглэлээ. Харин энэ хооронд ӨӨР зүйл нэмэгдсэн байна: дээрх улаан мөрийг уншина уу.', 'err']
+  : ['Шийдсэн гэж тэмдэглэлээ. Өөр зүйл гарвал дахин мэдэгдэнэ.', 'ok']);
 /**
  * «Одоо шалгах»-ын үр дүн → [өгүүлбэр, өнгө]. Хүсэлт амжилттай ч UB Beauty эсвэл Google хариу өгөөгүй байж болно: тэр үед «шалгалаа»
  * гэвэл ажилтан хуучин төлбөр, цагт итгэнэ. v = шинэ дэлгэрэнгүй.
@@ -525,6 +534,7 @@ export function lostErrMsg(e) {
 /** Бүртгэсний дараа → [өгүүлбэр, өнгө]. v = шинэ дэлгэрэнгүй */
 export function adoptResult(v) {
   if (onHold(v)) return ['Бүртгэлээ. Төлбөр бүртгэгдээгүй тул урилга хүлээгдэж байна: төлбөрийг шалгаад «Урилга илгээх» дарна уу.', ''];
+  if (v && v.state === 'awaiting') return ['Бүртгэлээ. UB Beauty-д захиалгыг баталгаажуулна уу: түүний дараа урилга өөрөө очно.', ''];
   return v && v.invite === 'sent' ? [`Бүртгэлээ. Урилгыг ${v.email} хаяг руу илгээлээ.`, 'ok'] : ['Бүртгэлээ. Урилга удахгүй очно.', ''];
 }
 /** «Туршилтын асуумж үүсгэх» үеийн алдаа */
@@ -583,7 +593,7 @@ export function readyRows(s, nowMs, when = () => '') {
 /** «Нээлттэй» болгоход дутуу зүйл бүр → юу хийх вэ */
 export const GAP = {
   ub: 'UB Beauty холбогдоогүй эсвэл одоогоор уншигдахгүй байна',
-  google: 'Google холбогдоогүй («Google холболт» хэсэгт холбоно)',
+  google: 'Google холбогдоогүй эсвэл ажиллахгүй байна («Google холболт» хэсгийг үзнэ)',
   forms: 'асуумж, зургийн хадгалах сан холбогдоогүй («1. Бэлтгэл» хэсгийг үзнэ)',
   checker: 'автомат шалгагч ажиллахгүй байна',
   doctors: 'эмч нарын зарим нь (эсвэл бүгд) и-мэйлгүй байна',
@@ -604,7 +614,7 @@ export function openGaps(s, g, doctors, nowMs, alertEmail) {
   const known = Boolean(s.ready && s.ready.ub === true && !s.doctorsError);
   return [
     ...(known ? [] : ['ub']),
-    ...(g && g.connected === true ? [] : ['google']),
+    ...(g && g.connected === true && !g.fault ? [] : ['google']),
     ...(s.ready && s.ready.forms === true ? [] : ['forms']),
     ...(nowMs - Number((s.sweep && s.sweep.at) || 0) <= SWEEP_LATE_MS ? [] : ['checker']),
     ...(known && (!live.length || live.some((d) => !d.email)) ? ['doctors'] : []),

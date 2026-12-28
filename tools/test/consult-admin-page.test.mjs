@@ -452,6 +452,24 @@ test('«Шийдэх»: тоо нь нэвтэрмэгц цэсэнд гарна
   assert.deepEqual(p.sum(), [0, 'Шийдэх']);
 });
 
+test('«Шийдсэн» дарах хооронд өөр зүйл нэмэгдсэн: хараагүй нь тоонд үлдэж, улаанаар гарч, шинэ зүйл байгааг хэлнэ; дахин дарахад тэр нь ч шийдэгдэнэ', async (t) => {
+  const e = await world();
+  e.fub.rows.delete(bid(1));
+  await e.pass(20 * MIN);
+  const p = await admin(t, e);
+  await p.open(1);
+  const red = () => [...p.row(1).querySelectorAll('.cs-flags .is-urgent')].map((x) => p.text(x).slice(0, 28));
+  assert.deepEqual([red().length, p.sum()], [1, [1, 'Шийдэх (1)']]);
+  e.fub.book(bid(1), { startMs: T0 + 2 * DAY, status: 'cancelled', pay: 'paid' });
+  await e.pass(35 * MIN);
+  await p.act('ack');
+  assert.deepEqual([p.calls.at(-1).codes ?? p.calls.findLast((c) => c.action === 'visit-ack').codes, p.note()[1], p.sum()], [['missing'], 'err', [1, 'Шийдэх (1)']]);
+  assert.match(p.note()[0], /ӨӨР зүйл нэмэгдсэн/);
+  assert.deepEqual(red(), ['Төлбөрөө төлсөн үзлэг цуцлаг']);
+  await p.act('ack');
+  assert.deepEqual([p.note()[1], red(), p.sum()], ['ok', [], [0, 'Шийдэх']]);
+});
+
 test('бүртгэлгүй орсон үзлэг: «Шийдэх»-д нэр, утастай; и-мэйлээр бүртгэхэд урилга явж ердийн үзлэг болно; хасахад юу ч илгээхгүй; хоёуланг нь асууж байж', async (t) => {
   const e = await world({ photos: true, settings: { mode: 'on' } });
   e.stray(bid(5), { startMs: T0 + 2 * DAY, phone: '77001122' });
@@ -525,6 +543,30 @@ test('бүртгэлгүй үзлэг: цаг нь өнгөрсөн бол бү�
   e.fub.set(bid(7), { status: 'cancelled' });
   await p.click('#csReload');
   assert.deepEqual([p.rows(), p.sum(), p.opened()], [[bid(5)], [1, 'Шийдэх (1)'], '']);
+});
+
+test('цаг нь чөлөөлөгдсөний дараа төлсөн, бүртгэлгүй: буцаалтын мөр, утас; бүртгэх маягтгүй; хасахын өмнө төлбөрийг шийдсэн эсэхийг асууна', async (t) => {
+  const e = await world({ photos: true, settings: { mode: 'on' } });
+  e.stray(bid(5), { startMs: T0 + 3 * DAY, status: 'cancelled', pay: 'refund_required', phone: '77001105' });
+  e.stray(bid(6), { startMs: T0 + 4 * DAY, status: 'pending_confirmation', pay: 'paid' });
+  await e.pass(30 * MIN);
+  const p = await admin(t, e);
+  await p.tab('alert');
+  assert.deepEqual([p.rows(), p.badges(5), p.badges(6)], [[bid(5), bid(6)], ['Оройтож төлсөн'], ['Бүртгэлгүй']]);
+  assert.match(p.text(p.row(5).querySelector('.cs-flags .is-urgent')), /буцаалт/i);
+  await p.open(5);
+  assert.deepEqual([p.fact('Утас'), p.$('#cs-visit-email'), p.$$('#csVisitDetail .hint').length], ['77001105', null, 0]);
+  await p.act('lost-done');
+  assert.deepEqual([p.dialog(), p.text('#dlgBody')], ['Жагсаалтаас хасах уу?', 'Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.']);
+  await p.answer('ok');
+  assert.deepEqual([p.rows(), p.said()], [[bid(6)], 'Жагсаалтаас хаслаа.']);
+  // Төлсөн ч UB Beauty-д баталгаажаагүйг бүртгэсэн: урилга яваагүйг, юу хийхийг хэлнэ
+  const sent = e.g.invitations.length;
+  await p.open(6);
+  p.type('#cs-visit-email', 'shine@example.org');
+  await p.submit('.cs-edit');
+  await p.answer('ok');
+  assert.deepEqual([p.note(), e.g.invitations.length], [['Бүртгэлээ. UB Beauty-д захиалгыг баталгаажуулна уу: түүний дараа урилга өөрөө очно.', ''], sent]);
 });
 
 test('төлбөргүй баталгаажсан үзлэг: урилга хүлээгдэж байгааг хэлнэ; «Урилга илгээх» нь төлбөр бүртгэгдээгүйг сануулж асууна', async (t) => {
@@ -634,7 +676,8 @@ test('нээлттэй атлаа Google тасарсан: сайт захиал
   e.g.revokeAll('sales.skinaid@gmail.com');
   await e.pass(2 * HOUR);
   await p.beat();
-  assert.match(p.text('#csBar'), /^Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН: Google холболт тасарсан/);
+  assert.match(p.text('#csBar'), /^Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН: Google холболт ажиллахгүй байна, .*«Google холболт» хэсэгт бий/);
+  assert.match(p.text('#csGoogleInfo'), /^Холболт тасарсан .*«Дахин холбох» дарна уу\.$/);
   assert.deepEqual([p.$('#csBar').classList.contains('is-err'), p.sum()], [true, [1, 'Шийдэх (1)']]);
   await p.tab('alert');
   assert.deepEqual(p.rows(), []);

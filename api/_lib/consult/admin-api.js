@@ -10,8 +10,8 @@
  *
  * Үйлдлүүд — хариу бүр `Cache-Control: no-store`; алдаа = `{ ok:false, error:<код>[, reason] }`:
  *   · state             — Vercel-ийн тохиргоо (boolean), илгээх хаяг, Google-д бүртгэх буцах хаяг, холболтын төлөв, сүүлийн
- *                         туршилтууд; `stopped` = нээлттэй атлаа сайт захиалга авахаа түр зогсоосон шалтгаан (settings.js blockers). Юу ч
- *                         бичихгүй.
+ *                         туршилтууд; `stopped` = нээлттэй атлаа сайт захиалга авахаа түр зогсоосон шалтгаан (settings.js blockers);
+ *                         `google.fault` = зөвшөөрөл хэвээр ч Google token өгөхгүй байгаагийн код. Юу ч бичихгүй.
  *   · preview           — урилгын загвар: жинхэнэ захидлуудтай ИЖИЛ кодоор, жишээ нэр, цагтай, одоо хадгалсан мэдэгдлүүдтэй. Илгээхгүй.
  *   · google-start      — зөвшөөрлийн урсгалыг эхлүүлнэ: `{ url }` + хөтчид богино хугацааны cookie (google-oauth.js).
  *                         `meet: true` — «холбоостой хүн шууд орно» боломжид хэрэгтэй нэмэлт зөвшөөрлийг мөн хүснэ.
@@ -42,7 +42,7 @@ import { inviteMail } from './invite-mail.js';
 import { previewHtml } from './mail-parts.js';
 import { cleanEmail } from './mailer.js';
 import { noticeMail } from './notice-mail.js';
-import { blockers } from './settings.js';
+import { blockers, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES, inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from './tokens.js';
 import { VISIT_ACTIONS } from './visits-admin.js';
@@ -261,9 +261,10 @@ export function createConsultAdminHandler(deps) {
     };
     try {
       const [connection, t, settings, sweep] = await Promise.all([google.status(), loadTests(), deps.settings(), deps.sweepInfo()]);
-      out.google = connection;
+      const health = sweepHealth(sweep, connection, now());
+      out.google = { ...connection, fault: health.googleFault };
       out.tests = { left: Math.max(0, MAX_TESTS_PER_HOUR - t.sends.length), recent: [...t.events].reverse() };
-      if (settings.mode === 'on') out.stopped = blockers({ google: connection, forms: deps.formsReady(), sweepAt: Number(sweep.at) || 0 }, now());
+      if (settings.mode === 'on') out.stopped = blockers({ google: connection, forms: deps.formsReady(), ...health }, now());
     } catch (e) {
       const kind = e && e.name === 'FirestoreError' ? `firestore_${e.status || e.httpStatus}` : 'error';
       log(`[consult] admin: төлөв уншигдсангүй (${kind})`);

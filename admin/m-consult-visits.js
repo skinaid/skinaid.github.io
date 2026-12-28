@@ -12,9 +12,9 @@ import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText, payText,
-  resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=fd192b21';
+  ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText,
+  openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
+} from './consult-lib.js?v=f50ed37e';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
@@ -106,13 +106,14 @@ function actions(...buttons) {
   box.append(...buttons, status);
   return box;
 }
-/** Бүртгэлгүй орсон захиалга: и-мэйлийг нь утсаар асууж бүртгэнэ, эсвэл утсаар шийдээд жагсаалтаас хасна */
+/** Бүртгэлгүй орсон захиалга: и-мэйлийг нь утсаар асууж бүртгэнэ, эсвэл утсаар шийдээд жагсаалтаас хасна (цаг нь өнгөрсөн, чөлөөлөгдсөний дараа төлсөн) */
 function lostEl(v, box) {
   const dl = row('dl', 'bk__facts');
   fact(dl, 'Утас', phoneLink(v.phone));
-  box.append(dl, row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
+  box.append(dl);
+  if (!v.refund) box.append(row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
     : 'Үйлчлүүлэгч рүү залгаж, и-мэйлийг нь асуугаад энд бичнэ үү. Бүртгэмэгц урилга, асуумж өөрөө очно.'));
-  if (!v.over) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
+  if (!v.over && !v.refund) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
   box.append(actions(button('btn--outline', 'Шийдсэн, жагсаалтаас хасах', 'lost-done', busy)));
   return box;
 }
@@ -246,7 +247,7 @@ function accept(v) {
 function close() { opened = ''; detail = null; editing = false; draft = ''; }
 /** Жагсаалтын хариу → мөрүүд. Нээсэн үзлэг нь жагсаалтаас гарсан бол хаагдана */
 function take(j) {
-  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: ['unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
+  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: [x.refund ? 'refund' : 'unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
   more = j.more === true;
   next = Number(j.next) || 0;
   paged = false;
@@ -446,7 +447,9 @@ async function adopt(v) {
   }, 'check');
 }
 async function drop(v) {
-  const yes = await dialog({ title: 'Жагсаалтаас хасах уу?', body: ['Энэ үзлэгт систем урилга, асуумж илгээхгүй.', 'Үйлчлүүлэгч, эмчтэй утсаар тохирсон бол л хасна уу.'], confirm: 'Хасах', cancel: 'Болих' });
+  const body = v.refund ? ['Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.']
+    : ['Энэ үзлэгт систем урилга, асуумж илгээхгүй.', 'Үйлчлүүлэгч, эмчтэй утсаар тохирсон бол л хасна уу.'];
+  const yes = await dialog({ title: 'Жагсаалтаас хасах уу?', body, confirm: 'Хасах', cancel: 'Болих' });
   if (!yes || opened !== v.id) return;
   run('Хасаж байна…', async () => {
     try { take(await api('unlinked-done', { id: v.id })); } catch (e) { return [lostErrMsg(e), 'err']; }
@@ -482,7 +485,7 @@ el.list.addEventListener('click', async (e) => {
   if (!detail || busy) return;
   if (act === 'copy-meet' || act === 'copy-form') { if (await copyText(act === 'copy-meet' ? detail.meet : detail.formUrl)) say('Холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true }); return; }
   if (act === 'check') run('Шалгаж байна…', async () => { const j = await api('visit-check', { id }); accept(j.visit); return visitCheckResult(j.visit, Date.now()); }, 'check');
-  else if (act === 'ack') run('Тэмдэглэж байна…', async () => { const j = await api('visit-ack', { id }); accept(j.visit); return ['Шийдсэн гэж тэмдэглэлээ. Өөр зүйл гарвал дахин мэдэгдэнэ.', 'ok']; }, 'ack');
+  else if (act === 'ack') run('Тэмдэглэж байна…', async () => { const j = await api('visit-ack', { id, codes: openFlags(detail) }); accept(j.visit); return ackResult(j.visit); }, 'ack');
   else if (act === 'lost-done') drop(detail);
   else if (act === 'resend') resend(detail);
   else if (act === 'erase') erase(detail);

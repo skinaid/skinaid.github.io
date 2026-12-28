@@ -1341,7 +1341,7 @@ html.navsheet-open { overflow: hidden; }
 .cs-drop { justify-self: start; align-self: flex-start; }
 /* Захиалгууд. Жагсаалт дахин зурагдахад (paint) Safari гүйлгээг өөрөө «засаж», нээсэн мөрийг дэлгэцээс гаргадаг */
 #view-consult { overflow-anchor: none; }
-#view-consult p a { color: var(--purple); font-weight: 700; }
+#view-consult p a { color: var(--purple-700); font-weight: 700; }
 .cs-when { margin: 0; }
 .cs-when .chip.has-n:not(.is-active) { border-color: var(--err); color: var(--err); font-weight: 700; }
 #csBar.is-err { background: var(--err-bg); color: var(--err); }

@@ -10,7 +10,7 @@ import {
 import { SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { customerToken } from '../../api/_lib/consult/tokens.js';
-import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, MIN, SENDER, T0, TOKEN_KEY } from './_consult-env.mjs';
+import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, SENDER, T0, TOKEN_KEY } from './_consult-env.mjs';
 
 const ID = bid(1);
 const OTHER = bid(2);
@@ -177,6 +177,58 @@ test('хүсэлтийн хязгаар: нэг захиалгын байдлы�
   const codes = [];
   for (let i = 0; i < READS_MAX + 5; i += 1) codes.push((await e.post({ action: 'start', id: bid(100 + i), rev: e.rev, agree: true, ...GUEST }, { ip: `198.51.100.${i}` })).status);
   assert.deepEqual([codes.filter((c) => c === 404).length, codes.filter((c) => c === 503).length, e.fub.calls.length - before], [READS_MAX, 5, READS_MAX]);
+});
+
+test('fix-email нь `status`-тай хамтын хязгаартай: дахин дахин дуудаад санг уншуулахгүй; буруу хаяг хязгаараас хасагдахгүй', async () => {
+  const e = await openEnv();
+  const token = await e.register(ID, { key: undefined });
+  const fix = async (email) => (await e.post({ action: 'fix-email', id: ID, token, email })).status;
+  for (let i = 0; i < POLLS_MAX + 5; i += 1) assert.equal(await fix('буруу'), 400);
+  const codes = [];
+  for (let i = 0; i < POLLS_MAX; i += 1) codes.push(await fix(GUEST.email));
+  const n = outside(e);
+  for (let i = 0; i < 20; i += 1) codes.push(await fix(GUEST.email));
+  assert.deepEqual([codes.filter((c) => c === 429).length, outside(e)], [20, n]);
+  assert.equal((await e.post({ action: 'status', id: ID, token })).status, 429, 'нэг тоолуур');
+  e.clock.t += MIN;
+  assert.equal(await fix('dorj@example.com'), 200);
+});
+
+test('Google-ийн зөвшөөрөл хэвээр ч token өгөхөө больсон (client secret солигдсон г.м.): түр саатал зогсоохгүй, хоёр дахь шалгалтаас сайт зарахгүй; сэргэмэгц, дахин холбомогц үргэлжилнэ', async () => {
+  let down = false;
+  const e = await openEnv({ settings: { alertEmail: 'resepshn@example.org' }, wrap: { google: (f) => async (url, init) => (down && String(url).startsWith('https://oauth2.')
+    ? new Response(JSON.stringify({ error: 'invalid_client', error_description: 'x' }), { status: 401 }) : f(url, init)) } });
+  const isOpen = async () => { e.clock.t += HEALTH_MS; return (await get(e))[2].open; };
+  const alerts = async () => (await e.admin.handle({ action: 'alerts' }, { email: 'hello@skinaid.mn' }, e.now())).body;
+  assert.equal(await isOpen(), true);
+  // Нэг л удаагийн саатал
+  down = true;
+  await e.pass(65 * MIN - (e.clock.t - T0), 65 * MIN);
+  assert.equal(e.ffs.read('consult_settings/sweep').google, 'http_401_invalid_client');
+  down = false;
+  assert.equal(await isOpen(), true);
+  await e.pass(5 * MIN);
+  assert.deepEqual([e.ffs.read('consult_settings/sweep').google, e.ffs.read('consult_settings/sweep').googleBad, await isOpen()], ['ok', 0, true], 'алдаатай үед цаг хүлээхгүй, дараагийн ажиллагаанд дахин шалгана');
+  // Байнгын
+  down = true;
+  await e.pass(2 * HOUR);
+  assert.equal((await e.google.status()).connected, true, 'зөвшөөрөл өөрөө хүчинтэй хэвээр');
+  assert.equal(await isOpen(), false);
+  assert.deepEqual(await alerts(), { ok: true, count: 1, stopped: ['google'] });
+  // Шинээр нээх боломжгүй
+  e.setSettings({ mode: 'test', alertEmail: 'resepshn@example.org' });
+  e.clock.t += 16_000;
+  const { body: s } = await e.admin.handle({ action: 'settings-get' }, { email: 'hello@skinaid.mn' }, e.now());
+  const save = await e.admin.handle({ action: 'settings-save', stamp: s.stamp, settings: { ...s.settings, mode: 'on', doctors: s.doctors.map(({ id, name, email }) => ({ id, name, email })) } }, { email: 'hello@skinaid.mn' }, e.now());
+  assert.deepEqual([save.body.error, save.body.missing], ['not_open', ['google']]);
+  e.setSettings({ mode: 'on', alertEmail: 'resepshn@example.org' });
+  e.clock.t += 16_000;
+  // Дахин холбосон: хуучин шалгалтын дүнг хүлээлгүй нээгдэнэ
+  down = false;
+  await e.connect();
+  assert.deepEqual([await isOpen(), (await alerts()).count], [true, 0]);
+  await e.pass(5 * MIN);
+  assert.equal(e.ffs.read('consult_settings/sweep').googleBad, 0);
 });
 
 test('«Нээлттэй»: түлхүүргүй бүртгэнэ, «туршилт» тэмдэггүй; нэг хаягаас хэт олон бүртгэх оролдлого UB Beauty-д хүрэхгүй, өөр хаягийнх хэвээр', async () => {

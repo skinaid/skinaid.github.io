@@ -928,7 +928,7 @@ test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бо
   assert.deepEqual([r.status, r.json], [200, { ok: true, due: 6, done: 5, failed: 1, left: 0 }]);
   assert.equal(e.g.invitations.length, 5);
   const w = e.ffs.read('consult_settings/sweep');
-  assert.deepEqual(Object.keys(w).sort(), ['at', 'done', 'due', 'failed', 'google', 'googleAt', 'left']);
+  assert.deepEqual(Object.keys(w).sort(), ['at', 'done', 'due', 'failed', 'google', 'googleAt', 'googleBad', 'left']);
   assert.equal(w.google, 'ok');
   assert.deepEqual(e.logs, ['[consult] шалгагч: нэг үзлэг амжилтгүй (firestore_INTERNAL)']);
   e.ffs.failNext.length = 0;
@@ -1056,7 +1056,8 @@ test('flow: гэмтсэн баримт аюулгүй уншигдана; ху�
   assert.equal(every({ ...base, state: 'awaiting' }), 5 * MIN);
   assert.equal(every({ ...base, state: 'awaiting', createdAt: T0 - 2 * HOUR }), 30 * MIN);
   assert.equal(schedule({ ...base, state: 'lapsed', createdAt: T0 - KEEP_UNPAID_MS + MIN }, T0).nextAt, T0 + MIN, 'устгах цаг ойр бол түүгээр');
-  assert.equal(purgeAt({ ...base, state: 'awaiting' }, T0), VISIT_AT + 20 * MIN + KEEP_UNSURE_MS, 'төлөөгүй нь тодорхойгүй бол үзлэгийн өдрийг өнгөртөл');
+  assert.equal(purgeAt({ ...base, state: 'awaiting', ub: { ...base.ub, pay: 'pending' } }, T0), VISIT_AT + 20 * MIN + KEEP_UNSURE_MS, 'төлөөгүй нь тодорхойгүй бол үзлэгийн өдрийг өнгөртөл');
+  assert.equal(purgeAt({ ...base, state: 'awaiting' }, T0), VISIT_AT + 20 * MIN + KEEP_CLOSED_MS, 'төлсөн нь мэдэгдэж байгаа, баталгаажаагүй: маргаан шийдэх хугацаагаар');
   assert.ok(LEASE_MS >= 60_000, 'түрээс функцийн дээд хугацаанаас урт');
   // decide: оролтыг өөрчлөхгүй
   const frozen = Object.freeze({ ...base, ub: Object.freeze(base.ub) });

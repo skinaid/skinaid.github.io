@@ -13,10 +13,10 @@ import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } fr
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
-} from './consult-lib.js?v=fd192b21';
-import * as preview from './m-consult-preview.js?v=9bf22c77';
-import * as settings from './m-consult-settings.js?v=798eba5b';
-import * as visits from './m-consult-visits.js?v=292c958d';
+} from './consult-lib.js?v=f50ed37e';
+import * as preview from './m-consult-preview.js?v=e8644eab';
+import * as settings from './m-consult-settings.js?v=810cb869';
+import * as visits from './m-consult-visits.js?v=22719011';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
@@ -167,12 +167,19 @@ export async function load() {
     el.load.hidden = false;
   }
 }
-/** Сервер тоог, сайт захиалга авахаа түр зогсоосон эсэхийг хамт өгдөг */
+/**
+ * Сервер тоог, сайт захиалга авахаа түр зогсоосон эсэхийг хамт өгдөг. Зогссон шалтгаан өөрчлөгдсөн бол дэлгэц дээрх холболтын төлөв
+ * хуучирсан — дээд мөр «шалтгаан нь тэнд бий» гэдэг тул түүнийг мөн уншина
+ */
 function takeSum(j) {
   sumGen += 1;
   sumAt = Date.now();
   paintSum(j.count);
-  if (data && Array.isArray(j.stopped)) { data.stopped = j.stopped; paintBar(); }
+  if (!data || !Array.isArray(j.stopped)) return;
+  const changed = String(j.stopped) !== String(data.stopped || []);
+  data.stopped = j.stopped;
+  paintBar();
+  if (changed) load();
 }
 /** Чимээгүй: уншигдахгүй бол өмнөх тоо хэвээр, дараагийн удаад дахин үзнэ */
 async function readSum() {

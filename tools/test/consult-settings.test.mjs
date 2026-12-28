@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  blockers, cleanSettings, DEFAULT_MIN_NOTICE_H, doctorEmail, MAX_DOCTORS, MAX_MIN_NOTICE_H, MODES, NOTICE_GRACE_MS, NOTICE_LIMITS, NOTICE_LOG, noticeRev, noticesByRev, openingGaps, readSettings, savedDoctor,
-  SWEEP_DEAD_MS, SWEEP_LATE_MS,
+  blockers, cleanSettings, DEFAULT_MIN_NOTICE_H, doctorEmail, GOOGLE_DEAD_MS, MAX_DOCTORS, MAX_MIN_NOTICE_H, MODES, NOTICE_GRACE_MS, NOTICE_LIMITS, NOTICE_LOG, noticeRev, noticesByRev, openingGaps, readSettings, savedDoctor,
+  SWEEP_DEAD_MS, SWEEP_LATE_MS, sweepHealth,
 } from '../../api/_lib/consult/settings.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { customerToken, readCustomerToken, testKey, testKeyOk } from '../../api/_lib/consult/tokens.js';
@@ -49,7 +49,7 @@ test('openingGaps: «Нээлттэй» болгоход дутуу зүйл б�
   assert.deepEqual(openingGaps(ok, now), []);
   for (const [over, want] of [
     [{ ub: false }, ['ub']], [{ doctors: null }, ['ub']], [{ forms: false }, ['forms']],
-    [{ google: null }, ['google']], [{ google: { connected: false, broken: true } }, ['google']], [{ google: {} }, ['google']],
+    [{ google: null }, ['google']], [{ google: { connected: false, broken: true } }, ['google']], [{ google: {} }, ['google']], [{ googleFault: 'http_401_invalid_client' }, ['google']],
     [{ sweepAt: 0 }, ['checker']], [{ sweepAt: now - SWEEP_LATE_MS }, []], [{ sweepAt: now - SWEEP_LATE_MS - 1 }, ['checker']], [{ sweepAt: NaN }, ['checker']],
     [{ doctors: [] }, ['doctors']], [{ doctors: [...ok.doctors, { id: DOC2, name: 'Б', email: '', ok: false }] }, ['doctors']],
     [{ doctors: [...ok.doctors, { id: DOC2, name: 'Б', email: 'b@example.org', ok: false }] }, ['signin']], [{ alertEmail: '' }, ['alert']],
@@ -63,9 +63,20 @@ test('blockers: нээлттэй байхад захиалга авахаа зо
   assert.deepEqual(blockers(ok, now), []);
   assert.deepEqual(blockers({ ...ok, sweepAt: now - SWEEP_DEAD_MS }, now), []);
   for (const [over, want] of [
-    [{ google: null }, 'google'], [{ google: { connected: false } }, 'google'], [{ google: { connected: 'yes' } }, 'google'], [{ forms: false }, 'forms'], [{ forms: undefined }, 'forms'],
+    [{ google: null }, 'google'], [{ google: { connected: false } }, 'google'], [{ google: { connected: 'yes' } }, 'google'], [{ googleFault: 'x' }, 'google'], [{ forms: false }, 'forms'], [{ forms: undefined }, 'forms'],
     [{ sweepAt: now - SWEEP_DEAD_MS - 1 }, 'checker'], [{ sweepAt: 0 }, 'checker'], [{ sweepAt: undefined }, 'checker'],
   ]) assert.deepEqual(blockers({ ...ok, ...over }, now), [want], JSON.stringify(over));
+});
+
+test('sweepHealth: Google-ийн алдаа GOOGLE_DEAD_MS үргэлжилж байж тооцогдоно; дахин холбохоос өмнөх дүн, гэмтсэн баримт хамаагүй', () => {
+  const now = META.nowMs;
+  const at = (over, google = { connectedAt: new Date(now - 9e9).toISOString() }) => sweepHealth({ at: now, googleAt: now - 60_000, google: 'http_401_invalid_client', googleBad: now - GOOGLE_DEAD_MS, ...over }, google, now);
+  assert.deepEqual(at({}), { sweepAt: now, googleFault: 'http_401_invalid_client' });
+  assert.equal(at({ google: '' }).googleFault, 'unknown');
+  for (const over of [{ googleBad: now - GOOGLE_DEAD_MS + 1 }, { googleBad: 0 }, { googleBad: undefined }, { googleBad: 'x' }, { googleAt: undefined }]) assert.equal(at(over).googleFault, '', JSON.stringify(over));
+  assert.equal(at({}, { connectedAt: new Date(now - 60_000).toISOString() }).googleFault, '', 'шалгасны дараа дахин холбосон');
+  for (const google of [null, {}, { connectedAt: null }, { connectedAt: 'x' }]) assert.equal(at({}, google).googleFault, 'http_401_invalid_client');
+  for (const junk of [null, undefined, 'x', [], { at: 'x', googleBad: -1 }]) assert.deepEqual(sweepHealth(junk, null, now), { sweepAt: 0, googleFault: '' });
 });
 
 test('cleanSettings: зөв утгыг хадгална (хэн, хэзээ); буруу утга бүрт талбарын нэр', () => {

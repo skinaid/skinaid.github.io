@@ -8,7 +8,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.16.0/fireba
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { firebaseConfig } from '../assets/js/firebase-config.js?v=feaeafa8';
 import { caller, copyText, meetLink, refocus, row, when } from './consult-tools.js?v=fee8ad50';
-import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=94495c2d';
+import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=81d54dae';
 
 /** Үүнээс хуучирсан бол хуудас руу буцаж ирэхэд өөрөө шинэчилнэ (үзлэг: Meet-ээс буцаж ирэхэд «Үзлэг хийсэн» нүд гарсан байна) */
 const LIST_STALE_MS = 60_000;

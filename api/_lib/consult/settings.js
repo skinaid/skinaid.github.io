@@ -78,14 +78,29 @@ export function readSettings(data, seen) {
 export const SWEEP_LATE_MS = 20 * 60_000;
 /** …ийм хугацаанд ажиллаагүй бол сайт шинэ захиалга авахаа түр зогсооно */
 export const SWEEP_DEAD_MS = 30 * 60_000;
+/** Google-ийн зөвшөөрөл хэвээр мөртлөө token өгөхгүй нь ийм удвал (5 минут тутмын хоёроос доошгүй оролдлого) түр саатал биш */
+export const GOOGLE_DEAD_MS = 9 * 60_000;
+/**
+ * Шалгагчийн баримт (store.js sweepInfo) → сүүлд ажилласан цаг ба Google яагаад token өгөхгүй байгаагийн код ('' = хэвийн). Энэ нь
+ * зөвшөөрөл цуцлагдсанаас өөр: client secret солигдсон, Google-ийн төсөл хаагдсан г.м. үед `connected` хэвээр үлддэг.
+ * @param {any} google холболтын төлөв (google-oauth.js status): дахин холбохоос ӨМНӨХ шалгалтын дүн хүчингүй
+ * @returns {{ sweepAt: number, googleFault: string }}
+ */
+export function sweepHealth(sweep, google, nowMs) {
+  const d = obj(sweep);
+  const time = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  const bad = time(d.googleAt) > (Date.parse(obj(google).connectedAt) || 0) ? time(d.googleBad) : 0;
+  return { sweepAt: time(d.at), googleFault: bad && nowMs - bad >= GOOGLE_DEAD_MS ? String(d.google || 'unknown').slice(0, 80) : '' };
+}
+const googleOk = (s) => Boolean(s.google) && s.google.connected === true && !s.googleFault;
 /**
  * «Нээлттэй» үед сайт захиалга авахаа түр зогсоох шалтгаанууд ([] = хэвийн): урилга, асуумж хүргэх боломжгүй байхад төлбөр авахгүй.
  * Шалтгаан арилмагц өөрөө үргэлжилнэ (public-api.js); админы дээд мөрөнд гарна (admin-api.js state).
- * @param {{ google: { connected: boolean }|null, forms: boolean, sweepAt: number }} s @returns {('google'|'forms'|'checker')[]}
+ * @param {{ google: { connected: boolean }|null, googleFault?: string, forms: boolean, sweepAt: number }} s @returns {('google'|'forms'|'checker')[]}
  */
 export function blockers(s, nowMs) {
   const out = [];
-  if (!s.google || s.google.connected !== true) out.push('google');
+  if (!googleOk(s)) out.push('google');
   if (!s.forms) out.push('forms');
   if (!(nowMs - s.sweepAt <= SWEEP_DEAD_MS)) out.push('checker');
   return out;
@@ -93,7 +108,7 @@ export function blockers(s, nowMs) {
 /**
  * «Нээлттэй» болгоход дутуу зүйлс ([] = бэлэн). Аль нэг нь дутуу бол төлсөн үйлчлүүлэгч урилга, асуумжгүй, эсвэл эмч, ажилтан нь мэдээгүй
  * үлдэнэ.
- * @param {{ ub: boolean, forms: boolean, google: any, sweepAt: number, alertEmail: string,
+ * @param {{ ub: boolean, forms: boolean, google: any, googleFault?: string, sweepAt: number, alertEmail: string,
  *   doctors: { id: string, name: string, email: string, ok: boolean }[]|null }} s
  *   doctors = UB Beauty-д онлайн үзлэг авдаг эмч нар, ХАДГАЛАХ хаягтайгаа (null = жагсаалт уншигдсангүй); ok = эмч нэвтэрч баталгаажуулсан
  * @returns {('ub'|'forms'|'google'|'checker'|'doctors'|'signin'|'alert')[]}
@@ -101,7 +116,7 @@ export function blockers(s, nowMs) {
 export function openingGaps(s, nowMs) {
   const gaps = [];
   if (!s.ub || !s.doctors) gaps.push('ub');
-  if (!s.google || s.google.connected !== true) gaps.push('google');
+  if (!googleOk(s)) gaps.push('google');
   if (!s.forms) gaps.push('forms');
   if (!(nowMs - s.sweepAt <= SWEEP_LATE_MS)) gaps.push('checker');
   if (s.doctors && (!s.doctors.length || s.doctors.some((d) => !d.email))) gaps.push('doctors');

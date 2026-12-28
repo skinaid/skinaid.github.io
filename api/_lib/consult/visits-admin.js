@@ -16,7 +16,7 @@
  *   · visit-email    — `{ id, email }`: ресепшн и-мэйлийг засна → шинэ хаягт урилга, хуучинд нь цуцалсан мэдэгдэл.
  *   · visit-resend   — `{ id, to }`: урилгыг дахин илгээнэ (runner.js resend) → `how`, `who`: юуг, хэнд. `to` = цонхонд нэрлэсэн хүмүүс
  *                      (дэлгэрэнгүйн `resendTo`-г буцаана): энэ хооронд өөр болсон бол юу ч илгээхгүй, шинэ дэлгэрэнгүй (`how: 'changed'`).
- *   · visit-ack      — «Шийдсэн»: одоо гарсан зүйлс тоо, жагсаалтаас хасагдана (runner.js acknowledge).
+ *   · visit-ack      — `{ id, codes }` «Шийдсэн»: ажилтны харж байсан зүйлс (`codes`) тоо, жагсаалтаас хасагдана (runner.js acknowledge).
  *   · unlinked-adopt — `{ id, email }`: бүртгэлгүй орсон захиалгыг бүртгэнэ → урилга, асуумж явна (runner.js adopt).
  *   · unlinked-done  — `{ id }`: бүртгэлгүйгээр шийдсэн, жагсаалтаас хасна.
  *   · visit-erase    — үйлчлүүлэгчийн мэдээллийг устгана (runner.js erase). `how` = дэлгэрэнгүйн `erase`: form = хариулт, зураг · all = үзлэгийн бүх
@@ -27,9 +27,9 @@
  */
 import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
 import { uuid } from './crypto.js';
-import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, readConsult, resendPlan, schedule } from './flow.js';
+import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, readConsult, resendPlan, schedule, URGENT } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
-import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor } from './settings.js';
+import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { formUrl, testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -90,8 +90,8 @@ export function createVisitsAdmin(deps) {
     return ok({
       visit: {
         ...row(c, settings), email: c.email, doctorEmail: doctor, phone: b.found ? b.phone : '',
-        // Хаягийг нь бичсэн ч эмч хараахан нэвтэрч баталгаажуулаагүй; эмч хариултыг нээсэн цаг; «Шийдсэн» дарж болох зүйлс
-        doctorWaits: !doctor && Boolean(savedDoctor(settings, c.doctorId).email), openedAt: opened, alerts: alertsOf(c, settings, now()),
+        // Хаягийг нь бичсэн ч эмч хараахан нэвтэрч баталгаажуулаагүй; эмч хариултыг нээсэн цаг
+        doctorWaits: !doctor && Boolean(savedDoctor(settings, c.doctorId).email), openedAt: opened,
         consent: c.consent, createdAt: c.createdAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, checkedAt: c.ub.at, pay: c.ub.pay, ubError: c.ub.err,
         meet: c.inv.meet, open: c.inv.access === 'open', sentAt: c.inv.sentAt, error: c.inv.err || c.inv.accessErr, fixes: c.fixes, mails: c.mails, mailAt: c.mailAt, purgeAt: c.purgeAt,
         letters: { customer: letterView(c, settings, 'customer', now()), doctor: letterView(c, settings, 'doctor', now()) },
@@ -128,7 +128,7 @@ export function createVisitsAdmin(deps) {
   /** Урилга, асуумж хүргэхэд хэрэгтэй гурав: Google, зургийн сан, шалгагч */
   async function health() {
     const [sweep, google] = await Promise.all([store.sweepInfo(), deps.google.status()]);
-    return { forms: deps.formsReady(), google, sweepAt: Number.isSafeInteger(sweep.at) ? sweep.at : 0 };
+    return { forms: deps.formsReady(), google, ...sweepHealth(sweep, google, now()) };
   }
   /** Энэ тохиргоогоор бүх үйлчлүүлэгчид нээхэд юу дутуу вэ */
   async function gaps(settings) {
@@ -187,13 +187,15 @@ export function createVisitsAdmin(deps) {
     const t = now();
     const ahead = list.filter((c) => c.endMs > t).sort((a, b) => a.startMs - b.startMs);
     const past = list.filter((c) => c.endMs <= t).sort((a, b) => b.startMs - a.startMs);
-    // Нэр, утас санд хадгалагдахгүй. Энэ хооронд цуцлагдсан бол шийдэх зүйлгүй: шалгагчийг хүлээлгүй хасна — тоо нь жагсаалттайгаа таарна
+    // Нэр, утас санд хадгалагдахгүй. Энэ хооронд цуцлагдсан бол шийдэх зүйлгүй: шалгагчийг хүлээлгүй хасна — тоо нь жагсаалттайгаа таарна.
+    // UB Beauty «алга» гэснийг хасахгүй (unlinked.js): ажилтан өөрөө «Шийдсэн» дарна
     const live = await Promise.all(missing.slice(0, UNLINKED_READS).map((x) => readLive(x.id)));
-    const gone = missing.filter((x, i) => live[i] && (live[i].found === false || live[i].status === 'cancelled')).map((x) => x.id);
+    const late = (x, i) => (live[i]?.found ? live[i].pay === 'refund_required' : x.refund);
+    const gone = missing.filter((x, i) => live[i]?.status === 'cancelled' && !late(x, i)).map((x) => x.id);
     if (gone.length) await unlinked.drop(gone);
     return ok({
       when: 'alert', visits: [...ahead, ...past].map((c) => row(c, settings)), more, next: 0, ...sum, count: sum.count - gone.length,
-      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t }))
+      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t, refund: late(x, i) }))
         .filter((x) => !gone.includes(x.id)),
     });
   }
@@ -256,7 +258,10 @@ export function createVisitsAdmin(deps) {
       }
       let r;
       if (body.action === 'visit-check') r = await runner.advance(body.id, { startedAt, force: true });
-      else if (body.action === 'visit-ack') r = await runner.acknowledge(body.id);
+      else if (body.action === 'visit-ack') {
+        if (!Array.isArray(body.codes) || !body.codes.length || !body.codes.every((f) => URGENT.includes(f))) return no('bad_request');
+        r = await runner.acknowledge(body.id, body.codes);
+      }
       else if (body.action === 'visit-resend') {
         const { to } = body;
         if (to !== undefined && !(Array.isArray(to) && to.length && to.every((who) => typeof who === 'string' && Object.hasOwn(LETTERS, who)))) return no('bad_request');

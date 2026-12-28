@@ -410,14 +410,15 @@ export function retryDelay(tries, connection) {
 
 /**
  * Хэзээ устгах вэ. «Төлөөгүй бол 24 цаг» = UB Beauty цуцлагдсан гэж ХЭЛСЭН захиалгад л. Хариу нь тодорхойгүй хэвээр (`awaiting`:
- * UB Beauty уншигдахгүй, олдохгүй, эмнэлгийн баталгаа хүлээж буй) бол төлсөн хүн байж болно — үзлэгийн өдрийг өнгөртөл хадгална.
+ * UB Beauty уншигдахгүй, олдохгүй, эмнэлгийн баталгаа хүлээж буй) бол төлсөн хүн байж болно — үзлэгийн өдрийг өнгөртөл хадгална; төлсөн
+ * нь мэдэгдэж байвал маргаан шийдэх хугацаагаар.
  */
 export function purgeAt(c, nowMs) {
   if (c.sample) return c.createdAt + KEEP_SAMPLE_MS;
   // `movedAt`: ресепшн огноог андуурч (жишээ нь өнгөрсөн жил рүү) бичсэн бол тэр дороо устахгүй — засах хугацаа үлдэнэ
   if (held(c)) return Math.max(c.endMs + KEEP_VISIT_MS, c.cancelledAt + KEEP_CLOSED_MS, c.movedAt + KEEP_CLOSED_MS);
   if (c.state === 'cancelled') return (c.cancelledAt || nowMs) + KEEP_CLOSED_MS;
-  if (c.state === 'awaiting') return Math.max(c.createdAt + KEEP_UNPAID_MS, c.endMs + KEEP_UNSURE_MS);
+  if (c.state === 'awaiting') return Math.max(c.createdAt + KEEP_UNPAID_MS, c.endMs + (c.ub.pay === 'paid' ? KEEP_CLOSED_MS : KEEP_UNSURE_MS));
   return c.createdAt + (c.refund ? KEEP_CLOSED_MS : KEEP_UNPAID_MS);
 }
 
@@ -466,7 +467,10 @@ export function flagsOf(c, settings, nowMs) {
   if (c.missing) f.push('missing');
   // Түр тасалдлыг тэмдэглэхгүй: түлхүүр / суваг хаагдсан, эсвэл цагаас удаан уншигдахгүй байгаа (энд харагдаж буй цаг, төлбөр хуучирсан)
   if (!isOver(c, nowMs) && (c.ub.err === 'key' || c.ub.err === 'paused' || (c.ub.err && nowMs - c.ub.since > HOUR))) f.push('ub_error');
-  if (c.state === 'awaiting' && nowMs - c.createdAt > HOUR) f.push('stuck');
+  // Төлсөн ч UB Beauty-д баталгаажаагүй (эмнэлэг гараар баталгаажуулах горим г.м.): цаг нь өнгөрсөн ч мартагдах ёсгүй
+  const paidWaits = c.state === 'awaiting' && c.ub.pay === 'paid' && nowMs - c.createdAt > 20 * MIN;
+  if (paidWaits) f.push('paid_waiting');
+  else if (c.state === 'awaiting' && nowMs - c.createdAt > HOUR) f.push('stuck');
   if (ahead && c.state === 'booked' && !c.sample) {
     // UB Beauty төлбөргүйгээр баталгаажуулсан (ресепшн гараар, эсвэл урьдчилсан төлбөргүй горим): урилга ажилтны зөвшөөрлийг хүлээнэ
     if (onHold(c)) f.push('on_hold');
@@ -504,7 +508,7 @@ export function flagsOf(c, settings, nowMs) {
  * Цэсийн тоо, «Шийдэх» жагсаалт, ажилтанд очих захидал (alerts.js) бүгд үүгээр. admin/consult-lib.js URGENT-тэй ижил (тест тулгана).
  */
 export const URGENT = Object.freeze([
-  'refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent',
+  'refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent',
 ]);
 /** Ажилтан хараахан «Шийдсэн» гэж тэмдэглээгүй улаан тэмдгүүд */
 export const alertsOf = (c, settings, nowMs) => (c.sample ? [] : flagsOf(c, settings, nowMs).filter((f) => URGENT.includes(f) && !c.ack.includes(f)));

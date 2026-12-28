@@ -527,15 +527,16 @@ export function createRunner(deps) {
   }
 
   /**
-   * Ажилтан «Шийдсэн» гэж тэмдэглэнэ: одоо гарсан зүйлс цэсийн тоо, «Шийдэх» жагсаалтаас хасагдана (анхааруулга өөрөө үзлэг дээрээ үлдэнэ).
-   * Өөр төрлийнх гарвал, эсвэл арилаад дахин гарвал шинээр мэдэгдэнэ.
+   * Ажилтан «Шийдсэн» гэж тэмдэглэнэ: дэлгэцэнд нь БАЙСАН зүйлс (`codes`) цэсийн тоо, «Шийдэх» жагсаалтаас хасагдана (анхааруулга өөрөө үзлэг
+   * дээрээ үлдэнэ). Хуудсыг нь уншсанаас хойш нэмэгдсэн, хараагүй зүйл шийдээгүй хэвээр. Өөр төрлийнх гарвал, эсвэл арилаад дахин гарвал
+   * шинээр мэдэгдэнэ.
    */
-  async function acknowledge(id) {
+  async function acknowledge(id, codes) {
     const settings = await rules();
     for (let i = 0; i < TRIES; i += 1) {
       const got = await store.get(id);
       if (!got) return { error: 'not_found' };
-      const c = { ...got.c, ack: [...got.c.ack, ...alertsOf(got.c, settings, now())] };
+      const c = { ...got.c, ack: [...got.c.ack, ...alertsOf(got.c, settings, now()).filter((f) => codes.includes(f))] };
       const fields = alertFields(c, settings, now());
       try {
         await store.put(id, fields, got.updateTime);
