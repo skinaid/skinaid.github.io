@@ -1,11 +1,12 @@
 // Admin «Онлайн үзлэг» → «Захиалгууд», «Тохиргоо» (api/_lib/consult/visits-admin.js): тохиргоо зэрэг өөрчлөгдөхөд дарж бичихгүй, «Нээлттэй»
-// горимыг хүлээж авахгүй, эмчийн жагсаалт UB Beauty-ээс, утас санд биш тэр дор нь уншигдана, «Дахин илгээх» хязгаартай, admin-api.js-ээр
+// горимыг бүх зүйл бэлэн үед л хүлээж авна, эмчийн жагсаалт UB Beauty-ээс, утас санд биш тэр дор нь уншигдана, «Дахин илгээх» хязгаартай, admin-api.js-ээр
 // нэвтрэлтийн АРД ажиллана. Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConsultAdminHandler } from '../../api/_lib/consult/admin-api.js';
 import { deleteWrite } from '../../api/_lib/firestore.js';
 import { MAX_MAILS } from '../../api/_lib/consult/runner.js';
+import { SWEEP_LATE_MS } from '../../api/_lib/consult/settings.js';
 import { SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
@@ -40,7 +41,46 @@ test('settings-get: тохиргоо + UB Beauty-ийн эмч нар + турш
   assert.deepEqual([down.doctorsError, down.doctors], ['ub', [{ ...DOC1, email: DOC1_MAIL, gone: false }]]);
 });
 
-test('settings-save: уншсан хувилбар хэвээр бол л; зэрэг өөрчилсөн бол conflict; «Нээлттэй» → not_yet; анхны хадгалалт', async () => {
+test('settings-save «Нээлттэй»: бүх холболт, эмч бүрийн хаяг бэлэн үед л; дутууг нэрлэнэ, юу ч хадгалахгүй; нээлттэй үед бичвэр засахад саадгүй', async () => {
+  const e = await consultEnv({ photos: true });
+  const save = async (over) => {
+    const g = (await act(e, { action: 'settings-get' })).body;
+    return act(e, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, doctors: g.doctors, ...over } });
+  };
+  const refused = async (missing, over = {}) => {
+    const r = await save({ mode: 'on', ...over });
+    assert.deepEqual([r.status, r.body.error, r.body.field, r.body.missing], [409, 'not_open', 'mode', missing]);
+    assert.equal(e.ffs.read(SETTINGS_DOC).mode, 'test');
+  };
+  await refused(['checker']);
+  await e.sweep();
+  await refused(['doctors'], { doctors: [{ ...DOC1, email: DOC1_MAIL }] });
+  e.photos.state.on = false;
+  await refused(['forms']);
+  e.photos.state.on = true;
+  e.fub.state.fail = { status: 500, body: '{}' };
+  await refused(['ub']);
+  e.fub.state.fail = null;
+  e.clock.t += SWEEP_LATE_MS + 1;
+  await refused(['checker']);
+  await e.sweep();
+  assert.equal((await save({ mode: 'on' })).status, 200);
+  assert.equal(e.ffs.read(SETTINGS_DOC).mode, 'on');
+  // Нээлттэй болсны дараа: шалгагч хоцорсон, UB Beauty уншигдахгүй ч бичвэрээ засна, хаана
+  e.clock.t += 60 * MIN;
+  e.fub.state.fail = { status: 500, body: '{}' };
+  assert.equal((await save({ minNoticeH: 6 })).body.settings.minNoticeH, 6);
+  assert.equal((await save({ mode: 'off' })).body.settings.mode, 'off');
+  await refusedOff();
+  async function refusedOff() { const r = await save({ mode: 'on' }); assert.deepEqual([r.status, r.body.missing], [409, ['ub', 'checker']]); }
+  // Google холбогдоогүй
+  const f = await consultEnv({ photos: true, connected: false });
+  await f.sweep();
+  const g = (await act(f, { action: 'settings-get' })).body;
+  assert.deepEqual((await act(f, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, mode: 'on', doctors: g.doctors } })).body.missing, ['google']);
+});
+
+test('settings-save: уншсан хувилбар хэвээр бол л; зэрэг өөрчилсөн бол conflict; анхны хадгалалт', async () => {
   const e = await consultEnv();
   const g1 = (await act(e, { action: 'settings-get' })).body;
   const settings = { mode: 'test', minNoticeH: 5, openMeet: false, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, doctors: [{ id: DOC1.id, name: DOC1.name, email: 'shine.emch@example.org' }] };
@@ -54,7 +94,7 @@ test('settings-save: уншсан хувилбар хэвээр бол л; зэ�
   assert.deepEqual([old.status, old.body.error], [409, 'conflict']);
   assert.equal(e.ffs.read('consult_settings/main').minNoticeH, 5);
   for (const [body, status, error, field] of [
-    [{ settings: { ...settings, mode: 'on' }, stamp: r.body.stamp }, 400, 'not_yet', 'mode'], [{ settings: { ...settings, minNoticeH: 100 }, stamp: r.body.stamp }, 400, 'bad_settings', 'minNoticeH'],
+    [{ settings: { ...settings, mode: 'open' }, stamp: r.body.stamp }, 400, 'bad_settings', 'mode'], [{ settings: { ...settings, minNoticeH: 100 }, stamp: r.body.stamp }, 400, 'bad_settings', 'minNoticeH'],
     [{ settings: { ...settings, doctors: [{ id: DOC1.id, email: 'x' }] }, stamp: r.body.stamp }, 400, 'bad_email', DOC1.id], [{ settings }, 400, 'bad_request', undefined],
   ]) { const x = await act(e, { action: 'settings-save', ...body }); assert.deepEqual([x.status, x.body.error, x.body.field], [status, error, field]); }
   // Хараахан хадгалаагүй (баримтгүй) үеийн эхний хадгалалт

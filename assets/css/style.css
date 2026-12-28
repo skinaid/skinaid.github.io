@@ -539,6 +539,7 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
   font: inherit; font-size: 15px; padding: 13px 16px; border-radius: 14px; border: 1.5px solid var(--purple-400); background: #fff; color: var(--ink);
   transition: border-color .2s, box-shadow .2s; width: 100%;
 }
+@media (pointer: coarse) { .field input, .field select, .field textarea { font-size: 16px; } }   /* 16-аас бага бол iPhone талбарт хүрэхэд хуудсыг томруулна */
 .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--purple); box-shadow: 0 0 0 4px rgba(101, 65, 134, .12); }
 .field textarea { min-height: 110px; resize: vertical; }
 .form__foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 6px; }

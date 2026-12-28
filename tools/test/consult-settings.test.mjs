@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanSettings, DEFAULT_MIN_NOTICE_H, doctorEmail, MAX_DOCTORS, MAX_MIN_NOTICE_H, MODES, NOTICE_GRACE_MS, NOTICE_LIMITS, NOTICE_LOG, noticeRev, noticesByRev, readSettings,
+  cleanSettings, DEFAULT_MIN_NOTICE_H, doctorEmail, MAX_DOCTORS, MAX_MIN_NOTICE_H, MODES, NOTICE_GRACE_MS, NOTICE_LIMITS, NOTICE_LOG, noticeRev, noticesByRev, openingGaps, readSettings, SWEEP_LATE_MS,
 } from '../../api/_lib/consult/settings.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { customerToken, readCustomerToken, testKey, testKeyOk } from '../../api/_lib/consult/tokens.js';
@@ -17,9 +17,9 @@ const good = (over = {}) => ({ mode: 'test', minNoticeH: 3, openMeet: false, doc
 test('readSettings: баримт байхгүй / гэмтсэн бол аюулгүй анхны утга — горим УНТРААЛТТАЙ', () => {
   const def = { mode: 'off', minNoticeH: DEFAULT_MIN_NOTICE_H, openMeet: false, doctors: [], notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, noticeLog: [], updatedAt: 0, by: '' };
   for (const v of [undefined, null, {}, 'x', [], 5]) assert.deepEqual(readSettings(v), def, String(v));
-  assert.deepEqual(MODES, ['off', 'test'], '«Нээлттэй» горим дараагийн шатанд');
-  assert.equal(readSettings({ mode: 'on' }).mode, 'off', 'санд «on» гэж бичигдсэн байсан ч нээгдэхгүй');
-  assert.equal(readSettings({ mode: 'test' }).mode, 'test');
+  assert.deepEqual(MODES, ['off', 'test', 'on']);
+  for (const mode of MODES) assert.equal(readSettings({ mode }).mode, mode);
+  for (const mode of ['ON', 'open', true, 1, ['on'], null]) assert.equal(readSettings({ mode }).mode, 'off', String(mode));
   for (const minNoticeH of [-1, 1.5, '3', MAX_MIN_NOTICE_H + 1, null]) assert.equal(readSettings({ minNoticeH }).minNoticeH, DEFAULT_MIN_NOTICE_H);
   assert.equal(readSettings({ minNoticeH: 0 }).minNoticeH, 0);
   assert.equal(readSettings({ openMeet: 'true' }).openMeet, false);
@@ -31,14 +31,27 @@ test('readSettings: баримт байхгүй / гэмтсэн бол аюул
   for (const id of [DOC2, '', undefined, 'x']) assert.equal(doctorEmail(d, id), '', String(id));
 });
 
-test('cleanSettings: зөв утгыг хадгална (хэн, хэзээ); буруу утга бүрт талбарын нэр; «Нээлттэй» = not_yet', () => {
+test('openingGaps: «Нээлттэй» болгоход дутуу зүйл бүрийг нэрлэнэ; тодорхойгүй зүйл = дутуу', () => {
+  const now = META.nowMs;
+  const ok = { ub: true, forms: true, google: { connected: true }, sweepAt: now - 5 * 60_000, doctors: [{ id: DOC1, name: 'А', email: 'a@example.org' }] };
+  assert.deepEqual(openingGaps(ok, now), []);
+  for (const [over, want] of [
+    [{ ub: false }, ['ub']], [{ doctors: null }, ['ub']], [{ forms: false }, ['forms']],
+    [{ google: null }, ['google']], [{ google: { connected: false, broken: true } }, ['google']], [{ google: {} }, ['google']],
+    [{ sweepAt: 0 }, ['checker']], [{ sweepAt: now - SWEEP_LATE_MS }, []], [{ sweepAt: now - SWEEP_LATE_MS - 1 }, ['checker']], [{ sweepAt: NaN }, ['checker']],
+    [{ doctors: [] }, ['doctors']], [{ doctors: [...ok.doctors, { id: DOC2, name: 'Б', email: '' }] }, ['doctors']],
+  ]) assert.deepEqual(openingGaps({ ...ok, ...over }, now), want, JSON.stringify(over));
+  assert.deepEqual(openingGaps({}, now), ['ub', 'google', 'forms', 'checker']);
+});
+
+test('cleanSettings: зөв утгыг хадгална (хэн, хэзээ); буруу утга бүрт талбарын нэр', () => {
   const prev = readSettings({});
   const r = cleanSettings(good({ doctors: [{ id: DOC1, name: 'Эмч Нэг', email: ' Emch@Example.org ' }, { id: DOC2, name: 'Эмч Хоёр', email: '' }] }), prev, META);
   assert.deepEqual(r.data, {
     v: 1, mode: 'test', minNoticeH: 3, openMeet: false, doctors: [{ id: DOC1, name: 'Эмч Нэг', email: 'emch@example.org' }],
     notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, noticeLog: [], updatedAt: META.nowMs, by: META.by,
   }, 'хаяггүй эмч хадгалагдахгүй');
-  assert.deepEqual(cleanSettings(good({ mode: 'on' }), prev, META), { error: 'not_yet', field: 'mode' });
+  assert.equal(cleanSettings(good({ mode: 'on' }), prev, META).data.mode, 'on', 'бэлэн эсэхийг visits-admin.js шалгана');
   const bad = (over) => cleanSettings(good(over), prev, META);
   for (const [over, error, field] of [
     [{ mode: 'x' }, 'bad_settings', 'mode'], [{ mode: undefined }, 'bad_settings', 'mode'],

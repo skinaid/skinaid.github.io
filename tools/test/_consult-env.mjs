@@ -156,7 +156,7 @@ export async function consultEnv(o = {}) {
       doctor: createDoctorHandler({ store, runner, photos, ready: formsReady, verifyIdToken: signIn(store), now, log }),
       site: createConsultPublicHandler({ store, runner, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
       cron: createConsultCron({ store, runner, google, secret: CRON_SECRET, ready: () => true, now, log }),
-      admin: createVisitsAdmin({ store, runner, ub, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
+      admin: createVisitsAdmin({ store, runner, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
     };
   };
   const e = { clock, now, ffs, fs, g, fub, photos, logs, hooks, instance, ...instance() };
@@ -174,8 +174,9 @@ export async function consultEnv(o = {}) {
   e.rev = noticeRev(readSettings(o.settings ?? {}).notices);
   e.key = testKey(TOKEN_KEY);
   /** Сайтын хүсэлт (хөтчийн оронд) */
-  e.post = async (body, { origin = 'https://www.skinaid.mn', contentType = 'application/json', raw, handler = e.site } = {}) => {
+  e.post = async (body, { origin = 'https://www.skinaid.mn', contentType = 'application/json', raw, ip, handler = e.site } = {}) => {
     const headers = {};
+    if (ip) headers['x-real-ip'] = ip;
     if (origin !== null) headers.Origin = origin;
     if (contentType !== null) headers['Content-Type'] = contentType;
     const res = await handler(new Request('https://www.skinaid.mn/api/consult', { method: 'POST', headers, body: raw ?? JSON.stringify(body) }));

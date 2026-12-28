@@ -12,7 +12,7 @@ import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './con
 import {
   addresses, dayMark, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, noteLines, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult,
   visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=5a605f77';
+} from './consult-lib.js?v=d133c5b2';
 import { telHref } from './lib.js?v=380592c0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';

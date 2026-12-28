@@ -8,7 +8,7 @@ import { consultStatus } from '../../api/_lib/config.js';
 import { CALLBACK_RESULTS } from '../../api/_lib/consult/google-callback.js';
 import { CONSULT_REDIRECT_URI, GOOGLE_AUTH_URL } from '../../api/_lib/consult/google-oauth.js';
 import { MAX_MAILS } from '../../api/_lib/consult/runner.js';
-import { cleanSettings, MAX_MIN_NOTICE_H, NOTICE_LIMITS, readSettings } from '../../api/_lib/consult/settings.js';
+import { cleanSettings, MAX_MIN_NOTICE_H, MODES, NOTICE_LIMITS, openingGaps, readSettings, SWEEP_LATE_MS as SERVER_LATE_MS } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL } from '../../api/_lib/consult/texts.js';
 import { NOTES } from '../../api/_lib/consult/flow.js';
 import { FORM_PAGE, DOCTOR_PAGE } from '../../api/_lib/consult/tokens.js';
@@ -17,7 +17,7 @@ import {
   barText, cancelResult, checkResult, CONFIG_ROWS, configOk, configRows, CONNECTED_EXPIRING, ERR, errMsg, expiring, expiryNote, gates, GOOGLE_REASON, GOOGLE_RESULT, googleInfo, googleResult, HINT,
   inviteResult, LEAVE_FIRST, lettersResult, maybeSent, NAV_STUCK, resultKind, sendErrMsg, TEST_STATE, testLabel,
   addresses, dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, letterText, openMeetNote, openResult, PAY, payText, readyRows, resendResult, settingsErrMsg, settingsErrors, settingsField,
-  SWEEP_LATE_MS,
+  SWEEP_LATE_MS, GAP, gapsText, modeDialog, modeNote, openGaps,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
   eraseErrMsg, eraseResult, formText, NOTE, noteLines, sampleErrMsg, sampleGate,
 } from '../../admin/consult-lib.js';
@@ -53,7 +53,7 @@ test('алдааны код бүрт монгол тайлбар: сервери
     ...[...stripComments(read('api/_lib/consult/runner.js')).split('async function fixEmail')[1].matchAll(/error: '([a-z_]+)'/g)].map((m) => m[1]),
     ...[...stripComments(read('api/_lib/consult/settings.js')).matchAll(/(?:error: |bad\()'([a-z_]+)'/g)].map((m) => m[1]).filter((c) => /^(bad_|not_)/.test(c)),
   ]);
-  for (const code of ['conflict', 'not_found', 'bad_email', 'bad_settings', 'not_yet', 'closed', 'busy', 'too_many', 'too_soon']) assert.ok(more.has(code), `серверт «${code}» байх ёстой`);
+  for (const code of ['conflict', 'not_found', 'bad_email', 'bad_settings', 'not_open', 'closed', 'busy', 'too_many', 'too_soon']) assert.ok(more.has(code), `серверт «${code}» байх ёстой`);
   for (const code of more) {
     if (internal.includes(code)) continue;
     for (const text of [errMsg({ apiCode: code }), visitErrMsg({ apiCode: code })]) { assert.match(text, MONGOLIAN, code); assert.notEqual(text, ERR.server_error, code); }
@@ -624,13 +624,39 @@ test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаяг�
   for (const id of ['cs-notice-h', 'cs-refund', 'cs-reschedule', 'cs-openmeet']) assert.equal((HTML.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
   assert.ok(HTML.includes(`min="0" max="${MAX_MIN_NOTICE_H}" step="1"`));
   assert.equal((HTML.match(new RegExp(`<textarea id="cs-(refund|reschedule)" maxlength="${NOTICE_LIMITS.max}" data-count-chars`, 'g')) || []).length, 2);
-  // Горимууд: «Нээлттэй» энэ шатанд сонгогдохгүй (сервер ч татгалзана). HTML-д аль нь ч сонгоогүй: уншиж дуустал худал горим харуулахгүй
+  // Горимууд: HTML-д аль нь ч сонгоогүй — уншиж дуустал худал горим харуулахгүй
   const modes = [...HTML.matchAll(/<input type="radio" name="cs-mode" value="(\w+)"( checked)?( disabled)?>/g)].map((m) => [m[1], !!m[2], !!m[3]]);
-  assert.deepEqual(modes, [['off', false, false], ['test', false, false], ['on', false, true]]);
-  assert.equal(server({ ...good, mode: 'on' }).error, 'not_yet');
+  assert.deepEqual(modes, MODES.map((m) => [m, false, false]));
   // Хадгалсны хариу ирээгүй бол «болсонгүй» гэхгүй (хадгалагдсан байж болно); сервер ТОДОРХОЙ татгалзсан бол ердийн тайлбар
   for (const code of ['network', 'client_timeout', 'server_error']) assert.match(settingsErrMsg({ apiCode: code }), /хадгалагдсан эсэх тодорхойгүй.*«Дахин ачаалах»/, code);
-  for (const code of ['conflict', 'bad_email', 'bad_settings', 'not_yet', 'store_error', 'unauthorized']) assert.equal(settingsErrMsg({ apiCode: code }), ERR[code], code);
+  for (const code of ['conflict', 'bad_email', 'bad_settings', 'not_open', 'store_error', 'unauthorized']) assert.equal(settingsErrMsg({ apiCode: code }), ERR[code], code);
+});
+
+test('«Нээлттэй»: админд харуулах дутуу зүйлс = серверийн шалгалт; нээх, хаахыг заавал асууна', () => {
+  const now = 1_000_000_000;
+  assert.equal(SWEEP_LATE_MS, SERVER_LATE_MS);
+  const people = { full: [{ email: 'a@example.com' }], none: [], half: [{ email: 'a@example.com' }, { email: '' }], gone: [{ email: 'a@example.com' }, { email: '', gone: true }] };
+  let n = 0;
+  for (const ub of [true, false]) for (const err of ['', 'ub']) for (const forms of [true, false]) for (const at of [now, now - SWEEP_LATE_MS, now - SWEEP_LATE_MS - 1, 0])
+    for (const g of [{ connected: true }, { connected: false, broken: true }]) for (const who of Object.keys(people)) {
+      const here = openGaps({ ready: { ub, forms, cron: true }, doctorsError: ub ? err : 'key', sweep: { at } }, g, people[who], now);
+      const there = openingGaps({ ub, forms, google: g, sweepAt: at, doctors: ub && !err ? people[who].filter((d) => !d.gone) : null }, now);
+      assert.deepEqual(here, there, JSON.stringify([ub, err, forms, at, g, who]));
+      for (const c of there) assert.match(GAP[c], MONGOLIAN, c);
+      n += 1;
+    }
+  assert.equal(n, 256);
+  assert.equal(gapsText(['google', 'doctors', 'constructor', 5]), `Дутуу: ${GAP.google}; ${GAP.doctors}.`);
+  for (const none of [[], null, undefined, 'google', ['x']]) assert.equal(gapsText(none), '');
+  assert.equal(settingsErrMsg({ apiCode: 'not_open', body: { missing: ['checker'] } }), `${ERR.not_open} Дутуу: ${GAP.checker}.`);
+  assert.deepEqual(modeNote('on', 'test', ['ub']), [`Одоогоор нээх боломжгүй. Дутуу: ${GAP.ub}.`, true]);
+  assert.deepEqual([modeNote('on', 'test', []), modeNote('on', 'off', null), modeNote('on', 'on', ['google'])].map((x) => x[1]), [false, false, false]);
+  assert.match(modeNote('on', 'on', null)[0], /Бүх үйлчлүүлэгчид нээлттэй/);
+  assert.match(modeNote('off', 'on', [])[0], /урилга, асуумжгүй/);
+  for (const m of ['off', 'test']) assert.deepEqual(modeNote(m, 'test', []), ['', false]);
+  for (const [to, from] of [['on', 'on'], ['off', 'test'], ['test', 'off'], ['off', 'off']]) assert.equal(modeDialog(to, from), null, `${from} → ${to}`);
+  assert.deepEqual([modeDialog('on', 'off').confirm, modeDialog('on', 'test').confirm, modeDialog('off', 'on').confirm, modeDialog('test', 'on').danger], ['Нээх', 'Нээх', 'Хаах', true]);
+  assert.match(modeDialog('on', 'test').body, /төлбөрөө төлнө.*эмчийн засвар.*хуульчийн хариу/);
 });
 
 test('захиалга, тохиргооны модуль: хуучин хариу, давхар даралт, хадгалаагүй өөрчлөлт', () => {

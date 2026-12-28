@@ -1,6 +1,6 @@
 /**
- * Сайтын «Онлайн үзлэг» захиалга — POST https://www.skinaid.mn/api/consult (нэвтрэлтгүй). Логик, хамгаалалт:
- * api/_lib/consult/public-api.js. Захиалга үүсгэхгүй, төлбөр авахгүй: UB Beauty-д үүссэн захиалгыг уншиж баталгаажуулаад урилга
+ * Сайтын «Онлайн үзлэг» захиалга — https://www.skinaid.mn/api/consult (нэвтрэлтгүй; GET = нээлттэй юу, POST = үйлдлүүд). Логик,
+ * хамгаалалт: api/_lib/consult/public-api.js. Захиалга үүсгэхгүй, төлбөр авахгүй: UB Beauty-д үүссэн захиалгыг уншиж баталгаажуулаад урилга
  * илгээнэ. Messenger-ийн runtime, Anthropic-ийг ачаалахгүй.
  */
 import { createConsultPublicHandler } from './_lib/consult/public-api.js';
@@ -13,6 +13,6 @@ export function POST(request) {
   return handler(request);
 }
 
-export function GET() {
-  return new Response(JSON.stringify({ ok: false, error: 'method' }), { status: 405, headers: { 'Content-Type': 'application/json', Allow: 'POST', 'Cache-Control': 'no-store' } });
+export function GET(request) {
+  return handler(request);
 }

@@ -4,16 +4,16 @@
    энэ хооронд өөр хүн өөрчилсөн бол сервер хадгалахгүй («conflict») — хэн нэгний засварыг чимээгүй дарахгүй.
    ========================================================================== */
 import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
-import { attachCounters, captureFocus, clearErrors, clearFieldError, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
+import { attachCounters, captureFocus, clearErrors, clearFieldError, dialog, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, row, when } from './consult-tools.js?v=fee8ad50';
-import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=5a605f77';
+import { doctorsNote, errMsg, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=d133c5b2';
 
 const form = $('#csSettingsForm');
 const el = {
   body: $('#csSetBody'), err: $('#csSetErr'), status: $('#csSetStatus'), save: $('#csSetSave'), load: $('#csSetLoad'), loadMsg: $('#csSetLoadMsg'),
   ready: $('#csReady'), link: $('#csTestLink'), linkBox: $('#csTestLinkBox'), linkNote: $('#csTestLinkNote'), doctors: $('#csDoctors'), doctorsNote: $('#csDoctorsNote'),
-  hours: $('#cs-notice-h'), refund: $('#cs-refund'), reschedule: $('#cs-reschedule'), openMeet: $('#cs-openmeet'), openNote: $('#csOpenMeetNote'),
+  hours: $('#cs-notice-h'), refund: $('#cs-refund'), reschedule: $('#cs-reschedule'), openMeet: $('#cs-openmeet'), openNote: $('#csOpenMeetNote'), modeNote: $('#csModeNote'),
 };
 
 let server = null;    // сүүлд уншсан `settings-get`-ийн хариу; null = уншаагүй → хадгалахгүй
@@ -57,10 +57,15 @@ function paintNotes() {
   el.openNote.textContent = text;
   el.openNote.classList.toggle('is-err', warn);
   el.openNote.hidden = !text;
-  const miss = v ? doctorsNote((server.doctors || []).map((d) => ({ ...d, email: (v.doctors.find((x) => x.id === d.id) || d).email }))) : '';
+  const doctors = v ? (server.doctors || []).map((d) => ({ ...d, email: (v.doctors.find((x) => x.id === d.id) || d).email })) : [];
+  const [state, stop] = v ? modeNote(mode, saved.mode, google && openGaps(server, google, doctors, Date.now())) : ['', false];
+  if (el.modeNote.textContent !== state) el.modeNote.textContent = state;
+  el.modeNote.classList.toggle('is-err', stop);
+  el.modeNote.hidden = !state;
+  const miss = v ? doctorsNote(doctors) : '';
   el.doctorsNote.textContent = server && server.doctorsError ? 'UB Beauty-ээс эмч нарын жагсаалтыг одоогоор уншиж чадсангүй — өмнө хадгалсан хаягууд л харагдаж байна.' : miss;
   el.doctorsNote.hidden = !el.doctorsNote.textContent;
-  el.linkBox.hidden = !(server && server.testLink);
+  el.linkBox.hidden = !(server && server.testLink) || mode === 'on';
   el.linkNote.textContent = saved && saved.mode === 'test' && mode === 'test' ? 'Энэ холбоосоор орсон хүнд л шинэ маягт харагдана. Захиалга, төлбөр ЖИНХЭНЭ — зөвхөн туршилт хийх хүндээ өгнө үү.'
     : 'Холбоос зөвхөн «Туршилт» горимыг сонгож ХАДГАЛСНЫ дараа ажиллана.';
 }
@@ -133,6 +138,11 @@ async function save() {
   const errs = settingsErrors(v, server.limits, EMAIL_RE).map((x) => ({ msg: x.msg, el: fieldEl(x.field) }));
   if (errs.length) { showErrors(el.err, errs, form); setStatus(el.status, '', ''); return; }
   clearErrors(form);
+  const ask = modeDialog(v.mode, saved.mode);
+  if (ask) {
+    const at = gen;
+    if (!(await dialog(ask)) || at !== gen || saving || !server) return;   // цонх нээлттэй байхад гарсан, дахин ачаалсан бол хадгалахгүй
+  }
   const restore = captureFocus(form);
   const mine = ++gen;
   saving = true;

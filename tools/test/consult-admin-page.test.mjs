@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { createConsultAdminHandler } from '../../api/_lib/consult/admin-api.js';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
-import { ANSWERS, bid, consultEnv, DAY, DOC1_MAIL, DOC2, GUEST, MIN, photoOf, T0 } from './_consult-env.mjs';
+import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, MIN, photoOf, T0 } from './_consult-env.mjs';
 
 const read = (p) => readFileSync(new URL(`../../admin/${p}`, import.meta.url), 'utf8');
 const HTML = read('index.html');
@@ -282,6 +282,45 @@ test('гарахад нээлттэй цонх хаагдаж, үйлчлүүл�
   slow.open();
   await flush();
   assert.deepEqual(left(), []);
+});
+
+test('«Нээлттэй» болгох: дутууг нь тэр дор нь харуулна; бэлэн болоход асууж байж нээнэ; хаахыг мөн асууна', async (t) => {
+  const e = await consultEnv({ photos: true, settings: { doctors: [{ ...DOC1, email: DOC1_MAIL }] } });
+  await e.register(bid(1));
+  await e.register(bid(2), { email: 'saraa@example.com' });
+  await e.sweep();
+  const p = await admin(t, e);
+  const pick = async (v) => { p.$(`input[name="cs-mode"][value="${v}"]`).click(); await flush(); };
+  const mode = async () => (await e.store.settings(true)).mode;
+  assert.deepEqual([p.$('#csModeNote').hidden, p.$('#csTestLinkBox').hidden], [true, false]);
+  await pick('on');
+  assert.match(p.text('#csModeNote'), /^Одоогоор нээх боломжгүй\. Дутуу: эмч нарын зарим нь .*и-мэйлгүй байна\.$/);
+  assert.deepEqual([p.$('#csModeNote').classList.contains('is-err'), p.$('#csTestLinkBox').hidden], [true, true]);
+  await p.submit('#csSettingsForm');
+  assert.equal(p.dialog(), 'Онлайн үзлэгийг бүх үйлчлүүлэгчид нээх үү?');
+  await p.answer('ok');
+  assert.match(p.text('#csSetStatus'), /дутуу зүйл байна\. Дутуу: эмч нарын/, 'сервер ч татгалзана');
+  assert.equal(await mode(), 'test');
+  p.type(`#cs-doc-${DOC2.id}`, 'hoyor@example.org');
+  assert.match(p.text('#csModeNote'), /^Холболт бүрэн\./);
+  await p.submit('#csSettingsForm');
+  await p.answer('cancel');
+  assert.deepEqual([await mode(), p.count('settings-save')], ['test', 1], '«Болих»: юу ч хадгалахгүй, бичсэн нь хэвээр');
+  assert.equal(p.$(`#cs-doc-${DOC2.id}`).value, 'hoyor@example.org');
+  await p.submit('#csSettingsForm');
+  await p.answer('ok');
+  assert.deepEqual([await mode(), p.text('#csModeNote'), p.text('#csSetStatus')], ['on', 'Бүх үйлчлүүлэгчид нээлттэй байна.', 'Хадгалагдлаа.']);
+  // Нээлттэй үед бичвэр засахад асуухгүй; хаахыг асууна
+  p.type('#cs-notice-h', '4');
+  await p.submit('#csSettingsForm');
+  assert.deepEqual([p.dialog(), (await e.store.settings(true)).minNoticeH], ['', 4]);
+  await pick('off');
+  assert.match(p.text('#csModeNote'), /урилга, асуумжгүй хуучин журмаар/);
+  await p.submit('#csSettingsForm');
+  assert.equal(p.dialog(), 'Шинэ маягтыг хаах уу?');
+  // Цонх нээлттэй байхад гарсан: хадгалахгүй
+  await p.signOut();
+  assert.equal(await mode(), 'on');
 });
 
 test('тохиргоо хадгалсны хариу алдагдсан: «хадгалагдсан эсэх тодорхойгүй» гэж хэлнэ, дахин дарахад «өөр хүн» гэж буруутгахгүй', async (t) => {

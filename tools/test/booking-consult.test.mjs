@@ -27,9 +27,9 @@ const label = (t) => iso(t + 8 * HOUR).slice(11, 16);
 /**
  * Хуудсыг нээнэ. `e` = серверийн орчин (_consult-env.mjs). Хөтчийн UB Beauty = e.fub-ийн жагсаалт дээрх нийтийн (pk_) API.
  * @param {{ hash?: string, storage?: Record<string,string>, moduleFails?: boolean, mode?: string, unlisted?: boolean, ubDown?: number,
- *   consultFail?: (b: object) => any, hold?: (b: object) => Promise<void>|null, onReady?: (p: object) => void }} [o]
+ *   consultFail?: (b: object) => any, siteFail?: () => any, hold?: (b: object) => Promise<void>|null, onReady?: (p: object) => void }} [o]
  *   unlisted = UB Beauty-д онлайн үзлэг нээлттэй биш; ubDown = эхний N удаа /services амжилтгүй; hold = /api/consult-ийн хариуг барих;
- *   onReady = хуудасны код ажиллахын өмнө
+ *   siteFail = GET /api/consult («бүх зочинд нээлттэй юу») амжилтгүй / саатах; onReady = хуудасны код ажиллахын өмнө
  */
 async function page(t, e, o = {}) {
   const dom = new JSDOM(html, { url: `https://www.skinaid.mn/${o.hash ?? ''}`, runScripts: 'outside-only', pretendToBeVisual: true });
@@ -49,7 +49,7 @@ async function page(t, e, o = {}) {
   let waitId = 0;
   w.setTimeout = (fn, ms) => { waits.push({ id: (waitId += 1), fn, ms }); return waitId; };
   w.clearTimeout = (id) => { const i = waits.findIndex((x) => x.id === id); if (i >= 0) waits.splice(i, 1); };
-  const p = { w, d, e, scrolls, posts: [], consultCalls: [], loads: 0, ubPost: null, ubGet: null, consultFail: o.consultFail ?? null, hold: o.hold ?? null, nextId: 1 };
+  const p = { w, d, e, scrolls, posts: [], consultCalls: [], asked: [], loads: 0, ubPost: null, ubGet: null, consultFail: o.consultFail ?? null, siteFail: o.siteFail ?? null, hold: o.hold ?? null, nextId: 1 };
   let down = o.ubDown ?? 0;
   const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, headers: new Headers() });
   const view = (r) => ({
@@ -57,6 +57,13 @@ async function page(t, e, o = {}) {
     doctor: r.doctor, sms_sent: false, payment: r.pay ? { provider: 'qpay', status: r.pay, amount: 30000, hold_expires_at: iso(r.hold), qr_text: 'x', qr_image: 'QUJD', short_url: null, deeplinks: [] } : null,
   });
   w.fetch = async (u, init) => {
+    if (/^\/api\/consult(\?|$)/.test(u) && init.method === undefined) {
+      p.asked.push(u);
+      assert.equal(init.credentials, 'omit');
+      if (p.siteFail) { const f = await p.siteFail(); if (f instanceof Error) throw f; if (f) return reply(f.body, f.status); }
+      const res = await e.site(new Request(`https://www.skinaid.mn${u}`));
+      return reply(await res.json(), res.status);
+    }
     if (u === '/api/consult') {
       const body = JSON.parse(init.body);
       p.consultCalls.push(body);
@@ -134,7 +141,7 @@ async function booked(t, e, over, o) {
   return p;
 }
 
-test('ердийн зочин: модуль ачаалагдахгүй, /api/consult дуудагдахгүй; «Онлайн үзлэг» ч гэсэн хуучин хэвээр (и-мэйлгүй, чагтгүй, цаг шүүхгүй)', async (t) => {
+test('ердийн зочин, модуль нээлттэй биш үед: нэг л удаа асууж, модуль ачаалагдахгүй; «Онлайн үзлэг» ч гэсэн хуучин хэвээр (и-мэйлгүй, чагтгүй, цаг шүүхгүй)', async (t) => {
   assert.equal(raw.match(IMPORT)?.length, 1, 'модулийг ганц газраас, динамикаар');
   assert.ok(!/from '\.\/(?:booking-consult|consult-rules)/.test(read('assets/js/booking.js')), 'ердийн зочинд татагдахгүй');
   assert.ok(!html.includes('booking-consult') && !html.includes('consult-rules'));
@@ -156,7 +163,110 @@ test('ердийн зочин: модуль ачаалагдахгүй, /api/con
   assert.match(p.done(), /Төлбөр төлөгдөж, таны цаг .* баталгаажлаа.*Таныг хүлээж байна!.*Хаяг: Тэнгис/);
   assert.deepEqual(p.scrolls, [['ubForm', 'center'], ['ubForm', 'center']], 'хуудасны байрлал хуучин хэвээр');
   assert.equal(p.w.sessionStorage.length, 0);
-  assert.deepEqual([p.loads, p.consultCalls.length, e.ffs.calls.length], [0, 0, 0]);
+  assert.deepEqual([p.loads, p.consultCalls.length], [0, 0]);
+  // Маягт нээгдэхэд CDN-ээс, хуучин журмаар илгээхийн өмнө серверээс шууд
+  assert.deepEqual(p.asked.map((u) => u.replace(/\d+$/, 'N')), ['/api/consult', '/api/consult?t=N']);
+  const q = await page(t, e, { hash: '#contact' });
+  await q.pick(OTHER);
+  await q.choose();
+  q.fill();
+  await q.send();
+  assert.deepEqual([q.posts.length, q.asked.length, q.loads], [1, 1, 0], 'бусад үйлчилгээнд дахин асуухгүй');
+});
+
+test('«Нээлттэй» горим: туршилтын холбоосгүй зочин бүр шинэ маягтаар; «Туршилт» гэсэн тэмдэггүй; бүртгэл жинхэнэ', async (t) => {
+  const e = await consultEnv({ settings: { mode: 'on' } });
+  const p = await page(t, e);
+  assert.equal(p.loads, 1);
+  assert.match(p.text('.ub__online'), /^Онлайн үзлэг/);
+  assert.deepEqual([...p.d.querySelectorAll('[data-cs-test]')].map((x) => x.hidden), [true, true]);
+  await p.click('[data-cs-pick]');
+  assert.ok(p.$('#ub-email') && p.$('#ub-agree'));
+  assert.deepEqual(p.slotLabels(), ['13:00', '14:00'], '3 цагийн шүүлт');
+  await p.choose();
+  p.fill();
+  await p.agree();
+  await p.send();
+  assert.ok(p.$('.ub__qr-img'));
+  assert.equal(e.doc(bid(1)).test, false);
+  assert.deepEqual([p.asked.length, p.consultCalls.map((c) => c.action)], [1, ['start']], 'тохиргоог дахин асуухгүй');
+  e.fub.pay(bid(1));
+  await p.poll();
+  assert.match(p.done(), /онлайн үзлэг .*баталгаажлаа.*илгээлээ/);
+  // Бусад үйлчилгээ хэвээр
+  const q = await page(t, e, { onReady: (x) => { x.nextId = 2; } });
+  await q.pick(OTHER);
+  assert.deepEqual([q.$('#ub-email'), q.$('#ub-agree'), q.slotLabels().length], [null, null, 4]);
+  await q.choose();
+  q.fill();
+  await q.send();
+  assert.ok(q.$('.ub__qr-img'));
+  assert.equal(e.doc(bid(2)), null);
+  // Хуучин туршилтын холбоостой зочин ч ижил; UB Beauty-д үйлчилгээ нь хаалттай бол ердийн зочинд юу ч хэлэхгүй
+  const k = await page(t, e, { hash: link(e) });
+  assert.ok(k.$('.ub__online'));
+  assert.equal(k.$('[data-cs-test]').hidden, true);
+  const u = await page(t, e, { unlisted: true });
+  assert.deepEqual([u.$('.ub__online'), u.$('#ub-alert').hidden, u.d.querySelectorAll('.ub__alert[role="status"]').length], [null, true, 0]);
+});
+
+test('ердийн зочин, нээлттэй эсэх нь мэдэгдэхгүй: ЗӨВХӨН онлайн үзлэг хаалттай; сонгоход дахин оролдож, сэргэвэл өөрөө нээгдэнэ', async (t) => {
+  const e = await consultEnv({ settings: { mode: 'on' } });
+  const p = await page(t, e, { siteFail: () => new TypeError('offline') });
+  assert.deepEqual([p.loads, p.$('.ub__online')], [0, null]);
+  await p.pick(OTHER);
+  assert.equal(p.slotLabels().length, 4);
+  await p.pick(CONSULT_SERVICE_ID);
+  assert.match(p.text('#ub-slots'), /Онлайн үзлэгийн захиалга түр ажиллахгүй байна.*7600-0505/);
+  assert.deepEqual([p.slotLabels().length, p.asked.length], [0, 2]);
+  await p.send();
+  assert.equal(p.posts.length, 0);
+  p.siteFail = null;
+  await p.pick(OTHER);
+  await p.pick(CONSULT_SERVICE_ID);
+  assert.ok(p.$('#ub-email') && p.$('.ub__online'));
+  assert.deepEqual(p.slotLabels(), ['13:00', '14:00']);
+  // Удаан: маягт 3 секундэд нээгдэнэ, хариу ирэхэд сонгосон үйлчилгээ нь өөрөө нээгдэнэ
+  let go;
+  const q = await page(t, e, { siteFail: () => new Promise((r) => { go = r; }) });
+  assert.equal(q.$('#ub-service').options.length <= 1, true);
+  await q.wait(3000);
+  await q.pick(CONSULT_SERVICE_ID);
+  assert.match(q.text('#ub-slots'), /захиалгыг ачаалж байна/);
+  go();
+  await flush();
+  assert.ok(q.$('#ub-email') && q.$('.ub__online'));
+  assert.deepEqual(q.slotLabels(), ['14:00']);
+});
+
+test('хуудас нээлттэй байх хооронд эмнэлэг бүх зочинд нээсэн: хуучин маягтаар (и-мэйлгүй) захиалга үүсэхгүй, шинэ маягт гарна', async (t) => {
+  const e = await consultEnv({ settings: { mode: 'off' } });
+  const start = async () => {
+    const p = await page(t, e);
+    await p.pick(CONSULT_SERVICE_ID);
+    await p.choose(3);
+    p.fill();
+    return p;
+  };
+  const p = await start();
+  assert.equal(p.$('#ub-email'), null);
+  const down = await start();
+  down.siteFail = () => new TypeError('offline');
+  await down.send();
+  assert.equal(down.posts.length, 0);
+  assert.match(down.text('#ub-alert'), /түр ажиллахгүй байна/);
+  e.setSettings({ mode: 'on' });
+  e.clock.t += 16_000;
+  await p.send();
+  assert.equal(p.posts.length, 0);
+  assert.match(p.text('#ub-alert'), /Онлайн үзлэгийн маягт шинэчлэгдлээ\. И-мэйл хаягаа нэмж бичээд, цагаа дахин сонгоно уу/);
+  assert.ok(p.$('#ub-email') && p.$('#ub-agree') && p.$('.ub__online'));
+  await p.choose();
+  p.type('#ub-email', GUEST.email);
+  await p.agree();
+  await p.send();
+  assert.ok(p.$('.ub__qr-img'));
+  assert.equal(e.doc(bid(1)).email, GUEST.email);
 });
 
 test('бүтэн урсгал: холбоос → товч → овог, и-мэйл, чагт → бүртгэл → QR → төлбөр → урилга, Meet холбоос', async (t) => {
@@ -305,7 +415,7 @@ test('бүртгэгдээгүй бол QR ХАРАГДАХГҮЙ: түр алд
   assert.equal(down, 3);
   assert.match(p.done(), /Захиалгыг бүртгэж чадсангүй\. ?Төлбөр төлөгдөөгүй, цаг тань түр хадгалагдаж байна.*Дахин оролдох.*7600-0505.*Болих/);
   assert.ok(!p.$('.ub__qr-img') && !/₮/.test(p.done()));
-  assert.equal(p.saved(), null);
+  assert.deepEqual(p.saved().consult.person, { lastName: GUEST.lastName, firstName: GUEST.firstName, email: GUEST.email }, 'дахин ачаалбал үргэлжлүүлнэ');
   p.consultFail = null;
   await p.click('[data-cs-answer="yes"]');
   assert.ok(p.$('.ub__qr-img'), 'бүртгэгдмэгц QR');
@@ -351,6 +461,102 @@ test('бүртгэгдээгүй бол QR ХАРАГДАХГҮЙ: түр алд
   await g.send();
   assert.match(g.done(), /хугацаа дууслаа — цаг чөлөөлөгдлөө/);
   assert.deepEqual([g.$('#ubForm').classList.contains('is-sent'), g.$('#ub-done').ownerDocument.activeElement.id], [true, 'ub-done'], 'илгээх товч алга болоход фокус мэдэгдэл рүү очно');
+});
+
+test('бүртгэж амжаагүй байхад хуудсаа дахин ачаалсан: цаг нь өөрөөс нь хаагдахгүй, бүртгүүлээд QR руу үргэлжилнэ', async (t) => {
+  const e = await consultEnv();
+  const stuck = async (id = 1) => {
+    const p = await page(t, e, { hash: link(e), consultFail: (b) => (b.action === 'start' ? new TypeError('offline') : null), onReady: (x) => { x.nextId = id; } });
+    await p.click('[data-cs-pick]');
+    await p.choose();
+    p.fill();
+    await p.agree();
+    await p.send();
+    assert.equal(e.doc(bid(id)), null);
+    return { 'skinaid:ub-pay': JSON.stringify(p.saved()), 'skinaid:consult-key': e.key };
+  };
+  const storage = await stuck();
+  const q = await page(t, e, { storage });
+  assert.match(q.done(), /Төлөх дүн: ₮30,000.*буцаан олгохгүй.*урилга bold@example\.com хаягаар очно/);
+  assert.deepEqual([q.posts.length, e.doc(bid(1)).lastName, e.doc(bid(1)).firstName, e.doc(bid(1)).email], [0, GUEST.lastName, GUEST.firstName, GUEST.email]);
+  assert.equal(typeof q.saved().consult.token, 'string');
+  e.fub.pay(bid(1));
+  await q.poll();
+  assert.match(q.done(), /баталгаажлаа.*илгээлээ/);
+  // Сүлжээ хэвээр муу: хадгалсан нь үлдэнэ, самбар дээр «Дахин оролдох»
+  const again = await stuck(2);
+  const r = await page(t, e, { storage: again, consultFail: (b) => (b.action === 'start' ? new TypeError('offline') : null) });
+  assert.match(r.done(), /үргэлжлүүлж байна/);
+  await r.wait(1500);
+  await r.wait(4000);
+  assert.match(r.done(), /Захиалгыг бүртгэж чадсангүй.*Дахин оролдох/);
+  assert.ok(!r.$('.ub__qr-img'));
+  r.consultFail = null;
+  await r.click('[data-cs-answer="yes"]');
+  assert.ok(r.$('.ub__qr-img'));
+  // UB Beauty, тохиргоо уншигдсангүй: мартахгүй
+  const third = await stuck(3);
+  for (const o of [{ onReady: (x) => { x.ubGet = () => new TypeError('offline'); } }, { consultFail: () => new TypeError('offline') }, { moduleFails: true }]) {
+    const x = await page(t, e, { storage: third, ...o });
+    assert.match(x.text('#ub-alert'), /Таны захиалгыг ачаалж чадсангүй/);
+    assert.deepEqual([JSON.stringify(x.saved()), Boolean(x.$('.ub__qr-img'))], [third['skinaid:ub-pay'], false]);
+  }
+  // Нөхцөл энэ хооронд өөрчлөгдсөн: уншсан хувилбар нь хүчинтэй хэвээр (24 ц) биш бол шинийг зөвшөөрүүлнэ
+  e.setSettings({ notices: { refund: 'Шинэ нөхцөл: төлбөрийг буцаан олгохгүй.', reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' } });
+  e.clock.t += 16_000;
+  const x = await page(t, e, { storage: third, consultFail: null });
+  assert.match(x.done(), /Нөхцөл шинэчлэгдсэн байна.*Шинэ нөхцөл/);
+  assert.equal(e.doc(bid(3)), null);
+  await x.click('[data-cs-answer="yes"]');
+  assert.match(e.doc(bid(3)).consent.refund, /^Шинэ нөхцөл/);
+  // Хугацаа дууссан, цуцлагдсан, горим унтраасан: шинэ маягт, хадгалсан нь цэвэрлэгдэнэ
+  const fourth = await stuck(4);
+  e.fub.set(bid(4), { status: 'cancelled', pay: 'expired' });
+  const gone = await page(t, e, { storage: fourth });
+  assert.deepEqual([gone.$('#ubForm').classList.contains('is-sent'), gone.saved(), e.doc(bid(4))], [false, null, null]);
+  const fifth = await stuck(5);
+  e.setSettings({ mode: 'off' });
+  e.clock.t += 16_000;
+  const off = await page(t, e, { storage: fifth });
+  assert.deepEqual([off.$('#ubForm').classList.contains('is-sent'), off.saved(), e.doc(bid(5)), Boolean(off.$('.ub__qr-img'))], [false, null, null, false]);
+  assert.match(off.text('#ubForm'), /туршилтын холбоос идэвхгүй/);
+  // «Нээлттэй» горимд ч адил (холбоосын түлхүүргүй)
+  e.setSettings({ mode: 'on' });
+  e.clock.t += 16_000;
+  const all = await page(t, e, { onReady: (x) => { x.nextId = 6; }, consultFail: () => new TypeError('offline') });
+  await all.click('[data-cs-pick]');
+  await all.choose();
+  all.fill();
+  await all.agree();
+  await all.send();
+  const sixth = { 'skinaid:ub-pay': JSON.stringify(all.saved()) };
+  const lost = await page(t, e, { storage: sixth, siteFail: () => new TypeError('offline') });
+  assert.match(lost.text('#ub-alert'), /Таны захиалгыг ачаалж чадсангүй/);
+  const back = await page(t, e, { storage: sixth });
+  assert.ok(back.$('.ub__qr-img'));
+  assert.equal(e.doc(bid(6)).test, false);
+});
+
+test('ердийн захиалга: төлбөр хүлээж байхад дахин ачаалахад сүлжээ тасарсан ч QR мартагдахгүй', async (t) => {
+  const e = await consultEnv();
+  const p = await page(t, e);
+  await p.pick(OTHER);
+  await p.choose();
+  p.fill();
+  await p.send();
+  assert.ok(p.$('.ub__qr-img'));
+  const storage = { 'skinaid:ub-pay': JSON.stringify(p.saved()) };
+  const q = await page(t, e, { storage, onReady: (x) => { x.ubGet = () => new TypeError('offline'); } });
+  assert.match(q.text('#ub-alert'), /Таны захиалгыг ачаалж чадсангүй\. Захиалга тань хэвээр байгаа/);
+  assert.equal(JSON.stringify(q.saved()), storage['skinaid:ub-pay']);
+  q.ubGet = null;
+  const r = await page(t, e, { storage });
+  assert.ok(r.$('.ub__qr-img'));
+  assert.deepEqual([r.loads, r.consultCalls.length, r.posts.length], [0, 0, 0]);
+  // Устсан захиалга: шинэ маягт
+  e.fub.rows.delete(bid(1));
+  const s = await page(t, e, { storage });
+  assert.deepEqual([s.$('#ubForm').classList.contains('is-sent'), s.saved(), s.$('#ub-alert').hidden], [false, null, true]);
 });
 
 test('маягт бөглөж байх хооронд нөхцөл өөрчлөгдсөн: ШИНЭ бичвэрийг уншуулж зөвшөөрүүлсний дараа л бүртгэнэ', async (t) => {
@@ -606,10 +812,13 @@ test('манай сервер хариу өгөхгүй гацсан: 10 сек�
   await p.pick(OTHER);
   assert.equal(p.slotLabels().length, 4);
   await p.pick(CONSULT_SERVICE_ID);
+  assert.match(p.text('#ub-slots'), /захиалгыг ачаалж байна/);
+  await p.wait(10000);
   assert.match(p.text('#ub-slots'), /түр ажиллахгүй байна/);
   assert.equal(p.slotLabels().length, 0);
   go();
   await flush();
+  assert.ok(p.$('.ub__online'), 'хайрцаг дараа нь гарна');
   await p.pick(OTHER);
   await p.pick(CONSULT_SERVICE_ID);
   assert.ok(p.$('#ub-agree') && p.$('#ub-email'));
@@ -648,7 +857,7 @@ test('төлсний дараа хуудсаа сүлжээ муутай үед 
   ]) {
     const storage = { 'skinaid:ub-pay': saved };
     const q = await page(t, e, { storage, ...o, onReady: before });
-    assert.match(q.text('#ub-alert'), /онлайн үзлэгийн захиалгыг ачаалж чадсангүй\. Захиалга тань хэвээр байгаа/, name);
+    assert.match(q.text('#ub-alert'), /Таны захиалгыг ачаалж чадсангүй\. Захиалга тань хэвээр байгаа/, name);
     assert.ok(q.$('[data-ub-reopen]'), name);
     assert.equal(q.$('#ubForm').classList.contains('is-sent'), false);
     assert.ok(!/Хаяг: Тэнгис/.test(q.done()), 'онлайн үзлэгт эмнэлэгт ирэхийг хэлэхгүй');
@@ -733,13 +942,9 @@ test('горим унтраалттай / хуурамч түлхүүр: тай�
     const s = await consultEnv();
     const q = await page(t, s, { hash: link(s), moduleFails: o.moduleFails, storage: {} });
     if (o.down) { q.w.close(); }
-    const r = o.down ? await (async () => {
-      const post = s.post;
-      s.post = async () => ({ status: 500, json: { ok: false, error: 'server_error' } });
-      const x = await page(t, s, { hash: link(s) });
-      s.post = post;
-      return x;
-    })() : q;
+    const { post } = s;
+    if (o.down) s.post = async () => ({ status: 500, json: { ok: false, error: 'server_error' } });
+    const r = o.down ? await page(t, s, { hash: link(s) }) : q;
     await r.pick(CONSULT_SERVICE_ID);
     assert.match(r.text('#ub-slots'), /Онлайн үзлэгийн захиалга түр ажиллахгүй байна/, JSON.stringify(o));
     assert.equal(r.slotLabels().length, 0);
@@ -747,6 +952,10 @@ test('горим унтраалттай / хуурамч түлхүүр: тай�
     assert.equal(r.posts.length, 0);
     await r.pick(OTHER);
     assert.equal(r.slotLabels().length, 4, 'бусад үйлчилгээ хэвээр');
+    if (!o.down) continue;
+    s.post = post;
+    await r.pick(CONSULT_SERVICE_ID);
+    assert.ok(r.$('#ub-email'), 'сервер сэргэсэн: дахин сонгоход өөрөө нээгдэнэ');
   }
 });
 

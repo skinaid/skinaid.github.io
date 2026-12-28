@@ -3,7 +3,8 @@
 // өөр хүний захиалгыг харах / засах боломжгүй, хариунд хувийн мэдээлэл ил гарахгүй. Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONSULT_MAX_BODY, CONSULT_ORIGIN, createConsultPublicHandler } from '../../api/_lib/consult/public-api.js';
+import { clientIp, createLimiter } from '../../api/_lib/consult/limit.js';
+import { CONSULT_MAX_BODY, CONSULT_ORIGIN, createConsultPublicHandler, OPEN_CACHE, START_MAX, START_WINDOW_MS } from '../../api/_lib/consult/public-api.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { customerToken } from '../../api/_lib/consult/tokens.js';
 import { bid, consultEnv, DAY, DOC1, GUEST, MIN, T0, TOKEN_KEY } from './_consult-env.mjs';
@@ -31,27 +32,88 @@ test('хамгаалалт: Origin → Content-Type → хэмжээ → JSON �
   assert.equal(outside(e), 0);
 });
 
-test('config: зөвхөн туршилтын холбоостой зочинд, «Туршилт» горимд; буруу түлхүүрт санд ч хүрэхгүй', async () => {
+test('config: «Туршилт» горимд зөвхөн туршилтын холбоостой зочинд, «Нээлттэй» бол бүгдэд; буруу түлхүүр UB Beauty, Google-д хүрэхгүй', async () => {
   const e = await consultEnv();
   const ok = await e.post({ action: 'config', key: e.key });
-  assert.deepEqual(ok.json, { ok: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev, forms: false });
+  assert.deepEqual(ok.json, { ok: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev, forms: false, test: true });
   const n = outside(e);
   for (const key of [undefined, null, '', 'x', e.key.slice(1), `${e.key}x`, 7, [e.key], {}]) {
     const r = await e.post({ action: 'config', key });
     assert.deepEqual([r.status, r.json.error], [403, 'closed'], String(key));
   }
-  assert.equal(outside(e), n, 'буруу түлхүүр: нэг ч гадны хүсэлтгүй');
+  assert.equal(outside(e), n, 'буруу түлхүүр: тохиргоо санах ойгоос, нэг ч гадны хүсэлтгүй');
   const off = await consultEnv({ settings: { mode: 'off' } });
   assert.deepEqual((await off.post({ action: 'config', key: off.key })).json, { ok: false, error: 'closed' });
-  // Санд «on» гэж бичигдсэн байсан ч нээгдэхгүй
-  const on = await consultEnv({ settings: { mode: 'on' } });
-  assert.equal((await on.post({ action: 'config', key: on.key })).json.error, 'closed');
-  assert.equal((await on.post({ action: 'config' })).json.error, 'closed');
-  // Сервер бэлэн биш (UB Beauty-ийн түлхүүр, эрх байхгүй) бол хаалттай — захиалга төлөөд урилгагүй үлдэхээс сэргийлнэ
+  // «Нээлттэй»: түлхүүргүй ч ижил тохиргоо, «туршилт» биш
+  const on = await consultEnv({ settings: { mode: 'on' }, photos: true });
+  for (const key of [undefined, '', 'x', on.key]) {
+    const r = await on.post({ action: 'config', key });
+    assert.deepEqual(r.json, { ok: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: on.rev, forms: true, test: false }, String(key));
+  }
+  // Сервер бэлэн биш (UB Beauty-ийн түлхүүр, эрх байхгүй): «хаалттай» биш «түр боломжгүй» — маягт хуучин журам руу шилжүүлэхгүй, утас харуулна
   const h = createConsultPublicHandler({ store: e.store, runner: e.runner, tokenKey: TOKEN_KEY, ready: () => false, now: e.now, log: () => {} });
-  assert.equal((await e.post({ action: 'config', key: e.key }, { handler: h })).json.error, 'closed');
+  for (const action of ['config', 'start']) assert.deepEqual([(await e.post({ action, key: e.key }, { handler: h })).status, (await e.post({ action, key: e.key }, { handler: h })).json.error], [503, 'busy'], action);
   const bare = createConsultPublicHandler({ store: e.store, runner: e.runner, tokenKey: '', ready: () => false, now: e.now, log: () => {} });
-  for (const action of ['config', 'start', 'status', 'fix-email']) assert.equal((await e.post({ action, key: e.key, id: ID, token: '1.x' }, { handler: bare })).status, 403, action);
+  for (const [action, want] of [['config', 503], ['start', 503], ['status', 403], ['fix-email', 403]]) assert.equal((await e.post({ action, key: e.key, id: ID, token: '1.x' }, { handler: bare })).status, want, action);
+});
+
+test('GET: бүх зочинд нээлттэй юу — CDN 1 минут хадгална; нээлттэй биш үед тохиргоо гарахгүй; алдаа, бэлэн бус үеийнхийг хадгалуулахгүй', async () => {
+  const get = async (e, handler = e.site) => {
+    const res = await handler(new Request('https://www.skinaid.mn/api/consult'));
+    return [res.status, res.headers.get('cache-control'), await res.json()];
+  };
+  const e = await consultEnv();
+  assert.deepEqual(await get(e), [200, OPEN_CACHE, { ok: true, open: false }]);
+  assert.match(OPEN_CACHE, /(^|, )max-age=0, s-maxage=60(,|$)/, 'хөтөч өөрөө хадгалахгүй');
+  e.setSettings({ mode: 'off' });
+  e.clock.t += 16_000;
+  assert.deepEqual((await get(e))[2], { ok: true, open: false });
+  e.setSettings({ mode: 'on' });
+  e.clock.t += 16_000;
+  assert.deepEqual((await get(e))[2], { ok: true, open: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev, forms: false, test: false });
+  assert.equal(e.fub.calls.length + e.g.calls.length, 0);
+  const off = createConsultPublicHandler({ store: e.store, runner: e.runner, tokenKey: TOKEN_KEY, ready: () => false, now: e.now, log: () => {} });
+  assert.deepEqual(await get(e, off), [503, 'no-store', { ok: false, error: 'busy' }]);
+  const logs = [];
+  const broken = createConsultPublicHandler({ store: { settings: async () => { throw new TypeError('hello@skinaid.mn'); } }, runner: e.runner, tokenKey: TOKEN_KEY, ready: () => true, now: e.now, log: (m) => logs.push(m) });
+  assert.deepEqual([await get(e, broken), logs], [[500, 'no-store', { ok: false, error: 'server_error' }], ['[consult] сайт: хүсэлт амжилтгүй (TypeError)']]);
+});
+
+test('«Нээлттэй»: түлхүүргүй бүртгэнэ, «туршилт» тэмдэггүй; нэг хаягаас хэт олон бүртгэх оролдлого UB Beauty-д хүрэхгүй, өөр хаягийнх хэвээр', async () => {
+  const e = await consultEnv({ settings: { mode: 'on' } });
+  const start = (id, ip) => e.post({ action: 'start', id, rev: e.rev, agree: true, ...GUEST }, { ip });
+  e.fub.book(ID);
+  assert.equal((await start(ID, '203.0.113.7')).json.ok, true);
+  assert.equal(e.doc(ID).test, false);
+  // Таамагласан дугаарууд
+  for (let i = 1; i < START_MAX; i += 1) assert.deepEqual([(await start(bid(500 + i), '203.0.113.7')).json.error], ['not_found']);
+  const n = e.fub.calls.length;
+  const stop = await start(bid(999), '203.0.113.7');
+  assert.deepEqual([stop.status, stop.json, e.fub.calls.length], [429, { ok: false, error: 'busy' }, n]);
+  e.fub.book(OTHER);
+  assert.equal((await start(OTHER, '198.51.100.4')).json.ok, true);
+  assert.equal((await start(ID, '203.0.113.7')).status, 429);
+  e.clock.t += START_WINDOW_MS;
+  assert.equal((await start(ID, '203.0.113.7')).json.ok, true, 'хугацаа өнгөрөхөд сэргэнэ');
+  // Горимыг хаасан: түлхүүргүй хүсэлт UB Beauty-д хүрэхгүй
+  e.setSettings({ mode: 'test' });
+  e.clock.t += 16_000;
+  const before = e.fub.calls.length;
+  assert.deepEqual([(await start(bid(3), '192.0.2.9')).json.error, e.fub.calls.length], ['closed', before]);
+});
+
+test('хязгаарлагч: хаягийн тоо хэтэрвэл хуучнаас нь мартана, санах ой өсөхгүй', () => {
+  let t = 0;
+  const l = createLimiter({ max: 2, windowMs: 1000, now: () => t, keys: 3 });
+  assert.deepEqual([l.take('a'), l.take('a'), l.take('a')], [true, true, false]);
+  t = 999;
+  assert.equal(l.take('a'), false);
+  t = 1000;
+  assert.equal(l.take('a'), true);
+  for (const k of ['b', 'c', 'd']) assert.equal(l.take(k), true);
+  assert.deepEqual([l.take('d'), l.take('d'), l.take('a'), l.take('a'), l.take('a')], [true, false, true, true, false], '«a» мартагдаж шинээр тоологдсон');
+  const from = (h) => clientIp(new Request('https://x.example', { headers: h }));
+  assert.deepEqual([from({ 'x-real-ip': ' 203.0.113.7 ' }), from({ 'x-forwarded-for': '198.51.100.4, 10.0.0.1' }), from({})], ['203.0.113.7', '198.51.100.4', '-']);
 });
 
 test('start: UB Beauty-тэй тулгаж бүртгэнэ; буруу өгөгдөл, өөр утас, өөр үйлчилгээ, цуцлагдсан, байхгүй захиалга, чагтлаагүй, хуучин мэдэгдэлд татгалзана', async () => {

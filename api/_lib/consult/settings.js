@@ -5,7 +5,7 @@
  * Горим:
  *   off  — шинэ бүртгэл авахгүй (сайт өмнөх хэвээр). Аль хэдийн бүртгэгдсэн үзлэгүүд үргэлжилнэ.
  *   test — ЗӨВХӨН туршилтын холбоостой зочинд (tokens.js testKey).
- *   on   — бүх зочинд. Энэ шатанд ХҮЛЭЭЖ АВАХГҮЙ (MODES): асуумж, хуулийн хариу, эзэмшигчийн «Нээх» үгийн дараах шатанд нээнэ.
+ *   on   — бүх зочинд. Анх нээхэд бүх холболт бэлэн (openingGaps хоосон) байх ёстой: visits-admin.js settingsSave.
  *
  * Мэдэгдлийн бичвэр өөрчлөгдвөл `rev` (бичвэрийн хэш) өөрчлөгдөнө: үйлчлүүлэгч ЯГ АЛЬ хувилбарыг уншиж чагталсныг захиалга бүрт
  * хадгална. Маягт бөглөж байх хооронд өөрчилсөн бол зочин өөрийн УНШСАН хувилбараа зөвшөөрсөн хэвээр (`noticeLog`), гэхдээ зөвхөн
@@ -15,7 +15,7 @@ import { cleanEmail } from '../../../assets/js/consult-rules.js';
 import { sha256hex } from './crypto.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE, oneLine } from './texts.js';
 
-export const MODES = Object.freeze(['off', 'test']);
+export const MODES = Object.freeze(['off', 'test', 'on']);
 export const DEFAULT_MIN_NOTICE_H = 3;
 export const MAX_MIN_NOTICE_H = 72;
 export const MAX_DOCTORS = 20;
@@ -60,6 +60,24 @@ export function readSettings(data) {
   };
 }
 
+/** Автомат шалгагч (5 минут тутам) ийм хугацаанд ажиллаагүй бол зогссон гэж үзнэ (admin/consult-lib.js-тэй ижил) */
+export const SWEEP_LATE_MS = 20 * 60_000;
+/**
+ * «Нээлттэй» болгоход дутуу зүйлс ([] = бэлэн). Аль нэг нь дутуу бол төлсөн үйлчлүүлэгч урилга, асуумжгүй, эсвэл эмч нь мэдээгүй үлдэнэ.
+ * @param {{ ub: boolean, forms: boolean, google: any, sweepAt: number, doctors: { id: string, name: string, email: string }[]|null }} s
+ *   doctors = UB Beauty-д онлайн үзлэг авдаг эмч нар, ХАДГАЛАХ хаягтайгаа (null = жагсаалт уншигдсангүй)
+ * @returns {('ub'|'forms'|'google'|'checker'|'doctors')[]}
+ */
+export function openingGaps(s, nowMs) {
+  const gaps = [];
+  if (!s.ub || !s.doctors) gaps.push('ub');
+  if (!s.google || s.google.connected !== true) gaps.push('google');
+  if (!s.forms) gaps.push('forms');
+  if (!(nowMs - s.sweepAt <= SWEEP_LATE_MS)) gaps.push('checker');
+  if (s.doctors && (!s.doctors.length || s.doctors.some((d) => !d.email))) gaps.push('doctors');
+  return gaps;
+}
+
 /** Эмчийн урилга очих хаяг ('' = тохируулаагүй) */
 export function doctorEmail(settings, doctorId) {
   const d = settings.doctors.find((x) => x.id === String(doctorId || '').toLowerCase());
@@ -79,7 +97,6 @@ export function noticesByRev(settings, rev, nowMs) {
  */
 export function cleanSettings(input, prev, meta) {
   const v = obj(input);
-  if (v.mode === 'on') return { error: 'not_yet', field: 'mode' };
   if (!MODES.includes(v.mode)) return { error: 'bad_settings', field: 'mode' };
   if (!Number.isInteger(v.minNoticeH) || v.minNoticeH < 0 || v.minNoticeH > MAX_MIN_NOTICE_H) return { error: 'bad_settings', field: 'minNoticeH' };
   if (typeof v.openMeet !== 'boolean') return { error: 'bad_settings', field: 'openMeet' };

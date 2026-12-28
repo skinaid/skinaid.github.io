@@ -20,7 +20,7 @@ export const ERR = {
   bad_emails: 'И-мэйл хаягаа шалгана уу (жишээ: ner@gmail.com).',
   not_found: 'Энэ бүртгэл алга — устсан байж болзошгүй. «Дахин ачаалах» дарж жагсаалтыг шинэчилнэ үү.',
   conflict: 'Тохиргоо таныг уншсанаас хойш өөрчлөгдсөн байна (өөр цонхноос, өөр хүн, эсвэл таны өмнөх хадгалалт хариу ирээгүй ч хадгалагдсан) — энэ удаагийнх хадгалагдсангүй. «Дахин ачаалах» дарж одоогийн утгыг хараад, шаардлагатай бол дахин засна уу.',
-  not_yet: 'Бүх үйлчлүүлэгчид нээх боломж дараагийн шатанд (хуулийн хариу ирж, эцсийн шалгалт дууссаны дараа) нэмэгдэнэ.',
+  not_open: 'Бүх үйлчлүүлэгчид нээхэд дутуу зүйл байна.',
   not_ready: 'Зургийн хадгалах сан холбогдоогүй тул асуумж ажиллахгүй байна — «1. Бэлтгэл» хэсгийг үзнэ үү.',
   bad_settings: 'Тохиргооны утга буруу байна. Тэмдэглэсэн талбарыг шалгана уу.',
   bad_email: 'И-мэйл хаяг буруу байна (жишээ: ner@gmail.com).',
@@ -485,6 +485,7 @@ export function sampleErrMsg(e) {
 }
 /** Тохиргоо хадгалах үеийн алдаа. Хариу ирээгүй бол хадгалагдсан БАЙЖ БОЛЗОШГҮЙ: шууд дахин дарвал «өөрчлөгдсөн байна» гэж гарна */
 export function settingsErrMsg(e) {
+  if (e && e.apiCode === 'not_open') return `${ERR.not_open} ${gapsText(e.body && e.body.missing)}`.trim();
   if (!maybeSent(e)) return errMsg(e);
   return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Тохиргоо хадгалагдсан эсэх тодорхойгүй — хуудасны дээд талын «Дахин ачаалах» дарж шалгана уу.`;
 }
@@ -524,6 +525,55 @@ export function readyRows(s, nowMs, when = () => '') {
     { ok: forms, label: 'Асуумж, зураг', note: forms ? 'ажиллаж байна' : 'идэвхгүй: зургийн хадгалах сан холбоогүй' },
     ...(stuck > 0 ? [{ ok: false, label: 'Устгал', note: `${stuck} үзлэгийн устгасан зураг эсвэл календарийн тэмдэглэл хараахан арилаагүй — систем дахин оролдож байгаа; нэг өдрөөс удвал хөгжүүлэгчид хэлнэ үү` }] : []),
   ];
+}
+/** «Нээлттэй» болгоход дутуу зүйл бүр → юу хийх вэ */
+export const GAP = {
+  ub: 'UB Beauty холбогдоогүй эсвэл одоогоор уншигдахгүй байна',
+  google: 'Google холбогдоогүй («Google холболт» хэсэгт холбоно)',
+  forms: 'асуумж, зургийн хадгалах сан холбогдоогүй («1. Бэлтгэл» хэсгийг үзнэ)',
+  checker: 'автомат шалгагч ажиллахгүй байна',
+  doctors: 'эмч нарын зарим нь (эсвэл бүгд) и-мэйлгүй байна',
+};
+export function gapsText(codes) {
+  const list = (Array.isArray(codes) ? codes : []).filter((c) => own(GAP, c)).map((c) => GAP[c]);
+  return list.length ? `Дутуу: ${list.join('; ')}.` : '';
+}
+/**
+ * Сервер (settings.js openingGaps) хадгалах үед яг ийм дүрмээр шалгана; энд хадгалахаас өмнө харуулна.
+ * @param s `settings-get`-ийн хариу  @param g Google-ийн төлөв (null = уншаагүй)  @param doctors маягт дээрх хаягтайгаа { email, gone }
+ */
+export function openGaps(s, g, doctors, nowMs) {
+  const live = (Array.isArray(doctors) ? doctors : []).filter((d) => d && !d.gone);
+  const known = Boolean(s.ready && s.ready.ub === true && !s.doctorsError);
+  return [
+    ...(known ? [] : ['ub']),
+    ...(g && g.connected === true ? [] : ['google']),
+    ...(s.ready && s.ready.forms === true ? [] : ['forms']),
+    ...(nowMs - Number((s.sweep && s.sweep.at) || 0) <= SWEEP_LATE_MS ? [] : ['checker']),
+    ...(known && (!live.length || live.some((d) => !d.email)) ? ['doctors'] : []),
+  ];
+}
+/** Горимын доорх мөр → [бичвэр, анхааруулга уу]. gaps = openGaps (Google-ийн төлөв уншигдаагүй бол null) */
+export function modeNote(mode, savedMode, gaps) {
+  if (mode === 'on') {
+    if (savedMode === 'on') return ['Бүх үйлчлүүлэгчид нээлттэй байна.', false];
+    if (!gaps) return ['', false];
+    return gaps.length ? [`Одоогоор нээх боломжгүй. ${gapsText(gaps)}`, true] : ['Холболт бүрэн. «Хадгалах» дарж, асуултад «Нээх» гэж хариулснаар сайтад гарна.', false];
+  }
+  return savedMode === 'on' ? ['Хадгалсны дараа шинэ үйлчлүүлэгчид онлайн үзлэгийг урилга, асуумжгүй хуучин журмаар захиална.', true] : ['', false];
+}
+/** Нээх, хаахыг баталгаажуулах цонх (null = асуухгүй) */
+export function modeDialog(mode, savedMode) {
+  if (mode === savedMode || (mode !== 'on' && savedMode !== 'on')) return null;
+  return mode === 'on' ? {
+    title: 'Онлайн үзлэгийг бүх үйлчлүүлэгчид нээх үү?',
+    body: 'Сайтад орсон хүн бүр шинэ маягтаар захиалж, төлбөрөө төлнө. Жинхэнэ үйлчлүүлэгчийн асуумж, зураг ирж эхэлнэ. Асуумжид эмчийн засвар орсон, хуульчийн хариу ирсэн эсэхийг эхлээд шалгаарай.',
+    confirm: 'Нээх', cancel: 'Болих',
+  } : {
+    title: 'Шинэ маягтыг хаах уу?',
+    body: 'Шинэ үйлчлүүлэгчид онлайн үзлэгийг урилга, асуумжгүй хуучин журмаар захиална. Онлайн үзлэг огт авахгүй бол UB Beauty-д үйлчилгээг нь хаагаарай. Бүртгэгдсэн үзлэгүүд хэвээр үргэлжилнэ.',
+    confirm: 'Хаах', cancel: 'Болих', danger: true,
+  };
 }
 /** Эмч нарын хаягийн тойм ('' = бүгд бүрэн) */
 export function doctorsNote(doctors) {

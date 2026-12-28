@@ -1,7 +1,7 @@
 /* ==========================================================================
    SKIN AID — booking-consult.js (ES module)
-   «Онлайн үзлэг»-ийн захиалгын нэмэлт хэсэг. booking.js үүнийг ЗӨВХӨН эрхтэй зочинд (туршилтын холбоос
-   /#onlain-uzleg=<түлхүүр>) ачаална — ердийн зочинд энэ файл татагдахгүй, /api/consult дуудагдахгүй.
+   «Онлайн үзлэг»-ийн захиалгын нэмэлт хэсэг. booking.js үүнийг ЗӨВХӨН туршилтын холбоостой (/#onlain-uzleg=<түлхүүр>), эсвэл
+   эмнэлэг бүх зочинд нээсэн үед ачаална — бусад үед энэ файл татагдахгүй.
 
    Юу нэмдэг вэ (захиалга үүсгэх, QPay нь booking.js-д хэвээр):
    - «Онлайн үзлэг авах» товч; овог заавал; и-мэйл (бичгийн алдааны сануулгатай); 2 нөхцөл + чагт.
@@ -57,7 +57,7 @@ export function createConsult(h) {
   const node = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const call7600 = `<a href="${h.tel}">${h.phone}</a>`;
 
-  let cfg = null;               // серверийн тохиргоо: { notices: { refund, reschedule }, rev, minNoticeH, forms (асуумж, зураг авна) }
+  let cfg = null;               // серверийн тохиргоо: { notices: { refund, reschedule }, rev, minNoticeH, forms (асуумж, зураг авна), test }
   let problem = '';             // 'closed' = холбоос хүчингүй / горим унтраалттай, 'down' = тохиргоо ачаалагдсангүй
   let on = false;               // онлайн үзлэг сонгогдсон
   let visit = null;             // бүртгэгдсэн захиалга: { id, token, email, notices }
@@ -75,7 +75,7 @@ export function createConsult(h) {
 
   /* ---------- Маягтын нэмэлт талбарууд ---------- */
   const box = node(`<div class="ub__online" role="group" aria-label="Онлайн үзлэг">
-      <p><strong>Онлайн үзлэг</strong><span class="ub__tag">Туршилт</span></p>
+      <p><strong>Онлайн үзлэг</strong><span class="ub__tag" data-cs-test>Туршилт</span></p>
       <p data-cs-about></p>
       <button type="button" class="btn btn--outline btn--sm" data-cs-pick>Онлайн үзлэг авах</button>
       <p class="ub__hint" data-cs-test>Туршилтын горим: энэ хэсэг зөвхөн туршилтын холбоосоор орсон хүнд харагдана. Төлбөр жинхэнэ.</p>
@@ -103,22 +103,27 @@ export function createConsult(h) {
   /** Серверийн тохиргоог (шинээр) уншина. @returns {Promise<''|'closed'|'down'>} '' = бэлэн */
   async function open() {
     try {
-      const c = await call({ action: 'config', key: h.key });
-      cfg = { notices: c.notices, rev: c.rev, minNoticeH: c.minNoticeH, forms: c.forms === true };
-      terms.querySelector('[data-cs-notices]').innerHTML = noticesHtml(cfg.notices);
-      problem = '';
+      use(await call({ action: 'config', key: h.key }));
     } catch (e) {
       problem = e.code === 'closed' ? 'closed' : 'down';
     }
     return problem;
   }
+  /** @param c серверийн тохиргоо: `config`-ийн хариу, эсвэл бүх зочинд нээлттэй үед booking.js-ийн асуусан хариу */
+  function use(c) {
+    cfg = { notices: c.notices, rev: c.rev, minNoticeH: c.minNoticeH, forms: c.forms === true, test: c.test !== false };
+    terms.querySelector('[data-cs-notices]').innerHTML = noticesHtml(cfg.notices);
+    for (const x of box.querySelectorAll('[data-cs-test]')) x.hidden = !cfg.test;
+    problem = '';
+  }
 
   /** Үйлчилгээний жагсаалт бэлэн болсны дараа: маягтын дээд талын хайрцаг */
   function mount(services) {
     const body = form.querySelector('.ub__body');
-    const listed = services.some((s) => isConsultService(s.id));
+    const listed = services.find((s) => isConsultService(s.id));
     if (told) told.remove();
-    if (ready() && listed) { body.prepend(box); about(); return; }
+    if (ready() && listed) { body.prepend(box); about(listed); return; }
+    if (!h.key) return;                        // ердийн зочинд: үйлчилгээг сонгоход нь л хэлнэ
     const text = problem === 'closed' ? 'Онлайн үзлэгийн туршилтын холбоос идэвхгүй байна. Админ → Онлайн үзлэг → Тохиргоо хэсгээс «Туршилт» горимыг асааж, холбоосыг шинээр хуулна уу.'
       : problem === 'down' ? 'Онлайн үзлэгийн захиалга түр ажиллахгүй байна. Хуудсаа дахин ачаална уу.'
         : cfg ? 'UB Beauty-д «Онлайн үзлэг» үйлчилгээ одоогоор онлайн захиалгад нээлттэй биш байна.' : '';
@@ -205,7 +210,7 @@ export function createConsult(h) {
   async function start(body) {
     for (let i = 0; ; i += 1) {
       try {
-        return { token: (await call({ ...body, rev: cfg.rev })).token };
+        return { token: (await call(body)).token };
       } catch (e) {
         if (!TEMPORARY.has(e.code) || i >= START_RETRY_MS.length) return { error: e.code };
         await sleep(START_RETRY_MS[i]);
@@ -222,10 +227,11 @@ export function createConsult(h) {
   /**
    * UB Beauty-д үүссэн захиалгыг манай серверт бүртгэнэ.
    * @param who илгээх агшны { phone, ...person() }
+   * @param rev үйлчлүүлэгчийн уншиж зөвшөөрсөн нөхцөлийн хувилбар
    * @returns {Promise<'ok'|'gone'|'left'>} 'ok' биш бол booking.js QR ХАРУУЛАХГҮЙ (цаг нь хугацаагаараа чөлөөлөгдөнө)
    */
-  async function register(b, who) {
-    const body = { action: 'start', key: h.key, id: b.id, ...who, agree: true };
+  async function register(b, who, rev) {
+    const body = { action: 'start', key: h.key, id: b.id, ...who, agree: true, rev };
     for (;;) {
       const r = await start(body);
       if (r.token) {
@@ -240,6 +246,7 @@ export function createConsult(h) {
       let again;
       if (r.error === 'reload' && !changed) {
         again = await ask(`<strong>Нөхцөл шинэчлэгдсэн байна. Уншаад үргэлжлүүлнэ үү.</strong><ul class="ub__notices ub__next">${noticesHtml(cfg.notices)}</ul>`, 'Уншлаа, зөвшөөрч байна');
+        body.rev = cfg.rev;                              // сая харуулж, зөвшөөрүүлсэн бичвэр
       } else if (TEMPORARY.has(r.error) || changed === 'down') {
         again = await ask('<strong>Захиалгыг бүртгэж чадсангүй.</strong><p>Төлбөр төлөгдөөгүй, цаг тань түр хадгалагдаж байна. Интернэт холболтоо шалгаад «Дахин оролдох» дарна уу.</p>', 'Дахин оролдох');
       } else {
@@ -460,6 +467,6 @@ export function createConsult(h) {
 
   return {
     open, mount, select, slotOk, check, confirmEmail, person, emailRefused, register, owns, saved, resume, payHtml, doneHtml, paint, watch, leave, ready,
-    on: () => on, agreed: () => agree.checked,
+    use, on: () => on, agreed: () => agree.checked, rev: () => cfg.rev, shut: () => problem === 'closed',
   };
 }

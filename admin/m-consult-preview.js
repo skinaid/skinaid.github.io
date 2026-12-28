@@ -6,7 +6,7 @@
 import { $, $$, session } from './core.js?v=2c361933';
 import { api } from './consult-api.js?v=ee2d04c4';
 import { refocus } from './consult-tools.js?v=fee8ad50';
-import { errMsg } from './consult-lib.js?v=5a605f77';
+import { errMsg } from './consult-lib.js?v=d133c5b2';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),

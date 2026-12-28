@@ -3,7 +3,8 @@
  * `{ status, body }` буцаана). Үйлдлүүд:
  *   · settings-get   — тохиргоо, хувилбар (`stamp`), UB Beauty дахь эмч нар, туршилтын холбоос, автомат шалгагчийн сүүлийн ажиллагаа,
  *                      арилгаж чадаагүй үлдэгдлийн тоо (`stuck`).
- *   · settings-save  — `{ settings, stamp }`: уншсан хувилбар хэвээр бол л хадгална, үгүй бол `conflict`.
+ *   · settings-save  — `{ settings, stamp }`: уншсан хувилбар хэвээр бол л хадгална, үгүй бол `conflict`. «Нээлттэй» болгоход холболт, эмчийн
+ *                      хаягийг ТЭР ДОР НЬ шалгана: дутуу бол юу ч хадгалахгүй, `not_open` + `missing` (settings.js openingGaps).
  *   · visits         — `{ when: 'ahead'|'past' }`: жагсаалт (и-мэйл, утасгүй).
  *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, урилга ба хоёр захидлын байдал. УТАСНЫ ДУГААР манай санд байхгүй тул UB Beauty-ээс ТЭР
  *                      ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
@@ -21,7 +22,7 @@ import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules
 import { uuid } from './crypto.js';
 import { canRemove, flagsOf, inviteCurrent, LETTERS, letterState, letterView, NOTES, readConsult, resendPlan, schedule } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
-import { cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS } from './settings.js';
+import { cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { formUrl, testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -40,13 +41,13 @@ const STUCK_LIMIT = 20;
 /** Туршилтын холбоос: `#`-ийн дараах хэсэг сервер, статистик руу явдаггүй. Хөтчид: assets/js/booking.js */
 export const TEST_LINK = 'https://www.skinaid.mn/#onlain-uzleg=';
 
-const STATUS = { not_found: 404, closed: 409, busy: 409, too_many: 429, too_soon: 429, not_ready: 503 };
+const STATUS = { not_found: 404, closed: 409, busy: 409, not_open: 409, too_many: 429, too_soon: 429, not_ready: 503 };
 const ok = (body) => ({ status: 200, body: { ok: true, ...body } });
 const no = (error, more = {}, status = STATUS[error] ?? 400) => ({ status, body: { ok: false, error, ...more } });
 
 /**
  * @param {{ store: any, runner: any, ub: { configured(): boolean, read(id: string): Promise<any>, doctors(serviceId: string): Promise<any> },
- *   tokenKey: string, cronReady: () => boolean, formsReady: () => boolean, now?: () => number }} deps
+ *   google: { status(): Promise<any> }, tokenKey: string, cronReady: () => boolean, formsReady: () => boolean, now?: () => number }} deps
  */
 export function createVisitsAdmin(deps) {
   const { store, runner, ub, tokenKey } = deps;
@@ -101,12 +102,26 @@ export function createVisitsAdmin(deps) {
     });
   }
 
+  /** Энэ тохиргоогоор бүх үйлчлүүлэгчид нээхэд юу дутуу вэ */
+  async function gaps(settings) {
+    const [sweep, google, list] = await Promise.all([store.sweepInfo(), deps.google.status(), ub.configured() ? ub.doctors(CONSULT_SERVICE_ID) : { error: 'key' }]);
+    return openingGaps({
+      ub: ub.configured(), forms: deps.formsReady(), google, sweepAt: Number.isSafeInteger(sweep.at) ? sweep.at : 0,
+      doctors: Array.isArray(list.doctors) ? list.doctors.map((d) => ({ ...d, email: doctorEmail(settings, d.id) })) : null,
+    }, now());
+  }
+
   async function settingsSave(body, admin) {
     if (typeof body.stamp !== 'string') return no('bad_request');
     const cur = await store.settingsDoc();
     if (cur.stamp !== body.stamp) return no('conflict', {}, 409);
     const r = cleanSettings(body.settings, cur.settings, { nowMs: now(), by: admin.email });
     if (r.error) return no(r.error, { field: r.field });
+    // Аль хэдийн нээлттэй бол шалгахгүй: Google түр тасарсан үед ч бичвэр, хаягийг засах боломжтой байх ёстой
+    if (r.data.mode === 'on' && cur.settings.mode !== 'on') {
+      const missing = await gaps(r.data);
+      if (missing.length) return no('not_open', { field: 'mode', missing });
+    }
     try {
       await store.saveSettings(r.data, cur.stamp);
     } catch (e) {
