@@ -13,7 +13,7 @@ import {
   addresses, dayMark, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, noteLines, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult,
   visitErrMsg, visitsMeta,
 } from './consult-lib.js?v=5a605f77';
-import { telHref } from './lib.js?v=380592c0';
+import { telHref } from './lib.js?v=ed36d419';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
 /** Эмчийн хуудас (online.js): `#`-ийн дараа үзлэгийн дугаар */

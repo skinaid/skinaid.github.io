@@ -6,7 +6,8 @@
    ========================================================================== */
 import { $, esc, msOf } from './core.js?v=2c361933';
 import { ICON } from './ui.js?v=c5fa361e';
-import { dashRows, dashStats, niceScale, weekday, DASH_STATES, DASH_PERIODS, PAY_KINDS } from './bk-dash-lib.js?v=eb1310c1';
+import { dayKey, liveErrorText, relTime, telHref } from './lib.js?v=ed36d419';
+import { dashRows, dashStats, niceScale, weekday, addDays, payJourney, DASH_STATES, DASH_PERIODS, PAY_KINDS } from './bk-dash-lib.js?v=bba10707';
 
 const SERIES = [
   { key: 'online', name: 'Онлайн', color: '#8752ef' },
@@ -20,6 +21,9 @@ const STATE_ORDER = ['confirmed', 'pending', 'expired', 'cancelled', 'unknown'];
 // Төлбөрийн бүлгийн өнгө (төлөвийн өнгөтэй уялдана: төлсөн = ногоон, анхаарах = шар, алдсан = хүрэн/саарал)
 const PAY_FILL = { paid: '#23845a', refund: '#e0a83a', refunded: '#d6cfe0', waiting: '#f0d9a8', expired: '#a9583f', unpaid: '#b9b2c2', free: '#9ccbb3' };
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
+const OS_CALENDAR = 'https://os.ubbeauty.mn/clinic/appointments?view=day&date=';
+const CASES = 8;         // эргэн холбогдох жагсаалтын анх харагдах мөр
+const DAY_TTL = 60000;   // өнөөдрийн ирцийг дахин уншуулах доод зай
 const STORE = 'skinaid:bk-dash';
 const LOAD_MAX = 100;   // нэг товшилтоор UB Beauty-ээс уншуулах дээд тоо (сервер 25-аар хуваана)
 
@@ -30,6 +34,11 @@ const money = (n) => `${nf(n)}₮`;
 
 let root = null, body = null, tip = null;
 let onLoadStatus = () => {};
+let onLoadDay = async () => ({ error: 'no_server' });
+let day = '';            // «Өдрөөр» картын өдөр ('' = өнөөдөр)
+const dayStats = new Map();   // өдөр → { at, loading, web, other | error } (зөвхөн тоо)
+const dayTried = new Set();   // төлвийг нь нэг удаа автоматаар уншуулсан өдрүүд
+let allCases = false;
 // Утсан дээр жагсаалт гол ажил — анхдагчаар хураасан (сонголтыг санана)
 let pref = { days: 30, open: !(window.matchMedia && matchMedia('(max-width: 600px)').matches) };
 let input = null;        // сүүлд ирсэн өгөгдөл
@@ -54,10 +63,11 @@ const card = (key, title, extra = '', size = '') => `
   </section>`;
 const legend = (items) => `<ul class="bk-legend" aria-hidden="true">${items.map((s) => `<li><span class="bk-key" style="background:${s.color}"></span>${esc(s.name)}</li>`).join('')}</ul>`;
 
-export function initDash({ onLoadStatus: cb } = {}) {
+export function initDash({ onLoadStatus: cb, onLoadDay: dayCb } = {}) {
   root = $('#bkDash');
   if (!root) return;
   onLoadStatus = cb || onLoadStatus;
+  onLoadDay = dayCb || onLoadDay;
   root.innerHTML = `
     <div class="bk-dash__head">
       <h2 id="bkDashH">Тойм <small id="bkDashScope"></small></h2>
@@ -70,8 +80,14 @@ export function initDash({ onLoadStatus: cb } = {}) {
     <div class="bk-dash__body" id="bkDashBody"${pref.open ? '' : ' hidden'}>
       <div class="bk-kpis" id="bkKpis"></div>
       <div class="bk-dash__grid">
+        ${card('day', 'Өдрөөр', `<div class="bk-daynav" role="group" aria-label="Өдөр сонгох">
+          <button type="button" class="btn-icon" data-day="-1" aria-label="Өмнөх өдөр">${ICON.chevron}</button>
+          <strong data-daylabel aria-live="polite"></strong>
+          <button type="button" class="btn-icon" data-day="1" aria-label="Дараах өдөр">${ICON.chevron}</button>
+          <button type="button" class="chip" data-day="0">Өнөөдөр</button></div>`, 'full')}
         ${card('daily', 'Ирсэн захиалга', legend(SERIES), 'wide')}
         ${card('status', 'Төлөв')}
+        ${card('unpaid', 'Төлбөр төлж чадаагүй хүмүүс', '', 'full')}
         ${card('pay', 'Төлбөр', '', 'full')}
         ${card('upcoming', 'Ирэх 14 хоногийн цаг')}
         ${card('services', 'Үйлчилгээгээр')}
@@ -103,7 +119,18 @@ export function initDash({ onLoadStatus: cb } = {}) {
       if (pref.open) draw();
       return;
     }
-    if (e.target.closest('[data-act="dash-load"]')) startLoad();
+    if (e.target.closest('[data-act="dash-load"]')) { startLoad(); return; }
+    const nav = e.target.closest('[data-day]');
+    if (nav) {
+      const today = dayKey(Date.now());
+      const next = nav.dataset.day === '0' ? today : addDays(day || today, Number(nav.dataset.day));
+      if (next > addDays(today, 90) || next < addDays(today, -365)) return;
+      day = next === today ? '' : next;
+      draw();
+      return;
+    }
+    if (e.target.closest('[data-act="day-reload"]')) { loadDay(day || dayKey(Date.now()), true); return; }
+    if (e.target.closest('[data-act="cases-all"]')) { allCases = !allCases; draw(); const b = $('[data-act="cases-all"]', root); if (b) b.focus({ preventScroll: true }); }
   });
   // Хулганы заагчаар баганын утга (гараар: хүснэгт sr-only, тэнхлэг, шошго)
   root.addEventListener('pointermove', (e) => {
@@ -130,6 +157,20 @@ function startLoad() {
   Promise.resolve(onLoadStatus([...loadingIds])).catch(() => {}).finally(() => { loadingIds = null; draw(); });
 }
 
+/** Тухайн өдрийн ирцийн тоог UB Beauty-ээс уншина (амжилттай хариуг санах ойд; алдааг зөвхөн товчоор давтана) */
+function loadDay(d, force = false) {
+  const cur = dayStats.get(d);
+  if (cur && (cur.loading || (!force && (cur.error || d !== dayKey(Date.now()) || Date.now() - cur.at < DAY_TTL)))) return;
+  const mine = { ...(cur || {}), loading: true };
+  dayStats.set(d, mine);
+  Promise.resolve(onLoadDay(d)).catch((e) => ({ error: (e && e.message) || 'ub' })).then((r) => {
+    if (dayStats.get(d) !== mine) return;   // энэ хооронд гарсан
+    dayStats.set(d, { ...(r || { error: 'ub' }), at: Date.now() });
+    draw();
+  });
+  if (force) draw();
+}
+
 /** m-bookings.js: snapshot, амьд төлөв ирэх бүрд (нэг frame-д нэг удаа зурна) */
 export function paintDash(data) {
   input = data;
@@ -138,6 +179,7 @@ export function paintDash(data) {
 }
 export function resetDash() {
   input = null; stats = null; loadingIds = null; autoLoaded = false;
+  day = ''; allCases = false; dayStats.clear(); dayTried.clear();
   if (frame) { cancelAnimationFrame(frame); frame = 0; }
   hideTip();
   if (!root) return;
@@ -166,9 +208,11 @@ function draw() {
   if (!pref.open) return;   // хураасан үед график зурахгүй, автоматаар уншихгүй (дэлгэхэд)
   if (!autoLoaded && stats.unknownIds.length && !loadingIds) { autoLoaded = true; startLoad(); return; }   // startLoad дахин зурна
   lastW = body.clientWidth || lastW;
+  drawDay();
   drawKpis(stats);
   drawDaily(stats);
   drawStatus(stats);
+  drawUnpaid(stats);
   drawPay(stats);
   drawUpcoming(stats);
   drawRanked('services', stats.services, `${stats.days} хоногт`);
@@ -191,7 +235,7 @@ function drawKpis(s) {
     ['Баталгаажсан', nf(s.confirmed), `<span class="bk-kpi__sub">${s.total ? `Ирсэн ${nf(s.total)}-аас ${pct(s.confirmed / s.total)}${unread}` : '—'}</span>`, per],
     ['Орсон төлбөр', money(s.received), `<span class="bk-kpi__sub">${nf(s.receivedN)} захиалга онлайнаар төлсөн${loadingIds ? ' · уншиж байна…' : ''}</span>`, per],
     ['Ирэх 7 хоногийн цаг', nf(s.next7), `<span class="bk-kpi__sub">Өнөөдөр ${nf(s.upcoming[0].count)} · цуцлагдсан, төлөөгүйг тоолоогүй</span>`, ''],
-    ['Цуцалсан', s.cancelRate === null ? '—' : pct(s.cancelRate), `<span class="bk-kpi__sub">${s.known ? `Төлөв мэдэгдэх ${nf(s.known)}-аас ${nf(s.status.cancelled)} · үүнээс гадна төлөөгүй ${nf(s.status.expired)} (${pct(s.expiredRate)})` : 'Төлөв уншсан захиалга алга'}</span>`, per],
+    ['Төлбөр төлөөгүй', s.expiredRate === null ? '—' : pct(s.expiredRate), `<span class="bk-kpi__sub">${s.known ? `Төлөв мэдэгдэх ${nf(s.known)} захиалгын ${nf(s.status.expired)} · жинхэнэ цуцлалт ${nf(s.status.cancelled)}` : 'Төлөв уншсан захиалга алга'}</span>`, per],
   ];
   $('#bkKpis', root).innerHTML = tiles.map(([label, value, sub, scope]) => `
     <div class="bk-kpi"><span class="bk-kpi__label">${label}${scope ? ` <em>· ${scope}</em>` : ''}</span><strong class="bk-kpi__value">${value}</strong>${sub}</div>`).join('');
@@ -294,13 +338,95 @@ function drawStatus(s) {
   el.innerHTML = `
     <div class="bk-seg" role="img" aria-label="${esc(`Төлөв: ${aria}`)}">${blocks}</div>
     <ul class="bk-states">${STATE_ORDER.map((k) => `<li><span class="bk-key" style="background:${STATE_FILL[k]}"></span><span>${DASH_STATES[k]}</span><strong>${nf(s.status[k])}</strong></li>`).join('')}</ul>
-    ${s.known ? `<p class="bk-card__foot">Төлөв мэдэгдэх ${nf(s.known)} захиалгын ${pct(s.expiredRate)} нь төлбөрөө төлөөгүй (хугацаа дуусаж автоматаар цуцлагдсан), ${pct(s.cancelRate)} нь цуцалсан.</p>` : ''}
+    ${s.known ? `<p class="bk-card__foot">Төлөв мэдэгдэх ${nf(s.known)} захиалгын ${pct(s.expiredRate)} нь төлбөр ороогүй тул автоматаар цуцлагдсан, ${pct(s.cancelRate)} нь жинхэнэ цуцлалт.</p>` : ''}
     ${ids ? `<p class="bk-card__foot">Онлайн ${nf(ids)} захиалгын төлвийг UB Beauty-ээс хараахан уншаагүй (өнгөрсөн цагийн захиалгыг автоматаар уншдаггүй).</p>
       <button type="button" class="btn btn--outline btn--sm" data-act="dash-load"${busy ? ' aria-disabled="true"' : ''}>${busy ? 'Уншиж байна…' : `Төлвийг уншуулах (${nf(Math.min(ids, LOAD_MAX))})`}</button>` : ''}`;
   el._tip = (i) => {
     const k = parts[i];
     return { title: DASH_STATES[k], rows: [{ name: `${pct(s.status[k] / total)} · ${s.days} хоногт`, color: STATE_FILL[k], value: s.status[k] }], total: null };
   };
+}
+
+/** Нэг өдөр: тэр өдөр сайтаар ОРЖ ИРСЭН захиалга (үүссэн өдрөөр) ба тэр өдөр ҮЗҮҮЛЭХ цагуудын ирц (UB Beauty OS-ийн тоо) */
+function drawDay() {
+  const today = dayKey(Date.now());
+  const d = day || today;
+  const el = $('[data-chart="day"]', root);
+  $('[data-daylabel]', root).textContent = `${md(d)} ${weekday(d)}`;
+  const toToday = $('.bk-daynav [data-day="0"]', root);
+  toToday.setAttribute('aria-pressed', String(d === today));
+  loadDay(d);
+  const j = payJourney(input.bookings, input.getLive, msOf, { from: d, to: d });
+  if (j.unread && !loadingIds && !dayTried.has(d)) {
+    dayTried.add(d);
+    const ids = input.bookings.filter((b) => b.ubId && dayKey(msOf(b.createdAt) || 0) === d && !input.getLive(b.ubId)).map((b) => b.ubId);
+    if (ids.length) Promise.resolve(onLoadStatus(ids.slice(0, LOAD_MAX))).catch(() => {}).finally(() => draw());
+  }
+  const total = j.attempts + j.unread;
+  const paid = j.attempts - j.unpaid - j.pending - j.cancelled;
+  const line = (label, n, note = '') => `<li><span>${label}${note ? `<small>${note}</small>` : ''}</span><strong>${nf(n)}</strong></li>`;
+  const oldest = input.bookings.reduce((m, b) => Math.min(m, msOf(b.createdAt) || Infinity), Infinity);
+  const short = input.capped && d <= dayKey(oldest);
+  const made = d > today ? '<p class="bk-empty">Энэ өдөр хараахан болоогүй.</p>'
+    : short ? '<p class="bk-empty">Энэ өдрийн захиалга бүрэн ачаалагдаагүй — доорх «Цааш ачаалах»-аар нэмнэ үү.</p>'
+      : `<p class="bk-day__big"><strong>${nf(total)}</strong> онлайн захиалга${j.people ? ` · ${nf(j.people)} хүн` : ''}</p>
+      ${total ? `<ul class="bk-day__list">
+        ${line('Баталгаажсан', paid)}
+        ${j.pending ? line('Төлбөр хүлээж буй', j.pending) : ''}
+        ${line('Төлбөр төлөөгүй', j.unpaid, j.unpaid ? `${nf(j.recovered)} хүн дараа нь захиалгаа баталгаажуулсан · ${nf(j.lost)} хүн алдагдсан` : '')}
+        ${j.cancelled ? line('Цуцалсан', j.cancelled) : ''}
+        ${j.unread ? line('Төлөв уншаагүй', j.unread) : ''}</ul>` : ''}`;
+  const s = dayStats.get(d);
+  let visit;
+  if (s && s.web) {
+    const came = (x) => x.checked_in + x.in_progress + x.completed;
+    const all = (x) => came(x) + x.waiting + x.scheduled + x.no_show + x.cancelled + x.unpaid;
+    const cols = [['Ирсэн', came], ['Ирэх ёстой', (x) => x.waiting + x.scheduled], ['Ирээгүй', (x) => x.no_show], ['Цуцалсан', (x) => x.cancelled], ['Төлөөгүй', (x) => x.unpaid], ['Бүгд', all]];
+    const tr = (label, f) => `<tr><th scope="row">${label}</th>${cols.map(([, g]) => `<td>${nf(f(g))}</td>`).join('')}</tr>`;
+    const seen = came(s.web) + s.web.no_show;
+    visit = `<div class="bk-day__scroll"><table class="bk-pay__tbl bk-day__tbl"><caption class="sr-only">${esc(d)}-нд үзүүлэх цагуудын ирц</caption>
+        <thead><tr><th scope="col">Суваг</th>${cols.map(([l]) => `<th scope="col">${l}</th>`).join('')}</tr></thead>
+        <tbody>${tr('Сайтаар', (g) => g(s.web))}${tr('Ресепшн, бусад', (g) => g(s.other))}${tr('Нийт', (g) => g(s.web) + g(s.other))}</tbody></table></div>
+      <p class="bk-card__foot">${seen ? `Сайтаар баталгаажсан цагийн ${pct(came(s.web) / seen)} нь ирсэн (${nf(came(s.web))}/${nf(seen)}). ` : ''}«Нэмэлт» үйлчилгээ тусдаа тоологдоно. UB Beauty-ийн «Цуцалсан» = энд «Цуцалсан» + «Төлөөгүй».</p>`;
+  } else if (s && s.error) visit = `<p class="bk-empty">${esc(liveErrorText(s.error))}</p>`;
+  else visit = '<p class="bk-empty">UB Beauty-ээс уншиж байна…</p>';
+  el._tip = null;
+  const act = el.contains(document.activeElement) ? document.activeElement.dataset.act || '' : '';
+  el.innerHTML = `<div class="bk-day">
+      <div><h4>Энэ өдөр сайтаар орж ирсэн</h4>${made}</div>
+      <div><h4>Энэ өдөр үзүүлэх цаг <small>(хэзээ захиалснаас үл хамаарна)</small></h4>${visit}
+        <div class="bk-day__act"><button type="button" class="btn btn--ghost btn--sm" data-act="day-reload"${s && s.loading ? ' aria-disabled="true"' : ''}>${s && s.loading ? 'Уншиж байна…' : 'Шинэчлэх'}</button>
+        <a class="btn btn--outline btn--sm" href="${OS_CALENDAR}${d}" target="_blank" rel="noopener">UB Beauty хуанли нээх</a></div></div>
+    </div>`;
+  if (act) $(`[data-act="${act}"]`, el)?.focus({ preventScroll: true });
+}
+
+/** Төлбөр төлж чадаагүй: хүнээр, ямар дүн / цагт алдагддаг, хэнтэй эргэн холбогдох */
+function drawUnpaid(s) {
+  const el = $('[data-chart="unpaid"]', root);
+  const j = payJourney(input.bookings, input.getLive, msOf, { from: s.start, to: s.today });
+  const failed = j.recovered + j.waiting + j.lost;
+  $('[data-sub="unpaid"]', root).textContent = `${s.days} хоногт · ижил утастай захиалгыг нэг хүнээр тооцов${j.unread ? ` · төлөв уншаагүй ${nf(j.unread)} ороогүй` : ''}`;
+  el._tip = null;
+  if (!failed) { el.innerHTML = '<p class="bk-empty">Төлбөр дутуу үлдсэн хүн алга.</p>'; return; }
+  const rate = (title, list) => `<div><h4>${title}</h4><ul class="bk-bars">${list.filter((x) => x.n).map((x) => `
+      <li><span class="bk-bars__name">${x.label}</span><span class="bk-bars__val">${pct(x.paid / x.n)} <small>${nf(x.paid)}/${nf(x.n)}</small></span>
+        <span class="bk-bars__track" aria-hidden="true"><span class="bk-bars__bar" style="width:${Math.max(1.5, (x.paid / x.n) * 100).toFixed(1)}%;background:${PAY_FILL.paid}"></span></span></li>`).join('')}</ul></div>`;
+  const shown = allCases ? j.cases : j.cases.slice(0, CASES);
+  const rows = shown.map((c) => {
+    const l = input.getLive(c.ubId) || {};   // нэр, утас зөвхөн санах ойгоос, зурах мөчид
+    return `<li><span class="bk-case__who"><strong>${esc(l.name || 'Нэргүй')}</strong><small>${esc(c.service)} · сонгосон цаг ${esc(c.slot.slice(5))}${c.amount ? ` · ${money(c.amount)}` : ''}</small></span>
+      <span class="bk-case__when">${esc(relTime(c.ms))}${c.tries > 1 ? `<small>${nf(c.tries)} удаа оролдсон</small>` : ''}</span>
+      ${l.phone ? `<a class="btn btn--outline btn--sm" href="${telHref(l.phone)}" aria-label="${esc(l.name || 'Үйлчлүүлэгч')} руу залгах (${esc(l.phone)})">${ICON.phone} ${esc(l.phone)}</a>` : ''}</li>`;
+  }).join('');
+  const act = el.contains(document.activeElement);
+  el.innerHTML = `<p class="bk-unpaid__sum"><strong>${nf(failed)}</strong> хүн төлбөр төлөх алхамд гацсан: <strong>${nf(j.recovered)}</strong> нь дахин захиалж баталгаажуулсан, <strong>${nf(j.lost)}</strong> нь алдагдсан${j.lostSum ? ` (${money(j.lostSum)})` : ''}${j.waiting ? `, ${nf(j.waiting)} нь одоо төлж байна` : ''}.</p>
+    ${j.sameSlot ? `<p class="bk-card__foot">${nf(j.sameSlot)} хүн <strong>яг ижил үйлчилгээ, цагаа</strong> дахин захиалсан — бодлоо өөрчлөөгүй, хугацаандаа төлж амжаагүй шинж.</p>` : ''}
+    <div class="bk-unpaid">${rate('Төлөлтийн хувь — дүнгээр', j.bands)}${rate('Төлөлтийн хувь — захиалсан цагаар', j.hours)}</div>
+    ${j.lost ? `<h4>Эргэн холбогдох хүмүүс <small>(төлөөгүй, дараа нь ч сайтаар захиалга баталгаажуулаагүй)</small></h4><ul class="bk-cases">${rows}</ul>
+    ${j.cases.length > CASES ? `<button type="button" class="btn btn--ghost btn--sm" data-act="cases-all" aria-expanded="${allCases}">${allCases ? 'Цөөлөх' : `Бүгдийг харах (${nf(j.cases.length)})`}</button>` : ''}
+    <p class="bk-card__foot">Утсаар эсвэл ресепшнээр цаг авсан эсэх нь энд харагдахгүй — залгахаасаа өмнө UB Beauty-д шалгана уу.</p>` : ''}`;
+  if (act) $('[data-act="cases-all"]', el)?.focus({ preventScroll: true });
 }
 
 /** Төлбөр: орсон мөнгө + бүлэг бүрийн тоо, дүн (нимгэн зурвас = дүнгийн хувь) */
@@ -317,7 +443,7 @@ function drawPay(s) {
   const row = (key, label, n, amount, note = '') => `<tr><th scope="row"><div class="bk-pay__k"><span class="bk-key" style="background:${key ? PAY_FILL[key] : 'transparent'}"></span><span>${label}${note ? `<small>${note}</small>` : ''}</span></div></th><td>${nf(n)}</td><td>${amount}</td></tr>`;
   const notes = {
     refund: `Мөнгө орсон — буцаан олгох эсэхийг <a href="${OS_BOOKINGS}" target="_blank" rel="noopener">UB Beauty OS</a>-д шалгана уу`,
-    expired: 'Цаг аваад төлбөрийн хугацаанд төлөөгүй — эргэн холбогдвол буцааж авах боломжтой',
+    expired: 'Захиалгын тоогоор — нэг хүн хэд хэдэн удаа оролдсон байж болно (дээрх хэсэгт хүнээр)',
     free: 'Онлайн урьдчилгаагүй — төлбөрийг эмнэлэгт',
   };
   const rows = kinds.map((k) => row(k, PAY_KINDS[k], s.pay[k].n, k === 'free' ? '—' : money(s.pay[k].sum), notes[k] || '')).join('')

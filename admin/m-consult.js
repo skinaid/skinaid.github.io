@@ -15,7 +15,7 @@ import {
 } from './consult-lib.js?v=5a605f77';
 import * as preview from './m-consult-preview.js?v=dab8a87c';
 import * as settings from './m-consult-settings.js?v=6f3b30a1';
-import * as visits from './m-consult-visits.js?v=b4d29d3c';
+import * as visits from './m-consult-visits.js?v=bdce4f7a';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';

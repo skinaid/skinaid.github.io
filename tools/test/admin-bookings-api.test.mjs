@@ -338,3 +338,24 @@ test('entry (api/admin-bookings.js): GET → 405; POST хамгаалалтта�
   assert.equal(p.status, 403);
   assert.deepEqual(await p.json(), { ok: false, error: 'origin' });
 });
+
+test('өдрийн ирц (`day`): нэвтрэлт шаардана, огноо шалгана, зөвхөн тоо буцаана; endpoint алга / буруу хэлбэр = тогтмол код', async () => {
+  const zero = { waiting: 0, scheduled: 0, checked_in: 0, in_progress: 0, completed: 0, no_show: 0, cancelled: 0, unpaid: 0 };
+  let reply = () => Response.json({ date: '2026-12-28', web: { ...zero, completed: 5, name: 'Нэр' }, other: { ...zero, no_show: 6 }, extra: 1 });
+  const urls = [];
+  const s = setup({ fetchImpl: async (url, init) => { urls.push([String(url), init.method]); return reply(); } });
+  const ask = (day, over = {}) => s.call([], { ...over, body: { day } });
+  const r = await ask('2026-12-28');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { ok: true, day: '2026-12-28', stats: { web: { ...zero, completed: 5 }, other: { ...zero, no_show: 6 } } });
+  assert.deepEqual(urls, [[`${FAKE_UB_BASE}/attendance?date=2026-12-28`, 'GET']]);
+  for (const bad of ['2026-02-30', '2026-12-28&x=1', '', 5, null]) assert.deepEqual((await ask(bad)).json, { ok: false, error: 'bad_day' });
+  assert.equal((await ask('2026-12-28', { headers: { Authorization: null } })).status, 401);
+  assert.equal(urls.length, 1, 'буруу хүсэлт UB Beauty руу явсан');
+  reply = () => new Response('<html>', { status: 404 });
+  assert.deepEqual((await ask('2026-12-28')).json.stats, { error: 'not_supported' });
+  reply = () => Response.json({ date: '2026-12-28', web: zero });
+  assert.deepEqual((await ask('2026-12-28')).json.stats, { error: 'ub' });
+  reply = () => Response.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 });
+  assert.deepEqual((await ask('2026-12-28')).json.stats, { error: 'rate' });
+});
