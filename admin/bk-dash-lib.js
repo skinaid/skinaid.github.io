@@ -186,24 +186,41 @@ export function ranked(rows, field, top = 6) {
  * @param {{ days?: number, now?: number, capped?: boolean }} opt
  *   capped: ачаалсан мөр хязгаартаа хүрсэн (хуучин захиалга ачаалаагүй байж болно)
  */
-export function dashStats(rows, { days = 30, now = Date.now(), capped = false } = {}) {
+/** 'YYYY-MM' ± n сар */
+export function addMonths(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+}
+export const monthEnd = (month) => addDays(`${addMonths(month, 1)}-01`, -1);
+export const monthName = (month) => `${Number(month.slice(5))}-р сар`;
+
+/**
+ * `month` ('YYYY-MM') өгвөл хуанлийн тэр сар (дуусаагүй бол өнөөдөр хүртэл), үгүй бол сүүлийн `days` хоног.
+ * Сарын өмнөх хугацаа = өмнөх сар; сар дуусаагүй бол өмнөх сарын мөн тооны эхний өдрүүд.
+ */
+export function dashStats(rows, { days: want = 30, month = '', now = Date.now(), capped = false } = {}) {
   const today = dayKey(now);
-  const start = addDays(today, -(days - 1));
-  const prevStart = addDays(start, -days);
-  const prevEnd = addDays(start, -1);
+  const partial = Boolean(month) && today < monthEnd(month);
+  const start = month ? `${month}-01` : addDays(today, -(want - 1));
+  const end = month && !partial ? monthEnd(month) : today;
+  const days = month ? Number(end.slice(8)) : want;
+  const prevMonth = month ? addMonths(month, -1) : '';
+  const prevStart = month ? `${prevMonth}-01` : addDays(start, -days);
+  const prevLast = month ? monthEnd(prevMonth) : addDays(start, -1);
+  const prevEnd = partial && addDays(prevStart, days - 1) < prevLast ? addDays(prevStart, days - 1) : prevLast;
   const dated = rows.filter((r) => r.createdDay);
   const oldest = dated.reduce((m, r) => (r.createdDay < m ? r.createdDay : m), today);
   // Хязгаарт хүрсэн бол ачаалсан хамгийн хуучин өдөр (тэр өдөр ч дутуу байж болно) хугацааны эхнээс хойш байвал дутуу
   const covers = (from) => !capped || oldest < from;
-  const period = dated.filter((r) => r.createdDay >= start && r.createdDay <= today);
+  const period = dated.filter((r) => r.createdDay >= start && r.createdDay <= end);
   const prev = dated.filter((r) => r.createdDay >= prevStart && r.createdDay <= prevEnd);
 
   // Ирсэн захиалга: ≤ 31 хоногт өдрөөр, түүнээс урт бол 7 хоногоор (сүүлийнх нь өнөөдрөөр дуусна)
   const step = days > 31 ? 7 : 1;
   const buckets = [];
-  for (let end = today; end >= start; end = addDays(end, -step)) {
-    const from = step === 1 ? end : (addDays(end, -(step - 1)) < start ? start : addDays(end, -(step - 1)));
-    buckets.unshift({ from, to: end, online: 0, web: 0 });
+  for (let to = end; to >= start; to = addDays(to, -step)) {
+    const from = step === 1 ? to : (addDays(to, -(step - 1)) < start ? start : addDays(to, -(step - 1)));
+    buckets.unshift({ from, to, online: 0, web: 0 });
   }
   for (const r of period) {
     const bk = buckets.find((x) => r.createdDay >= x.from && r.createdDay <= x.to);
@@ -231,7 +248,10 @@ export function dashStats(rows, { days = 30, now = Date.now(), capped = false } 
   }
   const confirmed = status.confirmed;
   return {
-    today, start, days, step,
+    today, start, end, days, step, month,
+    // Хугацааны нэр: «30 хоногт» / «12-р сард»; өмнөх нь «өмнөх 30 хоногт» / «11-р сарын эхний 28 хоногт»
+    per: month ? `${monthName(month)}д` : `${days} хоногт`,
+    prevPer: month ? (partial ? `${monthName(prevMonth)}ын эхний ${days} хоногт` : `${monthName(prevMonth)}д`) : `өмнөх ${days} хоногт`,
     complete: covers(start),
     total: period.length,
     online: period.filter((r) => r.online).length,

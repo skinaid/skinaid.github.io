@@ -4,7 +4,7 @@
  * цаг, үйлчлүүлэгчийн нэр, утсыг эмнэлгийн admin-д ХАРУУЛАХ зорилготой.
  *
  * Хил хязгаар (tools/test/messenger-architecture.test.mjs, admin-bookings-api.test.mjs):
- *   · ЗӨВХӨН `GET /bookings/{id}` ба `GET /attendance?date=` (өдрийн ирцийн ТОО, нэр-утасгүй) — захиалга үүсгэхгүй, өөрчлөхгүй, төлбөр шалгахгүй (QPay руу хүсэлт явуулахгүй).
+ *   · ЗӨВХӨН `GET /bookings/{id}` ба `GET /attendance?date=|month=` (ирцийн ТОО, нэр-утасгүй) — захиалга үүсгэхгүй, өөрчлөхгүй, төлбөр шалгахгүй (QPay руу хүсэлт явуулахгүй).
  *   · Юу ч ХАДГАЛАХГҮЙ, юу ч ЛОГЛОХГҮЙ: store.js / firestore-ийн бичилт / outbound-ийг импортлохгүй. Нэр, утас зөвхөн
  *     admin-ий хөтөч рүү буцах хариунд (no-store) — эзэмшигчийн шийдвэр 2026-12-03: «хадгалахгүй, UB Beauty-ээс уншина».
  *   · Энэ файлыг ЗӨВХӨН api/admin-bookings.js импортолно. Messenger AI-ийн зам (webhook, pipeline, агент, engine,
@@ -74,7 +74,7 @@ export function createUbBookingReader(deps = {}) {
   const timeoutMs = deps.timeoutMs ?? UB_READ_TIMEOUT_MS;
 
   /** Нэг GET: `{ status, json }` эсвэл тогтмол алдааны код `{ error }` (404-ийг дуудагч өөрөө тайлна) */
-  async function get(path) {
+  async function get(path, ms = timeoutMs) {
     const cfg = ubSyncConfig(env);
     if (!cfg.key) return { error: 'key' };
     let res;
@@ -83,7 +83,7 @@ export function createUbBookingReader(deps = {}) {
         method: 'GET',
         headers: { 'X-Api-Key': cfg.key, Accept: 'application/json' },
         cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(ms),
       });
     } catch {
       return { error: 'network' };
@@ -133,6 +133,28 @@ export function createUbBookingReader(deps = {}) {
       const web = counts(obj(r.json)?.web);
       const other = counts(obj(r.json)?.other);
       return web && other && obj(r.json).date === day ? { web, other } : { error: 'ub' };
+    },
+
+    /**
+     * Сарын ирц: нийт `web`, `other` ба `days` (өдөр → { web, other }). Нэг хүсэлт — өдөр бүр дуудахгүй.
+     * @param {string} month YYYY-MM
+     */
+    async readMonth(month) {
+      if (typeof month !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) return { error: 'ub' };
+      const r = await get(`/attendance?month=${month}`, timeoutMs * 2);
+      if (r.error) return { error: r.error };
+      if (r.status === 404) return { error: 'not_supported' };
+      const j = obj(r.json);
+      const web = counts(j?.web);
+      const other = counts(j?.other);
+      if (!web || !other || j.month !== month || !Array.isArray(j.days) || j.days.length > 31) return { error: 'ub' };
+      const days = {};
+      for (const x of j.days) {
+        const d = { web: counts(obj(x)?.web), other: counts(obj(x)?.other) };
+        if (!d.web || !d.other || typeof x.date !== 'string' || !YMD_RE.test(x.date) || !x.date.startsWith(month)) return { error: 'ub' };
+        days[x.date] = d;
+      }
+      return { web, other, days };
     },
   };
 }

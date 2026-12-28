@@ -1250,6 +1250,16 @@ html.navsheet-open { overflow: hidden; }
 .bk-daynav [data-day="-1"] svg { transform: rotate(90deg); }
 .bk-daynav [data-day="1"] svg { transform: rotate(-90deg); }
 .bk-daynav .chip[aria-pressed="true"] { background: var(--purple); border-color: var(--purple); color: #fff; }
+.bk-daynav [data-month="-1"] svg { transform: rotate(90deg); }
+.bk-daynav [data-month="1"] svg { transform: rotate(-90deg); }
+.bk-daynav [aria-disabled="true"] { opacity: .35; }
+.bk-daynav input[type="date"] { min-height: 32px; padding: 4px 8px; border: 1px solid var(--bo-line); border-radius: 8px; background: #fff; color: var(--bo-text); font: inherit; }
+.bk-monthnav { margin-left: 0; }
+.bk-monthnav strong { min-width: 132px; }
+.bk-monthnav[hidden], .bk-monthcard[hidden] { display: none; }
+.bk-monthcard { display: contents; }
+.bk-monthcard .bk-day__scroll { margin-top: 12px; }
+.bk-monthchart h4 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 16px 0 4px; }
 .bk-day { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 16px 32px; }
 .bk-day > div { min-width: 0; }
 .bk-day__big { font-size: 13px; color: var(--bo-text-2); }
@@ -1297,7 +1307,7 @@ html.navsheet-open { overflow: hidden; }
   .bk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bk-pay { grid-template-columns: minmax(0, 1fr); }
   .bk-day, .bk-unpaid { grid-template-columns: minmax(0, 1fr); }
-  .bk-daynav { margin-left: 0; }
+  .bk-daynav { margin-left: 0; flex-wrap: wrap; }
   .bk-day__tbl { min-width: 460px; }
 }
 @container (max-width: 560px) {

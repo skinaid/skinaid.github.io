@@ -359,3 +359,21 @@ test('өдрийн ирц (`day`): нэвтрэлт шаардана, огноо
   reply = () => Response.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 });
   assert.deepEqual((await ask('2026-12-28')).json.stats, { error: 'rate' });
 });
+
+test('сарын ирц (`month`): нэг хүсэлт, өдөр бүрийн тоо; буруу сар, хэлбэр = код; нэвтрэлтгүй бол UB руу явахгүй', async () => {
+  const zero = { waiting: 0, scheduled: 0, checked_in: 0, in_progress: 0, completed: 0, no_show: 0, cancelled: 0, unpaid: 0 };
+  const good = { month: '2026-12', web: { ...zero, completed: 2 }, other: zero, days: [{ date: '2026-12-01', web: { ...zero, completed: 2, phone: 'x' }, other: zero }] };
+  let body = good;
+  const urls = [];
+  const s = setup({ fetchImpl: async (url) => { urls.push(String(url)); return Response.json(body); } });
+  const ask = (month, over = {}) => s.call([], { ...over, body: { month } });
+  assert.deepEqual((await ask('2026-12')).json, { ok: true, month: '2026-12', stats: { web: { ...zero, completed: 2 }, other: zero, days: { '2026-12-01': { web: { ...zero, completed: 2 }, other: zero } } } });
+  assert.deepEqual(urls, [`${FAKE_UB_BASE}/attendance?month=2026-12`]);
+  for (const bad of ['2026-13', '2026-1', '2026-12-01', '', null, 12]) assert.deepEqual((await ask(bad)).json, { ok: false, error: 'bad_month' });
+  assert.equal((await ask('2026-12', { headers: { Authorization: null } })).status, 401);
+  assert.equal(urls.length, 1);
+  for (const broken of [{ ...good, month: '2026-11' }, { ...good, days: [{ date: '2026-11-01', web: zero, other: zero }] }, { ...good, days: null }]) {
+    body = broken;
+    assert.deepEqual((await ask('2026-12')).json.stats, { error: 'ub' });
+  }
+});

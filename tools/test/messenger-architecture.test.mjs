@@ -271,7 +271,7 @@ test('архитектур (admin захиалгын амьд төлөв): ун�
   const importers = (target) => API.filter((f) => localImports(f).includes(target));
   const r = src[UB_READER];
   // Уншигч: хоёр л зам (захиалга, өдрийн ирцийн тоо), нэг л арга (GET) — үүсгэх, өөрчлөх, төлбөр шалгах хүсэлтгүй
-  assert.deepEqual([...r.matchAll(/\bget\(`([^`]*)`\)/g)].map((m) => m[1]), ['/bookings/${id}', '/attendance?date=${day}']);
+  assert.deepEqual([...r.matchAll(/\bget\(`([^`]*)`/g)].map((m) => m[1]), ['/bookings/${id}', '/attendance?date=${day}', '/attendance?month=${month}']);
   assert.deepEqual([...r.matchAll(/`(\/bookings[^`'"]*)`\)/g)].map((m) => m[1]), ['/bookings/${id}']);
   assert.deepEqual([...r.matchAll(/method:\s*['"`](\w+)['"`]/g)].map((m) => m[1]), ['GET']);
   assert.ok(!/POST|PUT|PATCH|DELETE|Idempotency|\bbody\s*:/.test(r), 'уншигч бичих хүсэлт явуулахгүй');
