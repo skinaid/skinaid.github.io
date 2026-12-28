@@ -234,8 +234,10 @@ test('бүртгэлгүй: өөрчлөлтгүй бол санд бичихг�
   const n = writes();
   await e.pass(REREAD_MS - 5 * MIN);
   assert.equal(writes(), n);
-  e.hooks.beforeUb = async () => { e.hooks.beforeUb = null; await e.unlinked.drop([bid(1)]); };
+  // Захиалгыг нь УНШИЖ байх агшинд (жагсаалтаа аль хэдийн уншсан): ажиллагааны эхний UB Beauty хүсэлт нь түлхүүрийн шалгалт (checkUb)
+  e.hooks.beforeUb = async (url) => { if (!url.includes('/bookings/')) return; e.hooks.beforeUb = null; await e.unlinked.drop([bid(1)]); };
   await e.pass(5 * MIN);
+  assert.equal(e.hooks.beforeUb, null);
   assert.deepEqual([await ids(e), writes(), e.logs], [[bid(2), bid(3), bid(4)], n + 2, []], 'шалгагчийн бичилт хүчингүй болж, дараагийн ажиллагаанд үлдэнэ — алдаа биш');
   await Promise.all([e.unlinked.drop([bid(2)]), e.unlinked.drop([bid(3)])]);
   assert.deepEqual(await ids(e), [bid(4)]);
