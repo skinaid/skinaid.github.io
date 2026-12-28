@@ -285,6 +285,11 @@ test('«Үзлэг хийсэн»: эхлэхээс 30 минутын өмнөө
   assert.equal(r.json.visit.doneAt, at);
   r = await e.see(DOC1_MAIL, 'done', { id: ID, on: false });
   assert.equal(r.json.visit.doneAt, 0);
+  // «Хийсэн» гэж тэмдэглэсний дараа UB Beauty-д өөр өдөр рүү зөөсөн: шинэ цагийн үзлэг хараахан болоогүй
+  await e.see(DOC1_MAIL, 'done', { id: ID, on: true });
+  const { startMs } = e.fub.rows.get(ID);
+  const move = async (ms) => { e.fub.set(ID, { startMs: startMs + ms, endMs: startMs + ms + 20 * MIN }); await e.pass(30 * MIN); return e.doc(ID).doneAt > 0; };
+  assert.deepEqual([await move(10 * MIN), await move(48 * HOUR)], [true, false]);
 });
 
 // ── Нэвтрэлт: жинхэнэ шалгагч (deps.verifyIdToken өгөөгүй) ───────────────────

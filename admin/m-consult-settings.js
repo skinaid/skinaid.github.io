@@ -8,7 +8,7 @@ import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
 import { attachCounters, captureFocus, clearErrors, clearFieldError, dialog, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, row, when } from './consult-tools.js?v=fee8ad50';
-import { doctorsNote, doctorState, errMsg, MODE_NOW, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=e822b8b2';
+import { doctorsNote, doctorState, errMsg, MODE_NOW, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=fd192b21';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
 const form = $('#csSettingsForm');

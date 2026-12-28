@@ -9,7 +9,7 @@ import {
 } from '../../api/_lib/consult/flow.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { createConsultStore } from '../../api/_lib/consult/store.js';
-import { createConsultCron, GOOGLE_CHECK_MS, JOBS_UNTIL_MS, PARK_MS, RETRY_MS } from '../../api/_lib/consult/sweep.js';
+import { createConsultCron, GOOGLE_CHECK_MS, JOBS_UNTIL_MS, PARK_MS, RETRY_MS, START_UNTIL_MS } from '../../api/_lib/consult/sweep.js';
 import { createConsultRuntime } from '../../api/_lib/consult/wiring.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
 import { bid, consultEnv, CRON_SECRET, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0, TOKEN_KEY, UB_KEY } from './_consult-env.mjs';
@@ -824,6 +824,9 @@ test('«Холбоостой хүн шууд орно» үед хаягаа за
   for (const m of a.g.mails) { const text = a.g.mailParts(m.mime)['text/plain']; assert.ok(text.includes(inv.meet) && !text.includes(a.room), m.to); }
   await a.pass(2 * HOUR);
   assert.deepEqual([a.g.invitations.length, a.g.mails.length, a.doc(ID).inv.gen], [2, 2, 2], 'нэг засварт нэг удаа');
+  a.fub.set(ID, { startMs: VISIT_AT + DAY, endMs: VISIT_AT + DAY + 20 * MIN });
+  await a.pass(20 * MIN);
+  assert.deepEqual([a.doc(ID).startMs, a.doc(ID).inv.gen, a.doc(ID).inv.meet], [VISIT_AT + DAY, 2, inv.meet], 'дараа нь цаг шилжихэд өрөө дахин солигдохгүй');
   // Хуучныг цуцалсны дараа Google хариу өгөөгүй: түрээс дуусмагц үргэлжилнэ, урилга давхардахгүй
   const b = await start({ openMeet: true });
   b.g.failNext.push({ match: (u, init) => init.method === 'POST' && u.includes('/events'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
@@ -975,6 +978,28 @@ test('шалгагчийн нэмэлт ажлууд: нэгнийх нь алд
   assert.deepEqual([r.status, ran, saved.length, logs], [200, ['one', { day: 5 }], 1, ['[consult] шалгагч: one амжилтгүй (TypeError)']]);
   await cron({ slow: async () => { ran.push('slow'); t += JOBS_UNTIL_MS; }, later: async () => { ran.push('later'); } });
   assert.equal(ran.at(-1), 'slow');
+});
+
+test('шалгагч: хугацаа тулбал шинэ үзлэг эхлүүлэхгүй (функц дундуураа тасрахгүй), үлдсэн тоо бүртгэлд', async () => {
+  let t = T0;
+  const saved = [];
+  const step = START_UNTIL_MS / 10;
+  const res = await createConsultCron({
+    store: { due: async (limit) => Array.from({ length: limit }, (_, i) => bid(i + 1)), sweepInfo: async () => ({}), saveSweep: async (x) => { saved.push(x); }, park: async () => {} },
+    runner: { advance: async () => { t += step; } }, google: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: () => {},
+  })(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
+  assert.deepEqual([await res.json(), saved[0].left], [{ ok: true, due: 40, done: 10, failed: 0, left: 30 }, 30]);
+});
+
+test('Google-ийн холболт тасарсныг шалгагч цаг тутам ШИНЭ token авч мэднэ: санах ойд хүчинтэй token байсан ч', async () => {
+  const e = await consultEnv();
+  await e.sweep();
+  e.clock.t += GOOGLE_CHECK_MS - 5 * MIN;
+  await e.google.getAccessToken({ fresh: true });
+  e.g.revokeAll(SENDER);
+  e.clock.t += 5 * MIN;
+  await e.sweep();
+  assert.equal(e.ffs.read('consult_settings/sweep').google, 'reconnect_invalid_grant');
 });
 
 test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл CONSULT_TOKEN_KEY алга болсон ч автомат шалгагч (устгал, анхааруулга) ажиллана; сангийн эрхгүй бол үгүй', async () => {

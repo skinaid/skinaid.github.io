@@ -173,6 +173,7 @@ test('зургийн сан унасан: хариулт, жагсаалт тэ�
   await e.pass(3 * DAY, HOUR);
   e.photos.state.fail = new Error('visits/нууц');
   assert.deepEqual((await act(e, 'visit-erase', { id: ID, how: 'all' })).body, { ok: true, how: 'all', left: ['photos'] });
+  assert.deepEqual([...await e.store.known([ID, bid(9)])], [ID], 'устгасан үзлэгийг «бүртгэлгүй» гэж дахин гаргахгүй');
   bare(e);
   await e.pass(3 * HOUR, 5 * MIN);
   assert.deepEqual([e.photos.files.size, (await act(e, 'settings-get')).body.stuck], [2, 1]);

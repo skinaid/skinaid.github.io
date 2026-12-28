@@ -197,9 +197,9 @@ export async function consultEnv(o = {}) {
     return r.json.token;
   };
   /** Бүртгүүлээгүй захиалга: UB Beauty-д орж төлөгдсөн, сайтын хуулбар нь л үлдсэн (unlinked.js) */
-  e.stray = (id, booking = {}, { service = 'Онлайн үзлэг', at = clock.t } = {}) => {
+  e.stray = (id, booking = {}, { service = 'Онлайн үзлэг', at = clock.t, source = 'ub' } = {}) => {
     e.fub.book(id, { status: 'confirmed', pay: 'paid', ...booking });
-    ffs.seed(`bookings/ub_${id}`, { source: 'ub', status: 'new', ubId: id, service, date: '2027-01-12', time: '10:00', doctor: DOC1.name, createdAt: new Date(at) }, encodeFields);
+    ffs.seed(`bookings/ub_${id}`, { source, status: 'new', ubId: id, service, date: '2027-01-12', time: '10:00', doctor: DOC1.name, createdAt: new Date(at) }, encodeFields);
     return id;
   };
   e.status = async (id, token, o2) => (await e.post({ action: 'status', id, token }, o2)).json;

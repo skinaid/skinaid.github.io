@@ -44,12 +44,16 @@ test('бүртгэлгүй: төлөгдсөн онлайн захиалга 20 
   e.stray(bid(5), { startMs: T0 + 3 * DAY, status: 'pending_payment', pay: 'pending' });
   e.stray(bid(6), { startMs: T0 + 2 * DAY }, { service: 'Арьсны үзлэг' });
   e.stray(bid(7), { startMs: T0 - 10 * MIN });                                               // тулгах үед цаг нь аль хэдийн өнгөрсөн
+  e.stray(bid(8), { startMs: T0 + 2 * DAY }, { source: 'site' });                            // сайтын холбоо барих маягт
   await e.pass(WAIT_MS - 5 * MIN);
   assert.deepEqual([await ids(e), readsOf(e, bid(2))], [[], 0], 'төлбөр, бүртгэл нь замдаа байж болно');
-  await e.pass(10 * MIN);
+  await e.pass(5 * MIN);
+  assert.deepEqual(await ids(e), [bid(2)], 'бүртгэлтэй нь нэг ч удаа гарч ирэхгүй: ажилтанд худал мэдэгдэх байсан');
+  await e.pass(5 * MIN);
   assert.deepEqual(await ids(e), [bid(2)]);
   assert.deepEqual(readUnlinked(doc(e)).list, [{ id: bid(2), startMs: T0 + 2 * DAY, endMs: T0 + 2 * DAY + 20 * MIN, doctor: DOC1.name, at: readUnlinked(doc(e)).list[0].at, told: false }]);
-  assert.deepEqual([readsOf(e, bid(6)), doc(e).todo], [0, [bid(5)]], 'онлайн гэсэн нэргүйг UB Beauty-ээс асуухгүй; төлбөр хүлээж буй нь дараа дахин');
+  assert.deepEqual([readsOf(e, bid(6)), readsOf(e, bid(8)), doc(e).todo], [0, 0, [bid(5)]], 'онлайн гэсэн нэргүйг UB Beauty-ээс асуухгүй; төлбөр хүлээж буй нь дараа дахин');
+  assert.equal((await e.store.copies(0, T0, 1))[0].at, T0 + 1, 'сангийн цаг микросекундтэй: сүүлчийн хуулбар дараагийн удаа дахин орж ирэхгүй');
   for (const s of ['Болд', GUEST.phone, '@']) assert.ok(!JSON.stringify(doc(e)).includes(s), s);
   // Хувийн мэдээлэлтэй холбоо барих маягт ижил цуглуулгад байдаг: сангаас зөвхөн дөрвөн талбар уншина
   const query = e.ffs.calls.find((c) => c.url.endsWith(':runQuery') && c.body.structuredQuery.from[0].collectionId === 'bookings').body.structuredQuery;
@@ -93,27 +97,45 @@ test('бүртгэлгүй: UB Beauty-д зөөсөн, цуцалсан, өөр 
 
 test('бүртгэлгүй: UB Beauty түр уншигдаагүй нь алдагдахгүй, байнга алдаа өгдөг нэг нь бусдын ээлжийг эзлэхгүй; олон хуулбарыг хэсэгчилж, нэгийг ч алгасахгүй', async () => {
   const e = await open();
-  const bad = bid(500);
-  for (let n = 1; n <= READS + 3; n += 1) e.stray(n === 1 ? bad : bid(n), { startMs: T0 + 2 * DAY + n * HOUR });
-  e.hooks.beforeUb = async (url) => { if (url.endsWith(bad)) throw new TypeError('fetch failed'); };
-  await e.pass(WAIT_MS + 5 * MIN);
-  assert.equal(readsOf(e, bid(2)), 1);
+  const bad = Array.from({ length: READS }, (_, i) => bid(500 + i));
+  const good = [bid(2), bid(3)];
+  for (const [i, id] of [...bad, ...good].entries()) e.stray(id, { startMs: T0 + 2 * DAY + i * HOUR }, { at: T0 - MIN + i });
+  e.hooks.beforeUb = async (url) => { if (bad.some((id) => url.endsWith(id))) throw new TypeError('fetch failed'); };
+  await e.pass(WAIT_MS);
+  assert.deepEqual([await ids(e), readsOf(e, good[0]), doc(e).todo.length], [[], 0, READS + 2], `нэг ажиллагаанд UB Beauty-ээс ≤ ${READS} уншина`);
   await e.pass(5 * MIN);
-  assert.deepEqual(new Set(await ids(e)), new Set(Array.from({ length: READS + 2 }, (_, i) => bid(i + 2))));
-  assert.deepEqual(doc(e).todo, [bad]);
+  assert.deepEqual([await ids(e), new Set(doc(e).todo)], [good, new Set(bad)]);
   e.hooks.beforeUb = null;
   await e.pass(5 * MIN);
-  assert.ok((await ids(e)).includes(bad));
+  assert.deepEqual(await ids(e), [...bad, ...good]);
 
   // 100-аас олон хуулбар нэг дор (модулийг анх нээхэд хуучин бүх захиалгыг тулгана): хэсэг хэсгээр, бүгдийг
   const f = await consultEnv({ photos: true, settings: { mode: 'on' } });
   const total = COPIES + 30;
   for (let i = 0; i < total; i += 1) f.stray(bid(1_000 + i), { startMs: T0 + 3 * DAY }, { service: i % 40 ? 'Арьсны үзлэг' : 'Онлайн үзлэг', at: T0 - DAY + i * MIN });
   f.stray(bid(1), { startMs: T0 + 3 * DAY }, { at: T0 - LOOK_BACK_MS - HOUR });                 // хэтэрхий хуучин
+  f.stray(bid(2), { startMs: T0 + 3 * DAY }, { at: T0 - LOOK_BACK_MS + HOUR });
   await f.sweep();
   assert.ok(doc(f).seen < T0 - WAIT_MS, 'үлдсэнийг дараагийн ажиллагаа үргэлжлүүлнэ');
   await f.pass(5 * MIN);
-  assert.deepEqual(await ids(f), [0, 40, 80, 120].map((i) => bid(1_000 + i)));
+  assert.deepEqual(await ids(f), [bid(2), ...[0, 40, 80, 120].map((i) => bid(1_000 + i))]);
+});
+
+test('бүртгэлгүй: өөрчлөлтгүй бол санд бичихгүй; шалгагч уншиж БАЙХ агшинд ажилтны хассан нь буцаж гарч ирэхгүй; хоёр ажилтан зэрэг хассан нь хоёулаа тусна', async () => {
+  const e = await open();
+  for (const n of [1, 2, 3, 4]) e.stray(bid(n), { startMs: T0 + n * DAY });
+  await e.pass(WAIT_MS);
+  const writes = () => e.ffs.calls.filter((c) => c.url.endsWith(':commit') && JSON.stringify(c.body).includes(UNLINKED_DOC)).length;
+  const n = writes();
+  await e.pass(REREAD_MS - 5 * MIN);
+  assert.equal(writes(), n);
+  e.hooks.beforeUb = async () => { e.hooks.beforeUb = null; await e.unlinked.drop([bid(1)]); };
+  await e.pass(5 * MIN);
+  assert.deepEqual([await ids(e), writes(), e.logs], [[bid(2), bid(3), bid(4)], n + 2, []], 'шалгагчийн бичилт хүчингүй болж, дараагийн ажиллагаанд үлдэнэ — алдаа биш');
+  await Promise.all([e.unlinked.drop([bid(2)]), e.unlinked.drop([bid(3)])]);
+  assert.deepEqual(await ids(e), [bid(4)]);
+  await e.pass(HOUR);
+  assert.deepEqual(await ids(e), [bid(4)]);
 });
 
 test('бүртгэлгүй: «Туршилт» горимд ажиллахгүй (ердийн зочид хуучин журмаар захиалдаг); нээхэд өмнөх, цаг нь болоогүй захиалгууд гарч ирнэ; юу ч байхгүй үед санд бичихгүй', async () => {
@@ -133,7 +155,7 @@ test('бүртгэлгүй: «Туршилт» горимд ажиллахгүй
 
 test('бүртгэлгүйг бүртгэх: утсаар асуусан и-мэйлээр урилга, асуумж ердийнхөөрөө явна; нэр UB Beauty-ээс; хоёр ажилтан зэрэг дарсан ч нэг урилга; буруу үед юу ч үүсэхгүй', async () => {
   const e = await open();
-  for (const [n, hours] of [[1, 48], [2, 50], [3, 1], [4, 52]]) e.stray(bid(n), { startMs: T0 + hours * HOUR });
+  for (const [n, hours] of [[1, 48], [2, 50], [3, 1], [4, 52], [5, 54]]) e.stray(bid(n), { startMs: T0 + hours * HOUR });
   await e.pass(30 * MIN);
   const adopt = async (n, email = 'shine@example.org') => { const r = await act(e, { action: 'unlinked-adopt', id: bid(n), email }); return [r.status, r.body.error ?? r.body.visit.invite]; };
   assert.deepEqual(await adopt(1, 'буруу'), [400, 'bad_email']);
@@ -149,6 +171,8 @@ test('бүртгэлгүйг бүртгэх: утсаар асуусан и-мэ
   // Энэ хооронд цуцлагдсан, цаг нь болж өнгөрсөн, UB Beauty уншигдахгүй
   e.fub.set(bid(2), { status: 'cancelled' });
   assert.deepEqual(await adopt(2), [409, 'closed']);
+  e.fub.set(bid(5), { service: 'oor-uilchilgee' });
+  assert.deepEqual([await adopt(5), e.doc(bid(5))], [[404, 'not_found'], null], 'ресепшн өөр үйлчилгээ болгосон');
   await e.pass(HOUR);
   e.fub.state.fail = { status: 500, body: 'x' };
   assert.deepEqual(await adopt(4), [409, 'busy']);
@@ -158,6 +182,26 @@ test('бүртгэлгүйг бүртгэх: утсаар асуусан и-мэ
 });
 
 // ── «Шийдэх»: тоо, жагсаалт, «Шийдсэн» ───────────────────────────────────────
+
+test('«Шийдсэн» дарах агшинд шалгагч ижил үзлэгт бичсэн: тэмдэглэгээ алдагдахгүй; байнга давхцвал «дахин оролдоно уу», хуурамч «болсон» гэхгүй', async () => {
+  let clash = 0;
+  const e = await open({ wrap: { fs: (f) => async (url, init) => {
+    const mask = clash && String(url).endsWith(':commit') ? JSON.parse(init.body).writes[0].updateMask?.fieldPaths ?? [] : [];
+    if (mask.includes('ack') && !mask.includes('state')) { clash -= 1; await e.store.putResult(bid(1), { fails: 0 }); }
+    return f(url, init);
+  } } });
+  await e.register(bid(1), {}, { startMs: T0 + 5 * DAY });
+  e.fub.pay(bid(1));
+  await e.pass(5 * MIN);
+  e.fub.set(bid(1), { status: 'cancelled' });
+  await e.pass(20 * MIN);
+  clash = 99;
+  assert.deepEqual(await act(e, { action: 'visit-ack', id: bid(1) }), { status: 409, body: { ok: false, error: 'busy' } });
+  assert.deepEqual([e.doc(bid(1)).ack, e.doc(bid(1)).alert], [[], 1]);
+  clash = 1;
+  assert.deepEqual((await act(e, { action: 'visit-ack', id: bid(1) })).body.visit.acked, ['paid_cancelled']);
+  assert.deepEqual([clash, e.doc(bid(1)).ack, e.doc(bid(1)).alert], [0, ['paid_cancelled'], 0]);
+});
 
 test('«Шийдсэн»: одоо гарсан зүйл тооноос хасагдана, тэмдэг нь үлдэнэ; өөр зүйл гарвал, эсвэл арилаад дахин гарвал шинээр тоологдоно', async () => {
   const e = await open();
@@ -234,6 +278,9 @@ test('өнгөрсөн жагсаалт: 50-аар, `next`-ээс үргэлжи
   assert.equal(seen.size, 125);
   for (const junk of [-5, 'x', 1.5, null, 0]) assert.equal((await act(e, { action: 'visits', when: 'past', before: junk })).body.visits.length, 50, String(junk));
   assert.equal((await act(e, { action: 'visits', when: 'ahead', before: 5 })).body.next, 0);
+  // Бүхэл хуудас нэг агшинд дууссан: ижил хуудас руу дахин дуудуулахгүй
+  e.store.past = async () => Array.from({ length: 50 }, (_, i) => ({ c: readConsult(bid(i + 1), { state: 'booked', endMs: 5 }) }));
+  assert.deepEqual([(await act(e, { action: 'visits', when: 'past' })).body.next, (await act(e, { action: 'visits', when: 'past', before: 5 })).body.next], [5, 0]);
 });
 
 // ── Ажилтанд очих захидал ────────────────────────────────────────────────────
@@ -310,8 +357,11 @@ test('мэдэгдэл: Google татгалзвал (яваагүй нь тод�
   const c = await make();
   c.fub.set(bid(1), { status: 'cancelled' });
   c.g.revokeAll(SENDER);
-  await c.pass(3 * HOUR);
-  assert.deepEqual([staff(c).length, c.doc(bid(1)).told], [0, []]);
+  await c.pass(HOUR + 10 * MIN);
+  const marks = () => c.ffs.calls.filter((x) => x.url.endsWith(':commit') && x.body.writes.some((y) => String(y.updateMask?.fieldPaths) === 'told,news')).length;
+  const n = marks();
+  await c.pass(2 * HOUR);
+  assert.deepEqual([staff(c).length, c.doc(bid(1)).told, marks()], [0, [], n], 'тэмдэглээд буцаах бичилт ч хийхгүй');
   await c.connect();
   await c.pass(15 * MIN);
   assert.equal(staff(c).length, 1);
@@ -336,6 +386,7 @@ test('өглөөний захидал: 09:00-оос нэг удаа — өнөө
   await e.pass(day + MORNING_H * HOUR - 2 * MIN - e.clock.t, 15 * MIN);
   assert.deepEqual(staff(e).map((m) => m.subject), ['Шийдэх зүйл: онлайн үзлэг, 1-р сарын 12, 10:30', '1-р сарын 11: онлайн үзлэг 0, шийдээгүй 1'], 'үзлэггүй өдөр ч шийдээгүй зүйл үлдсэн бол');
   const n = staff(e).length;
+  await act(e, { action: 'form-sample' });                                                   // өнөөдөр 09:15-ын туршилтын асуумж: тоонд орохгүй
   const mail = { match: (u, init) => u.includes('gmail') && Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8').includes(`To: <${STAFF}>`), status: 429, body: {} };
   e.g.failNext.push(mail);
   await e.pass(5 * MIN);
@@ -374,6 +425,8 @@ test('захидлын бичвэр: шийдэх зүйл бүрт тайлба
   const quiet = staffMail({ kind: 'day', nowMs: T0, items: [{ startMs: T0, doctor: '', form: null }], open: 0 });
   assert.ok(quiet.text.includes('10:00\n\n') && !quiet.text.includes('Асуумж'), 'асуумж ажиллахгүй үед түүний тухай хэлэхгүй');
   assert.equal(quiet.subject, '1-р сарын 10: онлайн үзлэг 1');
+  const odd = staffMail({ kind: 'day', nowMs: T0, items: [{ startMs: T0, doctor: 'Нэг\r\n\r\nХоёр', form: true }], open: 0 });
+  assert.ok(odd.text.includes('10:00 · Эмч Нэг Хоёр\nАсуумж ирсэн.'), odd.text);
 });
 
 test('цэвэр: төлсөн атлаа нэг ч урилга очоогүй, цаг нь өнгөрсөн үзлэг мартагдахгүй; туршилтын асуумж тоологдохгүй; арилсан тэмдгийн «Шийдсэн» бүртгэл арилна; гэмтсэн баримт', () => {
@@ -381,6 +434,8 @@ test('цэвэр: төлсөн атлаа нэг ч урилга очоогүй,
   const c = readConsult(bid(1), { state: 'booked', email: GUEST.email, doctorId: DOC1.id, startMs: T0, endMs: T0 + 20 * MIN, bookedAt: T0 - HOUR, ub: { pay: 'paid' } });
   assert.deepEqual(alertsOf(c, S, T0 + HOUR), ['never_invited']);
   for (const over of [{ doneAt: T0 + MIN }, { ub: { ...c.ub, pay: '' } }, { inv: { ...c.inv, sig: 'x' } }, { sample: true }]) assert.deepEqual(alertsOf({ ...c, ...over }, S, T0 + HOUR), [], JSON.stringify(over));
+  const form = { ...c.form, urgent: true };
+  assert.deepEqual([alertsOf({ ...c, form }, S, T0 + HOUR), alertsOf({ ...c, form, sample: true }, S, T0 + HOUR)], [['never_invited', 'urgent'], []]);
   assert.deepEqual(alertFields({ ...c, ack: ['never_invited', 'missing'], told: ['refund', 'never_invited'] }, S, T0 + HOUR), { alert: 0, news: 0, ack: ['never_invited'], told: ['never_invited'] });
   assert.deepEqual(alertFields({ ...c, told: ['never_invited'] }, S, T0 + HOUR), { alert: 1, news: 0, ack: [], told: ['never_invited'] });
   const junk = readConsult(bid(1), { ack: 'x', told: [1, null, 'Буруу', 'ok_code'], alert: -1, news: 'x', fails: 1.5 });

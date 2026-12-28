@@ -436,6 +436,18 @@ test('«Шийдэх»: тоо нь нэвтэрмэгц цэсэнд гарна
   await e.pass(HOUR);
   await p.beat();
   assert.deepEqual([p.sum(), p.rows()], [[1, 'Шийдэх (1)'], []]);
+  // Хоцорч ирсэн хуучин тоо шинийг дарахгүй
+  let release;
+  p.hold = (body) => (body.action === 'alerts' ? new Promise((ok) => { release = ok; }) : null);
+  await p.beat();
+  p.hold = null;
+  await p.click('#csReload');
+  await p.open(2);
+  await p.act('ack');
+  assert.deepEqual(p.sum(), [0, 'Шийдэх']);
+  release();
+  await flush();
+  assert.deepEqual(p.sum(), [0, 'Шийдэх']);
   await p.signOut();
   assert.deepEqual(p.sum(), [0, 'Шийдэх']);
 });

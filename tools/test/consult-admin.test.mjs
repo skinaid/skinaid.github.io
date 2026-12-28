@@ -62,7 +62,7 @@ test('алдааны код бүрт монгол тайлбар: сервери
   // «too_many» хоёр утгатай: туршилтын тоо (цагт) ↔ нэг үзлэгт илгээх захидлын тоо
   assert.match(visitErrMsg({ apiCode: 'too_many' }), new RegExp(`\\(${MAX_MAILS}\\).*утасдана уу\\.$`));
   // Хариу ирээгүй бол «болсонгүй» гэхгүй: үйлдэл хийгдсэн байж болзошгүй → эхлээд шалгуулна
-  for (const e of [{ apiCode: 'network' }, { apiCode: 'client_timeout' }, { apiCode: 'server_error' }, { apiCode: 'google_error', body: { status: 503 } }]) {
+  for (const e of [{ apiCode: 'network' }, { apiCode: 'client_timeout' }, { apiCode: 'server_error' }, { apiCode: 'store_error' }, { apiCode: 'google_error', body: { status: 503 } }]) {
     assert.match(visitErrMsg(e), /Үйлдэл хийгдсэн эсэх тодорхойгүй — «Одоо шалгах» дарж төлвийг шинэчилнэ үү\.$/, e.apiCode);
     assert.ok(!/дахин оролдоно уу/i.test(visitErrMsg(e)), e.apiCode);
   }

@@ -649,6 +649,12 @@ test('бүртгэж амжаагүй байхад хуудсаа дахин а�
   assert.deepEqual([gone.saved(), e.doc(bid(4))], [null, null]);
   await gone.click('[data-ub-new]');
   assert.equal(gone.$('#ubForm').classList.contains('is-sent'), false);
+  // Цаг нь чөлөөлөгдөөд удсан: хуучин захиалгын тухай ярихгүй, ердийн захиалгынх шиг шууд маягт
+  const at = e.clock.t;
+  e.clock.t += 2 * HOUR;
+  const late = await page(t, e, { storage: fourth });
+  assert.deepEqual([late.$('#ubForm').classList.contains('is-sent'), late.saved(), late.consultCalls.filter((b) => b.action === 'start').length], [false, null, 0]);
+  e.clock.t = at;
   const fifth = await stuck(5);
   e.setSettings({ mode: 'off' });
   e.clock.t += 16_000;
