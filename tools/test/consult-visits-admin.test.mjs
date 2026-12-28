@@ -30,7 +30,7 @@ test('settings-get: тохиргоо + UB Beauty-ийн эмч нар + турш
   assert.deepEqual(r.doctors, [{ ...DOC1, email: DOC1_MAIL, gone: false }, { ...DOC2, email: '', gone: false }]);
   assert.equal(r.testLink, `https://www.skinaid.mn/#onlain-uzleg=${e.key}`);
   assert.ok(!r.testLink.includes(TOKEN_KEY));
-  assert.deepEqual([r.ready, r.doctorsError, r.sweep], [{ ub: true, cron: true }, '', { at: T0, failed: 0 }]);
+  assert.deepEqual([r.ready, r.doctorsError, r.sweep, r.stuck], [{ ub: true, cron: true, forms: false }, '', { at: T0, failed: 0 }, 0]);
   assert.deepEqual(r.limits, { minNoticeH: 72, notice: { min: 20, max: 400 } });
   // Эмч UB Beauty-ийн жагсаалтаас гарсан: хаяг нь харагдсаар
   e.fub.state.doctors = [DOC2];
@@ -158,7 +158,7 @@ test('admin-api: үйлдлүүд нэвтрэлтийн АРД; танигда�
   const seen = [];
   let allow = true;
   const handler = createConsultAdminHandler({
-    google: e.google, calendar: e.calendar, meet: e.meet, mailer: e.mailer, fs: e.fs, now: e.now, log: () => {}, status: () => ({}), settings: () => e.store.settings(true),
+    google: e.google, calendar: e.calendar, meet: e.meet, mailer: e.mailer, fs: e.fs, now: e.now, log: () => {}, status: () => ({}), formsReady: () => false, settings: () => e.store.settings(true),
     visits: { handle: async (body, admin, startedAt) => { seen.push([body.action, admin.email, startedAt]); return { status: 418, body: { ok: false, error: 'x' } }; } },
     verifyIdToken: async () => { if (!allow) throw new Error('no'); return { email: ADMIN.email, uid: 'u' }; },
   });

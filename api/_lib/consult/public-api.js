@@ -9,7 +9,7 @@
  *                 Сервер захиалгыг UB Beauty-ээс өөрөө уншиж тулгана (байгаа, онлайн үзлэг, утас таарсан, цуцлагдаагүй). Хариу:
  *                 тухайн захиалгын түлхүүр `token`. Утас зөвхөн тулгахад — ХАДГАЛАХГҮЙ.
  *   · status    { id, token } — одоогийн байдал. Төлбөр баталгаажсан байвал урилга ЭНД илгээгдэнэ (хөтөч хаагдсан бол 5 минутын
- *                 шалгагч — sweep.js — ижил ажлыг хийнэ).
+ *                 шалгагч — sweep.js — ижил ажлыг хийнэ). Баталгаажсан бол асуумжийн хувийн холбоосыг мөн өгнө (`formUrl`).
  *   · fix-email { id, token, email } — үйлчлүүлэгч и-мэйлээ засна (үзлэг эхлэхээс өмнө, хязгаартай тоогоор).
  * Хариунд и-мэйл далдлагдсан; утас, овог нэр, алдааны дэлгэрэнгүй байхгүй. Лог = тогтмол мессеж + код.
  *
@@ -20,7 +20,7 @@ import { cleanEmail, cleanName, cleanPhone } from '../../../assets/js/consult-ru
 import { publicView } from './flow.js';
 import { noticeRev } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
-import { customerToken, readCustomerToken, testKeyOk } from './tokens.js';
+import { customerToken, formUrl, readCustomerToken, testKeyOk } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
 
 export const CONSULT_ORIGIN = 'https://www.skinaid.mn';
@@ -35,9 +35,10 @@ const STATUS = { reload: 409, busy: 503, not_found: 404, not_consult: 409, gone:
 const refuse = (error) => fail(STATUS[error] ?? 400, error);
 
 /**
- * @param {{ store: { settings(): Promise<any> }, runner: any, tokenKey: string, ready: () => boolean, now?: () => number,
- *   log?: (m: string) => void, origin?: string }} deps
+ * @param {{ store: { settings(): Promise<any> }, runner: any, tokenKey: string, ready: () => boolean, formsReady?: () => boolean,
+ *   now?: () => number, log?: (m: string) => void, origin?: string }} deps
  *   ready = сервер төлбөрийг шалгах, бүртгэх боломжтой юу (UB Beauty-ийн түлхүүр, сангийн эрх, CONSULT_TOKEN_KEY)
+ *   formsReady = асуумж, зураг хүлээж авах боломжтой юу (зургийн сан холбогдсон): үгүй бол асуумжийн тухай юу ч гарахгүй
  */
 export function createConsultPublicHandler(deps) {
   const { store, runner, tokenKey } = deps;
@@ -55,7 +56,7 @@ export function createConsultPublicHandler(deps) {
   async function config(body) {
     const s = await open(body.key);
     if (!s) return fail(403, 'closed');
-    return json({ ok: true, minutes: CONSULT_MINUTES, minNoticeH: s.minNoticeH, notices: s.notices, rev: noticeRev(s.notices) });
+    return json({ ok: true, minutes: CONSULT_MINUTES, minNoticeH: s.minNoticeH, notices: s.notices, rev: noticeRev(s.notices), forms: deps.formsReady?.() === true });
   }
 
   async function start(body) {
@@ -73,7 +74,10 @@ export function createConsultPublicHandler(deps) {
 
   /** Захиалгын түлхүүр зөв бол түүний хувилбар, үгүй бол 0 */
   const allowed = (body) => (tokenKey && isBookingId(body.id) ? readCustomerToken(tokenKey, body.id, body.token) : 0);
-  const visit = (r) => json({ ok: true, visit: publicView(r.c, r.settings, now()) });
+  function visit(r) {
+    const v = publicView(r.c, r.settings, now());
+    return json({ ok: true, visit: { ...v, formUrl: v.form === 'open' ? formUrl(tokenKey, r.c.id, r.c.form.ver) : '' } });
+  }
 
   async function status(body, startedAt) {
     const ver = allowed(body);

@@ -1294,6 +1294,7 @@ html.navsheet-open { overflow: hidden; }
 .ms-mode:has(input:disabled) { opacity: .6; cursor: default; }
 /* Захиалгууд. Жагсаалт дахин зурагдахад (paint) Safari гүйлгээг өөрөө «засаж», нээсэн мөрийг дэлгэцээс гаргадаг */
 #view-consult { overflow-anchor: none; }
+#view-consult p a { color: var(--purple); font-weight: 700; }
 .cs-when { margin: 0; }
 .cs-soft { color: var(--muted); font-size: 12px; font-weight: 500; }
 .cs-visits { container-type: inline-size; display: grid; gap: 8px; margin-top: 8px; }
@@ -1318,7 +1319,6 @@ html.navsheet-open { overflow: hidden; }
 .cs-visit__detail .bk__facts dd { margin: 0; }
 .cs-visit__detail .bk__facts .btn { color: inherit; font-weight: 650; }
 .cs-visit__detail .hint { margin: 0; }
-.cs-visit__detail .hint a { color: var(--purple); font-weight: 700; }
 .cs-meet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cs-lines { display: grid; gap: 4px; }
 .cs-consent { font-size: 12.5px; }
@@ -1339,8 +1339,8 @@ html.navsheet-open { overflow: hidden; }
   .cs-visit__when small { display: inline; margin-left: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .cs-visit__sum::after { transition: none; } }
-/* Урилгын загвар */
-#csPreview > summary { cursor: pointer; font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--purple-900); min-height: 44px; display: flex; align-items: center; gap: 12px; list-style: none; }
+/* Захидлын загвар */
+#csPreview > summary { cursor: pointer; font-size: var(--bo-section-size); font-weight: 650; color: var(--purple-900); min-height: 44px; display: flex; align-items: center; gap: 12px; list-style: none; }
 #csPreview > summary::-webkit-details-marker { display: none; }
 #csPreview > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .2s; flex: none; }
 #csPreview[open] > summary::before { transform: rotate(45deg); }

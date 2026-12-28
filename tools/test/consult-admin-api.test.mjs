@@ -19,8 +19,10 @@ import { buildConsultEvent, CALENDAR_EVENTS_URL, createCalendar } from '../../ap
 import { createGoogleConnection, GOOGLE_TOKEN_URL, OAUTH_DOC, PENDING_DOC } from '../../api/_lib/consult/google-oauth.js';
 import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { createMailer, GMAIL_SEND_URL } from '../../api/_lib/consult/mailer.js';
+import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, inviteDescription, inviteTitle } from '../../api/_lib/consult/texts.js';
+import { DOCTOR_PAGE, FORM_PAGE } from '../../api/_lib/consult/tokens.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
 import { createFakeGoogle, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET } from './_fake-google.mjs';
 
@@ -49,7 +51,7 @@ const certs = ({ fail = false } = {}) => async () => (fail
 
 // ── Орчин ────────────────────────────────────────────────────────────────
 
-function env({ configured = true, certsFail = false, defaultId = false } = {}) {
+function env({ configured = true, certsFail = false, defaultId = false, forms = false } = {}) {
   const clock = { t: T0 };
   const now = () => clock.t;
   const ffs = createFakeFirestore();
@@ -65,7 +67,7 @@ function env({ configured = true, certsFail = false, defaultId = false } = {}) {
   let n = 0;
   const saved = readSettings(null);
   const handler = createConsultAdminHandler({
-    google, calendar, mailer, fs, now, log: (m) => logs.push(m), settings: async () => saved,
+    google, calendar, mailer, fs, now, log: (m) => logs.push(m), settings: async () => saved, formsReady: () => forms,
     status: () => ({ clientId: configured, clientSecret: configured, tokenKey: configured, serverAuth: true }),
     verifyIdToken: createTokenVerifier({ fetchImpl: certs({ fail: certsFail }), now }),
     ...(defaultId ? {} : { newId: () => `t${(++n).toString(16).padStart(30, '0')}` }),
@@ -209,18 +211,21 @@ test('state: мэдээллийн сан уншигдахгүй бол 200 — �
   assert.deepEqual(e.logs, ['[consult] admin: төлөв уншигдсангүй (firestore_UNAVAILABLE)']);
 });
 
-test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн гурван захидал + календарийн бичвэр — жинхэнэ урилгын кодоор, хадгалсан мэдэгдэлтэй; юу ч илгээхгүй, бичихгүй', async () => {
+test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн урилга, сануулга + календарийн бичвэр — жинхэнэ захидлын кодоор, хадгалсан мэдэгдэлтэй; юу ч илгээхгүй, бичихгүй', async () => {
   const e = env({ configured: false });                             // Google холбоогүй ч харуулна
   e.saved.notices = { refund: 'Буцаалтын ӨӨРЧИЛСӨН нөхцөл энд байна.', reschedule: 'Шилжүүлэх ӨӨРЧИЛСӨН нөхцөл энд байна.' };
   const r = await e.post({ action: 'preview' });
   assert.equal(r.status, 200);
   assert.deepEqual(Object.keys(r.json).sort(), ['calendar', 'mails', 'ok']);
-  assert.deepEqual(r.json.mails.map((m) => m.key), ['customer', 'doctor', 'moved']);
+  assert.deepEqual(r.json.mails.map((m) => m.key), ['customer', 'doctor', 'moved', 'day'], 'зургийн сан холбоогүй бол асуумжийн захидлууд алга');
   const slot = sampleSlot(T0);
   assert.deepEqual(slot, { startMs: Date.parse('2026-12-27T06:00:00Z'), endMs: Date.parse('2026-12-27T06:20:00Z') }, 'маргааш 14:00');
   assert.equal(sampleSlot(Date.parse('2026-12-26T16:30:00Z')).startMs, Date.parse('2026-12-28T06:00:00Z'), 'Улаанбаатарт 27-ны 00:30 → маргааш = 28');
   const v = { ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices: e.saved.notices };
-  const real = [inviteMail({ ...v, to: 'customer' }), inviteMail({ ...v, to: 'doctor' }), inviteMail({ ...v, to: 'customer', kind: 'moved', was: slot.startMs - 24 * HOUR })];
+  const real = [
+    inviteMail({ ...v, to: 'customer' }), inviteMail({ ...v, to: 'doctor' }), inviteMail({ ...v, to: 'customer', kind: 'moved', was: slot.startMs - 24 * HOUR }),
+    noticeMail({ ...v, kind: 'day', link: '', nowMs: slot.startMs - 24 * HOUR }),
+  ];
   for (const [i, m] of r.json.mails.entries()) {
     assert.equal(m.subject, real[i].subject);
     assert.doesNotMatch(m.html, /cid:/, 'лого хөтчөөр харагдана');
@@ -230,6 +235,12 @@ test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн г�
   assert.ok(r.json.mails[0].html.includes('ӨӨРЧИЛСӨН') && !r.json.mails[1].html.includes('ӨӨРЧИЛСӨН'));
   assert.deepEqual(r.json.calendar, { title: inviteTitle(), description: inviteDescription({ ...NAMES, notices: e.saved.notices, ...slot }) });
   assert.equal(e.ffs.calls.length + e.g.calls.length, 0);
+  // Асуумж ажиллаж байгаа үед: урилгад «Асуумж бөглөх» товч, дээр нь дөрвөн богино захидал. Холбоос = түлхүүргүй жишээ хаяг
+  const all = (await env({ forms: true }).post({ action: 'preview' })).json.mails;
+  assert.deepEqual(all.map((m) => m.key), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form']);
+  const has = (key, link) => all.find((m) => m.key === key).html.includes(`href="${link}"`);
+  for (const key of ['customer', 'moved', 'day', 'soon', 'photos']) assert.ok(has(key, FORM_PAGE), key);
+  assert.ok(has('form', DOCTOR_PAGE) && !has('form', FORM_PAGE));
 });
 
 test('readTests / testSlot / cleanGuests (цэвэр функц)', () => {
@@ -796,7 +807,7 @@ test('алдаа: зөвшөөрөл цуцлагдсан → reconnect (+ ул�
   const bug = env();
   await connect(bug);
   bug.calendar.insert = async () => { throw new TypeError('secret detail zochin@example.com ya29.token'); };
-  const handler = createConsultAdminHandler({ google: bug.google, calendar: bug.calendar, mailer: bug.mailer, fs: bug.fs, now: bug.now, log: (m) => bug.logs.push(m), status: () => ({}), settings: async () => bug.saved, verifyIdToken: async () => ({ email: ADMIN_EMAILS[0], uid: 'u' }) });
+  const handler = createConsultAdminHandler({ google: bug.google, calendar: bug.calendar, mailer: bug.mailer, fs: bug.fs, now: bug.now, log: (m) => bug.logs.push(m), status: () => ({}), settings: async () => bug.saved, formsReady: () => false, verifyIdToken: async () => ({ email: ADMIN_EMAILS[0], uid: 'u' }) });
   const res = await handler(new Request('https://www.skinaid.mn/api/consult-admin', { method: 'POST', headers: { Origin: ADMIN_ORIGIN, 'Content-Type': 'application/json', Authorization: 'Bearer x.y.z' }, body: JSON.stringify({ action: 'test-invite', emails: ['zochin@example.com'] }) }));
   assert.deepEqual([res.status, await res.json()], [500, { ok: false, error: 'server_error' }]);
 

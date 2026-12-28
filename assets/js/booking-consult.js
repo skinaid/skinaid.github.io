@@ -7,7 +7,7 @@
    - «Онлайн үзлэг авах» товч; овог заавал; и-мэйл (бичгийн алдааны сануулгатай); 2 нөхцөл + чагт.
    - Захиалга UB Beauty-д үүсмэгц манай серверт (POST /api/consult) бүртгэнэ. БҮРТГЭГДЭЭГҮЙ бол QR харуулахгүй:
      төлбөр төлсөн атлаа урилгагүй үлдэх ёсгүй.
-   - Төлсний дараа: урилга явсан эсэх, Meet холбоос, «И-мэйл засах». Урилгыг СЕРВЕР илгээдэг — хөтчөө хаасан ч явна.
+   - Төлсний дараа: урилга явсан эсэх, «Асуумж бөглөх», Meet холбоос, «И-мэйл засах». Урилгыг СЕРВЕР илгээдэг — хөтчөө хаасан ч явна.
    Нэр, и-мэйлийн дүрэм сервертэй нэг файл: consult-rules.js. Тест: tools/test/booking-consult.test.mjs
    ========================================================================== */
 import { cleanEmail, cleanName, CONSULT_SERVICE_ID, EMAIL_MAX, emailHint, enoughNotice, isConsultService, maskEmail, NAME_MAX } from './consult-rules.js?v=6385fbb0';
@@ -21,6 +21,7 @@ const FAST_MS = 5000, FAST_FOR = 120000;             // урилгын байд�
 const SLOW_MS = 20000, WATCH_FOR = 900000;           // дараа нь 15 минут хүртэл 20 секунд тутам асууна
 const SENDER = 'sales.skinaid@gmail.com';
 const MEET = /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i;
+const FORM = /^https:\/\/www\.skinaid\.mn\/online-uzleg\/asuumj#[\w.-]+$/;
 /** Дахин оролдоход засрах алдаа */
 const TEMPORARY = new Set(['network', 'busy', 'server_error']);
 
@@ -56,7 +57,7 @@ export function createConsult(h) {
   const node = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const call7600 = `<a href="${h.tel}">${h.phone}</a>`;
 
-  let cfg = null;               // серверийн тохиргоо: { notices: { refund, reschedule }, rev, minNoticeH }
+  let cfg = null;               // серверийн тохиргоо: { notices: { refund, reschedule }, rev, minNoticeH, forms (асуумж, зураг авна) }
   let problem = '';             // 'closed' = холбоос хүчингүй / горим унтраалттай, 'down' = тохиргоо ачаалагдсангүй
   let on = false;               // онлайн үзлэг сонгогдсон
   let visit = null;             // бүртгэгдсэн захиалга: { id, token, email, notices }
@@ -103,7 +104,7 @@ export function createConsult(h) {
   async function open() {
     try {
       const c = await call({ action: 'config', key: h.key });
-      cfg = { notices: c.notices, rev: c.rev, minNoticeH: c.minNoticeH };
+      cfg = { notices: c.notices, rev: c.rev, minNoticeH: c.minNoticeH, forms: c.forms === true };
       terms.querySelector('[data-cs-notices]').innerHTML = noticesHtml(cfg.notices);
       problem = '';
     } catch (e) {
@@ -125,7 +126,7 @@ export function createConsult(h) {
   }
   function about(s) {
     box.querySelector('[data-cs-about]').innerHTML = on
-      ? `Видео дуудлагаар (Google Meet)${s && Number.isFinite(s.duration_min) ? ` ${s.duration_min} минут` : ''}. И-мэйл хаяг шаардлагатай${cfg.minNoticeH ? `, доод тал нь ${cfg.minNoticeH} цагийн өмнө захиална` : ''}. <strong>Яаралтай тусламж биш</strong> — амьсгал давчдах, нүүр, хоолой хавагнах үед 103 руу залгана уу.`
+      ? `Видео дуудлагаар (Google Meet)${s && Number.isFinite(s.duration_min) ? ` ${s.duration_min} минут` : ''}. И-мэйл хаяг шаардлагатай${cfg.minNoticeH ? `, доод тал нь ${cfg.minNoticeH} цагийн өмнө захиална` : ''}.${cfg.forms ? ' Төлсний дараа асуумж бөглөж, арьсныхаа зургийг оруулна.' : ''} <strong>Яаралтай тусламж биш</strong> — амьсгал давчдах, нүүр, хоолой хавагнах үед 103 руу залгана уу.`
       : 'Эмчтэй видео дуудлагаар (Google Meet) уулзана. Эмнэлэгт ирэх шаардлагагүй.';
     box.querySelector('[data-cs-pick]').hidden = on;
   }
@@ -284,17 +285,23 @@ export function createConsult(h) {
   const foreign = () => Boolean(view && view.email) && view.email !== maskEmail(visit.email);
   const mailText = () => `<strong>${esc(foreign() ? view.email : visit.email)}</strong>`;
   const late = () => Date.now() - watchFrom >= FAST_FOR;
+  /** Дараагийн ажил: асуумж — утсан дээр гүйлгэлгүй харагдахын тулд хамгийн эхэнд. Тусдаа табд нээгдэнэ; буцаж ирэхэд байдал нь
+      шинэчлэгдэнэ (доорх visibilitychange) */
+  const toFill = () => Boolean(view) && view.form === 'open' && FORM.test(view.formUrl);
+  const formHtml = () => (toFill() ? `<p><strong>Одоо асуумжаа бөглөнө үү.</strong> 5–10 минут орно, төгсгөлд нь арьсныхаа зургийг оруулна. Дараа бөглөх бол урилга дахь «Асуумж бөглөх» товчоор орно.</p>
+          <p><a class="btn btn--primary btn--sm" href="${esc(view.formUrl)}" target="_blank" rel="noopener">Асуумж бөглөх</a></p>`
+    : view && view.form === 'sent' ? '<p><strong>Асуумжийг тань хүлээн авлаа.</strong> Эмч үзлэгийн өмнө хариулт, зургийг тань үзнэ.</p>' : '');
   function statusHtml() {
     if (waiting && (!view || view.state === 'awaiting')) return `<p>Цаг баталгаажмагц онлайн үзлэгийн урилга ${mailText()} хаягаар очно.</p>`;
     // «awaiting» = төлбөрийг хөтөч түрүүлж мэдсэн, сервер хараахан уншиж амжаагүй
     if (!view || view.state === 'booked' || view.state === 'awaiting') {
       if (view && view.invite.state === 'sent') {
         const link = MEET.test(view.invite.meet) ? view.invite.meet : '';
-        return `<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
-          ${link ? `<p><a class="btn btn--primary btn--sm" href="${esc(link)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>` : ''}`;
+        return `${formHtml()}<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
+          ${link ? `<p><a class="btn ${toFill() ? 'btn--outline' : 'btn--primary'} btn--sm" href="${esc(link)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>` : ''}`;
       }
-      return late() ? `<p>Онлайн үзлэгийн урилга удахгүй ${mailText()} хаягаар очно. 15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.</p>`
-        : `<p class="ub__loading">Онлайн үзлэгийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`;
+      return `${formHtml()}${late() ? `<p>Онлайн үзлэгийн урилга удахгүй ${mailText()} хаягаар очно. 15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.</p>`
+        : `<p class="ub__loading">Онлайн үзлэгийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`}`;
     }
     return view.refund ? `<p>Захиалга цуцлагдсаны дараа төлбөр орсон байна. Буцаан олголтын талаар ${call7600} утсаар холбогдоно уу.</p>`
       : `<p>Энэ онлайн үзлэг цуцлагдсан байна. ${call7600} дугаараас лавлана уу.</p>`;
@@ -408,9 +415,9 @@ export function createConsult(h) {
     tick();
   }
 
-  // Удаан далд байсан таб (үйлчлүүлэгч шуудангаа шалгаад буцаж ирсэн): хуучирсан «илгээж байна» гэж үлдээхгүй
+  // Далд байсан таб (үйлчлүүлэгч шуудангаа шалгаад, асуумжаа бөглөөд буцаж ирсэн): хуучирсан байдлыг үлдээхгүй
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden' && visit && !settled() && spot() && spot().dataset.csVisit === 'done') watch();
+    if (document.visibilityState !== 'hidden' && visit && (!settled() || toFill()) && spot() && spot().dataset.csVisit === 'done') watch();
   });
 
   /** Шинэ захиалга эхлэх: өмнөх захиалгыг мартаж, чагтыг арилгана (зөвшөөрөл захиалга бүрд тусдаа) */

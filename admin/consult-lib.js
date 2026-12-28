@@ -20,7 +20,8 @@ export const ERR = {
   bad_emails: 'И-мэйл хаягаа шалгана уу (жишээ: ner@gmail.com).',
   not_found: 'Энэ бүртгэл алга — устсан байж болзошгүй. «Дахин ачаалах» дарж жагсаалтыг шинэчилнэ үү.',
   conflict: 'Тохиргоо таныг уншсанаас хойш өөрчлөгдсөн байна (өөр цонхноос, өөр хүн, эсвэл таны өмнөх хадгалалт хариу ирээгүй ч хадгалагдсан) — энэ удаагийнх хадгалагдсангүй. «Дахин ачаалах» дарж одоогийн утгыг хараад, шаардлагатай бол дахин засна уу.',
-  not_yet: 'Бүх үйлчлүүлэгчид нээх боломж дараагийн шатанд (асуумж, хуулийн хариу бэлэн болсны дараа) нэмэгдэнэ.',
+  not_yet: 'Бүх үйлчлүүлэгчид нээх боломж дараагийн шатанд (хуулийн хариу ирж, эцсийн шалгалт дууссаны дараа) нэмэгдэнэ.',
+  not_ready: 'Зургийн хадгалах сан холбогдоогүй тул асуумж ажиллахгүй байна — «1. Бэлтгэл» хэсгийг үзнэ үү.',
   bad_settings: 'Тохиргооны утга буруу байна. Тэмдэглэсэн талбарыг шалгана уу.',
   bad_email: 'И-мэйл хаяг буруу байна (жишээ: ner@gmail.com).',
   closed: 'Энэ үзлэг цуцлагдсан, төлөгдөөгүй эсвэл цаг нь өнгөрсөн тул энэ үйлдлийг хийх боломжгүй.',
@@ -66,15 +67,16 @@ export const GOOGLE_RESULT = {
   scopes: 'Хоёр зөвшөөрлийн аль нэгийг чагтлаагүй байна. Дахин холбож, хоёуланг нь чагтална уу.',
   error: 'Алдаа гарлаа. Дахин оролдоно уу.',
 };
-/** «1. Бэлтгэл»-ийн мөрүүд: [серверийн түлхүүр, нэр, дутуу үед хэлэх тайлбар] */
+/** «1. Бэлтгэл»-ийн мөрүүд: [серверийн түлхүүр, нэр, дутуу үед хэлэх тайлбар, энэгүйгээр урилга явдаг эсэх] */
 export const CONFIG_ROWS = [
   ['clientId', 'Google-ийн client ID', 'дутуу: GOOGLE_OAUTH_CLIENT_ID'],
   ['clientSecret', 'Google-ийн client secret', 'дутуу: GOOGLE_OAUTH_CLIENT_SECRET'],
   ['tokenKey', 'Нууцлалын түлхүүр (санамсаргүй 32+ тэмдэгт)', 'дутуу: CONSULT_TOKEN_KEY'],
   ['serverAuth', 'Серверийн мэдээллийн сангийн эрх', 'дутуу — Messenger AI-д ашигладаг серверийн эрх; хөгжүүлэгчид хэлнэ үү'],
+  ['photos', 'Зургийн хадгалах сан', 'дутуу: CONSULT_BLOB_STORE_ID — асуумж, зураг ажиллахгүй, урилга хэвийн', true],
 ];
-/** Vercel-ийн тохиргоо бүрэн үү (мөр бүр яг `true`). data = `state`-ийн хариу эсвэл null */
-export const configOk = (data) => !!data && !!data.config && typeof data.config === 'object' && CONFIG_ROWS.every(([key]) => data.config[key] === true);
+/** Урилга илгээхэд хэрэгтэй тохиргоо бүрэн үү (мөр бүр яг `true`). data = `state`-ийн хариу эсвэл null */
+export const configOk = (data) => !!data && !!data.config && typeof data.config === 'object' && CONFIG_ROWS.every(([key, , , extra]) => extra || data.config[key] === true);
 /** «1. Бэлтгэл»-ийн жагсаалт: [{ ok, label, note }]. Төлөв УНШААГҮЙ (data = null) бол хоосон — «дутуу» гэж таахгүй */
 export function configRows(data) {
   if (!data) return [];
@@ -89,6 +91,7 @@ export const HINT = {
   needConfig: 'Эхлээд дээрх «1. Бэлтгэл», «2. Google холболт» хоёрыг дуусгана уу — дараа нь илгээх товч идэвхжинэ.',
   needGoogle: 'Эхлээд дээрх «2. Google холболт» хэсэгт Google-ээ холбоно уу — дараа нь илгээх товч идэвхжинэ.',
   broken: 'Google холболт тасарсан байна — дээрх «2. Google холболт» хэсэгт «Дахин холбох» дарна уу.',
+  photos: 'Эхлээд дээрх «1. Бэлтгэл»-ийн «Зургийн хадгалах сан»-г холбоно уу — дараа нь энэ товч идэвхжинэ.',
 };
 /** Google руу шилжихийн өмнө: хөтчийн «Гарах уу?» асуултад «Үлдэх» гэвэл цэс түгжигддэг тул эхлээд хадгалуулна */
 export const LEAVE_FIRST = 'Хадгалаагүй өөрчлөлт эсвэл дуусаагүй ажил байна. Эхлээд хадгалаад (эсвэл дуусгаад) дараа нь дахин дарна уу.';
@@ -108,6 +111,12 @@ export function gates(data) {
     connectHint: !cfg ? HINT.config : !g ? HINT.unknown : '',
     sendHint: !cfg ? HINT.needConfig : !g ? HINT.unknown : g.broken ? HINT.broken : !on ? HINT.needGoogle : '',
   };
+}
+/** «Туршилтын асуумж» үүсгэж болох эсэх (Google хэрэггүй) + болохгүйн шалтгаан */
+export function sampleGate(data) {
+  if (!data) return { can: false, hint: '' };
+  const hint = !configOk(data) ? HINT.config : data.config.photos !== true ? HINT.photos : '';
+  return { can: !hint, hint };
 }
 /** Google хугацаатай зөвшөөрөл олгосон уу (`state.google.expiresAt` = дуусах цаг; хугацаагүй бол null) */
 export const expiring = (g) => !!g && typeof g === 'object' && g.connected === true && !g.broken && typeof g.expiresAt === 'string' && Number.isFinite(Date.parse(g.expiresAt));
@@ -330,35 +339,73 @@ export const FLAGS = {
   cancel_failed: 'Урилгыг цуцалж чадсангүй (дахин оролдож байгаа). Үйлчлүүлэгч, эмчид утсаар мэдэгдэнэ үү.',
   letter_failed: 'SkinAid-ийн урилга бүрэн яваагүй байна — систем өөрөө дахин оролдож байгаа. Google Calendar-ийн урилга, Meet холбоос нь очсон.',
   letter_unsure: 'SkinAid-ийн урилга очсон эсэх тодорхойгүй. Google Calendar-ийн урилга, Meet холбоос нь очсон. Хүсвэл «Урилга дахин илгээх» дарна уу.',
+  no_form: 'Үзлэг ойртсон ч асуумж ирээгүй байна. Үйлчлүүлэгч рүү утасдаж, и-мэйлдээ ирсэн «Асуумж бөглөх» товчоор орохыг сануулна уу.',
+  urgent: 'Үйлчлүүлэгч асуумждаа ЯАРАЛТАЙ байж болзошгүй шинж тэмдэглэсэн. Эмчид даруй мэдэгдэж, үйлчлүүлэгч рүү утасдана уу.',
+  note_failed: 'Асуумж ирсэн тухай мэдэгдэл эмчид очоогүй байж болзошгүй. Эмчид утсаар хэлнэ үү — хариулт, зураг нь эмчийн хуудсанд бий.',
+  ask_failed: 'Эмч зураг дахин хүссэн ч захидал нь үйлчлүүлэгчид очоогүй байж болзошгүй. Утасдаж, урилгынх нь «Асуумж бөглөх» товчоор орж зургаа нэмэхийг хэлнэ үү.',
+  wipe_late: 'Устгасан асуумжийн зургийн файлыг хадгалах сангаас хараахан арилгаж чадаагүй байна. Систем өөрөө дахин оролдож байгаа; нэг өдрөөс удвал хөгжүүлэгчид хэлнэ үү.',
 };
 /** Яаралтай (улаан) тэмдэглэгээ */
-const URGENT = ['refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'update_failed', 'cancel_failed'];
+const URGENT = ['refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'update_failed', 'cancel_failed', 'urgent'];
 /** `flags` → [{ text, urgent }] (танихгүй кодыг ч нуухгүй) */
 export const flagRows = (flags) => (Array.isArray(flags) ? flags : []).map((f) => ({ text: own(FLAGS, f) || `Анхаарах зүйл: ${String(f)}`, urgent: URGENT.includes(f) }));
 const pair = (map, key, other) => own(map, key) || [other, 'idle'];
-/** Мөрийн тэмдгүүд: [[шошго, өнгө], …]. Урилгыг төлбөр хүлээж буй / төлөөгүй үед харуулахгүй (яваагүй нь ойлгомжтой) */
-export function visitBadges(v) {
+/** Хийгдсэн үзлэг — хийснийх нь дараа захиалгыг нь цуцалсан (төлбөр буцаасан) байсан ч */
+const finished = (v) => v.doneAt > 0 && (v.state === 'booked' || v.state === 'cancelled');
+/** Асуумжийн тэмдэг; хамаагүй бол null (`forms` = зургийн сан холбогдсон: үгүй бол асуумж хэнээс ч ирэхгүй) */
+function formBadge(v, nowMs) {
+  const f = v.form;
+  if ((v.state !== 'booked' && !finished(v)) || (!f && v.forms !== true)) return null;
+  if (!f && v.quiet) return ['Асуумж устгасан', 'off'];   // үйлчлүүлэгч устгуулсан: дахин бөглөхийг хүлээхгүй
+  if (!f) return !v.doneAt && Number(v.endMs) > nowMs ? ['Асуумж хүлээж буй', 'wait'] : ['Асуумжгүй', 'off'];
+  if (f.urgent && !v.doneAt) return ['Яаралтай шинж', 'err'];
+  return f.asked ? ['Зураг дахин хүссэн', 'wait'] : ['Асуумж ирсэн', 'ok'];
+}
+/** Мөрийн тэмдгүүд: [[шошго, өнгө], …]. Урилгыг төлбөр хүлээж буй / төлөөгүй / дууссан үед харуулахгүй (хэрэггүй нь ойлгомжтой) */
+export function visitBadges(v, nowMs = 0) {
+  if (!v) return [pair(VISIT_STATE, '', 'Тодорхойгүй')];
+  const flags = Array.isArray(v.flags) ? v.flags : [];
+  const sample = v.sample === true;   // зохиомол үзлэг: урилгагүй, «Баталгаажсан» гэвэл жинхэнэ үзлэг шиг харагдана
+  const done = finished(v);
+  const out = [];
+  if (done) out.push(['Үзлэг хийсэн', 'ok'], ...(v.state === 'cancelled' ? [VISIT_STATE.cancelled] : []));
   // Цаг чөлөөлөгдсөний ДАРАА төлбөр нь орсон: «Төлөөгүй» гэвэл буцаалтын сануулгатай зөрчилдөнө
-  const late = v && v.state === 'lapsed' && Array.isArray(v.flags) && v.flags.includes('refund');
-  const out = [late ? ['Оройтож төлсөн', 'err'] : pair(VISIT_STATE, v && v.state, 'Тодорхойгүй')];
+  else if (!sample) out.push(v.state === 'lapsed' && flags.includes('refund') ? ['Оройтож төлсөн', 'err'] : pair(VISIT_STATE, v.state, 'Тодорхойгүй'));
   // Google Calendar-ийнх очсон ч SkinAid-ийн урилга дутуу бол ногоон «илгээсэн» гэхгүй (доорх анхааруулгатайгаа зөрчилдөнө)
-  const partly = v && v.invite === 'sent' && Array.isArray(v.flags) && v.flags.some((f) => f === 'letter_failed' || f === 'letter_unsure');
-  if (v && (v.state === 'booked' || (v.state === 'cancelled' && v.invite !== 'none'))) out.push(partly ? ['Урилга дутуу', 'wait'] : pair(INVITE_STATE, v.invite, 'Урилга: тодорхойгүй'));
-  if (v && v.test === true) out.push(['Туршилт', 'idle']);
+  const partly = v.invite === 'sent' && flags.some((f) => f === 'letter_failed' || f === 'letter_unsure');
+  if (!sample && !done && (v.state === 'booked' || (v.state === 'cancelled' && v.invite !== 'none'))) out.push(partly ? ['Урилга дутуу', 'wait'] : pair(INVITE_STATE, v.invite, 'Урилга: тодорхойгүй'));
+  const form = formBadge(v, nowMs);
+  if (form) out.push(form);
+  if (sample) out.push(['Туршилтын асуумж', 'idle']);
+  else if (v.test === true) out.push(['Туршилт', 'idle']);
   return out;
 }
+/** Дэлгэрэнгүйн «Асуумж» мөр ('' = хамаагүй). Хариулт нь админд гарахгүй — эмчийн хуудсанд. when = огноо форматлагч */
+export function formText(v, nowMs, when) {
+  const f = v.form;
+  if (f) return `${when(f.at)}-д ирсэн, ${f.photos > 0 ? `${f.photos} зурагтай` : 'зураггүй'}${f.asked ? '. Эмч зураг дахин хүссэн' : ''}`;
+  if (v.wipedAt) return `${when(v.wipedAt)}-д хариулт, зургийг устгасан`;
+  if (v.state !== 'booked' || v.forms !== true) return '';
+  return Number(v.endMs) > nowMs ? 'Хараахан ирээгүй' : 'Ирээгүй';
+}
+/** Асуумжтай холбоотой захидлууд (серверийн flow.js NOTES) → мөрийн нэр */
+export const NOTE = {
+  day: 'Өмнөх өдрийн сануулга', soon: 'Асуумж бөглөх сануулга', photos: 'Зураг дахин хүссэн захидал', form: 'Эмчид очсон мэдэгдэл',
+};
+/** Явсан (эсвэл явсан байж болзошгүй) захидал бүр нэг мөр */
+export const noteLines = (notes, when) => Object.keys(NOTE).map((k) => [NOTE[k], letterText(notes && notes[k], when)]).filter(([, text]) => text).map(([name, text]) => `${name}: ${text}`);
 /** UB Beauty дахь төлбөрийн төлөв */
 export const PAY = {
   pending: 'Хүлээгдэж буй', paid: 'Төлсөн', expired: 'Хугацаа дууссан', cancelled: 'Цуцлагдсан', refund_required: 'Буцаалт шаардлагатай', refunded: 'Буцаасан',
 };
 export const payText = (v) => own(PAY, v) || '—';
-/** Ямар үйлдэл боломжтой вэ */
+/** Ямар үйлдэл боломжтой вэ. Туршилтын асуумжид захиалга, урилга, хаяг байхгүй */
 export function visitActions(v, nowMs) {
-  const open = !!v && Number(v.startMs) > nowMs;
+  const real = !!v && v.sample !== true;
   return {
-    check: !!v,
-    email: open && (v.state === 'awaiting' || v.state === 'booked'),
-    resend: !!v && v.state === 'booked' && Number(v.endMs) > nowMs,
+    check: real,
+    email: real && Number(v.startMs) > nowMs && (v.state === 'awaiting' || v.state === 'booked'),
+    resend: real && v.state === 'booked' && Number(v.endMs) > nowMs,
   };
 }
 /**
@@ -419,6 +466,23 @@ export function visitErrMsg(e) {
   if (!maybeSent(e)) return errMsg(e);
   return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Үйлдэл хийгдсэн эсэх тодорхойгүй — «Одоо шалгах» дарж төлвийг шинэчилнэ үү.`;
 }
+/** Мэдээлэл устгах үеийн алдаа */
+export function eraseErrMsg(e) {
+  if (!maybeSent(e)) return errMsg(e);
+  return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Устгасан эсэх тодорхойгүй — хуудасны дээд талын «Дахин ачаалах» дарж шалгана уу.`;
+}
+/** Устгасны дараах өгүүлбэр → [өгүүлбэр, өнгө]. left = бичлэг нь устсан ч гаднаас хараахан арилаагүй нь (серверийн runner.js erase) */
+export function eraseResult(done, left) {
+  const has = (x) => Array.isArray(left) && left.includes(x);
+  const rest = [has('photos') && 'зургийн файлыг хадгалах сангаас', has('calendar') && 'календарийн тэмдэглэлийг Google-ээс'].filter(Boolean);
+  return rest.length ? [`${done} Харин ${rest.join(', ')} арилгаж амжсангүй: систем өөрөө дахин оролдож дуусгана.`, ''] : [done, 'ok'];
+}
+/** «Туршилтын асуумж үүсгэх» үеийн алдаа */
+export function sampleErrMsg(e) {
+  if (e && e.apiCode === 'too_many') return 'Туршилтын асуумж хэт олон байна (дээд тал нь 5). «Захиалгууд»-ын «Ирэх» жагсаалтаас хуучныг нь устгаад дахин дарна уу.';
+  if (!maybeSent(e)) return errMsg(e);
+  return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Асуумж үүссэн эсэх тодорхойгүй — «Дахин ачаалах» дарж «Захиалгууд» жагсаалтаас шалгана уу.`;
+}
 /** Тохиргоо хадгалах үеийн алдаа. Хариу ирээгүй бол хадгалагдсан БАЙЖ БОЛЗОШГҮЙ: шууд дахин дарвал «өөрчлөгдсөн байна» гэж гарна */
 export function settingsErrMsg(e) {
   if (!maybeSent(e)) return errMsg(e);
@@ -445,6 +509,7 @@ export function readyRows(s, nowMs, when = () => '') {
   if (!s) return [];
   const ub = !!s.ready && s.ready.ub === true;
   const cron = !!s.ready && s.ready.cron === true;
+  const forms = !!s.ready && s.ready.forms === true;
   const at = s.sweep && Number(s.sweep.at) > 0 ? Number(s.sweep.at) : 0;
   const late = nowMs - at > SWEEP_LATE_MS;
   const failed = (s.sweep && Number(s.sweep.failed)) || 0;
@@ -452,9 +517,12 @@ export function readyRows(s, nowMs, when = () => '') {
     : !at ? 'хараахан ажиллаагүй — 5 минут тутам өөрөө ажиллана'
       : late ? `${when(at)}-с хойш АЖИЛЛААГҮЙ — хөгжүүлэгчид хэлнэ үү`
         : `ажиллаж байна, сүүлд ${when(at)}${failed ? ` (${failed} үзлэг дээр алдаа гарсан)` : ''}`;
+  const stuck = Number(s.stuck) || 0;
   return [
     { ok: ub && !s.doctorsError, label: 'UB Beauty', note: !ub ? 'холбогдоогүй — хөгжүүлэгчид хэлнэ үү' : s.doctorsError ? 'одоогоор уншиж чадсангүй' : 'холбогдсон' },
     { ok: cron && at > 0 && !late && !failed, label: 'Автомат шалгагч', note: checker },
+    { ok: forms, label: 'Асуумж, зураг', note: forms ? 'ажиллаж байна' : 'идэвхгүй: зургийн хадгалах сан холбоогүй' },
+    ...(stuck > 0 ? [{ ok: false, label: 'Устгал', note: `${stuck} үзлэгийн устгасан зураг эсвэл календарийн тэмдэглэл хараахан арилаагүй — систем дахин оролдож байгаа; нэг өдрөөс удвал хөгжүүлэгчид хэлнэ үү` }] : []),
   ];
 }
 /** Эмч нарын хаягийн тойм ('' = бүгд бүрэн) */

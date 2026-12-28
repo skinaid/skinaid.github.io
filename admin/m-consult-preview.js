@@ -1,26 +1,32 @@
 /* ==========================================================================
-   SKIN AID admin — Онлайн үзлэг → «Урилгын загвар»: үйлчлүүлэгч, эмчид очих захидлыг ИЛГЭЭЛГҮЙ харуулна. Захидлыг сервер жинхэнэ
-   урилгын кодоор, жишээ нэр, цагтай үүсгэдэг (api/_lib/consult/admin-api.js → preview) — энд загварын хуулбар байхгүй.
+   SKIN AID admin — Онлайн үзлэг → «Захидлын загвар»: үйлчлүүлэгч, эмчид очих урилга, сануулга, мэдэгдлийг ИЛГЭЭЛГҮЙ харуулна. Захидлыг
+   сервер жинхэнэ кодоороо, жишээ нэр, цагтай үүсгэдэг (api/_lib/consult/admin-api.js → preview) — энд загварын хуулбар байхгүй.
    Захидал нь скриптгүй, тусгаарласан хайрцагт (iframe sandbox) зурагдана.
    ========================================================================== */
 import { $, $$, session } from './core.js?v=2c361933';
-import { api, refocus } from './consult-api.js?v=0300c666';
-import { errMsg } from './consult-lib.js?v=c784f241';
+import { api } from './consult-api.js?v=ee2d04c4';
+import { refocus } from './consult-tools.js?v=fee8ad50';
+import { errMsg } from './consult-lib.js?v=5a605f77';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),
-  subject: $('#csPreviewSubject'), frame: $('#csPreviewMail'), title: $('#csPreviewTitle'), text: $('#csPreviewText'),
+  subject: $('#csPreviewSubject'), frame: $('#csPreviewMail'), calendar: $('#csPreviewCalendar'), title: $('#csPreviewTitle'), text: $('#csPreviewText'),
   mails: $$('[data-cs-mail]'), devices: $$('[data-cs-device]'),
 };
 
 let data = null;           // серверийн хариу
 let shown = 'customer';    // сонгосон захидал
+/** Google Calendar-ийн урилгатай хамт явдаг захидлууд (сануулга, мэдэгдэлд календарийн бичвэр хамаагүй) */
+const INVITES = ['customer', 'doctor', 'moved'];
 let gen = 0;               // хуучин / гарсны дараах хариуг хаяна
 
 const press = (buttons, on) => { for (const b of buttons) { b.classList.toggle('is-active', on(b)); b.setAttribute('aria-pressed', String(on(b))); } };
 function paint() {
+  // Асуумж ажиллахгүй байхад явахгүй захидлыг сервер өгдөггүй: товч нь ч гарахгүй
+  if (data) for (const b of el.mails) b.hidden = !data.mails.some((m) => m.key === b.dataset.csMail);
   const mail = data && data.mails.find((m) => m.key === shown);
   press(el.mails, (b) => b.dataset.csMail === shown);
+  el.calendar.hidden = !INVITES.includes(shown);
   el.body.hidden = !mail;
   el.subject.textContent = mail ? mail.subject : '';
   el.title.textContent = mail ? data.calendar.title : '';
@@ -37,6 +43,7 @@ export async function load() {
     const j = await api('preview');
     if (mine !== gen) return;
     data = j;
+    if (!j.mails.some((m) => m.key === shown)) shown = 'customer';
   } catch (e) {
     if (mine !== gen) return;
     data = null;

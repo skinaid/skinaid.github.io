@@ -4,8 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { inviteMail, MAIL_KINDS, previewHtml } from '../../api/_lib/consult/invite-mail.js';
+import { inviteMail, MAIL_KINDS } from '../../api/_lib/consult/invite-mail.js';
 import { MAIL_LOGO } from '../../api/_lib/consult/mail-logo.js';
+import { previewHtml } from '../../api/_lib/consult/mail-parts.js';
 import { CLINIC_PHONE, NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 
 const START = Date.parse('2027-01-12T06:00:00Z');   // УБ 14:00, Мягмар

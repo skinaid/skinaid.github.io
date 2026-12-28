@@ -1,20 +1,21 @@
 /* ==========================================================================
-   SKIN AID admin — Модуль: Онлайн үзлэг. Энэ файл: Google-ийн холболт, туршилтын урилга, модулийн ачаалалт.
-   Захиалгууд = m-consult-visits.js, тохиргоо = m-consult-settings.js, урилгын загвар = m-consult-preview.js, серверийн дуудлага =
-   consult-api.js.
+   SKIN AID admin — Модуль: Онлайн үзлэг. Энэ файл: Google-ийн холболт, туршилтын урилга, туршилтын асуумж, модулийн ачаалалт.
+   Захиалгууд = m-consult-visits.js, тохиргоо = m-consult-settings.js, захидлын загвар = m-consult-preview.js, серверийн дуудлага =
+   consult-api.js, consult-tools.js. Асуумжийн хариулт, зураг энд гарахгүй — эмчийн хуудсанд (online.js).
    Firestore-д хөтчөөс ХҮРЭХГҮЙ (үйлчлүүлэгчийн мэдээлэл, холболтын эрх зөвхөн серверийн баримтад).
    Дэлгэцэнд гарах бүх утгыг textContent-ээр л тавина (XSS хамгаалалт).
    ========================================================================== */
 import { $, session, setStatus } from './core.js?v=2c361933';
 import { anyDirty, busyText, dialog } from './ui.js?v=c5fa361e';
-import { api, codeErr, copyText, EMAIL_RE, meetLink, refocus, row, say, when } from './consult-api.js?v=0300c666';
+import { api, say } from './consult-api.js?v=ee2d04c4';
+import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
-  resultKind, sendErrMsg, testLabel,
-} from './consult-lib.js?v=c784f241';
-import * as preview from './m-consult-preview.js?v=07cf71a8';
-import * as settings from './m-consult-settings.js?v=4c8fc823';
-import * as visits from './m-consult-visits.js?v=714b99ae';
+  resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
+} from './consult-lib.js?v=5a605f77';
+import * as preview from './m-consult-preview.js?v=dab8a87c';
+import * as settings from './m-consult-settings.js?v=6f3b30a1';
+import * as visits from './m-consult-visits.js?v=b4d29d3c';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
@@ -27,6 +28,7 @@ const el = {
   googleStatus: $('#csGoogleStatus'), inviteForm: $('#csInviteForm'), inviteSend: $('#csInviteSend'), inviteStatus: $('#csInviteStatus'),
   mail1: $('#cs-mail1'), mail2: $('#cs-mail2'), tests: $('#csTests'), testsMeta: $('#csTestsMeta'), inviteHint: $('#csInviteHint'),
   connectHint: $('#csConnectHint'), testsH: $('#csTestsH'), openTest: $('#cs-open'), meetConnect: $('#csMeetConnect'), reload: $('#csReload'),
+  sampleNew: $('#csSampleNew'), sampleStatus: $('#csSampleStatus'), sampleHint: $('#csSampleHint'), sampleOut: $('#csSampleOut'),
 };
 
 let data = null;      // сүүлд уншсан төлөв (action: state)
@@ -36,6 +38,7 @@ let gen = 0;          // гарсны дараа ирсэн хариуг үл т
 let returned = '';    // Google-ээс буцаж ирсэн код (?google=…) — «ok»-г серверийн төлөв батлах хүртэл харуулахгүй
 let started = false;  // энэ нэвтрэлтэд цэс рүү орсон (захиалга, тохиргоог анх ороход л уншина)
 let leaving = 0;      // Google руу шилжих оролдлогын дугаар (хуучин оролдлогын цаг хэмжигч шинэ үйлдлийг тайлахгүй)
+let sample = null;    // дөнгөж үүсгэсэн туршилтын асуумж: { id, formUrl, … }
 
 /* ---------- Зурах ---------- */
 const connected = () => gates(data).canSend;
@@ -116,8 +119,20 @@ function paintTests() {
     return box;
   }));
 }
-function paint() { paintBar(); paintConfig(); paintGoogle(); paintTests(); settings.setGoogle(data && data.google); }
-function setBusy(on) { busy = on; paintGoogle(); paintTests(); }
+function paintSample() {
+  const { can, hint } = sampleGate(data);
+  el.sampleNew.disabled = busy || !can;
+  el.sampleHint.textContent = hint;
+  el.sampleHint.hidden = !hint;
+  const open = sample && tabLink(sample.formUrl, visits.FORM_PREFIX, 'Асуумж нээх');
+  el.sampleOut.hidden = !open;
+  if (!open) { el.sampleOut.replaceChildren(); return; }
+  const copy = row('button', 'btn btn--outline btn--sm', 'Холбоос хуулах');
+  copy.type = 'button'; copy.dataset.copy = '';
+  el.sampleOut.replaceChildren(row('span', '', 'Сүүлд үүсгэсэн:'), open, copy);
+}
+function paint() { paintBar(); paintConfig(); paintGoogle(); paintTests(); paintSample(); settings.setGoogle(data && data.google); }
+function setBusy(on) { busy = on; paintGoogle(); paintTests(); paintSample(); }
 
 /* ---------- Ачаалах ---------- */
 export async function load() {
@@ -171,9 +186,9 @@ export function show() {
 export function teardown() {
   gen += 1;
   leaving += 1;
-  data = null; loaded = false; busy = false; returned = ''; started = false;
+  data = null; loaded = false; busy = false; returned = ''; started = false; sample = null;
   for (const input of [el.mail1, el.mail2]) { input.value = ''; input.removeAttribute('aria-invalid'); }
-  for (const s of [el.googleStatus, el.inviteStatus, el.info]) setStatus(s, '', '');
+  for (const s of [el.googleStatus, el.inviteStatus, el.sampleStatus, el.info]) setStatus(s, '', '');
   el.load.hidden = true;
   visits.teardown();   // тохиргооны маягтыг admin.js resetForms() цэвэрлэнэ
   preview.teardown();
@@ -292,6 +307,16 @@ el.tests.addEventListener('click', async (e) => {
   if (!(await dialog({ title: 'Туршилтын урилгыг цуцлах уу?', body: 'Календарийн тэмдэглэл устаж, урилга авсан хаягууд руу «цуцлагдлаа» гэсэн мэдэгдэл очно.', confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх', danger: true }))) return;
   run(el.inviteStatus, 'Цуцалж байна…', async () => { const [text, kind] = cancelResult(await api('test-cancel', { id })); return { text, kind }; }, () => rowButton(id));
 });
+el.sampleNew.addEventListener('click', () => run(el.sampleStatus, 'Үүсгэж байна…', async () => {
+  try { sample = (await api('form-sample')).visit; } catch (err) { err.text = sampleErrMsg(err); throw err; }
+  visits.load();
+  return 'Үүслээ. «Асуумж нээх» дарж үйлчлүүлэгчийн харах хуудсыг бөглөж үзнэ үү.';
+}, () => el.sampleOut.querySelector('a') || el.sampleNew));
+el.sampleOut.addEventListener('click', async (e) => {
+  if (!e.target.closest('[data-copy]') || !sample) return;
+  if (await copyText(sample.formUrl)) say('Холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true });
+});
+window.addEventListener('consult-erased', (e) => { if (sample && sample.id === e.detail) { sample = null; setStatus(el.sampleStatus, '', ''); paintSample(); } });
 $('#csCopy').addEventListener('click', async () => {
   const text = el.redirect.textContent;
   if (!text) return;
