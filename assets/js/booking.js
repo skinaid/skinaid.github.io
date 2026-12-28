@@ -1153,7 +1153,7 @@ function setup(form) {
       // Урилгын байдал, Meet холбоос: хуудас дахин ачаалагдсан ч үзлэг дуустал энэ табад харагдана
       el.done.innerHTML = consult.doneHtml(b, when, html);
       reveal(true);
-      savePay({ id: b.id, until: Date.parse(b.end) || Date.now() + DAY, name, phone, consult: consult.saved() });
+      savePay({ id: b.id, until: Date.parse(b.end) || Date.now() + DAY, name, phone, consult: consult.saved(), done: true });
       consult.watch();
       return;
     }
@@ -1171,7 +1171,7 @@ function setup(form) {
   }
 
   /* ---------- Төлбөр (prepay): QR, банкны апп, тоолуур, төлөв шалгах ---------- */
-  // Дахин ачаалахад үргэлжлүүлэх захиалга (энэ таб): { id, until, name, phone, consult? }
+  // Дахин ачаалахад үргэлжлүүлэх захиалга (энэ таб): { id, until, name, phone, consult?, done? }. done = төлбөр нь дууссан онлайн үзлэг
   function readPay() { try { return JSON.parse(sessionStorage.getItem(PAY_KEY) || 'null'); } catch (_) { return null; } }
   function savePay(v) { try { sessionStorage.setItem(PAY_KEY, JSON.stringify(v)); } catch (_) { /* хаалттай */ } }
   function forgetPay() { try { sessionStorage.removeItem(PAY_KEY); } catch (_) { /* хаалттай */ } }
@@ -1356,6 +1356,9 @@ function setup(form) {
   }
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a[href="#contact"]')) start(); });
   if (location.hash === '#contact') start();
+  // Төлж байсан захиалга: хөтөч гүйлгээг маягтаас доош сэргээдэг (iPhone) — хэсэг рүү гүйлгэхийг хүлээвэл төлбөрийн самбар гарахгүй
+  const paying = readPay();
+  if (paying && !paying.done && paying.until > Date.now() - 60000) start();
   // Аль хэдийн нээлттэй сайт дээр туршилтын холбоосыг наасан: хөтөч хуудсыг дахин ачаалдаггүй тул өөрсдөө ачаална
   window.addEventListener('hashchange', () => { if (CONSULT_HASH.test(location.hash)) location.reload(); });
   window.setInterval(refreshOpenCalendar, AVAIL_REFRESH_MS);

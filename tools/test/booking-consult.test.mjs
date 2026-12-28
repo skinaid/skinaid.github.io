@@ -29,7 +29,8 @@ const label = (t) => iso(t + 8 * HOUR).slice(11, 16);
  * @param {{ hash?: string, storage?: Record<string,string>, moduleFails?: boolean, mode?: string, unlisted?: boolean, ubDown?: number,
  *   consultFail?: (b: object) => any, siteFail?: () => any, hold?: (b: object) => Promise<void>|null, onReady?: (p: object) => void }} [o]
  *   unlisted = UB Beauty-д онлайн үзлэг нээлттэй биш; ubDown = эхний N удаа /services амжилтгүй; hold = /api/consult-ийн хариуг барих;
- *   siteFail = GET /api/consult («бүх зочинд нээлттэй юу») амжилтгүй / саатах; onReady = хуудасны код ажиллахын өмнө
+ *   siteFail = GET /api/consult («бүх зочинд нээлттэй юу») амжилтгүй / саатах; onReady = хуудасны код ажиллахын өмнө;
+ *   far = маягт дэлгэцээс хол (p.near() = гүйлгэж ойртсон)
  */
 async function page(t, e, o = {}) {
   const dom = new JSDOM(html, { url: `https://www.skinaid.mn/${o.hash ?? ''}`, runScripts: 'outside-only', pretendToBeVisual: true });
@@ -49,6 +50,8 @@ async function page(t, e, o = {}) {
   let waitId = 0;
   w.setTimeout = (fn, ms) => { waits.push({ id: (waitId += 1), fn, ms }); return waitId; };
   w.clearTimeout = (id) => { const i = waits.findIndex((x) => x.id === id); if (i >= 0) waits.splice(i, 1); };
+  const watched = [];
+  if (o.far) w.IntersectionObserver = class { constructor(cb) { this.cb = cb; watched.push(this); } observe() {} disconnect() { watched.splice(watched.indexOf(this), 1); } };
   const p = { w, d, e, scrolls, posts: [], consultCalls: [], asked: [], loads: 0, ubPost: null, ubGet: null, consultFail: o.consultFail ?? null, siteFail: o.siteFail ?? null, hold: o.hold ?? null, nextId: 1 };
   let down = o.ubDown ?? 0;
   const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, headers: new Headers() });
@@ -126,6 +129,7 @@ async function page(t, e, o = {}) {
   p.waits = () => waits.map((x) => x.ms);
   p.poll = async () => { e.clock.t += 4000; await intervals.get(4000)(); await flush(); };
   p.done = () => p.text('#ub-done');
+  p.near = async () => { for (const x of [...watched]) x.cb([{ isIntersecting: true }]); await flush(); };
   p.saved = () => JSON.parse(w.sessionStorage.getItem('skinaid:ub-pay'));
   return p;
 }
@@ -557,6 +561,41 @@ test('ердийн захиалга: төлбөр хүлээж байхад да
   e.fub.rows.delete(bid(1));
   const s = await page(t, e, { storage });
   assert.deepEqual([s.$('#ubForm').classList.contains('is-sent'), s.saved(), s.$('#ub-alert').hidden], [false, null, true]);
+});
+
+test('төлж байхад дахин ачаалсан, хуудас маягтаас ХОЛ сэргэсэн (iPhone): гүйлгэхийг хүлээлгүй төлбөрийн самбар гарна; төлсний дараа хуудсыг өөрөө гүйлгэхгүй', async (t) => {
+  const e = await consultEnv();
+  const idle = await page(t, e, { far: true });
+  assert.deepEqual([idle.asked.length, idle.$('#ub-service').options.length], [0, 1], 'захиалгагүй зочинд маягт ойртохоос өмнө юу ч ачаалахгүй');
+  const keep = (p) => ({ 'skinaid:ub-pay': p.w.sessionStorage.getItem('skinaid:ub-pay') });
+  // Ердийн үйлчилгээ
+  const p = await page(t, e, { hash: '#contact' });
+  await p.pick(OTHER);
+  await p.choose();
+  p.fill();
+  await p.send();
+  const q = await page(t, e, { far: true, storage: keep(p) });
+  assert.match(q.done(), /Цаг тань хадгалагдаж байна.*Төлөх дүн: ₮30,000/);
+  assert.equal(q.scrolls.length, 1);
+  // Онлайн үзлэг: бүртгэж амжаагүй → үргэлжилнэ
+  let stop = null;
+  const a = await booked(t, e, {}, { hold: (b) => (b.action === 'start' ? new Promise((r) => { stop = r; }) : null) });
+  a.nextId = 2;
+  assert.ok(stop);
+  assert.ok(a.saved().consult.person);
+  const b = await page(t, e, { far: true, hash: link(e), storage: { ...keep(a) } });
+  assert.match(b.done(), /Төлөх дүн: ₮30,000/);
+  // Төлөгдсөн: нүүр хуудсыг нээх бүрд самбар руу үсрэхгүй, маягт ойртоход л гарна
+  e.fub.pay(b.saved().id);
+  await b.poll();
+  assert.equal(b.saved().done, true);
+  const c = await page(t, e, { far: true, storage: { ...keep(b) } });
+  assert.deepEqual([c.scrolls, c.asked.length, c.done()], [[], 0, '']);
+  await c.near();
+  assert.match(c.done(), /баталгаажлаа/);
+  // Төлбөрийн хугацаа аль хэдийн дууссан: ачаалахгүй
+  const old = await page(t, e, { far: true, storage: { 'skinaid:ub-pay': JSON.stringify({ id: bid(1), until: e.clock.t - 2 * MIN }) } });
+  assert.deepEqual([old.scrolls, old.asked.length], [[], 0]);
 });
 
 test('маягт бөглөж байх хооронд нөхцөл өөрчлөгдсөн: ШИНЭ бичвэрийг уншуулж зөвшөөрүүлсний дараа л бүртгэнэ', async (t) => {
