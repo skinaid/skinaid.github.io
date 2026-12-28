@@ -914,8 +914,10 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .ub__bank { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; border-radius: 12px; border: 1.5px solid var(--purple-200); background: #fff; color: var(--purple-900); font-weight: 700; font-size: 13.5px; text-decoration: none; }
 .ub__bank:hover { border-color: var(--purple); }
 .ub__bank img { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; flex: none; }
-.ub__bank-details summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--purple); }
-.ub__bank-details .ub__banks { margin-top: 8px; }
+.ub__bank-details summary { padding: 10px 0; cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--purple); }
+.ub__bank-details .ub__banks, .ub__bank-details .ub__qr { margin-top: 8px; }
+/* Төлбөр хүлээж байхад доод «Цаг захиалах» мөр банкны товчийг халхлахгүй */
+body:has(.ub__pay) :is(.mobile-bar, .totop) { display: none; }
 .ub__paystatus { font-size: 13.5px; color: var(--ink-2); }
 /* Онлайн үзлэг (booking-consult.js): танилцуулга, төлөхийн өмнөх нөхцөл + чагт, урилгын байдал */
 .ub__online { display: grid; gap: 8px; justify-items: start; padding: 14px 16px; border-radius: 14px; background: var(--purple-50); border: 1px solid var(--purple-200); font-size: 14.5px; line-height: 1.5; color: var(--ink-2); }
@@ -936,6 +938,8 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .ub__next { margin-top: 12px; }
 .field .ub__alert { margin-top: 4px; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
+  .ub__banks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ub__bank { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
   .form__grid--customer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form__grid--customer .field:has(input[type="tel"]) { grid-column: 1 / -1; }
   .ub__cal { gap: 4px; }
