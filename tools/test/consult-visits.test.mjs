@@ -928,8 +928,8 @@ test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бо
   assert.deepEqual([r.status, r.json], [200, { ok: true, due: 6, done: 5, failed: 1, left: 0 }]);
   assert.equal(e.g.invitations.length, 5);
   const w = e.ffs.read('consult_settings/sweep');
-  assert.deepEqual(Object.keys(w).sort(), ['at', 'done', 'due', 'failed', 'google', 'googleAt', 'googleBad', 'left']);
-  assert.equal(w.google, 'ok');
+  assert.deepEqual(Object.keys(w).sort(), ['at', 'done', 'due', 'failed', 'google', 'googleAt', 'googleBad', 'left', 'ub', 'ubBad']);
+  assert.deepEqual([w.google, w.ub, w.ubBad], ['ok', 'ok', 0]);
   assert.deepEqual(e.logs, ['[consult] шалгагч: нэг үзлэг амжилтгүй (firestore_INTERNAL)']);
   e.ffs.failNext.length = 0;
   await e.pass(35 * MIN);
@@ -972,10 +972,11 @@ test('шалгагчийн нэмэлт ажлууд: нэгнийх нь алд
   const [ran, logs, saved] = [[], [], []];
   const cron = (jobs) => createConsultCron({
     store: { due: async () => [], sweepInfo: async () => ({ day: 5 }), saveSweep: async (x) => { saved.push(x); }, park: async () => {} },
-    runner: { advance: async () => {} }, google: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: (m) => logs.push(m), jobs,
+    runner: { advance: async () => {} }, google: { configured: () => false }, ub: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: (m) => logs.push(m), jobs,
   })(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
   const r = await cron({ one: async () => { ran.push('one'); throw new TypeError('нууц'); }, two: async (info) => { ran.push(info); } });
-  assert.deepEqual([r.status, ran, saved.length, logs], [200, ['one', { day: 5 }], 1, ['[consult] шалгагч: one амжилтгүй (TypeError)']]);
+  const checks = { googleAt: 0, google: '', googleBad: 0, ub: 'key', ubBad: T0 };
+  assert.deepEqual([r.status, ran, saved.length, logs], [200, ['one', { day: 5, ...checks }], 1, ['[consult] шалгагч: one амжилтгүй (TypeError)']], 'ажлууд ЭНЭ ажиллагааны шалгалтын дүнг авна');
   await cron({ slow: async () => { ran.push('slow'); t += JOBS_UNTIL_MS; }, later: async () => { ran.push('later'); } });
   assert.equal(ran.at(-1), 'slow');
 });
@@ -986,7 +987,7 @@ test('шалгагч: хугацаа тулбал шинэ үзлэг эхлүү
   const step = START_UNTIL_MS / 10;
   const res = await createConsultCron({
     store: { due: async (limit) => Array.from({ length: limit }, (_, i) => bid(i + 1)), sweepInfo: async () => ({}), saveSweep: async (x) => { saved.push(x); }, park: async () => {} },
-    runner: { advance: async () => { t += step; } }, google: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: () => {},
+    runner: { advance: async () => { t += step; } }, google: { configured: () => false }, ub: { configured: () => false }, secret: CRON_SECRET, ready: () => true, now: () => t, log: () => {},
   })(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
   assert.deepEqual([await res.json(), saved[0].left], [{ ok: true, due: 40, done: 10, failed: 0, left: 30 }, 30]);
 });
@@ -1077,11 +1078,16 @@ test('store: үзлэгийн id-ийн хэлбэр шалгагдана; ху�
   await e.store.park(ID, 5, 6);
   assert.equal(e.doc(ID), null, 'park байхгүй баримт үүсгэхгүй');
   await assert.rejects(() => e.store.putResult(ID, { inv: {} }), (x) => x.isNotFound === true);
-  // Тохиргооны кэш: 15 секунд, шинэ instance шууд шинийг уншина
+  // Өглөөний захидлын өдрийг НЭГ ажил л авна; бусад талбар хэвээр
+  assert.deepEqual([await e.store.takeDay(5), await e.store.takeDay(5), await e.store.takeDay(6)], [true, false, true]);
+  await e.store.saveSweep({ at: 7 });
+  assert.deepEqual((await Promise.all([e.store.takeDay(8), e.instance().store.takeDay(8), e.instance().store.takeDay(8)])).filter(Boolean), [true]);
+  assert.deepEqual(e.ffs.read('consult_settings/sweep'), { day: 8, at: 7 });
+  // Тохиргооны кэш: 30 секунд, шинэ instance шууд шинийг уншина
   assert.equal((await e.store.settings()).mode, 'test');
   e.setSettings({ mode: 'off' });
   assert.equal((await e.store.settings()).mode, 'test');
   assert.equal((await createConsultStore({ fs: e.fs, now: e.now }).settings()).mode, 'off');
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   assert.equal((await e.store.settings()).mode, 'off');
 });

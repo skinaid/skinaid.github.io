@@ -1,7 +1,8 @@
 /**
  * Асуумжийн хуудас (/online-uzleg/asuumj, assets/js/consult-form.js) — POST https://www.skinaid.mn/api/consult-form. НЭВТРЭЛТГҮЙ:
  * захидлаар очсон хувийн холбоосын түлхүүр (tokens.js formToken) л эрх нь. Origin → төрөл → хэмжээ → түлхүүрийн гарын үсэг → сан гэсэн
- * дарааллаар шалгана: түлхүүргүй хүн серверээр сан, зургийн сан руу нэг ч хүсэлт явуулж чадахгүй.
+ * дарааллаар шалгана: түлхүүргүй хүн серверээр сан, зургийн сан руу нэг ч хүсэлт явуулж чадахгүй. Нэг холбоосоор өдөрт FORM_DAY_MAX
+ * хүсэлт (холбоосын гарын үсэг үзлэгийн дараа ч хүчинтэй: өдөржин асууж, сангийн үнэгүй уншилтыг дуусгаж болохгүй).
  *
  * JSON үйлдлүүд `{ action, id, token, … }`:
  *   · open   — үзлэгийн цаг, эмч; оруулсан боловч илгээгээгүй зургийн дугаарууд; эмчийн зураг хүссэн тайлбар; ноорогийн түлхүүр
@@ -20,11 +21,14 @@ import { randomHex } from './crypto.js';
 import { countKinds, drafts, eraseAt, fileName, formOpen, formView, isPhotoId, MAX_DROPPED, room } from './forms.js';
 import { conflict, fail, isType, json, kindOf, readBytes, readJson, SITE_ORIGIN } from './http.js';
 import { cleanJpeg } from './jpeg.js';
+import { createLimiter, DAY_MS } from './limit.js';
 import { draftKey, readFormToken } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
 
 /** Бүх асуултыг дээд хэмжээнд нь бөглөсөн хариулт ч багтана */
 export const FORM_MAX_BODY = 98_304;
+/** Бөглөж, зургаа оруулж дуусахад 15–30 хүсэлт; тасалдсан интернэтээр олон дахин оролдсон ч багтана */
+export const FORM_DAY_MAX = 400;
 /** Зэрэг ирсэн хоёр хүсэлт нэг баримтыг өөрчлөх үед дахин оролдох тоо */
 const TRIES = 6;
 const LOST_PHOTO = 'Зарим зураг хадгалагдаагүй байна. Зургаа шалгаад дахин илгээнэ үү.';
@@ -38,6 +42,13 @@ export function createFormHandler(deps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((m) => console.warn(m));
   const origin = deps.origin ?? SITE_ORIGIN;
+
+  const daily = createLimiter({ max: FORM_DAY_MAX, windowMs: DAY_MS, now });
+  /** Холбоосын гарын үсэг зөв бол хувилбар нь; үгүй бол татгалзал. Хуучин холбоостой хүн шинэ холбоосын эзнийг хааж чадахгүй (хувилбараар) */
+  function enter(id, token) {
+    const ver = isBookingId(id) ? readFormToken(tokenKey, id, token) : 0;
+    return { ver, no: !ver ? fail(403, 'bad_token') : daily.take(`${id}:${ver}`) ? null : fail(429, 'busy') };
+  }
 
   const view = (c, doc, more = {}) => json({ ok: true, version: FORM_VERSION, form: formView(c, doc, now()), ...more });
 
@@ -64,8 +75,8 @@ export function createFormHandler(deps) {
   async function upload(request) {
     const head = (name) => request.headers.get(`x-consult-${name}`) ?? '';
     const [id, kind, name] = [head('id'), head('kind'), head('photo')];
-    const ver = isBookingId(id) ? readFormToken(tokenKey, id, head('token')) : 0;
-    if (!ver) return fail(403, 'bad_token');
+    const { ver, no: denied } = enter(id, head('token'));
+    if (denied) return denied;
     if (!PHOTO_KINDS.includes(kind) || !isPhotoId(name)) return fail(400, 'bad_request');
     const known = ({ doc }) => doc.photos.find((p) => p.id === name);
     const refusal = (got) => (got.doc.dropped.includes(name) ? fail(409, 'dropped') : noRoom(got, kind));
@@ -189,8 +200,8 @@ export function createFormHandler(deps) {
       if (!isType(request, 'application/json')) return fail(415, 'content_type');
       const { body, refused } = await readJson(request, FORM_MAX_BODY);
       if (refused) return refused;
-      const ver = isBookingId(body.id) ? readFormToken(tokenKey, body.id, body.token) : 0;
-      if (!ver) return fail(403, 'bad_token');
+      const { ver, no } = enter(body.id, body.token);
+      if (no) return no;
       switch (body.action) {
         case 'open':
           // Ноорог асуумж нээлттэй байх хугацаанд л тайлагдана

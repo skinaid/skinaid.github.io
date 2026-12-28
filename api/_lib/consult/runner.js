@@ -21,7 +21,7 @@ import { cleanName, isConsultService } from '../../../assets/js/consult-rules.js
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
   alertFields, alertsOf, canFix, canRemove, claimLetter, cleanAt, cleanDue, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, letterView, MAX_EMAIL_FIXES, MAX_MEET_ASKS,
-  NO_INVITE, onHold, planNext, purgeAt, readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, SLOTS, wantedInvite, wantedLetter,
+  NO_INVITE, onHold, planNext, purgeAt, readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, SLOTS, unsettle, wantedInvite, wantedLetter,
 } from './flow.js';
 import { asked, eraseAt, erased, formOpen, hushed, keeps, onlySpare, sentPhotos } from './forms.js';
 import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
@@ -413,7 +413,7 @@ export function createRunner(deps) {
     }
     let plan = planNext(next, settings, now());
     if (plan.op !== 'none' && plan.op !== 'wait') {
-      // Ажлын өмнө тохиргоог ШИНЭЭР уншина: өөр instance-ийн 15 секундын хуучин хуулбар дөнгөж сольсон эмчийн хаягийг буцааж болохгүй
+      // Ажлын өмнө тохиргоог ШИНЭЭР уншина: instance-ийн хуучин хуулбар дөнгөж сольсон эмчийн хаягийг буцааж болохгүй
       settings = await rules(true);
       plan = planNext(next, settings, now());
     }
@@ -513,7 +513,8 @@ export function createRunner(deps) {
     if (!b.found || !isConsultService(b.serviceId)) return { error: 'not_found' };
     const t = now();
     if (b.status === 'cancelled' || b.endMs <= t) return { error: 'closed' };
-    const words = b.name.split(' ');
+    // Ресепшний бичсэн нэрэнд утас, тайлбар орсон байж болно («Болд 99112233», «Болд (ээж нь)»): урилгад нэрийг нь л
+    const words = b.name.replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{M} .'’-]/gu, ' ').trim().split(/\s+/);
     const person = { firstName: cleanName(words.pop()), lastName: cleanName(words.join(' ')), email, consent: { at: 0, ...settings.notices } };
     const c = decide(readConsult(id, { ...person, token: 1, createdAt: t }), b, t);
     const { id: _, ...data } = { ...c, ...schedule(c, t), nextAt: t };
@@ -568,7 +569,7 @@ export function createRunner(deps) {
         // Өмнөх хаягт очсон асуумжийн холбоос хүчингүй болно: шинэ захидалд шинэ холбоос явна
         const form = { ...c.form, ver: Math.min(c.form.ver + 1, MAX_VERSION) };
         const renew = c.inv.gen > 0 && now() < c.startMs - KEEP_ROOM_MS && (c.inv.access === 'open' || (await store.settings()).openMeet) ? { renewAt: now() } : {};
-        await store.put(id, { email, fixes: c.fixes + (opts.admin ? 0 : 1), nextAt: Math.min(c.nextAt, now()), form, ...retry, ...renew }, updateTime);
+        await store.put(id, { email, fixes: c.fixes + (opts.admin ? 0 : 1), nextAt: Math.min(c.nextAt, now()), form, ...unsettle(c), ...retry, ...renew }, updateTime);
         break;
       } catch (e) {
         if (!conflict(e)) throw e;

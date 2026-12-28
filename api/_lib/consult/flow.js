@@ -180,13 +180,32 @@ export function readConsult(id, data) {
   };
 }
 
+/**
+ * Цаг, эмч, хаяг дахин өөрчлөгдвөл өмнөх өөрчлөлт дээр «Шийдсэн», «мэдэгдсэн» гэж тэмдэглэсэн нь шинэд хамаарахгүй: ажилтан «6-нд орно» гэж
+ * утсаар хэлснээс хойш 4-нд зөөсөн бол дахин хэлэх ёстой.
+ */
+const PER_CHANGE = ['invite_failed', 'update_failed', 'cancel_failed', 'doctor_email'];
+export function unsettle(c) {
+  const keep = (list) => list.filter((f) => !PER_CHANGE.includes(f));
+  return { ack: keep(c.ack), told: keep(c.told) };
+}
+
+/**
+ * Бүртгэлгүй захиалга (unlinked.js): үзлэггүй болсон ч мөнгө нь эмнэлэгт байгаа шалтгаан — цаг нь чөлөөлөгдсөний ДАРАА төлсөн (`refund`),
+ * төлсний дараа цуцалсан (`paid_cancelled`); '' = үгүй. @param {{ status: string, pay: string }} ub
+ */
+export const OWED = ['refund', 'paid_cancelled'];
+export const owed = (ub) => (ub.pay === 'refund_required' ? 'refund' : ub.status === 'cancelled' && ub.pay === 'paid' ? 'paid_cancelled' : '');
+
 /** UB Beauty-ийн уншилтаар төлөвийг шинэчилнэ (`c`-г өөрчлөхгүй, шинэ объект буцаана) */
 export function decide(c, ub, nowMs) {
   if (ub.error) return { ...c, ub: { ...c.ub, err: ub.error, since: (c.ub.err && c.ub.since) || nowMs } };
   if (!ub.found) return { ...c, missing: true, ub: { ...c.ub, at: nowMs, err: '', since: 0 } };
+  const moved = c.startMs > 0 && ub.startMs !== c.startMs;
   const out = {
-    ...c, missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
-    movedAt: c.startMs && ub.startMs !== c.startMs ? nowMs : c.movedAt,
+    ...c, ...(moved || (c.doctorId && ub.doctorId !== c.doctorId) ? unsettle(c) : {}),
+    missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
+    movedAt: moved ? nowMs : c.movedAt,
     // «Хийсэн» гэж тэмдэглэснээс хойш шинэ цаг руу зөөсөн: тэр үзлэг хараахан болоогүй
     doneAt: ub.startMs - DONE_EARLY_MS > c.doneAt ? 0 : c.doneAt,
     ub: { status: ub.status, pay: ub.pay, at: nowMs, err: '', since: 0 },
@@ -491,8 +510,10 @@ export function flagsOf(c, settings, nowMs) {
     if (letters.some((l) => l.state === 'unsure')) f.push('letter_unsure');
     if (settings.forms && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
   }
-  // Төлсөн атлаа НЭГ Ч урилга очоогүй байхад үзлэгийн цаг нь өнгөрсөн: хэн нэгэн залгаж, цаг эсвэл буцаалтыг шийдэх хүртэл мартагдах ёсгүй
-  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && !c.inv.sig && c.ub.pay === 'paid') f.push('never_invited');
+  // Төлсөн атлаа нэг ч урилга очоогүй, эсвэл цаг нь шилжсэнийг хэлж амжаагүй (Google тасарсан) байхад ТЭР цаг нь өнгөрсөн: хэн нэгэн залгаж,
+  // цаг эсвэл буцаалтыг шийдэх хүртэл мартагдах ёсгүй. Үзлэгийн дараа UB Beauty-д цагийг нь зассан нь үүнд хамаарахгүй
+  const untold = c.movedAt > 0 && c.movedAt < c.endMs && !(c.inv.state === 'sent' && c.inv.at === c.startMs) && c.letterCustomer.start !== c.startMs;
+  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && (!c.inv.sig || untold) && c.ub.pay === 'paid') f.push('never_invited');
   if (c.state === 'booked' && !c.doneAt) {
     if (c.form.urgent) f.push('urgent');
     if (noteStuck(c, settings, 'form', nowMs)) f.push('note_failed');
@@ -512,6 +533,8 @@ export const URGENT = Object.freeze([
 ]);
 /** Ажилтан хараахан «Шийдсэн» гэж тэмдэглээгүй улаан тэмдгүүд */
 export const alertsOf = (c, settings, nowMs) => (c.sample ? [] : flagsOf(c, settings, nowMs).filter((f) => URGENT.includes(f) && !c.ack.includes(f)));
+/** Унаж, сэргэдэг гэмтэл: нэг үзлэгийн тухай НЭГ л удаа бичнэ, тасалдах бүрт биш. Дахин гарсныг цэсийн тоо, өглөөний захидал хэлнэ */
+const ONCE = ['ub_error', 'missing'];
 /**
  * Тэмдгүүдтэй холбоотой талбарууд: арилсан тэмдгийн «Шийдсэн», «мэдэгдсэн» бүртгэл арилна — дахин гарвал шинээр мэдэгдэнэ.
  * @returns {{ alert: number, news: number, ack: string[], told: string[] }}
@@ -520,7 +543,7 @@ export function alertFields(c, settings, nowMs) {
   const now = flagsOf(c, settings, nowMs);
   const live = (list) => list.filter((f) => now.includes(f));
   const open = alertsOf(c, settings, nowMs);
-  return { alert: open.length, news: open.filter((f) => !c.told.includes(f)).length, ack: live(c.ack), told: live(c.told) };
+  return { alert: open.length, news: open.filter((f) => !c.told.includes(f)).length, ack: live(c.ack), told: c.told.filter((f) => now.includes(f) || ONCE.includes(f)) };
 }
 
 /**

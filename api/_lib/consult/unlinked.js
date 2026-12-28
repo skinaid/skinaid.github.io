@@ -6,16 +6,20 @@
  * Ажилтан үйлчлүүлэгч рүү залгаж, и-мэйлийг нь асуугаад бүртгэнэ (runner.js adopt), эсвэл «Шийдсэн» гэж хасна.
  *
  * Төлсөн хүн чимээгүй алга болохгүй:
- *   · жагсаалтаас ЗӨВХӨН тодорхой хариугаар гарна (цуцлагдсан, өөр үйлчилгээ болсон, бүртгэгдсэн). UB Beauty уншигдаагүй, эсвэл «ийм захиалга
- *     алга» гэсэн бол үлдэнэ: түлхүүр түр буруу солигдсон ч байж болно;
- *   · шалгагч зогссон хооронд цаг нь өнгөрсөн, цаг нь чөлөөлөгдсөний ДАРАА төлсөн (`refund`), төлсөн ч эмнэлэг баталгаажуулаагүй нь ч орно;
+ *   · жагсаалтаас ЗӨВХӨН тодорхой хариугаар гарна (мөнгөгүй цуцлагдсан, өөр үйлчилгээ болсон, бүртгэгдсэн). UB Beauty уншигдаагүй, эсвэл «ийм
+ *     захиалга алга» гэсэн бол үлдэнэ: түлхүүр түр буруу солигдсон ч байж болно;
+ *   · шалгагч зогссон хооронд цаг нь өнгөрсөн, цуцлагдсан ч мөнгө нь эмнэлэгт байгаа (`owed`), төлсөн ч эмнэлэг баталгаажуулаагүй нь ч орно;
  *   · баримт дүүрвэл шинэ хуулбарыг дараа уншина — хуучныг нь хаяхгүй.
+ * Хуулбарыг сайтын зочны хөтөч бичдэг тул зохиомол нь ч байж болно: нэг ч удаа батлагдаагүйг UB Beauty «алга» гэвэл хаяна, гэхдээ тэр
+ * ажиллагаанд UB Beauty манай түлхүүрээр ажиллаж байгаа нь (sweep.js checkUb) батлагдсан бол л — эс бөгөөс баримт дүүрч, жинхэнийг нь халхална.
+ *
  * Захиалга бүр өөрийн дараагийн цагтай (`next`), удаан хүлээснээсээ уншина: төлбөр хүлээж буй, алдаа өгдөг нь бусдын ээлжийг эзлэхгүй.
  *
  * «Туршилт» горимд ажиллахгүй: тэр үед ердийн зочид хуучин журмаар захиалдаг. Ресепшний ӨӨРӨӨ бичсэн захиалга сайтын хуулбаргүй тул энд
  * ОРОХГҮЙ. Баримтад нэр, утас байхгүй.
  */
 import { isConsultService } from '../../../assets/js/consult-rules.js';
+import { OWED, owed } from './flow.js';
 import { isBookingId } from './ub-consult.js';
 
 const MIN = 60_000;
@@ -30,12 +34,11 @@ export const REREAD_MS = 30 * MIN;
 const RETRY_MS = 4 * MIN;
 /** Өнгөрсөн ч шийдээгүйг харуулсаар байх хугацаа */
 export const KEEP_MS = 30 * DAY;
-/** Захиалга үүссэнээс хойш: төлөгдөлгүй цуцлагдсанд хожуу төлбөр орж ирж болох · «алга» гэснийг дахин асуусаар байх хугацаа */
+/** Захиалга үүссэнээс хойш: төлөгдөлгүй цуцлагдсанд хожуу төлбөр орж ирж болох хугацаа */
 export const LATE_PAY_MS = 3 * HOUR;
-export const LOST_MS = 2 * DAY;
 /** Нэг ажиллагаанд: хуулбар, UB Beauty-ийн уншилт; баримтад нийт захиалга */
 export const COPIES = 100;
-export const READS = 8;
+export const READS = 20;
 export const ROOM = 300;
 /** Жагсаалтаас өөрөө бүртгүүлсэн эсэхийг ажиллагаа бүрд тулгах тоо (сангийн уншилт); илүү гарсныг нь ээлжээрээ */
 const CHECK = 30;
@@ -53,17 +56,17 @@ export function readUnlinked(data) {
     seen: num(d.seen),                          // хуулбарыг энэ цаг хүртэл тулгасан
     // UB Beauty-ээс хараахан батлаагүй: at = захиалсан цаг, next = дараа унших цаг
     todo: list(d.todo).map((x) => ({ id: x.id, at: num(x.at), next: num(x.next) })),
-    // told = ажилтанд и-мэйлээр мэдэгдсэн (alerts.js)
+    // why = `owed`, told = ажилтанд и-мэйлээр мэдэгдсэн (alerts.js)
     list: list(d.list).map((x) => ({
-      id: x.id, startMs: num(x.startMs), endMs: num(x.endMs), doctor: typeof x.doctor === 'string' ? x.doctor.slice(0, 80) : '', refund: x.refund === true, told: x.told === true, next: num(x.next),
+      id: x.id, startMs: num(x.startMs), endMs: num(x.endMs), doctor: typeof x.doctor === 'string' ? x.doctor.slice(0, 80) : '', why: OWED.includes(x.why) ? x.why : '', told: x.told === true, next: num(x.next),
     })),
   };
 }
 
 /** @param {{ store: any, ub: { read(id: string): Promise<any> }, now?: () => number }} deps */
 export function createUnlinked({ store, ub, now = Date.now }) {
-  /** @param {ReturnType<typeof readUnlinked>} was @param {number} t */
-  async function step(was, t) {
+  /** @param {ReturnType<typeof readUnlinked>} was @param {number} t @param {boolean} sure UB Beauty манай түлхүүрээр ажиллаж байгаа нь батлагдсан */
+  async function step(was, t, sure) {
     const since = was.since || t;
     const from = was.seen || t - LOOK_BACK_MS;
     const limit = Math.min(COPIES, ROOM - was.todo.length - was.list.length);
@@ -89,29 +92,29 @@ export function createUnlinked({ store, ub, now = Date.now }) {
       const stay = (ms) => { (old ? out.list : out.todo).push({ ...x, next: t + ms }); };
       if (!b) { (old ? out.list : out.todo).push(x); return; }                                  // ээлж нь болоогүй
       if (b.error) { stay(RETRY_MS); return; }
-      if (!b.found) { if (old || t - x.at < LOST_MS) stay(REREAD_MS); return; }
+      if (!b.found) { if (old || !sure) stay(REREAD_MS); return; }
       if (!isConsultService(b.serviceId)) return;
-      const refund = b.pay === 'refund_required';
-      if (b.status === 'cancelled' && !refund) { if (!old && t - x.at < LATE_PAY_MS) stay(REREAD_MS); return; }
+      const why = owed(b);
+      if (b.status === 'cancelled' && !why) { if (!old && t - x.at < LATE_PAY_MS) stay(REREAD_MS); return; }
       if (b.status !== 'cancelled' && b.status !== 'confirmed' && b.pay !== 'paid') {           // төлбөр, баталгаа хүлээж буй
         if (old || b.endMs > t) stay(t - x.at < HOUR ? RETRY_MS : REREAD_MS);
         return;
       }
       if (!old && b.endMs <= since) return;
-      out.list.push({ id: x.id, startMs: b.startMs, endMs: b.endMs, doctor: b.doctorName, refund, told: old && x.told && x.refund === refund, next: t + REREAD_MS });
+      out.list.push({ id: x.id, startMs: b.startMs, endMs: b.endMs, doctor: b.doctorName, why, told: old && x.told && x.why === why, next: t + REREAD_MS });
     };
     for (const x of listed) place(x, true);
     for (const x of todo) place(x, false);
     return out;
   }
 
-  /** Шалгагчийн алхам. Зэрэг ажилтан жагсаалтыг өөрчилсөн бол бичихгүй — дараагийн ажиллагаанд дахин */
-  async function run() {
+  /** Шалгагчийн алхам (`info` = sweep.js-ийн тэмдэглэл). Зэрэг ажилтан жагсаалтыг өөрчилсөн бол бичихгүй — дараагийн ажиллагаанд дахин */
+  async function run(info = {}) {
     const { mode } = await store.settings();
     const { data, stamp } = await store.unlinked();
     const was = readUnlinked(data);
     // «Туршилт»-ын үед болсон үзлэгүүдийг дараа нээхэд «бүртгэлгүй» гэхгүй: ажиглалт шинээр эхэлнэ
-    const next = mode === 'test' ? { ...was, since: 0 } : await step(was, now());
+    const next = mode === 'test' ? { ...was, since: 0 } : await step(was, now(), info.ub === 'ok');
     if (JSON.stringify(next) === JSON.stringify(was)) return;
     try {
       await store.saveUnlinked({ v: 1, ...next }, stamp);
@@ -142,6 +145,14 @@ export function createUnlinked({ store, ub, now = Date.now }) {
     list: async () => readUnlinked((await store.unlinked()).data).list.sort((a, b) => a.startMs - b.startMs),
     /** Шийдсэн / бүртгэсэн: дахин гарч ирэхгүй (`seen`-ээс өмнөх хуулбарыг дахин уншдаггүй) */
     drop: (ids) => change((rows) => rows.filter((x) => !ids.includes(x.id))),
-    tell: (ids, told) => change((rows) => rows.map((x) => (ids.includes(x.id) ? { ...x, told } : x))),
+    /** «Мэдэгдсэн» тэмдэг. @returns {Promise<string[]>} ЭНЭ дуудлага өөрчилсөн нь (өөр ажил түрүүлсэн бол хоосон) */
+    async tell(ids, told) {
+      let mine = [];
+      await change((rows) => {
+        mine = rows.filter((x) => ids.includes(x.id) && x.told !== told).map((x) => x.id);
+        return rows.map((x) => (mine.includes(x.id) ? { ...x, told } : x));
+      });
+      return mine;
+    },
   };
 }

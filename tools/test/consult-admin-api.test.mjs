@@ -20,7 +20,7 @@ import { createGoogleConnection, GOOGLE_TOKEN_URL, OAUTH_DOC, PENDING_DOC } from
 import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { createMailer, GMAIL_SEND_URL } from '../../api/_lib/consult/mailer.js';
 import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
-import { GOOGLE_DEAD_MS, readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
+import { FAULT_MS, readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, inviteDescription, inviteTitle } from '../../api/_lib/consult/texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from '../../api/_lib/consult/tokens.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -227,7 +227,7 @@ test('state: «Нээлттэй» атлаа сайт захиалга авах�
   delete e.sweep.at;
   assert.deepEqual(await stopped(), ['checker'], 'нэг ч удаа ажиллаагүй');
   // Зөвшөөрөл хэвээр ч шалгагч token авч чадахгүй байна: шалтгааны код нь холболтын хэсэгт
-  Object.assign(e.sweep, { at: e.now(), googleAt: e.now() + 1, google: 'http_401_invalid_client', googleBad: e.now() - GOOGLE_DEAD_MS });
+  Object.assign(e.sweep, { at: e.now(), googleAt: e.now() + 1, google: 'http_401_invalid_client', googleBad: e.now() - FAULT_MS });
   const sick = (await e.post({ action: 'state' })).json;
   assert.deepEqual([sick.stopped, sick.google.connected, sick.google.fault], [['google'], true, 'http_401_invalid_client']);
   for (const mode of ['off', 'test']) { e.saved.mode = mode; assert.deepEqual(await stopped(), [], mode); }

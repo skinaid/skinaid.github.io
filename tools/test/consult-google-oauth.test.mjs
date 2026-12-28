@@ -527,6 +527,16 @@ test('getAccessToken: нууцлалын түлхүүр солигдсон (ши
   assert.equal((await empty.google.status()).connected, false);
 });
 
+test('status: Vercel дээрх утга дутуу бол зөвшөөрөл нь хадгалаастай байсан ч «холбогдсон» гэхгүй — сайт урилгагүй зарах байсан', async () => {
+  const e = env();
+  await connect(e);
+  for (const over of [{ clientId: '' }, { clientSecret: '' }, { tokenKey: '' }]) {
+    const x = env({ ...over, shared: e });
+    assert.deepEqual([(await x.google.status()).connected, (await x.google.status()).email], [false, SENDER], JSON.stringify(over));
+  }
+  assert.equal((await env({ shared: e }).google.status()).connected, true, 'утгыг буцааж оруулмагц дахин холбохгүйгээр сэргэнэ');
+});
+
 // ── Заавал биш зөвшөөрөл: Meet-ийн нэвтрэх дүрэм ─────────────────────────────────────
 
 test('Meet-ийн нэмэлт зөвшөөрөл: зөвхөн start({ meet: true }) үед хүснэ; олгосон бол хадгалж, төлөвт харуулна; чагтлаагүй бол холболт хэвийн', async () => {

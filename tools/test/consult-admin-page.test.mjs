@@ -539,8 +539,8 @@ test('бүртгэлгүй үзлэг: цаг нь өнгөрсөн бол бү�
   await p.submit('.cs-edit');
   await p.answer('ok');
   assert.match(p.note()[0], /өөр цонхноос бүртгэсэн эсвэл хассан байж болзошгүй/);
-  // Энэ хооронд UB Beauty-д цуцлагдсан: жагсаалт, тоо хоёулаа шууд цэвэрлэгдэнэ
-  e.fub.set(bid(7), { status: 'cancelled' });
+  // Энэ хооронд UB Beauty-д цуцалж, мөнгийг нь буцаасан: жагсаалт, тоо хоёулаа шууд цэвэрлэгдэнэ
+  e.fub.set(bid(7), { status: 'cancelled', pay: 'refunded' });
   await p.click('#csReload');
   assert.deepEqual([p.rows(), p.sum(), p.opened()], [[bid(5)], [1, 'Шийдэх (1)'], '']);
 });
@@ -549,10 +549,18 @@ test('цаг нь чөлөөлөгдсөний дараа төлсөн, бүрт
   const e = await world({ photos: true, settings: { mode: 'on' } });
   e.stray(bid(5), { startMs: T0 + 3 * DAY, status: 'cancelled', pay: 'refund_required', phone: '77001105' });
   e.stray(bid(6), { startMs: T0 + 4 * DAY, status: 'pending_confirmation', pay: 'paid' });
+  e.stray(bid(7), { startMs: T0 + 5 * DAY, status: 'cancelled', pay: 'paid', phone: '77001107' });
   await e.pass(30 * MIN);
   const p = await admin(t, e);
   await p.tab('alert');
-  assert.deepEqual([p.rows(), p.badges(5), p.badges(6)], [[bid(5), bid(6)], ['Оройтож төлсөн'], ['Бүртгэлгүй']]);
+  assert.deepEqual([p.rows(), p.badges(5), p.badges(6), p.badges(7)], [[bid(5), bid(6), bid(7)], ['Оройтож төлсөн'], ['Бүртгэлгүй'], ['Төлсөн, цуцлагдсан']]);
+  // Төлсний дараа эмнэлэг цуцалсан, бүртгэлгүй: мөнгө нь эмнэлэгт байгаа тул алга болохгүй, бүртгэх маягтгүй
+  await p.open(7);
+  assert.deepEqual([p.fact('Утас'), p.$('#cs-visit-email'), p.$$('#csVisitDetail .hint').length], ['77001107', null, 0]);
+  await p.act('lost-done');
+  assert.equal(p.text('#dlgBody'), 'Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.');
+  await p.answer('ok');
+  assert.deepEqual(p.rows(), [bid(5), bid(6)]);
   assert.match(p.text(p.row(5).querySelector('.cs-flags .is-urgent')), /буцаалт/i);
   await p.open(5);
   assert.deepEqual([p.fact('Утас'), p.$('#cs-visit-email'), p.$$('#csVisitDetail .hint').length], ['77001105', null, 0]);

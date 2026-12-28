@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 import { FORM_VERSION, PHOTO, PRIVACY, TEXT_MAX, QUESTIONS } from '../../assets/js/consult-form-schema.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { ASK_AGAIN_MS, canAsk, KEEP_CLOSED_MS, KEEP_UNPAID_MS, KEEP_UNSURE_MS, KEEP_VISIT_MS, readConsult } from '../../api/_lib/consult/flow.js';
-import { createFormHandler, FORM_MAX_BODY } from '../../api/_lib/consult/form-api.js';
+import { createFormHandler, FORM_DAY_MAX, FORM_MAX_BODY } from '../../api/_lib/consult/form-api.js';
 import {
   ASK_LATE_MS, canFinish, eraseAt, erased, fileName, formOpen, held, hushed, keeps, KEEP_CANCELLED_MS, KEEP_DRAFT_MS, MAX_DROPPED, MAX_PHOTOS, MAX_ROUNDS, MAX_UPLOADS, onlySpare, OPEN_AFTER_MS,
   OPEN_ASKED_MS, readForm, readFormDoc, room,
@@ -74,6 +74,28 @@ test('бүтэн зам: нээх → хоёр зураг → илгээх; ха
   }
   assert.equal(e.formDoc(ID).answers.story, ANSWERS.story, 'хоёр дахь илгээлт эхнийхийг дарахгүй');
   assert.deepEqual(e.logs, []);
+});
+
+test('өдрийн хязгаар: нэг холбоосоор өдөрт FORM_DAY_MAX хүсэлт — өдөржин асууж сангийн үнэгүй уншилтыг дуусгахгүй; хуучин холбоостой хүн шинэ холбоосын эзнийг хаахгүй; маргааш нь сэргэнэ', async () => {
+  const e = await booked();
+  const refused = async () => { const n = e.ffs.calls.length; const all = [brief(await e.ask('open', ID)), brief(await submit(e)), brief(await e.upload(ID, photoOf()))]; return [all, e.ffs.calls.length - n]; };
+  let ok = 0;
+  while (ok <= FORM_DAY_MAX && (await e.ask('open', ID)).status === 200) ok += 1;
+  assert.equal(ok, FORM_DAY_MAX);
+  assert.deepEqual(await refused(), [[[429, 'busy'], [429, 'busy'], [429, 'busy']], 0]);
+  // Буруу түлхүүр тоологдохгүй: холбоосгүй хүн бусдыг хааж чадахгүй
+  await e.register(bid(2), { email: 'hoyor@example.com' });
+  e.fub.pay(bid(2));
+  await e.pass(5 * MIN);
+  for (let i = 0; i < FORM_DAY_MAX + 5; i += 1) assert.equal((await e.ask('open', bid(2), {}, { token: 'x' })).status, 403);
+  assert.equal((await e.ask('open', bid(2))).status, 200);
+  // Хаягаа зассан хүн шинэ холбоосоор орно
+  assert.equal((await e.post({ action: 'fix-email', id: ID, token: e.token, email: 'shine@example.com' })).json.ok, true);
+  const { ver } = e.doc(ID).form;
+  assert.deepEqual([ver, (await e.ask('open', ID, {}, { token: e.link(ID, ver) })).status], [2, 200]);
+  e.clock.t += DAY;
+  assert.deepEqual(brief(await e.ask('open', ID)), [403, 'old_link'], 'хуучин холбоос');
+  assert.equal((await e.ask('open', ID, {}, { token: e.link(ID, ver) })).status, 200);
 });
 
 test('эрх: зөвхөн энэ үзлэгийн асуумжийн түлхүүр; өөр үзлэг, захиалгын түлхүүр, хуучин хувилбар, гадны сайт, буруу төрөл — сан руу хүрэхээс ӨМНӨ татгалзана', async () => {

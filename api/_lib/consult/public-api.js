@@ -17,8 +17,8 @@
  *                 авч чадна). Хариу: тухайн захиалгын түлхүүр `token`. Утас зөвхөн тулгахад — ХАДГАЛАХГҮЙ.
  *   · status    { id, token } — одоогийн байдал. Төлбөр баталгаажсан байвал урилга ЭНД илгээгдэнэ (хөтөч хаагдсан бол 5 минутын
  *                 шалгагч — sweep.js — ижил ажлыг хийнэ). Баталгаажсан бол асуумжийн хувийн холбоосыг мөн өгнө (`formUrl`).
- *                 Нэг захиалгад минутад POLLS_MAX удаа, саяхны хариу нь STATUS_FRESH_MS хүчинтэй: сангийн өдрийн үнэгүй уншилтыг
- *                 (сайт, чаттай хамтын) нэг хүн дуусгаж чадахгүй.
+ *                 Нэг захиалгад минутад POLLS_MAX, өдөрт DAY_READS удаа; саяхны хариу нь STATUS_FRESH_MS хүчинтэй. Хязгаар хэтэрвэл
+ *                 хуудас өмнөх байдлаа харуулсаар, урилгыг шалгагч илгээнэ.
  *   · fix-email { id, token, email } — үйлчлүүлэгч и-мэйлээ засна (үзлэг дуусахаас өмнө, хязгаартай тоогоор). `status`-тай хамтын хязгаартай.
  * Хариунд и-мэйл далдлагдсан; утас, овог нэр, алдааны дэлгэрэнгүй байхгүй. Лог = тогтмол мессеж + код.
  *
@@ -27,7 +27,7 @@
  */
 import { cleanEmail, cleanName, cleanPhone } from '../../../assets/js/consult-rules.js';
 import { publicView } from './flow.js';
-import { clientIp, createLimiter } from './limit.js';
+import { clientIp, createBudget, createLimiter, DAY_MS } from './limit.js';
 import { blockers, noticeRev, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { customerToken, formUrl, readCustomerToken, testKeyOk } from './tokens.js';
@@ -37,14 +37,21 @@ export const CONSULT_ORIGIN = 'https://www.skinaid.mn';
 export const CONSULT_MAX_BODY = 4096;
 /** Зөвхөн CDN хадгална (хөтөч биш). Хуучирсан хариу аюулгүй: илгээхийн өмнө маягт дахин асууна, сервер `start` дээр горимыг өөрөө шалгана */
 export const OPEN_CACHE = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
+/** Нэг хаягаас `start`: 10 минутад, өдөрт (захиалга бүрд сангийн хэдэн үйлдэл) */
 export const START_MAX = 30;
 export const START_WINDOW_MS = 10 * 60_000;
-/** Энэ instance UB Beauty-ийн нууц түлхүүрээр (Messenger, каталогтой хамтын хязгаартай) минутад хийх `start`-ын уншилт */
-export const READS_MAX = 60;
+export const START_DAY_MAX = 150;
+/**
+ * Энэ instance UB Beauty-ийн нууц түлхүүрээр минутад хийх `start`-ын уншилт. Түлхүүр нь минутад 1200 (Messenger, каталог, шалгагчтай
+ * хамтын). Бага тавивал хоёр, гурван хаягнаас л бусдын захиалгыг зогсоож болно
+ */
+export const READS_MAX = 240;
 export const POLLS_MAX = 60;
 export const STATUS_FRESH_MS = 2_000;
+/** `status`, `fix-email` өдөрт (createBudget). Баталгаажсан хуудас нэг нээгдэхдээ ~60 удаа асуудаг */
+export const DAY_READS = Object.freeze({ perKey: 400, perIp: 1_500, total: 6_000 });
 /** Холболт, шалгагчийн байдлыг дахин унших завсар */
-export const HEALTH_MS = 30_000;
+export const HEALTH_MS = 60_000;
 const MINUTE = 60_000;
 
 const json = (obj, status = 200, cache = 'no-store') => new Response(JSON.stringify(obj), {
@@ -68,7 +75,9 @@ export function createConsultPublicHandler(deps) {
   const origin = deps.origin ?? CONSULT_ORIGIN;
   const starts = createLimiter({ max: START_MAX, windowMs: START_WINDOW_MS, now });
   const reads = createLimiter({ max: READS_MAX, windowMs: MINUTE, now });
+  const startsDay = createLimiter({ max: START_DAY_MAX, windowMs: DAY_MS, now });
   const polls = createLimiter({ max: POLLS_MAX, windowMs: MINUTE, now });
+  const daily = createBudget({ ...DAY_READS, now });
   /** «захиалга:хувилбар» → { at, body } сүүлийн `status` хариу */
   const answers = new Map();
 
@@ -114,7 +123,7 @@ export function createConsultPublicHandler(deps) {
     if (!lastName || !firstName) return fail(400, 'bad_name');
     const email = cleanEmail(body.email);
     if (!email) return fail(400, 'bad_email');
-    if (!starts.take(ip)) return fail(429, 'busy');
+    if (!starts.take(ip) || !startsDay.take(ip)) return fail(429, 'busy');
     if (!reads.take('')) return fail(503, 'busy');
     const r = await runner.start({ id: body.id, phone, lastName, firstName, email, rev: body.rev, test: s.mode === 'test', strict: s.mode === 'on' });
     return r.error ? refuse(r.error) : json({ ok: true, token: customerToken(tokenKey, body.id, r.token) });
@@ -127,13 +136,13 @@ export function createConsultPublicHandler(deps) {
     return { ok: true, visit: { ...v, formUrl: v.form === 'open' ? formUrl(tokenKey, r.c.id, r.c.form.ver) : '' } };
   }
 
-  async function status(body, startedAt) {
+  async function status(body, startedAt, ip) {
     const ver = allowed(body);
     if (!ver) return fail(403, 'bad_token');
     const key = `${body.id}:${ver}`;
     const last = answers.get(key);
     if (last && now() - last.at < STATUS_FRESH_MS && now() >= last.at) return json(last.body);
-    if (!polls.take(key)) return fail(429, 'busy');
+    if (!polls.take(key) || !daily.take(key, ip)) return fail(429, 'busy');
     const r = await runner.advance(body.id, { startedAt, ver });
     if (!r) return refuse('not_found');
     if (answers.size >= 500) answers.clear();
@@ -141,13 +150,13 @@ export function createConsultPublicHandler(deps) {
     return json(answers.get(key).body);
   }
 
-  async function fixEmail(body, startedAt) {
+  async function fixEmail(body, startedAt, ip) {
     const ver = allowed(body);
     if (!ver) return fail(403, 'bad_token');
     const email = cleanEmail(body.email);
     if (!email) return fail(400, 'bad_email');
     const key = `${body.id}:${ver}`;
-    if (!polls.take(key)) return fail(429, 'busy');
+    if (!polls.take(key) || !daily.take(key, ip)) return fail(429, 'busy');
     const r = await runner.fixEmail(body.id, email, { startedAt, ver });
     answers.delete(key);
     return r.error ? refuse(r.error) : json(visit(r));
@@ -191,9 +200,9 @@ export function createConsultPublicHandler(deps) {
         case 'start':
           return await start(body, clientIp(request));
         case 'status':
-          return await status(body, startedAt);
+          return await status(body, startedAt, clientIp(request));
         case 'fix-email':
-          return await fixEmail(body, startedAt);
+          return await fixEmail(body, startedAt, clientIp(request));
         default:
           return fail(400, 'bad_request');
       }

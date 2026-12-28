@@ -27,7 +27,7 @@
  */
 import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
 import { uuid } from './crypto.js';
-import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, readConsult, resendPlan, schedule, URGENT } from './flow.js';
+import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, owed, readConsult, resendPlan, schedule, URGENT } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
 import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
@@ -190,12 +190,12 @@ export function createVisitsAdmin(deps) {
     // Нэр, утас санд хадгалагдахгүй. Энэ хооронд цуцлагдсан бол шийдэх зүйлгүй: шалгагчийг хүлээлгүй хасна — тоо нь жагсаалттайгаа таарна.
     // UB Beauty «алга» гэснийг хасахгүй (unlinked.js): ажилтан өөрөө «Шийдсэн» дарна
     const live = await Promise.all(missing.slice(0, UNLINKED_READS).map((x) => readLive(x.id)));
-    const late = (x, i) => (live[i]?.found ? live[i].pay === 'refund_required' : x.refund);
-    const gone = missing.filter((x, i) => live[i]?.status === 'cancelled' && !late(x, i)).map((x) => x.id);
+    const why = (x, i) => (live[i]?.found ? owed(live[i]) : x.why);
+    const gone = missing.filter((x, i) => live[i]?.status === 'cancelled' && !why(x, i)).map((x) => x.id);
     if (gone.length) await unlinked.drop(gone);
     return ok({
       when: 'alert', visits: [...ahead, ...past].map((c) => row(c, settings)), more, next: 0, ...sum, count: sum.count - gone.length,
-      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t, refund: late(x, i) }))
+      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t, why: why(x, i) }))
         .filter((x) => !gone.includes(x.id)),
     });
   }

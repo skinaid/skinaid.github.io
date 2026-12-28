@@ -310,7 +310,7 @@ test('«нээлттэй юу» гэсэн хариу эвдэрсэн, дуту
 test('урилга авч чадахгүй эмчийн цаг зарагдахгүй: нэр, цаг нь гарахгүй; сонгож байх хооронд хасагдсан бол QR-гүй, шинэ жагсаалттай буцна', async (t) => {
   const e = await openEnv();
   e.setSeen([DOC1_MAIL]);
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const p = await page(t, e);
   await p.pick(CONSULT_SERVICE_ID);
   assert.equal(p.text('#ub-doctors'), `Энэ үйлчилгээг ${DOC1.name} хийнэ.`);
@@ -325,7 +325,7 @@ test('урилга авч чадахгүй эмчийн цаг зарагдах�
   assert.ok(p.$('.ub__qr-img'));
   // Хуудас нээлттэй байх хооронд
   e.setSeen([DOC1_MAIL, 'emch.hoyor@example.org']);
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const q = await page(t, e, { onReady: (x) => { x.nextId = 2; } });
   await q.pick(CONSULT_SERVICE_ID);
   await q.click(`input[name="ub-doctor"][value="${DOC2.id}"]`);
@@ -333,7 +333,7 @@ test('урилга авч чадахгүй эмчийн цаг зарагдах�
   q.fill();
   await q.agree();
   e.setSeen([DOC1_MAIL]);
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   await q.send();
   assert.match(q.done(), /Сонгосон эмч одоогоор онлайн үзлэг авахгүй байна\. ?Төлбөр төлөгдөөгүй\. Өөр эмч, цаг сонгоно уу/);
   assert.deepEqual([Boolean(q.$('.ub__qr-img')), e.doc(bid(2))], [false, null]);
@@ -343,7 +343,7 @@ test('урилга авч чадахгүй эмчийн цаг зарагдах�
   assert.equal(q.$('#ub-email').value, GUEST.email);
   // Нэг ч эмч алга
   e.setSeen([]);
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const n = await page(t, e);
   await n.pick(CONSULT_SERVICE_ID);
   assert.match(n.text('#ub-slots'), /одоогоор онлайнаар захиалах боломжгүй байна/);
@@ -370,12 +370,12 @@ test('хуудас нээлттэй байх хооронд эмнэлэг бү�
   // …эсвэл огт хаасан
   const shut = await start();
   e.setSettings({ mode: 'off' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   await shut.send();
   assert.equal(shut.posts.length, 0);
   assert.match(shut.text('#ub-alert'), /сайтаас захиалах боломжгүй байна/);
   e.setSettings({ mode: 'on' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   await p.send();
   assert.equal(p.posts.length, 0);
   assert.match(p.text('#ub-alert'), /Онлайн үзлэгийн маягт шинэчлэгдлээ\. И-мэйл хаягаа нэмж бичээд, цагаа дахин сонгоно уу/);
@@ -635,7 +635,7 @@ test('бүртгэж амжаагүй байхад хуудсаа дахин а�
   }
   // Нөхцөл энэ хооронд өөрчлөгдсөн: уншсан хувилбар нь хүчинтэй хэвээр (24 ц) биш бол шинийг зөвшөөрүүлнэ
   e.setSettings({ notices: { refund: 'Шинэ нөхцөл: төлбөрийг буцаан олгохгүй.', reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' } });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const x = await page(t, e, { storage: third, consultFail: null });
   assert.match(x.done(), /Нөхцөл шинэчлэгдсэн байна.*Шинэ нөхцөл/);
   assert.equal(e.doc(bid(3)), null);
@@ -657,7 +657,7 @@ test('бүртгэж амжаагүй байхад хуудсаа дахин а�
   e.clock.t = at;
   const fifth = await stuck(5);
   e.setSettings({ mode: 'off' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const off = await page(t, e, { storage: fifth });
   assert.deepEqual([off.$('#ubForm').classList.contains('is-sent'), off.saved(), e.doc(bid(5)), Boolean(off.$('.ub__qr-img'))], [false, null, null, false]);
   assert.match(off.text('#ubForm'), /туршилтын холбоос идэвхгүй/);
@@ -863,7 +863,7 @@ test('маягт бөглөж байх хооронд нөхцөл өөрчлө�
   await p.agree();
   const fresh = 'Шинэ нөхцөл: төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана.';
   e.setSettings({ notices: { refund: fresh, reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' } });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   await p.send();
   assert.match(p.done(), /Нөхцөл шинэчлэгдсэн байна.*Шинэ нөхцөл: төлбөрийг зөвхөн.*2 өдрийн өмнө/);
   assert.equal(e.doc(bid(1)), null);

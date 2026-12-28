@@ -47,27 +47,31 @@ export const SENDER = CONSULT_SENDER_EMAIL;
 /** UUID хэлбэрийн дугаар: bid(1), bid(2) … */
 export const bid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-/** Хуурамч UB Beauty: GET /bookings/{id}, GET /doctors. `fail` тавибал дараагийн хүсэлт бүр түүгээр хариулна. */
+/**
+ * Хуурамч UB Beauty: GET /bookings/{id}, GET /doctors. `fail` тавибал дараагийн хүсэлт бүр түүгээр хариулна. `calls` = захиалгын уншилт,
+ * `probes` = эмч нарын жагсаалт (шалгагч ажиллагаа бүрдээ нэг асуудаг). Өөр эмнэлгийн түлхүүрийг дуурайхад: `rows`, `state.doctors` хоосон.
+ */
 export function createFakeUb({ now }) {
   const rows = new Map();
   const calls = [];
+  const probes = [];
   const state = { fail: null, doctors: [DOC1, DOC2] };
   const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
   return {
-    rows, calls, state,
+    rows, calls, probes, state,
     /** Үйлчлүүлэгчийн хөтөч UB Beauty-д захиалга үүсгэснийг дуурайна (төлбөр хүлээж буй) */
-    book(id, { startMs = now() + 2 * DAY, minutes = 20, doctor = DOC1, phone = GUEST.phone, service = CONSULT_SERVICE_ID, status = 'pending_payment', pay = 'pending' } = {}) {
-      rows.set(id, { id, startMs, endMs: startMs + minutes * MIN, doctor, phone, service, status, pay });
+    book(id, { startMs = now() + 2 * DAY, minutes = 20, doctor = DOC1, phone = GUEST.phone, name = 'Б.Болд', service = CONSULT_SERVICE_ID, status = 'pending_payment', pay = 'pending' } = {}) {
+      rows.set(id, { id, startMs, endMs: startMs + minutes * MIN, doctor, phone, name, service, status, pay });
       return id;
     },
     set(id, patch) { Object.assign(rows.get(id), patch); },
     pay(id) { this.set(id, { status: 'confirmed', pay: 'paid' }); },
     async fetchImpl(url, init) {
       const u = new URL(String(url));
-      calls.push({ url: String(url), method: init.method });
+      const path = u.pathname.replace('/api/v1/web', '');
+      (path === '/doctors' ? probes : calls).push({ url: String(url), method: init.method });
       if (init.headers['X-Api-Key'] !== UB_KEY) return reply(401, { error: { code: 'INVALID_KEY' } });
       if (state.fail) { const f = state.fail; if (f instanceof Error) throw f; return reply(f.status, f.body); }
-      const path = u.pathname.replace('/api/v1/web', '');
       if (path === '/doctors') return reply(200, { doctors: state.doctors.map((d) => ({ ...d, title: 'Эмч', photo_url: null, staff_role: 'doctor' })), doctor_required: true, service_id: u.searchParams.get('service_id') });
       const r = rows.get(path.replace('/bookings/', ''));
       if (!r) return reply(404, { error: { code: 'NOT_FOUND', message: 'Захиалга олдсонгүй' } });
@@ -76,7 +80,7 @@ export function createFakeUb({ now }) {
           id: r.id, status: r.status, start: new Date(r.startMs).toISOString(), end: new Date(r.endMs).toISOString(), label: 'x', date: 'x',
           service: { id: r.service, name: 'Онлайн үзлэг', duration_min: 20, price: 30000, price_hidden: false }, doctor: r.doctor, created: 'x', sms_sent: false,
           payment: r.pay ? { provider: 'qpay', status: r.pay, amount: 30000, hold_expires_at: null, qr_text: 'QR', qr_image: null, short_url: null, deeplinks: [] } : null,
-          customer: { name: 'Б.Болд', phone: r.phone },
+          customer: { name: r.name, phone: r.phone },
         },
       });
     },
@@ -159,7 +163,7 @@ export async function consultEnv(o = {}) {
       form: createFormHandler({ store, photos, tokenKey: TOKEN_KEY, ready: formsReady, now, log }),
       doctor: createDoctorHandler({ store, runner, photos, ready: formsReady, verifyIdToken: signIn(store), now, log }),
       site: createConsultPublicHandler({ store, runner, google, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
-      cron: createConsultCron({ store, runner, google, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run }, now, log }),
+      cron: createConsultCron({ store, runner, google, ub, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run }, now, log }),
       admin: createVisitsAdmin({ store, runner, unlinked, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
     };
   };

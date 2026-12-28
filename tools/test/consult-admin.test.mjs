@@ -134,7 +134,7 @@ test('төлөвийн мөр, тохиргооны мөрүүд, туршилт
   assert.deepEqual(googleInfo(sick), [`Холбосон хаяг: sales.skinaid@gmail.com. ОДООГООР АЖИЛЛАХГҮЙ БАЙНА: ${GOOGLE_REASON.invalid_client}`, 'err']);
   assert.deepEqual(googleInfo({ ...sick, fault: '' }), ['Холбосон хаяг: sales.skinaid@gmail.com', '']);
   // Нээлттэй атлаа сайт захиалга авахаа түр зогсоосон: бусад бүх төлөвөөс түрүүнд, шалтгаан бүрийг нэрлэнэ
-  assert.deepEqual(Object.keys(STOP).sort(), blockers({}, 1e12).sort());
+  assert.deepEqual(Object.keys(STOP).sort(), blockers({ ubFault: 'key' }, 1e12).sort());
   assert.deepEqual([stopText([]), stopText(undefined), stopText(['constructor'])], ['', '', '']);
   const [halted, green] = barText({ config: full, google: { connected: true, email: 'x' }, stopped: ['forms', 'checker'] });
   assert.ok(!green && halted.startsWith('Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН: ') && halted.includes(STOP.forms) && halted.includes(STOP.checker) && !halted.includes(STOP.google), halted);
@@ -467,7 +467,9 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const junk of [null, undefined, 'refund', {}]) assert.deepEqual(flagRows(junk), []);
   // «Шийдсэн» гэж тэмдэглэсэн нь: мөр нь үлдэнэ, улаан биш; дараа нь ӨӨР зүйл гарвал тэр нь улаан
   assert.deepEqual(flagRows(['refund', 'missing', 'stuck'], ['refund']), [{ text: `Шийдсэн. ${FLAGS.refund}`, urgent: false }, { text: FLAGS.missing, urgent: true }, { text: FLAGS.stuck, urgent: false }]);
-  assert.deepEqual([visitBadges({ lost: true, flags: ['unlinked'] }), visitBadges({ lost: true, refund: true, flags: ['refund'] })], [[['Бүртгэлгүй', 'err']], [['Оройтож төлсөн', 'err']]]);
+  for (const [why, label] of [['', 'Бүртгэлгүй'], ['refund', 'Оройтож төлсөн'], ['paid_cancelled', 'Төлсөн, цуцлагдсан'], ['constructor', 'Бүртгэлгүй'], [undefined, 'Бүртгэлгүй']]) {
+    assert.deepEqual(visitBadges({ lost: true, why, flags: [why || 'unlinked'] }), [[label, 'err']], String(why));
+  }
   assert.deepEqual([payText('paid'), payText('toString'), payText(null)], ['Төлсөн', '—', '—']);
 
   // Асуумж: зургийн сан холбогдоогүй бол (`forms: false`) огт хэлэхгүй; хүлээж буй → ирсэн → зураг дахин хүссэн; яаралтай шинж улаан

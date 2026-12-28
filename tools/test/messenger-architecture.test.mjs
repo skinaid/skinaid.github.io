@@ -460,11 +460,11 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.deepEqual(localImports(CONSULT_PUBLIC).sort(), [CONSULT_RULES, CONSULT_FLOW, CONSULT_LIMIT, CONSULT_SETTINGS, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_UB].sort());
   assert.deepEqual(localImports(CONSULT_VISITS).sort(), [CONSULT_RULES, CONSULT_CRYPTO, CONSULT_FLOW, CONSULT_FORMS, CONSULT_SETTINGS, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_UB].sort());
   // Асуумжийн, эмчийн хаяг: сан, зургийн сан, гүйцэтгэгчийг deps-ээр авна
-  assert.deepEqual(localImports(CONSULT_FORM_API).sort(), [CONSULT_SCHEMA, CONSULT_CRYPTO, CONSULT_FORMS, CONSULT_REPLY, CONSULT_JPEG, CONSULT_TOKENS, CONSULT_UB].sort());
+  assert.deepEqual(localImports(CONSULT_FORM_API).sort(), [CONSULT_SCHEMA, CONSULT_CRYPTO, CONSULT_FORMS, CONSULT_REPLY, CONSULT_JPEG, CONSULT_LIMIT, CONSULT_TOKENS, CONSULT_UB].sort());
   assert.deepEqual(localImports(CONSULT_DOCTOR_API).sort(), ['api/_lib/admin-auth.js', CONSULT_FLOW, CONSULT_FORMS, CONSULT_REPLY, CONSULT_SETTINGS, CONSULT_UB].sort());
-  assert.deepEqual(localImports(CONSULT_SWEEP).sort(), [CONSULT_CRYPTO, CONSULT_HTTP].sort());
+  assert.deepEqual(localImports(CONSULT_SWEEP).sort(), [CONSULT_RULES, CONSULT_CRYPTO, CONSULT_HTTP].sort());
   // Шалгагчийн нэмэлт ажлууд: сан, UB Beauty, захидлын холболтыг deps-ээр
-  assert.deepEqual(localImports(CONSULT_UNLINKED).sort(), [CONSULT_RULES, CONSULT_UB].sort());
+  assert.deepEqual(localImports(CONSULT_UNLINKED).sort(), [CONSULT_RULES, CONSULT_FLOW, CONSULT_UB].sort());
   assert.deepEqual(localImports(CONSULT_ALERTS).sort(), [CONSULT_FLOW, CONSULT_HTTP, CONSULT_STAFF].sort());
   // Сангийн бичилт (setWrite / deleteWrite, fs.commit) энэ хавтаст ЗӨВХӨН: үзлэг → store.js, холболт → google-oauth.js, туршилтын бүртгэл → admin-api.js
   for (const f of all) if (![CONSULT_STORE, CONSULT_OAUTH, CONSULT_ADMIN_API].includes(f)) assert.ok(!/setWrite|deleteWrite|\.commit\(/.test(src[f]), `${f}: санд шууд бичиж байна`);
@@ -630,9 +630,9 @@ test('архитектур (онлайн үзлэг: захиалга): UB Beaut
   assert.ok(at(p, /fail\(403, 'origin'\)/) < at(p, /fail\(415, 'content_type'\)/));
   assert.ok(at(p, /fail\(415, 'content_type'\)/) < at(p, /await request\.text\(\)/));
   assert.match(p, /return \(settings\.mode === 'test' \? testKeyOk\(tokenKey, key\) : settings\.mode === 'on' && await deliverable\(\)\) \? settings : null;/, '«Туршилт» = түлхүүртэй л, «Унтраалттай» = хэн ч үгүй, «Нээлттэй» = урилга хүргэх боломжтой үед л');
-  assert.match(p, /if \(!starts\.take\(ip\)\) return fail\(429, 'busy'\);\s*if \(!reads\.take\(''\)\) return fail\(503, 'busy'\);\s*const r = await runner\.start\(/, 'нэг хаягийн, нийт хязгаар UB Beauty-ийн уншилтаас ӨМНӨ');
+  assert.match(p, /if \(!starts\.take\(ip\) \|\| !startsDay\.take\(ip\)\) return fail\(429, 'busy'\);\s*if \(!reads\.take\(''\)\) return fail\(503, 'busy'\);\s*const r = await runner\.start\(/, 'нэг хаягийн, нийт хязгаар UB Beauty-ийн уншилтаас ӨМНӨ');
   for (const [fn, call] of [['status', 'runner\\.advance'], ['fixEmail', 'runner\\.fixEmail']]) {
-    assert.match(p, new RegExp(`async function ${fn}\\(body, startedAt\\) \\{\\s*const ver = allowed\\(body\\);\\s*if \\(!ver\\) return fail\\(403, 'bad_token'\\);[\\s\\S]*?await ${call}\\(`), fn);
+    assert.match(p, new RegExp(`async function ${fn}\\(body, startedAt, ip\\) \\{\\s*const ver = allowed\\(body\\);\\s*if \\(!ver\\) return fail\\(403, 'bad_token'\\);[\\s\\S]*?!polls\\.take\\(key\\) \\|\\| !daily\\.take\\(key, ip\\)\\) return fail\\(429, 'busy'\\);\\s*const r = await ${call}\\(`), fn);
   }
   assert.match(p, /async function start\(body, ip\) \{\s*const s = await open\(body\.key\);\s*if \(!s\) return fail\(403, 'closed'\);/);
   assert.match(p, /const json = \(obj, status = 200, cache = 'no-store'\) => new Response\(/);
@@ -683,10 +683,12 @@ test('архитектур (онлайн үзлэг: асуумж, зураг): 
   // Асуумжийн хаяг: Origin → бэлэн эсэх → төрөл → хэмжээ → түлхүүрийн гарын үсэг → сан; хариуд хариулт, зургийн файл алга
   const f = src[CONSULT_FORM_API];
   const fp = f.slice(at(f, /return async function POST/));
-  const fo = [/fail\(403, 'origin'\)/, /fail\(503, 'not_ready'\)/, /await upload\(request\)/, /fail\(415, 'content_type'\)/, /await readJson\(request, FORM_MAX_BODY\)/, /readFormToken\(/, /switch \(body\.action\)/].map((re) => at(fp, re));
+  const fo = [/fail\(403, 'origin'\)/, /fail\(503, 'not_ready'\)/, /await upload\(request\)/, /fail\(415, 'content_type'\)/, /await readJson\(request, FORM_MAX_BODY\)/, /const \{ ver, no \} = enter\(body\.id, body\.token\);\s*if \(no\) return no;/, /switch \(body\.action\)/].map((re) => at(fp, re));
   assert.deepEqual(fo, [...fo].sort((a, b) => a - b));
   const up = f.slice(at(f, /async function upload/), at(f, /const remove = /));
-  const uo = [/readFormToken\(/, /used: true, tidy: false \};\s*await store\.put\(/, /await readBytes\(request, PHOTO\.bytes\)/, /cleanJpeg\(raw\)/, /await photos\.put\(/, /await store\.putForm\(/].map((re) => at(up, re));
+  assert.match(f, /const ver = isBookingId\(id\) \? readFormToken\(tokenKey, id, token\) : 0;\s*return \{ ver, no: !ver \? fail\(403, 'bad_token'\) : daily\.take\(/, 'гарын үсэг → өдрийн хязгаар → сан');
+  assert.equal((f.match(/readFormToken\(/g) || []).length, 1);
+  const uo = [/= enter\(id, head\('token'\)\);\s*if \(denied\) return denied;/, /used: true, tidy: false \};\s*await store\.put\(/, /await readBytes\(request, PHOTO\.bytes\)/, /cleanJpeg\(raw\)/, /await photos\.put\(/, /await store\.putForm\(/].map((re) => at(up, re));
   assert.deepEqual(uo, [...uo].sort((a, b) => a - b), 'зураг: түлхүүр → «сан ашигласан» тэмдэг → унших → цэвэрлэх → хадгалах → бүртгэх');
   const viewFn = src[CONSULT_FORMS].slice(at(src[CONSULT_FORMS], /export function formView/));
   assert.ok(!/answers|\brows\b|urgent|email|lastName|firstName|meet/.test(viewFn), 'асуумжийн хуудсанд хариулт, нэр, хаяг, холбоос буцаахгүй');

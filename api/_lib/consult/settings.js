@@ -78,29 +78,33 @@ export function readSettings(data, seen) {
 export const SWEEP_LATE_MS = 20 * 60_000;
 /** …ийм хугацаанд ажиллаагүй бол сайт шинэ захиалга авахаа түр зогсооно */
 export const SWEEP_DEAD_MS = 30 * 60_000;
-/** Google-ийн зөвшөөрөл хэвээр мөртлөө token өгөхгүй нь ийм удвал (5 минут тутмын хоёроос доошгүй оролдлого) түр саатал биш */
-export const GOOGLE_DEAD_MS = 9 * 60_000;
+/** Google token өгөхгүй, эсвэл UB Beauty манай түлхүүрээр хариулахгүй нь ийм удвал (5 минут тутмын хоёроос доошгүй оролдлого) түр саатал биш */
+export const FAULT_MS = 9 * 60_000;
 /**
- * Шалгагчийн баримт (store.js sweepInfo) → сүүлд ажилласан цаг ба Google яагаад token өгөхгүй байгаагийн код ('' = хэвийн). Энэ нь
- * зөвшөөрөл цуцлагдсанаас өөр: client secret солигдсон, Google-ийн төсөл хаагдсан г.м. үед `connected` хэвээр үлддэг.
+ * Шалгагчийн баримт (store.js sweepInfo) → сүүлд ажилласан цаг ба Google яагаад token өгөхгүй, UB Beauty яагаад хариулахгүй байгаагийн код
+ * ('' = хэвийн). Google-ийнх нь зөвшөөрөл цуцлагдсанаас өөр: client secret солигдсон, Google-ийн төсөл хаагдсан г.м. үед `connected` хэвээр
+ * үлддэг. UB Beauty уншигдахгүй бол төлбөр орсныг мэдэхгүй — урилга явахгүй.
  * @param {any} google холболтын төлөв (google-oauth.js status): дахин холбохоос ӨМНӨХ шалгалтын дүн хүчингүй
- * @returns {{ sweepAt: number, googleFault: string }}
+ * @returns {{ sweepAt: number, googleFault: string, ubFault: string }}
  */
 export function sweepHealth(sweep, google, nowMs) {
   const d = obj(sweep);
   const time = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
-  const bad = time(d.googleAt) > (Date.parse(obj(google).connectedAt) || 0) ? time(d.googleBad) : 0;
-  return { sweepAt: time(d.at), googleFault: bad && nowMs - bad >= GOOGLE_DEAD_MS ? String(d.google || 'unknown').slice(0, 80) : '' };
+  const fault = (since, code) => (since && nowMs - since >= FAULT_MS ? String(code || 'unknown').slice(0, 80) : '');
+  const valid = time(d.googleAt) > (Date.parse(obj(google).connectedAt) || 0);
+  return { sweepAt: time(d.at), googleFault: valid ? fault(time(d.googleBad), d.google) : '', ubFault: fault(time(d.ubBad), d.ub) };
 }
 const googleOk = (s) => Boolean(s.google) && s.google.connected === true && !s.googleFault;
 /**
  * «Нээлттэй» үед сайт захиалга авахаа түр зогсоох шалтгаанууд ([] = хэвийн): урилга, асуумж хүргэх боломжгүй байхад төлбөр авахгүй.
  * Шалтгаан арилмагц өөрөө үргэлжилнэ (public-api.js); админы дээд мөрөнд гарна (admin-api.js state).
- * @param {{ google: { connected: boolean }|null, googleFault?: string, forms: boolean, sweepAt: number }} s @returns {('google'|'forms'|'checker')[]}
+ * @param {{ google: { connected: boolean }|null, googleFault?: string, ubFault?: string, forms: boolean, sweepAt: number }} s
+ * @returns {('google'|'ub'|'forms'|'checker')[]}
  */
 export function blockers(s, nowMs) {
   const out = [];
   if (!googleOk(s)) out.push('google');
+  if (s.ubFault) out.push('ub');
   if (!s.forms) out.push('forms');
   if (!(nowMs - s.sweepAt <= SWEEP_DEAD_MS)) out.push('checker');
   return out;
@@ -150,7 +154,8 @@ export function cleanSettings(input, prev, meta) {
   if (!MODES.includes(v.mode)) return { error: 'bad_settings', field: 'mode' };
   if (!Number.isInteger(v.minNoticeH) || v.minNoticeH < 0 || v.minNoticeH > MAX_MIN_NOTICE_H) return { error: 'bad_settings', field: 'minNoticeH' };
   if (typeof v.openMeet !== 'boolean') return { error: 'bad_settings', field: 'openMeet' };
-  const alertRaw = typeof v.alertEmail === 'string' ? v.alertEmail.trim() : '';
+  // Шинэчлэгдэхээс өмнө нээсэн админы хуудас энэ талбарыг илгээдэггүй: хадгалсан хаяг нь хэвээр
+  const alertRaw = typeof v.alertEmail === 'string' ? v.alertEmail.trim() : prev.alertEmail;
   const alertEmail = cleanEmail(alertRaw);
   if (alertRaw && !alertEmail) return { error: 'bad_email', field: 'alertEmail' };
   const refund = notice(obj(v.notices).refund);

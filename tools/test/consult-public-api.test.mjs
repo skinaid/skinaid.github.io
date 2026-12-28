@@ -3,11 +3,11 @@
 // өөр хүний захиалгыг харах / засах боломжгүй, хариунд хувийн мэдээлэл ил гарахгүй. Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clientIp, createLimiter } from '../../api/_lib/consult/limit.js';
+import { clientIp, createBudget, createLimiter, DAY_MS } from '../../api/_lib/consult/limit.js';
 import {
-  CONSULT_MAX_BODY, CONSULT_ORIGIN, createConsultPublicHandler, HEALTH_MS, OPEN_CACHE, POLLS_MAX, READS_MAX, START_MAX, START_WINDOW_MS, STATUS_FRESH_MS,
+  CONSULT_MAX_BODY, CONSULT_ORIGIN, createConsultPublicHandler, DAY_READS, HEALTH_MS, OPEN_CACHE, POLLS_MAX, READS_MAX, START_DAY_MAX, START_MAX, START_WINDOW_MS, STATUS_FRESH_MS,
 } from '../../api/_lib/consult/public-api.js';
-import { SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
+import { FAULT_MS, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
 import { NOTICE_REFUND, NOTICE_RESCHEDULE } from '../../api/_lib/consult/texts.js';
 import { customerToken } from '../../api/_lib/consult/tokens.js';
 import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, SENDER, T0, TOKEN_KEY } from './_consult-env.mjs';
@@ -78,11 +78,11 @@ test('GET: унтраалттай бол ЗАРАХГҮЙ (closed), «Турши
   assert.deepEqual(await get(e), [200, OPEN_CACHE, { ok: true, open: false }]);
   assert.match(OPEN_CACHE, /(^|, )max-age=0, s-maxage=60(,|$)/, 'хөтөч өөрөө хадгалахгүй');
   e.setSettings({ mode: 'off' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   assert.deepEqual((await get(e))[2], { ok: true, open: false, closed: true });
   e.g.calls.length = 0;
   e.setSettings({ mode: 'on' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   assert.deepEqual((await get(e))[2], {
     ok: true, open: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev, forms: true, test: false, doctors: [DOC1.id, DOC2.id],
   });
@@ -127,7 +127,7 @@ test('«Нээлттэй» ч урилга хүргэх боломжгүй бо�
   assert.deepEqual(await now(), SHUT, 'шалгагч 30 минутаас удаан ажиллаагүй');
   // Туршилтын холбоос холболтоос үл хамаарна
   e.setSettings({ mode: 'test' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   assert.equal((await e.post({ action: 'config', key: e.key })).json.ok, true);
 });
 
@@ -139,7 +139,7 @@ test('«Нээлттэй»: зөвхөн урилга авч чадах эмчи
   assert.deepEqual([r.status, r.json, e.doc(ID)], [409, { ok: false, error: 'no_doctor' }, null]);
   // Эмч өөрөө нэг удаа нэвтэрмэгц
   await e.see('emch.hoyor@example.org', 'list');
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   assert.deepEqual((await get(e))[2].doctors, [DOC1.id, DOC2.id]);
   assert.equal((await e.post({ action: 'start', id: ID, rev: e.rev, agree: true, ...GUEST })).json.ok, true);
   // «Туршилт»: эмч нар нэвтрээгүй ч үзэж болно
@@ -194,6 +194,61 @@ test('fix-email нь `status`-тай хамтын хязгаартай: дахи
   assert.equal(await fix('dorj@example.com'), 200);
 });
 
+test('өдрийн хязгаар: нэг захиалга, нэг хаяг өдөржин асуугаад сангийн үнэгүй уншилтыг дуусгахгүй; татгалзсан нь бусдын замыг хаахгүй; маргааш нь сэргэнэ', async () => {
+  const e = await openEnv();
+  const token = await e.register(ID, { key: undefined });
+  const ask = async (id, ip, tok = customerToken(TOKEN_KEY, id, 1)) => { e.clock.t += STATUS_FRESH_MS; return (await e.post({ action: 'status', id, token: tok }, { ip })).status; };
+  const A = '203.0.113.7';
+  let ok = 0;
+  while (await ask(ID, A, token) === 200) { ok += 1; assert.ok(ok <= DAY_READS.perKey); }
+  assert.equal(ok, DAY_READS.perKey);
+  const n = outside(e);
+  for (let i = 0; i < 50; i += 1) { e.clock.t += MIN; assert.equal(await ask(ID, A), 429); }
+  assert.deepEqual([outside(e), await ask(ID, '198.51.100.4')], [n, 429], 'өөр хаягнаас ч: захиалга өөрөө хязгаартай');
+  assert.equal((await e.post({ action: 'fix-email', id: ID, token, email: 'dorj@example.com' }, { ip: A })).status, 429);
+  // Нэг хаягнаас олон захиалга (өөрийн олон захиалгын холбоосыг ээлжлүүлсэн)
+  const B = '198.51.100.9';
+  let used = 0;
+  for (let s = 0; s !== 429 && used < DAY_READS.perIp + 5; used += 1) s = await ask(bid(10 + (used % 6)), B);
+  assert.equal(used, DAY_READS.perIp + 1);
+  const m = outside(e);
+  assert.deepEqual([await ask(bid(20), B), outside(e)], [429, m]);
+  assert.equal(await ask(bid(20), '192.0.2.44'), 404, 'бусад хүн хэвээр');
+  e.clock.t += DAY_MS;
+  assert.equal(await ask(ID, A), 200);
+
+  // Цэвэр: татгалзсан хүсэлт нийт тооноос хасагдахгүй
+  let t = 0;
+  const b = createBudget({ perKey: 2, perIp: 3, total: 5, now: () => t });
+  assert.deepEqual([b.take('k', 'a'), b.take('k', 'a'), b.take('k', 'a'), b.take('k2', 'a')], [true, true, false, false]);
+  for (let i = 0; i < 50; i += 1) assert.equal(b.take('k', `z${i}`), false);
+  assert.deepEqual([b.take('x', 'b'), b.take('y', 'b'), b.take('z', 'c'), b.take('w', 'd')], [true, true, true, false], 'нийт 5');
+  t = DAY_MS;
+  assert.equal(b.take('w', 'd'), true);
+});
+
+test('UB Beauty манай түлхүүрээр удаан хариулахгүй бол (солигдсон, суваг хаагдсан, эмч алга) төлбөр орсныг мэдэхгүй: зарахаа зогсооно, админд шалтгаан нь; түр саатал зогсоохгүй; сэргэмэгц үргэлжилнэ', async () => {
+  const alerts = async (e) => (await e.admin.handle({ action: 'alerts' }, { email: 'hello@skinaid.mn' }, e.now())).body;
+  const isOpen = async (e) => { e.clock.t += HEALTH_MS; return (await get(e))[2].open; };
+  for (const [code, set, back] of [
+    ['key', (e) => { e.fub.state.fail = { status: 401, body: { error: { code: 'INVALID_KEY' } } }; }, (e) => { e.fub.state.fail = null; }],
+    ['network', (e) => { e.fub.state.fail = new TypeError('fetch failed'); }, (e) => { e.fub.state.fail = null; }],
+    ['no_doctors', (e) => { e.fub.state.doctors = []; }, (e) => { e.fub.state.doctors = [DOC1, DOC2]; }],
+  ]) {
+    const e = await openEnv();
+    set(e);
+    await e.pass(5 * MIN);
+    assert.deepEqual([e.ffs.read('consult_settings/sweep').ub, await isOpen(e)], [code, true], 'нэг удаагийн саатал');
+    await e.pass(FAULT_MS + 5 * MIN);
+    assert.deepEqual([await isOpen(e), await alerts(e)], [false, { ok: true, count: 1, stopped: ['ub'] }], code);
+    e.fub.book(OTHER);
+    assert.deepEqual([(await e.post({ action: 'start', id: OTHER, rev: e.rev, agree: true, ...GUEST })).json.error, e.doc(OTHER)], ['closed', null], code);
+    back(e);
+    await e.pass(5 * MIN);
+    assert.deepEqual([await isOpen(e), (await alerts(e)).count, e.ffs.read('consult_settings/sweep').ubBad], [true, 0, 0], code);
+  }
+});
+
 test('Google-ийн зөвшөөрөл хэвээр ч token өгөхөө больсон (client secret солигдсон г.м.): түр саатал зогсоохгүй, хоёр дахь шалгалтаас сайт зарахгүй; сэргэмэгц, дахин холбомогц үргэлжилнэ', async () => {
   let down = false;
   const e = await openEnv({ settings: { alertEmail: 'resepshn@example.org' }, wrap: { google: (f) => async (url, init) => (down && String(url).startsWith('https://oauth2.')
@@ -217,12 +272,12 @@ test('Google-ийн зөвшөөрөл хэвээр ч token өгөхөө бол
   assert.deepEqual(await alerts(), { ok: true, count: 1, stopped: ['google'] });
   // Шинээр нээх боломжгүй
   e.setSettings({ mode: 'test', alertEmail: 'resepshn@example.org' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const { body: s } = await e.admin.handle({ action: 'settings-get' }, { email: 'hello@skinaid.mn' }, e.now());
   const save = await e.admin.handle({ action: 'settings-save', stamp: s.stamp, settings: { ...s.settings, mode: 'on', doctors: s.doctors.map(({ id, name, email }) => ({ id, name, email })) } }, { email: 'hello@skinaid.mn' }, e.now());
   assert.deepEqual([save.body.error, save.body.missing], ['not_open', ['google']]);
   e.setSettings({ mode: 'on', alertEmail: 'resepshn@example.org' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   // Дахин холбосон: хуучин шалгалтын дүнг хүлээлгүй нээгдэнэ
   down = false;
   await e.connect();
@@ -247,9 +302,16 @@ test('«Нээлттэй»: түлхүүргүй бүртгэнэ, «турши�
   assert.equal((await start(ID, '203.0.113.7')).status, 429);
   e.clock.t += START_WINDOW_MS;
   assert.equal((await start(ID, '203.0.113.7')).json.ok, true, 'хугацаа өнгөрөхөд сэргэнэ');
+  // Өдөржин үргэлжлүүлсэн ч нийт тоо нь хязгаартай
+  let more = START_MAX + 1;
+  for (; more <= START_DAY_MAX; more += 1) { await e.pass(START_WINDOW_MS / START_MAX + 1); if ((await start(bid(2_000 + more), '203.0.113.7')).status === 429) break; }
+  assert.equal(more, START_DAY_MAX);
+  await e.pass(START_WINDOW_MS);
+  assert.equal((await start(ID, '203.0.113.7')).status, 429);
+  assert.equal((await start(OTHER, '198.51.100.4')).json.ok, true);
   // Горимыг хаасан: түлхүүргүй хүсэлт UB Beauty-д хүрэхгүй
   e.setSettings({ mode: 'test' });
-  e.clock.t += 16_000;
+  e.clock.t += 31_000;
   const before = e.fub.calls.length;
   assert.deepEqual([(await start(bid(3), '192.0.2.9')).json.error, e.fub.calls.length], ['closed', before]);
 });

@@ -14,7 +14,7 @@ import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './con
 import {
   ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText,
   openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=f50ed37e';
+} from './consult-lib.js?v=7a25b740';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
@@ -111,9 +111,9 @@ function lostEl(v, box) {
   const dl = row('dl', 'bk__facts');
   fact(dl, 'Утас', phoneLink(v.phone));
   box.append(dl);
-  if (!v.refund) box.append(row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
+  if (!v.why) box.append(row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
     : 'Үйлчлүүлэгч рүү залгаж, и-мэйлийг нь асуугаад энд бичнэ үү. Бүртгэмэгц урилга, асуумж өөрөө очно.'));
-  if (!v.over && !v.refund) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
+  if (!v.over && !v.why) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
   box.append(actions(button('btn--outline', 'Шийдсэн, жагсаалтаас хасах', 'lost-done', busy)));
   return box;
 }
@@ -247,7 +247,7 @@ function accept(v) {
 function close() { opened = ''; detail = null; editing = false; draft = ''; }
 /** Жагсаалтын хариу → мөрүүд. Нээсэн үзлэг нь жагсаалтаас гарсан бол хаагдана */
 function take(j) {
-  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: [x.refund ? 'refund' : 'unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
+  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: [x.why || 'unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
   more = j.more === true;
   next = Number(j.next) || 0;
   paged = false;
@@ -447,7 +447,7 @@ async function adopt(v) {
   }, 'check');
 }
 async function drop(v) {
-  const body = v.refund ? ['Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.']
+  const body = v.why ? ['Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.']
     : ['Энэ үзлэгт систем урилга, асуумж илгээхгүй.', 'Үйлчлүүлэгч, эмчтэй утсаар тохирсон бол л хасна уу.'];
   const yes = await dialog({ title: 'Жагсаалтаас хасах уу?', body, confirm: 'Хасах', cancel: 'Болих' });
   if (!yes || opened !== v.id) return;

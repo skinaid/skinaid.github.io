@@ -31,8 +31,8 @@ export const BOOKINGS = 'bookings';
 export const CONSULTS = 'consults';
 export const FORMS = 'consult_forms';
 export const ACCESS_LOG = 'consult_access_log';
-/** Тохиргоог нэг instance энэ хугацаанд дахин уншихгүй (хөтөч төлөвөө хэдэн секунд тутам асуудаг) */
-export const SETTINGS_CACHE_MS = 15_000;
+/** Тохиргоог нэг instance энэ хугацаанд дахин уншихгүй (хөтөч төлөвөө хэдэн секунд тутам асуудаг): өдөрт дээд тал нь 5,760 уншилт */
+export const SETTINGS_CACHE_MS = 30_000;
 
 const at = (collection) => (id) => {
   if (!isBookingId(id)) throw new TypeError('consult: буруу захиалгын id');
@@ -209,6 +209,19 @@ export function createConsultStore(deps) {
     async sweepInfo() {
       const doc = await fs.get(SWEEP_DOC);
       return (doc && doc.data) || {};
+    },
+    /** Өглөөний захидлын өдрийг НЭГ ажил л авна (Vercel нэг товлолыг хоёр удаа илгээж болно). @returns {Promise<boolean>} энэ ажил авсан уу */
+    async takeDay(day) {
+      for (let i = 0; ; i += 1) {
+        const doc = await fs.get(SWEEP_DOC);
+        if (doc && doc.data.day === day) return false;
+        try {
+          await fs.commit([setWrite(SWEEP_DOC, { day }, { mask: ['day'], ...(doc ? { updateTime: doc.updateTime } : { exists: false }) })]);
+          return true;
+        } catch (e) {
+          if (!(e && e.isPrecondition) || i >= 3) throw e;
+        }
+      }
     },
     /** Өгсөн талбаруудыг л бичнэ: ажиллагаа дундаа тасарсан ч бусад нь хэвээр */
     async saveSweep(data) {
