@@ -37,9 +37,12 @@ import { buildConsultEvent, isEventId } from './calendar.js';
 import { randomHex } from './crypto.js';
 import { GoogleError, googleCode, refusedByGoogle } from './google-http.js';
 import { STATE_COOKIE } from './google-oauth.js';
-import { inviteMail, previewHtml } from './invite-mail.js';
+import { inviteMail } from './invite-mail.js';
+import { previewHtml } from './mail-parts.js';
 import { cleanEmail } from './mailer.js';
+import { noticeMail } from './notice-mail.js';
 import { CONSULT_MINUTES, inviteDescription, inviteTitle } from './texts.js';
+import { DOCTOR_PAGE, FORM_PAGE } from './tokens.js';
 import { VISIT_ACTIONS } from './visits-admin.js';
 
 export { refusedByGoogle };
@@ -128,7 +131,7 @@ export function readTests(data, nowMs) {
  *   visits: { handle(body: object, admin: { email: string }, startedAt: number): Promise<{ status: number, body: object }> },
  *   mailer: { send(m: object): Promise<any> },
  *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
- *   status: () => Record<string, boolean>, settings: () => Promise<{ notices: { refund: string, reschedule: string } }>,
+ *   status: () => Record<string, boolean>, formsReady: () => boolean, settings: () => Promise<{ notices: { refund: string, reschedule: string } }>,
  *   verifyIdToken?: (token: unknown) => Promise<{ email: string, uid: string }>, log?: (m: string) => void, origin?: string,
  *   now?: () => number, newId?: () => string, cookieName?: string,
  * }} deps
@@ -268,11 +271,17 @@ export function createConsultAdminHandler(deps) {
   async function preview() {
     const { notices } = await deps.settings();
     const slot = sampleSlot(now());
-    const mail = (key, v) => { const m = inviteMail({ ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices, ...v }); return { key, subject: m.subject, html: previewHtml(m) }; };
+    const forms = deps.formsReady();
+    const shown = (key, m) => ({ key, subject: m.subject, html: previewHtml(m) });
+    const mail = (key, v) => shown(key, inviteMail({ ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices, form: forms ? FORM_PAGE : '', ...v }));
+    const note = (kind, v = {}) => shown(kind, noticeMail({ ...SAMPLE, ...slot, kind, meet: SAMPLE_MEET, link: forms ? FORM_PAGE : '', nowMs: slot.startMs - DAY_MS, ...v }));
     return json({
       ok: true,
       calendar: { title: inviteTitle(), description: inviteDescription({ customerName: SAMPLE_CUSTOMER, doctorName: SAMPLE.doctorName, notices, ...slot }) },
-      mails: [mail('customer', { to: 'customer' }), mail('doctor', { to: 'doctor' }), mail('moved', { to: 'customer', kind: 'moved', was: slot.startMs - DAY_MS })],
+      mails: [
+        mail('customer', { to: 'customer' }), mail('doctor', { to: 'doctor' }), mail('moved', { to: 'customer', kind: 'moved', was: slot.startMs - DAY_MS }), note('day'),
+        ...(forms ? [note('soon', { nowMs: slot.startMs - 3 * HOUR_MS }), note('photos'), note('form', { link: DOCTOR_PAGE, urgent: true })] : []),
+      ],
     });
   }
 

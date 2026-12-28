@@ -76,4 +76,4 @@ export const corePages = [
 ];
 
 // Индекслэгдэхгүй ч asset хувилбар тавигдах HTML файлууд.
-export const otherHtml = ['404.html', 'admin/index.html'];
+export const otherHtml = ['404.html', 'admin/index.html', 'admin/online/index.html', 'online-uzleg/asuumj/index.html'];

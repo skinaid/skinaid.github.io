@@ -1,5 +1,5 @@
 // Admin «Онлайн үзлэг» хуудас (admin/m-consult.js, m-consult-visits.js, m-consult-settings.js, m-consult-preview.js, consult-api.js,
-// consult-lib.js, index.html): серверийн гаргаж болох код бүрт монгол тайлбар бий, буцах хаягийн үр дүнгийн код бүрт тайлбар бий, тохиргооны мөрүүд серверийнхтэй таарна, хуудасны элемент
+// consult-tools.js, consult-lib.js, index.html): серверийн гаргаж болох код бүрт монгол тайлбар бий, буцах хаягийн үр дүнгийн код бүрт тайлбар бий, тохиргооны мөрүүд серверийнхтэй таарна, хуудасны элемент
 // бүр HTML-д бий, дэлгэцэнд innerHTML-ээр юм тавихгүй, шилжих хаяг зөвхөн Google-ийнх. Статик + цэвэр функц. Сүлжээгүй.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,19 +10,22 @@ import { CONSULT_REDIRECT_URI, GOOGLE_AUTH_URL } from '../../api/_lib/consult/go
 import { MAX_MAILS } from '../../api/_lib/consult/runner.js';
 import { cleanSettings, MAX_MIN_NOTICE_H, NOTICE_LIMITS, readSettings } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL } from '../../api/_lib/consult/texts.js';
-import { VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
+import { NOTES } from '../../api/_lib/consult/flow.js';
+import { FORM_PAGE, DOCTOR_PAGE } from '../../api/_lib/consult/tokens.js';
+import { MAX_SAMPLES, VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
 import {
   barText, cancelResult, checkResult, CONFIG_ROWS, configOk, configRows, CONNECTED_EXPIRING, ERR, errMsg, expiring, expiryNote, gates, GOOGLE_REASON, GOOGLE_RESULT, googleInfo, googleResult, HINT,
   inviteResult, LEAVE_FIRST, lettersResult, maybeSent, NAV_STUCK, resultKind, sendErrMsg, TEST_STATE, testLabel,
   addresses, dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, letterText, openMeetNote, openResult, PAY, payText, readyRows, resendResult, settingsErrMsg, settingsErrors, settingsField,
   SWEEP_LATE_MS,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
+  eraseErrMsg, eraseResult, formText, NOTE, noteLines, sampleErrMsg, sampleGate,
 } from '../../admin/consult-lib.js';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const MODULE = stripComments(read('admin/m-consult.js'));
-const CALLS = stripComments(read('admin/consult-api.js'));
+const CALLS = stripComments(`${read('admin/consult-api.js')}\n${read('admin/consult-tools.js')}`);
 const VISITS = stripComments(read('admin/m-consult-visits.js'));
 const SETTINGS = stripComments(read('admin/m-consult-settings.js'));
 const PREVIEW = stripComments(read('admin/m-consult-preview.js'));
@@ -61,6 +64,13 @@ test('алдааны код бүрт монгол тайлбар: сервери
   for (const e of [{ apiCode: 'network' }, { apiCode: 'client_timeout' }, { apiCode: 'server_error' }, { apiCode: 'google_error', body: { status: 503 } }]) {
     assert.match(visitErrMsg(e), /Үйлдэл хийгдсэн эсэх тодорхойгүй — «Одоо шалгах» дарж төлвийг шинэчилнэ үү\.$/, e.apiCode);
     assert.ok(!/дахин оролдоно уу/i.test(visitErrMsg(e)), e.apiCode);
+  }
+  // Устгах, туршилтын асуумж үүсгэх: мөн адил — хийгдсэн байж болзошгүй бол жагсаалтаас шалгуулна (тэр мөрт «Одоо шалгах» товч байхгүй байж болно)
+  assert.match(sampleErrMsg({ apiCode: 'too_many' }), new RegExp(`\\(дээд тал нь ${MAX_SAMPLES}\\).*устгаад дахин дарна уу\\.$`));
+  assert.equal(sampleErrMsg({ apiCode: 'not_ready' }), ERR.not_ready);
+  for (const say of [eraseErrMsg, sampleErrMsg]) {
+    for (const code of ['network', 'client_timeout', 'server_error']) { assert.match(say({ apiCode: code }), /тодорхойгүй — .*«Дахин ачаалах» дарж .*шалгана уу\.$/, code); assert.ok(!say({ apiCode: code }).includes('Одоо шалгах'), code); }
+    for (const code of ['busy', 'not_found', 'store_error', 'unauthorized']) assert.equal(say({ apiCode: code }), ERR[code], code);
   }
   // Хөтчийн модулиудын өөрөө үүсгэдэг код бүр ERR-д бий
   for (const m of ALL.matchAll(/codeErr\('([a-z_]+)'/g)) assert.ok(Object.hasOwn(ERR, m[1]), m[1]);
@@ -119,8 +129,12 @@ test('төлөвийн мөр, тохиргооны мөрүүд, туршилт
   assert.deepEqual([names.clientId, names.clientSecret, names.tokenKey], ['дутуу: GOOGLE_OAUTH_CLIENT_ID', 'дутуу: GOOGLE_OAUTH_CLIENT_SECRET', 'дутуу: CONSULT_TOKEN_KEY']);
   // Дөрөв дэх мөр Vercel-ийн нэг утга биш — эзэмшигч өөрөө засахгүй, хөгжүүлэгчид хэлнэ
   assert.match(names.serverAuth, /^дутуу — .*хөгжүүлэгчид хэлнэ үү$/);
+  // Зургийн сан: юу ажиллахгүйг, юу хэвийнийг хэлнэ; ганцаараа дутуу бол урилгын бэлтгэл «дутуу» болохгүй
+  assert.match(names.photos, /^дутуу: CONSULT_BLOB_STORE_ID — .*урилга хэвийн$/);
+  assert.deepEqual(CONFIG_ROWS.filter((r) => r[3]).map((r) => r[0]), ['photos']);
+  assert.deepEqual(barText({ config: { ...full, photos: false }, google: { connected: true, email: 'x' } }), barText({ config: { ...full, photos: true }, google: { connected: true, email: 'x' } }));
   const config = stripComments(read('api/_lib/config.js'));
-  for (const n of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'CONSULT_TOKEN_KEY']) assert.ok(config.includes(`'${n}'`), n);
+  for (const n of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'CONSULT_TOKEN_KEY', 'CONSULT_BLOB_STORE_ID']) assert.ok(config.includes(n), n);
   // Туршилтын мөрийн төлөв: серверийн readTests()-ийн төлөв бүрт шошго бий
   const states = /state: \[([^\]]+)\]\.includes\(e\.state\)/.exec(API)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
   assert.deepEqual(states.sort(), Object.keys(TEST_STATE).sort());
@@ -135,14 +149,19 @@ test('товчнуудын түгжээ ба тайлбар: төлөв УНША
   assert.deepEqual(configRows(null), []);
   assert.deepEqual(gates(null), { canConnect: false, canSend: false, connectHint: '', sendHint: '' });
   // Бүрэн
-  assert.deepEqual(configRows({ config: full }).map((r) => [r.ok, r.note]), [[true, 'оруулсан'], [true, 'оруулсан'], [true, 'оруулсан'], [true, 'оруулсан']]);
-  assert.equal(configOk({ config: full }), true);
+  assert.deepEqual(configRows({ config: { ...full, photos: true } }).map((r) => [r.ok, r.note]), Array(5).fill([true, 'оруулсан']));
+  assert.equal(configOk({ config: full }), true, 'зургийн сангүй ч урилга явна');
   // Дутуу: аль утга болохыг нэрлэнэ; хоосон / буруу хэлбэрийн хариуг «бүрэн» гэж ҮЗЭХГҮЙ
   const rows = configRows({ config: { ...full, clientSecret: false, serverAuth: false } });
-  assert.deepEqual(rows.map((r) => r.ok), [true, false, true, false]);
+  assert.deepEqual(rows.map((r) => r.ok), [true, false, true, false, false]);
   assert.equal(rows[1].note, 'дутуу: GOOGLE_OAUTH_CLIENT_SECRET');
   for (const bad of [{}, { config: {} }, { config: null }, { config: 'x' }, { config: { ...full, tokenKey: 'yes' } }, { config: { clientId: true } }, null, undefined]) assert.equal(configOk(bad), false, JSON.stringify(bad));
-  assert.deepEqual(configRows({}).map((r) => r.ok), [false, false, false, false]);
+  assert.deepEqual(configRows({}).map((r) => r.ok), [false, false, false, false, false]);
+  // «Туршилтын асуумж»: Google хэрэггүй, зургийн сан хэрэгтэй; болохгүй бол шалтгаантай, уншаагүй бол чимээгүй
+  assert.deepEqual(sampleGate(null), { can: false, hint: '' });
+  assert.deepEqual(sampleGate({ config: { ...full, photos: true }, google: null }), { can: true, hint: '' });
+  for (const photos of [false, undefined, 'yes', 1]) assert.deepEqual(sampleGate({ config: { ...full, photos } }), { can: false, hint: HINT.photos }, String(photos));
+  assert.deepEqual(sampleGate({ config: { ...full, tokenKey: false, photos: true } }), { can: false, hint: HINT.config });
 
   // Тохиргоо дутуу: холбох товч идэвхгүй + шалтгаан; илгээх товчнууд идэвхгүй + шалтгаан
   let g = gates({ config: { ...full, tokenKey: false }, google: { connected: false, broken: false } });
@@ -284,7 +303,11 @@ test('admin/index.html: цэс, хуудас, модулиудын хэрэгл�
   // Дэд цэсний үсрэх цэгүүд бий
   const nav = /<nav data-sections="consult"[\s\S]*?<\/nav>/.exec(HTML)[0];
   for (const m of nav.matchAll(/data-jump="([\w-]+)"/g)) assert.ok(HTML.includes(` id="${m[1]}"`), m[1]);
-  assert.deepEqual([...nav.matchAll(/data-jump="([\w-]+)"/g)].map((m) => m[1]), ['csVisitsH', 'csSettingsH', 'csSetupH', 'csGoogleH', 'csInviteH', 'csPreview']);
+  assert.deepEqual([...nav.matchAll(/data-jump="([\w-]+)"/g)].map((m) => m[1]), ['csVisitsH', 'csSettingsH', 'csSetupH', 'csGoogleH', 'csInviteH', 'csSampleH', 'csPreview']);
+  // Дугаарласан хэсгүүд цэсний дарааллаар; «дээрх «1. Бэлтгэл»» гэсэн заавар зөв хэсгийг заана
+  assert.deepEqual([...HTML.slice(HTML.indexOf('id="view-consult"')).matchAll(/<(?:h2 id="cs\w+" tabindex="-1"|summary)>(\d)\. ([^<]+)</g)].map((m) => `${m[1]} ${m[2]}`), ['1 Бэлтгэл', '2 Google холболт', '3 Туршилтын урилга', '4 Туршилтын асуумж', '5 Захидлын загвар']);
+  // Эмчид: админы нэвтрэх хуудас, «Онлайн үзлэг»-ээс эмчийн хуудас руу
+  assert.equal((HTML.match(/<a [^>]*href="\/admin\/online"/g) || []).length, 3);
   // Цэсний дүрс бий
   assert.match(HTML, /data-nav="consult"><span class="nav__ic" data-icon="video">/);
   assert.match(read('admin/ui.js'), /^\s*video: svg\(/m);
@@ -295,7 +318,7 @@ test('admin/index.html: цэс, хуудас, модулиудын хэрэгл�
   assert.ok(HTML.includes(`<code id="csRedirect">${CONSULT_REDIRECT_URI}</code>`));
   // Идэвхгүй товчны шалтгаан бичих мөрүүд (текстийг m-consult.js gates()-ээс тавина)
   for (const id of ['csConnectHint', 'csInviteHint']) assert.ok(HTML.includes(`<p class="hint cs-need" id="${id}" hidden></p>`), id);
-  // Урилгын загвар: скриптгүй, тусгаарласан хайрцагт; дотор нь фокус орохгүй (товч нь дарагдахгүй загвар)
+  // Захидлын загвар: скриптгүй, тусгаарласан хайрцагт; дотор нь фокус орохгүй (товч нь дарагдахгүй загвар)
   assert.match(HTML, /<iframe class="cs-letter is-phone" id="csPreviewMail" title="[^"]+" sandbox="allow-same-origin" tabindex="-1"><\/iframe>/);
   assert.match(read('admin/admin.css'), /^\.cs-letter \{[^}]*pointer-events: none;/m);
   // Фокус буцаах газар
@@ -312,7 +335,9 @@ test('admin/index.html: цэс, хуудас, модулиудын хэрэгл�
 
 test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгүй; сервер рүү ЗӨВХӨН /api/consult-admin; шилжих хаяг ЗӨВХӨН Google-ийн зөвшөөрлийн хаяг', () => {
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(ALL));
-  assert.deepEqual([...ALL.matchAll(/fetch\(([^,)]+)/g)].map((m) => m[1].trim()), ["'/api/consult-admin'"]);
+  assert.deepEqual([...ALL.matchAll(/fetch\(([^,)]+)/g)].map((m) => m[1].trim()), ['url']);
+  assert.match(CALLS, /export const caller = \(url, who\) => async \(action, payload = \{\}, file = false\) => \{/);
+  assert.deepEqual([...`${ALL}\n${stripComments(read('admin/online.js'))}`.matchAll(/caller\(([^)]*)\)/g)].map((m) => m[1]), ["'/api/consult-admin', (", "'/api/consult-doctor', ("]);
   assert.match(CALLS, /Authorization: `Bearer \$\{token\}`/);
   // Firestore-д хөтчөөс хүрэхгүй (үйлчлүүлэгчийн мэдээлэл, холболтын эрх зөвхөн серверийн баримтад); хөтчид юу ч үлдээхгүй
   assert.ok(!/firebase|firestore|\bdb\b|getDoc|setDoc|onSnapshot/i.test(ALL));
@@ -324,10 +349,15 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   assert.equal((ALL.match(/location\.assign\(/g) || []).length, 1);
   assert.ok(!/location\.href\s*=|window\.open\(/.test(ALL));
   // Meet холбоос: зөвхөн meet.google.com-оор эхэлбэл л холбоос болгоно, шинэ табд, noopener; бусад href = тогтмол хаяг эсвэл утас
-  assert.match(CALLS, /if \(typeof link !== 'string' \|\| !link\.startsWith\(MEET_PREFIX\)\) return null;/);
+  assert.match(CALLS, /if \(typeof link !== 'string' \|\| !link\.startsWith\(prefix\)\) return null;/);
   assert.match(CALLS, /const MEET_PREFIX = 'https:\/\/meet\.google\.com\/';/);
+  assert.match(CALLS, /tabLink\(link, MEET_PREFIX, text, cls\)/);
   assert.match(CALLS, /a\.href = link; a\.target = '_blank'; a\.rel = 'noopener noreferrer'/);
-  assert.deepEqual([...ALL.matchAll(/\.href = ([^;]+);/g)].map((m) => m[1]).sort(), ['OS_BOOKINGS', 'link', 'telHref(phone)']);
+  assert.deepEqual([...ALL.matchAll(/\.href = ([^;]+);/g)].map((m) => m[1]).sort(), ['link', 'telHref(phone)']);
+  // Шинэ цонхны холбоос бүр ТОГТМОЛ эхлэлтэй: Meet, UB Beauty OS, асуумжийн хуудас, эмчийн хуудас — хаяг нь серверийнхтэй ижил
+  assert.deepEqual([...new Set([...ALL.matchAll(/tabLink\(([^,]+), ([\w.]+)/g)].map((m) => m[2]))].sort(), ['DOCTOR_PAGE', 'FORM_PREFIX', 'MEET_PREFIX', 'OS_BOOKINGS', 'prefix', 'visits.FORM_PREFIX']);
+  assert.equal(/FORM_PREFIX = '([^']+)'/.exec(VISITS)[1], `${FORM_PAGE}#`);
+  assert.equal(`https://www.skinaid.mn${/DOCTOR_PAGE = '([^']+)'/.exec(VISITS)[1]}`, `${DOCTOR_PAGE}#`);
   assert.match(VISITS, /if \(!\/\^\\d\{6,15\}\$\/\.test\(phone\)\) return/, 'утас цифр биш бол холбоос болгохгүй');
   // Буцах хаягийн үр дүнг уншаад хаягийн мөрийг цэвэрлэнэ
   assert.match(MODULE, /u\.searchParams\.delete\('google'\); history\.replaceState\(null, '', u\.pathname \+ u\.search \+ u\.hash\)/);
@@ -337,7 +367,7 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   assert.deepEqual(used, served);
   // Салгах, цуцлахын өмнө баталгаажуулна; цонхны хоёр товч ижил утгатай байж болохгүй («Цуцлах» / «Болих» хоёулаа «болих» гэж уншигдана)
   assert.equal((MODULE.match(/await dialog\(/g) || []).length, 3, 'салгах, цуцлах, хадгалаагүй өөрчлөлттэй үед дахин ачаалах');
-  assert.equal((VISITS.match(/await dialog\(/g) || []).length, 3, 'урилга дахин илгээх, и-мэйл солих, бичсэн хаягийг хаях');
+  assert.equal((VISITS.match(/await dialog\(/g) || []).length, 4, 'урилга дахин илгээх, и-мэйл солих, бичсэн хаягийг хаях, мэдээлэл устгах');
   for (const m of ALL.matchAll(/await dialog\(\{[^}]*confirm: '([^']+)', cancel: '([^']+)'/g)) assert.ok(!['Цуцлах', 'Болих'].includes(m[1]) || m[2] !== 'Цуцлах', `${m[1]} / ${m[2]}`);
   assert.match(MODULE, /confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх'/);
   assert.match(MODULE, /confirm: 'Салгах', cancel: 'Болих'/);
@@ -353,7 +383,8 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   assert.match(MODULE, /googleResult\(returned, data && data\.google\)/);
   assert.match(MODULE, /setStatus\(el\.googleStatus, text, ok \? 'ok' : warn \? '' : 'err'\);/);
   assert.match(MODULE, /api\('test-invite', \{ emails, open: el\.openTest\.checked \}\);\s*\} catch \(err\) \{\s*err\.text = sendErrMsg\(err\);\s*throw err;/);
-  // Давхар даралт: үйлдэл эхлүүлэх ТАВАН газар бүгд түгжээтэй (run, холбох, салгах, шалгах, цуцлах)
+  assert.match(MODULE, /el\.sampleNew\.disabled = busy \|\| !can;/);
+  // Давхар даралт: үйлдэл эхлүүлэх газар бүр түгжээтэй (run, холбох, салгах, шалгах, цуцлах)
   assert.equal((MODULE.match(/if \(busy \|\| !session\.user\) return;/g) || []).length, 2, 'run() + холбох');
   assert.equal((MODULE.match(/if \(busy\) return;/g) || []).length, 2, 'салгах, дахин ачаалах');
   assert.match(MODULE, /if \(c && !busy\) \{/);
@@ -413,6 +444,40 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const junk of [null, undefined, 'refund', {}]) assert.deepEqual(flagRows(junk), []);
   assert.deepEqual([payText('paid'), payText('toString'), payText(null)], ['Төлсөн', '—', '—']);
 
+  // Асуумж: зургийн сан холбогдоогүй бол (`forms: false`) огт хэлэхгүй; хүлээж буй → ирсэн → зураг дахин хүссэн; яаралтай шинж улаан
+  const now = 1_000;
+  const form = { at: 5, photos: 3, urgent: false, asked: false };
+  const badge = (more, t = now) => visitBadges({ ...v, forms: true, form: null, ...more }, t).map(([text]) => text).filter((x) => ![VISIT_STATE.booked[0], INVITE_STATE.sent[0]].includes(x));
+  assert.deepEqual([badge({}), badge({ forms: false }), badge({ forms: undefined })], [['Асуумж хүлээж буй'], [], []]);
+  assert.deepEqual([badge({}, 3_000), badge({ form }), badge({ form, forms: false }), badge({ form: { ...form, asked: true } })], [['Асуумжгүй'], ['Асуумж ирсэн'], ['Асуумж ирсэн'], ['Зураг дахин хүссэн']], 'үзлэг өнгөрсөн бол «хүлээж буй» гэхгүй');
+  assert.deepEqual(visitBadges({ ...v, forms: true, form: { ...form, urgent: true, asked: true } }, now).at(-1), ['Яаралтай шинж', 'err']);
+  for (const state of ['awaiting', 'lapsed', 'cancelled']) assert.ok(!visitBadges({ ...v, state, invite: 'none', forms: true, form }, now).some(([x]) => /[Аа]суумж/.test(x)), state);
+  // «Үзлэг хийсэн» = төлөв, урилгын тэмдгийн оронд; яаралтай шинж нь дууссан
+  assert.deepEqual(visitBadges({ ...v, forms: true, form: { ...form, urgent: true }, doneAt: 9 }, now), [['Үзлэг хийсэн', 'ok'], ['Асуумж ирсэн', 'ok']]);
+  assert.deepEqual(visitBadges({ ...v, forms: true, form: null, doneAt: 9 }, now), [['Үзлэг хийсэн', 'ok'], ['Асуумжгүй', 'off']]);
+  assert.deepEqual([badge({ quiet: true }), badge({ quiet: true, form })], [['Асуумж устгасан'], ['Асуумж ирсэн']], 'устгуулсан хүнээс «хүлээж буй» гэхгүй');
+  // Үзлэг хийсний ДАРАА захиалгыг нь цуцалсан (төлбөр буцаасан г.м.): хийсэн нь, хариулт нь алга болохгүй
+  const after = { ...v, state: 'cancelled', invite: 'cancelled', forms: true, doneAt: 9 };
+  assert.deepEqual([visitBadges({ ...after, form }, now), visitBadges({ ...after, form: null }, now)], [
+    [['Үзлэг хийсэн', 'ok'], VISIT_STATE.cancelled, ['Асуумж ирсэн', 'ok']], [['Үзлэг хийсэн', 'ok'], VISIT_STATE.cancelled, ['Асуумжгүй', 'off']],
+  ]);
+  assert.deepEqual(visitBadges({ ...v, state: 'lapsed', invite: 'none', doneAt: 9 }, now), [VISIT_STATE.lapsed]);
+  // Туршилтын асуумж: «Баталгаажсан», «Урилга яваагүй» гэж жинхэнэ үзлэг шиг харагдахгүй
+  const mock = { ...v, invite: 'none', sample: true, test: true, forms: true, form: null };
+  assert.deepEqual(visitBadges(mock, now), [['Асуумж хүлээж буй', 'wait'], ['Туршилтын асуумж', 'idle']]);
+  assert.deepEqual(visitBadges({ ...mock, form, doneAt: 9 }, now), [['Үзлэг хийсэн', 'ok'], ['Асуумж ирсэн', 'ok'], ['Туршилтын асуумж', 'idle']]);
+  // Дэлгэрэнгүйн мөр
+  const at = (ms) => `T${ms}`;
+  const line = (more, t = now) => formText({ ...v, forms: true, form: null, wipedAt: 0, ...more }, t, at);
+  assert.deepEqual([line({}), line({}, 3_000), line({ forms: false }), line({ state: 'awaiting' })], ['Хараахан ирээгүй', 'Ирээгүй', '', '']);
+  assert.deepEqual([line({ form }), line({ form: { ...form, photos: 0, asked: true } }), line({ wipedAt: 7 }), line({ wipedAt: 7, form })],
+    ['T5-д ирсэн, 3 зурагтай', 'T5-д ирсэн, зураггүй. Эмч зураг дахин хүссэн', 'T7-д хариулт, зургийг устгасан', 'T5-д ирсэн, 3 зурагтай']);
+  // Сануулга, мэдэгдэл: серверийн NOTES-ийн нэр бүрт мөр; яваагүйг харуулахгүй, очсон эсэх нь тодорхойгүйг нуухгүй
+  assert.deepEqual(Object.keys(NOTE).sort(), Object.keys(NOTES).sort());
+  assert.deepEqual(noteLines({ day: { state: 'sent', at: 1 }, soon: { state: 'none', at: 0 }, photos: { state: 'unsure', at: 2 }, form: { state: 'sending', at: 3 } }, at),
+    ['Өмнөх өдрийн сануулга: T1-д илгээсэн', 'Зураг дахин хүссэн захидал: T2-д илгээсэн, очсон эсэх тодорхойгүй', 'Эмчид очсон мэдэгдэл: илгээж байна']);
+  for (const junk of [null, undefined, {}]) assert.deepEqual(noteLines(junk, at), []);
+
   // Боломжтой үйлдэл: серверийн canFix / resend-ийн нөхцөлтэй ижил
   assert.deepEqual(visitActions(v, 1_000), { check: true, email: true, resend: true });
   assert.deepEqual(visitActions(v, 2_500), { check: true, email: false, resend: true }, 'үзлэг эхэлсэн: и-мэйл засахгүй, холбоос илгээж болно');
@@ -420,6 +485,7 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   assert.deepEqual(visitActions({ ...v, state: 'awaiting' }, 1_000), { check: true, email: true, resend: false });
   for (const state of ['lapsed', 'cancelled']) assert.deepEqual(visitActions({ ...v, state }, 1_000), { check: true, email: false, resend: false });
   assert.deepEqual(visitActions(null, 1), { check: false, email: false, resend: false });
+  assert.deepEqual(visitActions({ ...v, sample: true }, 1_000), { check: false, email: false, resend: false }, 'зохиомол үзлэгт захиалга, урилга байхгүй');
 
   const letters = (customer, doctor) => ({ ...v, invite: 'sent', meet: 'https://meet.google.com/a', letters: { customer: { state: customer }, doctor: { state: doctor } } });
   assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', 'sent')), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
@@ -497,18 +563,25 @@ test('Google-ийн богино код, Meet-ийг нээлттэй болго
 test('тохиргоо: бэлэн эсэх мөрүүд, эмчийн хаягийн анхааруулга, шалгалт серверийнхтэй ижил; HTML-ийн хязгаар серверийнхээс зөрөхгүй', () => {
   const now = 100 * 60_000 * 60;
   const when = (v) => `T${v}`;
-  const base = { ready: { ub: true, cron: true }, sweep: { at: now - 60_000, failed: 0 }, doctorsError: '' };
+  const base = { ready: { ub: true, cron: true, forms: true }, sweep: { at: now - 60_000, failed: 0 }, doctorsError: '' };
   assert.deepEqual(readyRows(null, now, when), []);
-  assert.deepEqual(readyRows(base, now, when).map((r) => r.ok), [true, true]);
+  assert.deepEqual(readyRows(base, now, when).map((r) => r.ok), [true, true, true]);
   assert.equal(readyRows(base, now, when)[1].note, `ажиллаж байна, сүүлд T${now - 60_000}`);
   const row = (more) => readyRows({ ...base, ...more }, now, when);
   assert.deepEqual([row({ ready: { ub: false, cron: true } })[0].ok, row({ doctorsError: 'network' })[0].ok], [false, false]);
   assert.match(row({ ready: { ub: true, cron: false } })[1].note, /тохируулаагүй/);
   assert.match(row({ sweep: { at: 0, failed: 0 } })[1].note, /хараахан ажиллаагүй/);
+  for (const forms of [false, undefined, 'yes']) assert.deepEqual([row({ ready: { ub: true, cron: true, forms } })[2].ok, /идэвхгүй: зургийн/.test(row({ ready: { ub: true, cron: true, forms } })[2].note)], [false, true], String(forms));
   const late = row({ sweep: { at: now - SWEEP_LATE_MS - 1, failed: 0 } })[1];
   assert.deepEqual([late.ok, /АЖИЛЛААГҮЙ/.test(late.note)], [false, true]);
   const failed = row({ sweep: { at: now - 1, failed: 2 } })[1];
   assert.deepEqual([failed.ok, /2 үзлэг дээр алдаа/.test(failed.note)], [false, true]);
+
+  // Устгалын үлдэгдэл: дуусаагүйг «устгалаа» гэж ногоон болгохгүй; байхгүй бол мөр нь ч гарахгүй
+  for (const none of [[], undefined, null, 'photos', ['x']]) assert.deepEqual(eraseResult('Устгалаа.', none), ['Устгалаа.', 'ok']);
+  assert.deepEqual(eraseResult('Устгалаа.', ['photos', 'calendar']), ['Устгалаа. Харин зургийн файлыг хадгалах сангаас, календарийн тэмдэглэлийг Google-ээс арилгаж амжсангүй: систем өөрөө дахин оролдож дуусгана.', '']);
+  assert.deepEqual([undefined, 0, '2', NaN].map((stuck) => row({ stuck }).length), [3, 3, 4, 3]);
+  assert.deepEqual([row({ stuck: 2 })[3].ok, row({ stuck: 2 })[3].label, /^2 үзлэгийн устгасан зураг эсвэл календарийн тэмдэглэл/.test(row({ stuck: 2 })[3].note)], [false, 'Устгал', true]);
 
   const A = '8bf02f98-96a1-4f7b-8c64-fac6d0ff6af8';
   const B = '8545893f-510b-4d53-8dda-f09a2a0cb45d';

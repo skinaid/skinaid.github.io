@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  decide, eventId, isOver, KEEP_CLOSED_MS, KEEP_UNPAID_MS, KEEP_UNSURE_MS, KEEP_VISIT_MS, LEASE_MS, planInvite, purgeAt, readConsult, retryDelay, schedule, wantedInvite,
+  decide, eventId, isOver, KEEP_CLOSED_MS, KEEP_UNPAID_MS, KEEP_UNSURE_MS, KEEP_VISIT_MS, LEASE_MS, planInvite, purgeAt, readConsult, retryDelay, schedule, SETTLE_MS, wantedInvite,
 } from '../../api/_lib/consult/flow.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { createConsultStore } from '../../api/_lib/consult/store.js';
@@ -773,7 +773,7 @@ test('урилгыг календариас ГАРААР устгасан: ав�
 
 // ── Хадгалах хугацаа, шалгагч ────────────────────────────────────────────────
 
-test('хадгалах хугацаа: хийгдсэн үзлэг 12 сарын дараа календарийн тэмдэглэлтэйгээ (мэдэгдэлгүй) устна; Google тасарсан бол 14 хоног хүлээгээд манай санг устгана', async () => {
+test('хадгалах хугацаа: хийгдсэн үзлэг 12 сарын дараа календарийн тэмдэглэлтэйгээ (мэдэгдэлгүй) устна; Google тасарсан ч манай бичлэг ХҮЛЭЭХГҮЙ, тэмдэглэл нь холбогдмогц арилна', async () => {
   const e = await consultEnv();
   await e.register(ID);
   e.fub.pay(ID);
@@ -789,8 +789,10 @@ test('хадгалах хугацаа: хийгдсэн үзлэг 12 сарын
   assert.equal(e.fub.calls.length, calls, 'дууссан үзлэгийг UB Beauty-ээс дахин уншихгүй');
   e.clock.t = VISIT_AT + 20 * MIN + KEEP_VISIT_MS + MIN;
   await e.sweep();
-  assert.equal(e.doc(ID), null);
+  assert.equal(await e.store.get(ID), null);
   assert.equal(e.live().length, 0);
+  await e.pass(10 * MIN);
+  assert.equal(e.doc(ID), null, 'тэмдэг нь ч үлдэхгүй');
   assert.equal(e.g.calls.at(-1).method === 'DELETE' || e.g.calls.some((c) => c.method === 'DELETE' && c.url.endsWith('sendUpdates=none')), true);
   assert.equal(e.g.invitations.length, n, 'хуучин үзлэгийг цэвэрлэхэд хэнд ч захидал явахгүй');
 
@@ -801,9 +803,15 @@ test('хадгалах хугацаа: хийгдсэн үзлэг 12 сарын
   b.g.revokeAll(SENDER);
   b.clock.t = VISIT_AT + 20 * MIN + KEEP_VISIT_MS + MIN;
   await b.sweep();
-  assert.ok(b.doc(ID), 'тэмдэглэлийг арилгаж чадаагүй — хараахан устгахгүй');
-  await b.pass(15 * DAY, 12 * HOUR);
-  assert.equal(b.doc(ID), null, 'хувийн мэдээлэл ямар ч байсан устна');
+  const kept = { v: 1, gone: b.clock.t, left: b.clock.t, nextAt: b.clock.t + SETTLE_MS, inv: { gen: 1 }, form: { used: false } };
+  assert.deepEqual([b.doc(ID), b.live().length], [kept, 1], 'хувийн мэдээлэл тэр дороо устна, арилгах тэмдэглэлийн дугаар л үлдэнэ');
+  assert.ok(!JSON.stringify(b.ffs.read(`consults/${ID}`)).includes(GUEST.email));
+  await b.pass(15 * DAY, 6 * HOUR);
+  assert.deepEqual([b.live().length, b.doc(ID).left], [1, kept.gone]);
+  const mails = b.g.invitations.length;
+  await b.connect();
+  await b.pass(DAY + HOUR, HOUR);
+  assert.deepEqual([b.live().length, b.doc(ID), b.g.invitations.length], [0, null, mails]);
 });
 
 test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бол 503; нэг үзлэгийн алдаа бусдыг зогсоохгүй; бүртгэлд тоо, цаг л; Google-ийг өдөрт нэг удаа шалгана', async () => {
@@ -843,7 +851,7 @@ test('шалгагч: CRON_SECRET-гүй бол 401, тохиргоогүй бо
   assert.equal(down.json.ok, false);
 });
 
-test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл CONSULT_TOKEN_KEY алга болсон ч автомат шалгагч (устгал, анхааруулга) ажиллана; сангийн эрхгүй бол үгүй', () => {
+test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл CONSULT_TOKEN_KEY алга болсон ч автомат шалгагч (устгал, анхааруулга) ажиллана; сангийн эрхгүй бол үгүй', async () => {
   const ready = (env) => { const rt = createConsultRuntime(env); return [rt.ready(), rt.sweepReady()]; };
   const all = { FIREBASE_SERVICE_ACCOUNT: '{"client_email":"a"}', CONSULT_TOKEN_KEY: TOKEN_KEY, UBBEAUTY_SECRET_KEY: UB_KEY };
   assert.deepEqual(ready(all), [true, true]);
@@ -851,6 +859,20 @@ test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл 
   assert.deepEqual(ready({ ...all, CONSULT_TOKEN_KEY: '' }), [false, true]);
   assert.deepEqual(ready({ ...all, FIREBASE_SERVICE_ACCOUNT: '' }), [false, false]);
   assert.deepEqual(ready({}), [false, false]);
+  // Асуумж: зургийн сан мөн хэрэгтэй (UB Beauty-ийн түлхүүр биш)
+  const forms = (env) => createConsultRuntime(env).formsReady();
+  const store = { CONSULT_BLOB_STORE_ID: 'store_Zohiomol0Private' };
+  assert.deepEqual([forms(all), forms({ ...all, ...store }), forms({ ...all, ...store, UBBEAUTY_SECRET_KEY: '' })], [false, true, true]);
+  for (const key of ['CONSULT_TOKEN_KEY', 'FIREBASE_SERVICE_ACCOUNT']) assert.equal(forms({ ...all, ...store, [key]: '' }), false, key);
+  assert.equal(forms({ ...all, ...store, BLOB_STORE_ID: store.CONSULT_BLOB_STORE_ID }), false, 'нийтийн видеоны санг андуурч заасан');
+  // Шалгагчийн runner ч мөн адил: түлхүүргүй бол захидалд холбоос хийх гэж оролдохгүй (захидал нь дундаа тасарч «тодорхойгүй» болно)
+  const inRunner = async (env) => {
+    const rt = createConsultRuntime(env);
+    rt.store.settings = async () => readSettings({});
+    rt.store.get = async () => ({ c: readConsult(ID, { state: 'booked', startMs: Date.now() + HOUR, endMs: Date.now() + 2 * HOUR }), updateTime: 'x' });
+    return (await rt.runner.erase(ID, 'all')).settings.forms;
+  };
+  assert.deepEqual([await inRunner({ ...all, ...store }), await inRunner({ ...all, ...store, CONSULT_TOKEN_KEY: '' }), await inRunner(all)], [true, false, false]);
 });
 
 // ── Цэвэр дүрэм ─────────────────────────────────────────────────────────────

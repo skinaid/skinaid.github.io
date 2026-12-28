@@ -5,8 +5,9 @@
    ========================================================================== */
 import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
 import { attachCounters, captureFocus, clearErrors, clearFieldError, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
-import { api, copyText, EMAIL_RE, row, say, when } from './consult-api.js?v=0300c666';
-import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=c784f241';
+import { api, say } from './consult-api.js?v=ee2d04c4';
+import { copyText, EMAIL_RE, row, when } from './consult-tools.js?v=fee8ad50';
+import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=5a605f77';
 
 const form = $('#csSettingsForm');
 const el = {

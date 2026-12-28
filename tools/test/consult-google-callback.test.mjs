@@ -148,8 +148,8 @@ test('config: consultConfig буруу хэлбэрийн утгыг «тохи�
     assert.equal(c[field], '', `${k}=${bad}`);
   }
   const s = consultStatus(good);
-  assert.deepEqual(s, { clientId: true, clientSecret: true, tokenKey: true, serverAuth: false });
-  assert.deepEqual(consultStatus({}), { clientId: false, clientSecret: false, tokenKey: false, serverAuth: false });
+  assert.deepEqual(s, { clientId: true, clientSecret: true, tokenKey: true, serverAuth: false, photos: false });
+  assert.deepEqual(consultStatus({}), { clientId: false, clientSecret: false, tokenKey: false, serverAuth: false, photos: false });
   assert.equal(consultStatus({ ...good, FIREBASE_SERVICE_ACCOUNT: '{"x":1}' }).serverAuth, true);
   assert.ok(Object.values(s).every((v) => typeof v === 'boolean'));
 });

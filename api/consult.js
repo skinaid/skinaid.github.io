@@ -7,7 +7,7 @@ import { createConsultPublicHandler } from './_lib/consult/public-api.js';
 import { createConsultRuntime } from './_lib/consult/wiring.js';
 
 const rt = createConsultRuntime();
-const handler = createConsultPublicHandler({ store: rt.store, runner: rt.runner, tokenKey: rt.tokenKey, ready: rt.ready });
+const handler = createConsultPublicHandler({ store: rt.store, runner: rt.runner, tokenKey: rt.tokenKey, ready: rt.ready, formsReady: rt.formsReady });
 
 export function POST(request) {
   return handler(request);

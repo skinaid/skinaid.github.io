@@ -72,6 +72,24 @@ export function consultConfig(env = process.env) {
   };
 }
 
+/**
+ * «Онлайн үзлэг»-ийн ЗУРГИЙН сан (consult/photo-store.js) — Vercel Blob-ийн ТУСДАА, хувийн (private) сан: `CONSULT_BLOB_STORE_ID`
+ * (нэвтрэлт = Vercel OIDC) эсвэл `CONSULT_BLOB_READ_WRITE_TOKEN`. Сайтын видеоны НИЙТИЙН санг андуурч зааж өгвөл тохируулаагүйд тооцно:
+ * эрүүл мэндийн зураг тэнд хэзээ ч орж болохгүй. `id` = сангийн цэвэр дугаар ('' = тохируулаагүй).
+ */
+export function consultPhotoConfig(env = process.env) {
+  const read = (idName, tokenName) => {
+    const storeId = t(env, idName);
+    const token = t(env, tokenName);
+    const inToken = /^vercel_blob_rw_([A-Za-z0-9]+)_\S+$/.exec(token);
+    const inId = /^(?:store_)?([A-Za-z0-9]{4,100})$/.exec(storeId);
+    return { id: inToken ? inToken[1] : inId ? inId[1] : '', storeId: inId ? storeId : '', token: inToken ? token : '' };
+  };
+  const ours = read('CONSULT_BLOB_STORE_ID', 'CONSULT_BLOB_READ_WRITE_TOKEN');
+  const site = read('BLOB_STORE_ID', 'BLOB_READ_WRITE_TOKEN');
+  return ours.id && ours.id.toLowerCase() !== site.id.toLowerCase() ? ours : { id: '', storeId: '', token: '' };
+}
+
 /** Admin «Онлайн үзлэг»-т харагдах тохиргооны төлөв — ЗӨВХӨН boolean, утга биш */
 export function consultStatus(env = process.env) {
   const c = consultConfig(env);
@@ -80,6 +98,7 @@ export function consultStatus(env = process.env) {
     clientSecret: Boolean(c.clientSecret),
     tokenKey: Boolean(c.tokenKey),
     serverAuth: Boolean(gcpConfig(env).mode),
+    photos: Boolean(consultPhotoConfig(env).id),
   };
 }
 

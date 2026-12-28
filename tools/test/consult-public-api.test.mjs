@@ -34,7 +34,7 @@ test('хамгаалалт: Origin → Content-Type → хэмжээ → JSON �
 test('config: зөвхөн туршилтын холбоостой зочинд, «Туршилт» горимд; буруу түлхүүрт санд ч хүрэхгүй', async () => {
   const e = await consultEnv();
   const ok = await e.post({ action: 'config', key: e.key });
-  assert.deepEqual(ok.json, { ok: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev });
+  assert.deepEqual(ok.json, { ok: true, minutes: 20, minNoticeH: 3, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, rev: e.rev, forms: false });
   const n = outside(e);
   for (const key of [undefined, null, '', 'x', e.key.slice(1), `${e.key}x`, 7, [e.key], {}]) {
     const r = await e.post({ action: 'config', key });
@@ -139,7 +139,7 @@ test('хариунд хувийн мэдээлэл ил гарахгүй: и-м�
   e.clock.t += 2 * 60 * MIN;
   const raw = JSON.stringify(await e.status(ID, token));
   for (const s of [GUEST.email, GUEST.phone, GUEST.lastName, GUEST.firstName, 'emch.neg', 'reconnect', ID, 'purge', 'consent']) assert.ok(!raw.includes(s), s);
-  assert.deepEqual(Object.keys(JSON.parse(raw).visit).sort(), ['doctor', 'email', 'endMs', 'fixesLeft', 'invite', 'refund', 'startMs', 'state']);
+  assert.deepEqual(Object.keys(JSON.parse(raw).visit).sort(), ['doctor', 'email', 'endMs', 'fixesLeft', 'form', 'formUrl', 'invite', 'refund', 'startMs', 'state']);
   assert.ok(raw.includes(DOC1.name));
   const h = createConsultPublicHandler({ store: { settings: async () => { throw new TypeError('bold@example.com 99112233'); } }, runner: e.runner, tokenKey: TOKEN_KEY, ready: () => true, now: e.now, log: (m) => e.logs.push(m) });
   e.logs.length = 0;

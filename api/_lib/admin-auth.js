@@ -35,7 +35,9 @@ const decodeJson = (part) => JSON.parse(Buffer.from(part, 'base64url').toString(
 const B64URL = /^[A-Za-z0-9_-]+$/;
 
 /**
- * @param {{ projectId?: string, fetchImpl?: typeof fetch, now?: () => number, certsUrl?: string, admins?: readonly string[] }} [opts]
+ * @param {{ projectId?: string, fetchImpl?: typeof fetch, now?: () => number, certsUrl?: string, admins?: readonly string[],
+ *   allow?: (email: string) => boolean | Promise<boolean> }} [opts]
+ *   allow = `admins`-ийн оронд: нэвтэрч болох хаягийг дуудагч шийднэ (онлайн үзлэгийн эмч нар — consult/doctor-api.js)
  * @returns {(token: unknown) => Promise<{ email: string, uid: string }>}
  */
 export function createTokenVerifier(opts = {}) {
@@ -44,6 +46,7 @@ export function createTokenVerifier(opts = {}) {
   const now = opts.now ?? Date.now;
   const certsUrl = opts.certsUrl ?? SECURETOKEN_CERTS_URL;
   const admins = new Set(opts.admins ?? ADMIN_EMAILS);
+  const allow = opts.allow ?? ((email) => admins.has(email));
   const issuer = `https://securetoken.google.com/${projectId}`;
   /** @type {{ map: Map<string, import('node:crypto').KeyObject>, exp: number, at: number } | null} */
   let keys = null;
@@ -124,7 +127,7 @@ export function createTokenVerifier(opts = {}) {
     if (claims.email_verified !== true) throw new AuthError('email_not_verified');
     // rules-ийн `request.auth.token.email in [...]` шиг ЯГ тэнцүү (том/жижиг үсгийг хөрвүүлэхгүй)
     const email = typeof claims.email === 'string' ? claims.email : '';
-    if (!admins.has(email)) throw new AuthError('not_admin');
+    if (!email || !(await allow(email))) throw new AuthError('not_admin');
     return { email, uid: claims.sub };
   };
 }

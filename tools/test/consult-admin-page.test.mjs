@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { createConsultAdminHandler } from '../../api/_lib/consult/admin-api.js';
-import { bid, consultEnv, DAY, DOC1_MAIL, DOC2, GUEST, MIN, T0 } from './_consult-env.mjs';
+import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
+import { ANSWERS, bid, consultEnv, DAY, DOC1_MAIL, DOC2, GUEST, MIN, photoOf, T0 } from './_consult-env.mjs';
 
 const read = (p) => readFileSync(new URL(`../../admin/${p}`, import.meta.url), 'utf8');
 const HTML = read('index.html');
@@ -25,25 +26,31 @@ function wrap(name, src) {
 const core = read('core.js').replace(/^import .*$/gm, '').replace(/^const app = .*$/m, '').replace(/^attachAppCheck.*$/m, '')
   .replace(/^export const (auth|db) = .*$/gm, 'export const $1 = {};').replace(/^export \{ ADMIN_EMAILS \};$/m, `export const ADMIN_EMAILS = ['${ADMIN}'];`);
 const FILES = [
-  'ui.js', 'lib.js', 'nav-icons.js', 'consult-api.js', 'consult-lib.js', 'm-consult-settings.js', 'm-consult-visits.js', 'm-consult-preview.js', 'm-consult.js', 'module-nav.js', 'admin.js',
+  'ui.js', 'lib.js', 'nav-icons.js', 'consult-tools.js', 'consult-api.js', 'consult-lib.js', 'm-consult-settings.js', 'm-consult-visits.js', 'm-consult-preview.js', 'm-consult.js', 'module-nav.js', 'admin.js',
 ];
 const SCRIPT = `(() => { const __m = window.__m; ${[wrap('core.js', core), ...FILES.map((f) => wrap(f, read(f)))].join('\n')} })();`;
 const flush = async (n = 60) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
 /** Тест өөрөө нээх хаалт: серверийн хариуг барихад */
 const gate = () => { let open; const wait = new Promise((r) => { open = r; }); return { wait, open }; };
 
-/** Төлбөр нь орж урилга явсан нэг (bid 1), төлбөр хүлээж буй нэг (bid 2) үзлэгтэй орчин */
-async function world() {
-  const e = await consultEnv();
+/** Төлбөр нь орж урилга явсан нэг (bid 1), төлбөр хүлээж буй нэг (bid 2) үзлэгтэй орчин. photos = зургийн сан холбогдсон (асуумж ажиллана) */
+async function world(o = {}) {
+  const e = await consultEnv(o);
   await e.register(bid(1), {}, { startMs: T0 + 2 * DAY });
   await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { startMs: T0 + 3 * DAY, phone: '88112233', doctor: DOC2 });
   e.fub.pay(bid(1));
   await e.pass(5 * MIN);
   return e;
 }
+/** Үйлчлүүлэгч асуумжаа 2 зурагтай илгээнэ */
+async function fill(e, id, answers = {}) {
+  for (const n of [1, 2]) await e.upload(id, photoOf({ fill: 60 + n }));
+  const r = await e.ask('submit', id, { v: FORM_VERSION, answers: { ...ANSWERS, ...answers } });
+  assert.equal(r.json.form?.state, 'sent', JSON.stringify(r.json));
+}
 /** Нэвтэрсэн админ. `p.hold(body)` → хүсэлт сервер дээр БИЕЛСНИЙ дараа хариуг нь барих амлалт, эсвэл хариуны оронд гарах алдаа */
 async function admin(t, e) {
-  const p = { calls: [], errors: [], hold: null };
+  const p = { calls: [], errors: [], hold: null, outs: 0, popup: null };
   const vc = new VirtualConsole();
   vc.on('jsdomError', (x) => { const m = String(x?.detail?.message ?? x?.message ?? x); if (!/not implemented/i.test(m)) p.errors.push(m); });
   const dom = new JSDOM(HTML, { url: 'https://www.skinaid.mn/admin/#/consult', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
@@ -63,7 +70,8 @@ async function admin(t, e) {
   w.clearTimeout = (id) => { waits.delete(id); };
   const handler = createConsultAdminHandler({
     google: e.google, calendar: e.calendar, mailer: e.mailer, fs: e.fs, meet: e.meet, visits: e.admin, now: e.now, log: () => {},
-    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true }), verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
+    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true, photos: e.photos.configured() }), formsReady: () => e.photos.configured(),
+    verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
   });
   w.fetch = async (url, init) => {
     assert.equal(url, '/api/consult-admin');
@@ -76,14 +84,22 @@ async function admin(t, e) {
     return { ok: res.status < 400, status: res.status, json: async () => JSON.parse(text) };
   };
   const no = () => {};
-  let auth = null;
+  /** Жинхэнэ Firebase шиг: хэрэглэгч (uid) солигдсон үед л мэдэгдэнэ */
+  let told;
+  let changed = null;
+  const auth = async (user) => { const uid = user ? user.uid : null; if (uid === told) return; told = uid; await changed(user); };
   w.__m = {
-    'firebase-auth.js': { GoogleAuthProvider: class {}, signInWithPopup: no, signOut: () => auth(null), onAuthStateChanged: (_, fn) => { auth = fn; } },
+    'firebase-auth.js': {
+      GoogleAuthProvider: class { setCustomParameters() {} }, signInWithPopup: async () => { const user = await p.popup(); await auth(user); return { user }; },
+      signOut: () => { p.outs += 1; return auth(null); }, onAuthStateChanged: (_, fn) => { changed = fn; },
+    },
     'm-content.js': { mount: no }, 'm-bookings.js': { start: no, teardown: no }, 'm-settings.js': { load: no }, 'm-home.js': { load: no }, 'm-catalog.js': { load: no },
     'm-pages.js': { renderPages: no }, 'm-messenger.js': { load: no, teardown: no }, 'm-desk.js': { route: no, reset: no },
   };
   w.eval(SCRIPT);
-  p.signIn = async () => { await auth({ email: ADMIN, emailVerified: true, getIdToken: async () => 'aaa.bbb.ccc' }); await flush(); };
+  p.user = (email) => ({ uid: email, email, emailVerified: true, getIdToken: async () => 'aaa.bbb.ccc' });
+  /** Нэвтрэлтийн төлөв солигдов (энэ цонхноос, эсвэл хөтчийн өөр цонхноос) */
+  p.signIn = async (email = ADMIN) => { await auth(p.user(email)); await flush(); };
   p.signOut = async () => { await auth(null); await flush(); };
   p.$ = (sel) => d.querySelector(sel);
   p.$$ = (sel) => [...d.querySelectorAll(sel)];
@@ -381,7 +397,201 @@ test('Google Meet холбоос хараахан үүсээгүй: SkinAid-ий
   assert.deepEqual([p.letters(), e.g.mails.length], [['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн'], 2]);
 });
 
-test('«Урилгын загвар»: нээхэд л уншина; гурван захидал, календарийн бичвэр; хадгалсан мэдэгдэл шууд орно; уншигдахгүй бол хэлж дахин оролдуулна; гарахад цэвэр', async (t) => {
+test('«Туршилтын асуумж»: зургийн сангүй бол товч нь идэвхгүй, шалтгаантай; үүсгэхэд холбоос гарч, жагсаалтад орно; захиалга, урилгын мөр, товчгүй; захидал явахгүй; устгахад холбоос нь ч арилна', async (t) => {
+  const off = await admin(t, await world());
+  assert.deepEqual([off.$('#csSampleNew').disabled, off.text('#csSampleHint'), off.$('#csSampleOut').hidden], [true, 'Эхлээд дээрх «1. Бэлтгэл»-ийн «Зургийн хадгалах сан»-г холбоно уу — дараа нь энэ товч идэвхжинэ.', true]);
+  assert.match(off.text('#csConfig'), /— Зургийн хадгалах сан \(дутуу: CONSULT_BLOB_STORE_ID — асуумж, зураг ажиллахгүй, урилга хэвийн\)/);
+  assert.match(off.text('#csReady'), /— Асуумж, зураг \(идэвхгүй/);
+  assert.ok(off.$('#csBar').classList.contains('is-on'), 'урилга хэвийн тул төлөвийн мөр ногоон');
+  assert.ok(!/[Аа]суумж/.test(off.text('#csVisits')), 'асуумжийн тухай юу ч хэлэхгүй');
+
+  const e = await world({ photos: true });
+  const p = await admin(t, e);
+  const [mails, events] = [e.g.mails.length, e.live().length];
+  assert.deepEqual([p.$('#csSampleNew').disabled, p.$('#csSampleHint').hidden, p.badges(1)], [false, true, ['Баталгаажсан', 'Урилга илгээсэн', 'Асуумж хүлээж буй', 'Туршилт']]);
+  // Хариу ирээгүй: «болсонгүй» гэхгүй. Давхар даралт нэг л үүсгэнэ
+  p.hold = (b) => (b.action === 'form-sample' ? new TypeError('offline') : null);
+  await p.click('#csSampleNew');
+  assert.match(p.text('#csSampleStatus'), /үүссэн эсэх тодорхойгүй — «Дахин ачаалах»/);
+  const slow = gate();
+  // Хөтөч идэвхгүй болсон товчноос фокусыг авдаг, jsdom авдаггүй (бас түүнийг blur() хийж чаддаггүй): өөр элементээр дамжуулж арилгана
+  p.hold = (b) => { if (b.action !== 'form-sample') return null; p.$('#csSampleH').focus(); p.$('#csSampleH').blur(); return slow.wait; };
+  await p.click('#csSampleNew');
+  assert.deepEqual([p.text('#csSampleStatus'), p.$('#csSampleNew').disabled, p.$('#csInviteSend').disabled], ['Үүсгэж байна…', true, true]);
+  slow.open();
+  await flush();
+  p.hold = null;
+  assert.match(p.text('#csSampleStatus'), /^Үүслээ\. «Асуумж нээх» дарж/);
+  const url = p.$('#csSampleOut a').href;
+  const id = p.$$('#csVisits [data-id]').map((x) => x.dataset.id).find((x) => url.includes(x));
+  assert.ok(id && url.startsWith('https://www.skinaid.mn/online-uzleg/asuumj#'), url);
+  assert.equal(p.$('#csSampleOut a'), p.$('#csSampleOut a:focus'), 'дараагийн алхам руу фокус');
+  const row = () => p.$(`#csVisits [data-id="${id}"]`);
+  const badges = () => [...row().querySelectorAll('.badge')].map((x) => x.textContent);
+  assert.deepEqual([p.$$('#csVisits .cs-visit').length, badges(), p.text(row().querySelector('.cs-visit__who'))], [4, ['Асуумж хүлээж буй', 'Туршилтын асуумж'], 'Туршилт АсуумжЗохиомол үзлэг']);
+  await p.click(row().querySelector('[data-act="open"]'));
+  assert.deepEqual([p.$('#csVisitDetail a').href, p.fact('Асуумж'), p.fact('Мэдээлэл устах')], [url, 'Хараахан ирээгүй', '2027-01-11 10:05']);
+  for (const name of ['Утас', 'И-мэйл', 'Эмч', 'Төлбөр', 'Google Calendar-ийн урилга', 'SkinAid-ийн урилга', 'Захиалсан', 'Баталгаажсан']) assert.equal(p.fact(name), '', name);
+  assert.deepEqual(p.$$('#csVisitDetail .actions button').map((b) => b.textContent), ['Устгах']);
+  assert.ok(!p.text('#csVisitDetail').includes('UB Beauty'));
+
+  await fill(e, id);
+  await p.click('#csReload');
+  assert.deepEqual([badges(), p.fact('Асуумж')], [['Асуумж ирсэн', 'Туршилтын асуумж'], '2027-01-10 10:05-д ирсэн, 2 зурагтайХариулт, зураг харах']);
+  assert.equal(p.$$('#csVisitDetail a').find((a) => a.textContent === 'Хариулт, зураг харах').getAttribute('href'), `/admin/online#${id}`);
+  await e.pass(20 * MIN);
+  assert.deepEqual([e.g.mails.length, e.live().length], [mails, events], 'захидал, календарийн тэмдэглэл үүсээгүй');
+
+  await p.act('erase');
+  assert.match(p.dialog(), /^Туршилтын асуумжийг устгах уу\?$/);
+  await p.answer('ok');
+  assert.deepEqual([row(), p.opened(), await e.store.get(id), e.formDoc(id), p.$('#csSampleOut').hidden, p.text('#csSampleStatus')], [null, '', null, null, true, '']);
+  assert.equal(p.focus(), 'csVisitsH');
+
+  // Дээд тоо: юу хийхийг хэлнэ
+  for (let i = 0; i < 6; i += 1) await p.click('#csSampleNew');
+  assert.match(p.text('#csSampleStatus'), /хэт олон байна.*«Ирэх» жагсаалтаас хуучныг нь устгаад дахин дарна уу/);
+  assert.ok(p.$('#csSampleStatus').classList.contains('is-err'));
+  await p.signOut();
+  assert.deepEqual([p.$('#csSampleOut').hidden, p.$('#csSampleOut').childElementCount, p.text('#csSampleStatus'), p.$('#csSampleNew').disabled], [true, 0, '', true]);
+});
+
+test('асуумж ирсэн үзлэг: тоо, цаг, эмчийн хуудасны холбоос; хариулт нь админы цэсэнд гарахгүй; «Хариулт, зургийг устгах» захиалга, урилгыг хөндөхгүй; өнгөрсөн үзлэгийг бүтнээр устгана', async (t) => {
+  const e = await world({ photos: true });
+  await fill(e, bid(1), { signs: ['swelling'] });
+  await e.pass(5 * MIN);
+  const p = await admin(t, e);
+  assert.deepEqual(p.badges(1), ['Баталгаажсан', 'Урилга илгээсэн', 'Яаралтай шинж', 'Туршилт']);
+  assert.ok(p.row(1).classList.contains('is-urgent'));
+  assert.match(p.text(p.row(1).querySelector('.cs-flags .is-urgent')), /ЯАРАЛТАЙ байж болзошгүй шинж/);
+  await p.open(1);
+  assert.equal(p.fact('Асуумж'), '2027-01-10 10:05-д ирсэн, 2 зурагтайХариулт, зураг харах');
+  const link = p.$$('#csVisitDetail a').find((a) => a.textContent === 'Хариулт, зураг харах');
+  assert.deepEqual([link.getAttribute('href'), link.target, link.rel], [`/admin/online#${bid(1)}`, '_blank', 'noopener noreferrer']);
+  assert.match(p.fact('Сануулга, мэдэгдэл'), /^Эмчид очсон мэдэгдэл: 2027-01-10 10:\d\d-д илгээсэн$/);
+  assert.doesNotMatch(p.$('#view-consult').textContent, /тууралт|34/, 'хариулт админд ирдэггүй');
+
+  // Болих → юу ч болохгүй; хариу ирээгүй → «устгасан» ч, «болсонгүй» ч гэхгүй
+  await p.act('erase');
+  assert.deepEqual([p.dialog(), p.text('#dlgBody').includes('Захиалга, урилга, Google Meet холбоос хэвээр үлдэнэ.')], ['Асуумжийн хариулт, зургийг устгах уу?', true]);
+  await p.answer('cancel');
+  assert.deepEqual([p.count('visit-erase'), Boolean(e.formDoc(bid(1)))], [0, true]);
+  // Асууж байх хооронд өөр үзлэг нээгдсэн: юу ч устгахгүй
+  await p.act('erase');
+  await p.open(2);
+  await p.answer('ok');
+  assert.deepEqual([p.count('visit-erase'), p.opened(), Boolean(e.formDoc(bid(1)))], [0, bid(2), true]);
+  await p.open(1);
+  p.hold = (b) => (b.action === 'visit-erase' ? new TypeError('offline') : null);
+  await p.act('erase');
+  await p.answer('ok');
+  p.hold = null;
+  assert.match(p.note()[0], /^Сүлжээний алдаа гарлаа\. Устгасан эсэх тодорхойгүй — .*«Дахин ачаалах»/);
+  assert.equal(p.note()[1], 'err');
+  await p.click('#csReload');
+  assert.deepEqual([p.fact('Асуумж'), p.badges(1)], ['2027-01-10 10:10-д хариулт, зургийг устгасан', ['Баталгаажсан', 'Урилга илгээсэн', 'Асуумж устгасан', 'Туршилт']]);
+  assert.deepEqual([e.formDoc(bid(1)), e.doc(bid(1)).email, e.live().length, p.$('[data-act="erase"]')], [null, GUEST.email, 1, null], 'захиалга, урилга хэвээр; устгах зүйл үлдээгүй');
+
+  // Дахин бөглөв → товчоор устгасны дараах мөр, фокус
+  await fill(e, bid(1));
+  await p.click('#csReload');
+  await p.act('erase');
+  await p.answer('ok');
+  assert.deepEqual([p.note(), p.focus()], [['Асуумжийн хариулт, зургийг устгалаа.', 'ok'], 'open']);
+
+  // Хуудас нээлттэй байх хооронд үзлэг дууссан: цонхонд «захиалга хэвээр» гэсэн тул юу ч устгахгүй, дахин дарахад юу устахыг шинээр асууна
+  await fill(e, bid(1));
+  await p.click('#csReload');
+  await e.pass(3 * DAY, 30 * MIN);
+  await p.act('erase');
+  assert.equal(p.dialog(), 'Асуумжийн хариулт, зургийг устгах уу?');
+  await p.answer('ok');
+  assert.deepEqual([/юу ч устгаагүй/.test(p.note()[0]), p.note()[1], Boolean(e.formDoc(bid(1))), p.$('[data-act="erase"]').textContent], [true, '', true, 'Мэдээллийг устгах']);
+
+  // Өнгөрсөн үзлэг: бүх бичлэг, календарийн тэмдэглэл; жагсаалтаас арилна
+  await p.click('[data-cs-when="past"]');
+  await p.open(1);
+  await p.act('erase');
+  assert.deepEqual([p.dialog(), /UB Beauty дахь захиалга, төлбөр/.test(p.text('#dlgBody'))], ['Энэ үзлэгийн бүх мэдээллийг устгах уу?', true]);
+  await p.answer('ok');
+  assert.deepEqual([p.row(1), await e.store.get(bid(1)), e.live().length, p.focus()], [null, null, 0, 'csVisitsH']);
+});
+
+test('устгах үед зургийн сан, Google хариу өгөөгүй: мэдээлэл устсан, үлдэгдлийг нь систем дараа арилгана гэж үнэнээр нь хэлнэ; удвал «Бэлэн эсэх»-д гарна', async (t) => {
+  const e = await world({ photos: true });
+  await fill(e, bid(1));
+  const p = await admin(t, e);
+  const said = () => p.text(p.$$('.snack__text').at(-1));
+  await p.open(1);
+  e.photos.state.fail = Object.assign(new Error('x'), { code: 'timeout' });
+  await p.act('erase');
+  await p.answer('ok');
+  assert.deepEqual([p.note(), e.formDoc(bid(1)), e.photos.of(bid(1)).length], [['Асуумжийн хариулт, зургийг устгалаа. Харин зургийн файлыг хадгалах сангаас арилгаж амжсангүй: систем өөрөө дахин оролдож дуусгана.', ''], null, 2]);
+  assert.equal(p.row(1).querySelector('.cs-flags'), null, 'дөнгөж устгасан: түгшээхгүй');
+  assert.equal(p.$$('#csReady li').length, 3);
+  await e.pass(2 * 60 * MIN, 10 * MIN);
+  await p.click('#csReload');
+  assert.match(p.text(p.row(1).querySelector('.cs-flags')), /^Устгасан асуумжийн зургийн файлыг .* арилгаж чадаагүй байна/);
+  assert.match(p.text(p.$$('#csReady li').at(-1)), /^— Устгал \(1 үзлэгийн устгасан зураг/);
+  // Сан сэргэмэгц өөрөө арилна
+  e.photos.state.fail = null;
+  await e.pass(2 * 60 * MIN, 10 * MIN);
+  await p.click('#csReload');
+  assert.deepEqual([e.photos.of(bid(1)).length, p.row(1).querySelector('.cs-flags'), p.$$('#csReady li').length], [0, null, 3]);
+  // Google холболт тасарсан үед бүтнээр нь устгасан: нэр, хаяг тэр дороо устаж, календарийн тэмдэглэл холболт сэргэмэгц арилна
+  await e.pass(3 * DAY, 60 * MIN);
+  await p.click('[data-cs-when="past"]');
+  await p.open(1);
+  e.hooks.beforeGoogle = () => { throw new TypeError('fetch failed'); };
+  await p.act('erase');
+  await p.answer('ok');
+  assert.equal(said(), 'Үзлэгийн мэдээллийг устгалаа. Харин календарийн тэмдэглэлийг Google-ээс арилгаж амжсангүй: систем өөрөө дахин оролдож дуусгана.');
+  assert.deepEqual([p.row(1), await e.store.get(bid(1)), JSON.stringify(e.doc(bid(1))).includes(GUEST.email), e.live().length], [null, null, false, 1]);
+});
+
+test('эмчийн нэвтрэлт: өөр цонхонд эмчийн хуудсаа нээсэн хүнийг админы цонх ГАРГАХГҮЙ; энэ цонхноос эрхгүй хаягаар нэвтэрвэл гаргана', async (t) => {
+  const e = await world();
+  const p = await admin(t, e);
+  await p.open(1);
+  await p.signIn('emch@example.org');                            // хөтчийн өөр цонхонд эмч нэвтэрлээ
+  assert.deepEqual([p.outs, p.$('#gate').hidden, p.$('#shell').hidden, p.$$('#csVisits .cs-visit').length], [0, false, true, 0]);
+  assert.match(p.text('#gateErr'), /^«emch@example\.org» хаягт удирдлагын эрх байхгүй/);
+  assert.ok(!p.$('body').textContent.includes(GUEST.email), 'өмнөх админы нээсэн мэдээлэл үлдэхгүй');
+  assert.equal(p.$('#gate a[href="/admin/online"]').textContent, 'Эмчийн хуудас');
+  p.popup = async () => p.user('hun@example.com');               // энэ цонхонд буруу хаяг сонгов
+  await p.click('#btnLogin');
+  assert.deepEqual([p.outs, p.$('#gate').hidden, /«hun@example\.com»/.test(p.text('#gateErr')), p.$('#btnLogin').disabled], [1, false, true, false]);
+  // Нэвтэрсэн байгаа эрхгүй хаягаа дахин сонгов: Firebase «хэрэглэгч солигдсон» гэж мэдэгддэггүй — товч идэвхгүй гацахгүй, шалтгааныг хэлнэ
+  await p.signIn('emch@example.org');
+  p.popup = async () => p.user('emch@example.org');
+  await p.click('#btnLogin');
+  assert.deepEqual([p.outs, p.$('#gate').hidden, /«emch@example\.org»/.test(p.text('#gateErr')), p.$('#btnLogin').disabled], [1, false, true, false]);
+  p.popup = async () => { throw Object.assign(new Error('x'), { code: 'auth/popup-closed-by-user' }); };
+  await p.click('#btnLogin');
+  await p.signIn('emch@example.org');
+  assert.equal(p.outs, 1, 'хаагдсан цонхны дараа өөр цонхны эмч нэвтэрсэн: гаргахгүй');
+  p.popup = async () => p.user(ADMIN);
+  await p.click('#btnLogin');
+  assert.deepEqual([p.outs, p.$('#shell').hidden, p.$$('#csVisits .cs-visit').length], [1, false, 2]);
+});
+
+test('«Захидлын загвар»: асуумж ажиллахгүй бол түүний захидлын товч ч гарахгүй; сануулга, мэдэгдэлд календарийн бичвэр хамаагүй', async (t) => {
+  const open = async (p) => { const box = p.$('#csPreview'); const fired = new Promise((r) => box.addEventListener('toggle', r, { once: true })); box.open = true; await fired; await flush(); };
+  const chips = (p) => p.$$('[data-cs-mail]').filter((b) => !b.hidden).map((b) => b.dataset.csMail);
+  const off = await admin(t, await world());
+  await open(off);
+  assert.deepEqual(chips(off), ['customer', 'doctor', 'moved', 'day']);
+  const p = await admin(t, await world({ photos: true }));
+  await open(p);
+  assert.deepEqual(chips(p), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form']);
+  for (const [key, subject, calendar] of [['day', /^Онлайн үзлэг маргааш: /, false], ['soon', /^Асуумжаа бөглөнө үү: /, false], ['photos', /^Зургаа дахин авч илгээнэ үү: /, false], ['form', /^Анхаар\. Асуумж ирлээ: /, false], ['doctor', /^Онлайн үзлэг товлогдлоо: /, true]]) {
+    await p.click(`[data-cs-mail="${key}"]`);
+    assert.match(p.text('#csPreviewSubject'), subject);
+    assert.equal(!p.$('#csPreviewCalendar').hidden, calendar, key);
+  }
+});
+
+test('«Захидлын загвар»: нээхэд л уншина; гурван захидал, календарийн бичвэр; хадгалсан мэдэгдэл шууд орно; уншигдахгүй бол хэлж дахин оролдуулна; гарахад цэвэр', async (t) => {
   const e = await world();
   const p = await admin(t, e);
   const box = p.$('#csPreview');

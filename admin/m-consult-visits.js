@@ -1,18 +1,37 @@
 /* ==========================================================================
-   SKIN AID admin — Онлайн үзлэг → «Захиалгууд»: ирэх / өнгөрсөн үзлэг, урилгын байдал, анхаарах зүйлс, дэлгэрэнгүй.
+   SKIN AID admin — Онлайн үзлэг → «Захиалгууд»: ирэх / өнгөрсөн үзлэг, урилга ба асуумжийн байдал, анхаарах зүйлс, дэлгэрэнгүй.
    Уншилт, үйлдэл бүр серверээр (consult-api.js) — Firestore-д хөтчөөс хүрэхгүй. Утасны дугаарыг сервер UB Beauty-ээс тухайн
    мөчид уншиж өгдөг: ЗӨВХӨН дэлгэцэнд, хаана ч хадгалахгүй. Дэлгэцэнд гарах бүх утга = textContent (XSS хамгаалалт).
+   Асуумжийн хариулт, зураг эмчийн хуудсанд л (DOCTOR_PAGE): хэн нээснийг бүртгэдэг.
    Цаг шилжүүлэх, цуцлах = UB Beauty OS; урилгыг сервер өөрөө тааруулна.
    ========================================================================== */
 import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { announce, dialog } from './ui.js?v=c5fa361e';
-import { api, copyText, EMAIL_RE, meetLink, refocus, row, say, when } from './consult-api.js?v=0300c666';
+import { api, say } from './consult-api.js?v=ee2d04c4';
+import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  addresses, dayMark, ERR, errMsg, flagRows, googleCodeMsg, letterText, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=c784f241';
+  addresses, dayMark, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, noteLines, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult,
+  visitErrMsg, visitsMeta,
+} from './consult-lib.js?v=5a605f77';
 import { telHref } from './lib.js?v=380592c0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
+/** Эмчийн хуудас (online.js): `#`-ийн дараа үзлэгийн дугаар */
+const DOCTOR_PAGE = '/admin/online#';
+export const FORM_PREFIX = 'https://www.skinaid.mn/online-uzleg/asuumj#';
+/** Устгах үйлдэл (серверийн `erase`): товч, цонхны бичвэр, дууссаны дараах өгүүлбэр */
+const ERASE = {
+  form: {
+    button: 'Хариулт, зургийг устгах', title: 'Асуумжийн хариулт, зургийг устгах уу?', done: 'Асуумжийн хариулт, зургийг устгалаа.',
+    body: ['Хариулт, зураг бүрмөсөн устаж, эмч цаашид харах боломжгүй болно. Буцааж болохгүй.', 'Захиалга, урилга, Google Meet холбоос хэвээр үлдэнэ.'],
+  },
+  all: {
+    button: 'Мэдээллийг устгах', title: 'Энэ үзлэгийн бүх мэдээллийг устгах уу?', done: 'Үзлэгийн мэдээллийг устгалаа.',
+    body: ['Нэр, и-мэйл, асуумжийн хариулт, зураг, календарийн тэмдэглэл бүрмөсөн устана. Буцааж болохгүй.', 'UB Beauty дахь захиалга, төлбөр болон аль хэдийн илгээсэн захидлууд үлдэнэ.'],
+  },
+  sample: { button: 'Устгах', title: 'Туршилтын асуумжийг устгах уу?', done: 'Туршилтын асуумжийг устгалаа.', body: 'Бичсэн хариулт, оруулсан зураг бүрмөсөн устана. Буцааж болохгүй.' },
+};
+const eraseOf = (v) => (v.erase === 'all' && v.sample ? ERASE.sample : v.erase === 'all' || v.erase === 'form' ? ERASE[v.erase] : null);
 /** Цэс рүү буцаж ороход жагсаалт үүнээс хуучин бол дахин уншина */
 const STALE_MS = 60_000;
 
@@ -80,10 +99,25 @@ function detailEl(v) {
   const d = detail;
   const can = visitActions(d, Date.now());
   const dl = row('dl', 'bk__facts');
-  fact(dl, 'Утас', phoneLink(d.phone));
-  fact(dl, 'И-мэйл', d.email || '—');
-  fact(dl, 'Эмч', d.doctor || '—', row('small', 'cs-soft', d.doctorEmail ? ` · ${d.doctorEmail}` : ' · и-мэйл оруулаагүй'));
-  fact(dl, 'Төлбөр', payText(d.pay), d.state === 'cancelled' || d.state === 'lapsed' ? row('small', 'cs-soft', ` · ${VISIT_WHY[d.why] || ''}`) : '');
+  if (!d.sample) {
+    fact(dl, 'Утас', phoneLink(d.phone));
+    fact(dl, 'И-мэйл', d.email || '—');
+    fact(dl, 'Эмч', d.doctor || '—', row('small', 'cs-soft', d.doctorEmail ? ` · ${d.doctorEmail}` : ' · и-мэйл оруулаагүй'));
+    fact(dl, 'Төлбөр', payText(d.pay), d.state === 'cancelled' || d.state === 'lapsed' ? row('small', 'cs-soft', ` · ${VISIT_WHY[d.why] || ''}`) : '');
+  }
+  const paper = tabLink(d.formUrl, FORM_PREFIX, 'Асуумж нээх');
+  if (paper) {
+    const line = row('span', 'cs-meet');
+    line.append(paper, button('btn--outline', 'Холбоос хуулах', 'copy-form'));
+    fact(dl, 'Үйлчлүүлэгчийн хуудас', line);
+  }
+  const answers = formText(d, Date.now(), when);
+  if (answers) {
+    const line = row('span', 'cs-meet');
+    line.append(row('span', '', answers));
+    if (d.form) line.append(tabLink(DOCTOR_PAGE + d.id, DOCTOR_PAGE, 'Хариулт, зураг харах'));
+    fact(dl, 'Асуумж', line);
+  }
   const link = meetLink(d.meet);
   if (link) {
     const line = row('span', 'cs-meet');
@@ -91,7 +125,7 @@ function detailEl(v) {
     if (d.open) line.append(row('small', 'cs-soft', 'холбоостой хүн шууд орно'));
     fact(dl, 'Google Meet', line);
   }
-  fact(dl, 'Google Calendar-ийн урилга', d.sentAt ? `${when(d.sentAt)}-д илгээсэн` : d.state === 'booked' ? 'Хараахан яваагүй' : '');
+  fact(dl, 'Google Calendar-ийн урилга', d.sentAt ? `${when(d.sentAt)}-д илгээсэн` : d.state === 'booked' && !d.sample ? 'Хараахан яваагүй' : '');
   const why = d.error ? googleCodeMsg(d.error) : '';
   if (why) fact(dl, 'Шалтгаан', why);
   const letters = row('span', 'cs-lines');
@@ -101,11 +135,14 @@ function detailEl(v) {
   }
   fact(dl, 'SkinAid-ийн урилга', letters.childElementCount ? letters : d.state === 'booked' && d.invite === 'sent' && !link ? 'Google Meet холбоос үүсмэгц явна' : '');
   if (d.mails) fact(dl, 'Дахин илгээсэн', `${d.mails} удаа, сүүлд ${when(d.mailAt)}`);
-  fact(dl, 'Захиалсан', when(d.createdAt));
-  fact(dl, 'Баталгаажсан', when(d.bookedAt));
+  const notes = noteLines(d.notes, when);
+  if (notes.length) { const lines = row('span', 'cs-lines'); lines.append(...notes.map((text) => row('span', '', text))); fact(dl, 'Сануулга, мэдэгдэл', lines); }
+  fact(dl, d.sample ? 'Үүсгэсэн' : 'Захиалсан', when(d.createdAt));
+  if (!d.sample) fact(dl, 'Баталгаажсан', when(d.bookedAt));
+  fact(dl, 'Үзлэг хийсэн', when(d.doneAt));
   fact(dl, 'Цуцлагдсан', when(d.cancelledAt));
   fact(dl, 'Сүүлд шалгасан', when(d.checkedAt));
-  fact(dl, 'Мэдээлэл устах', when(d.purgeAt).slice(0, 10));
+  fact(dl, 'Мэдээлэл устах', d.sample ? when(d.purgeAt) : when(d.purgeAt).slice(0, 10));
   box.append(dl);
   if (d.consent && d.consent.at) {
     const c = row('details', 'cs-consent');
@@ -114,19 +151,20 @@ function detailEl(v) {
   }
   if (editing && can.email) box.append(editForm());
   const acts = row('div', 'actions');
-  acts.append(button('btn--outline', 'Одоо шалгах', 'check', busy));
+  if (can.check) acts.append(button('btn--outline', 'Одоо шалгах', 'check', busy));
   if (can.email && !editing) acts.append(button('btn--outline', 'И-мэйл засах', 'email', busy));
   if (can.resend) acts.append(button('btn--outline', 'Урилга дахин илгээх', 'resend', busy));
+  if (eraseOf(d)) acts.append(button('btn--danger-ghost', eraseOf(d).button, 'erase', busy));
   const status = row('span', 'status');
   status.id = 'csVisitNote';
   status.setAttribute('role', 'status');
   setStatus(status, note[0], note[1]);
   acts.append(status);
-  const os = row('a', '', 'UB Beauty OS');
-  os.href = OS_BOOKINGS; os.target = '_blank'; os.rel = 'noopener noreferrer';
+  box.append(acts);
+  if (d.sample) return box;
   const tip = row('p', 'hint');
-  tip.append('Цагийг шилжүүлэх, цуцлахыг ', os, ' дээр хийнэ. Урилга 15–30 минутын дотор өөрөө шинэчлэгдэнэ; «Одоо шалгах» дарвал тэр дор нь.');
-  box.append(acts, tip);
+  tip.append('Цагийг шилжүүлэх, цуцлахыг ', tabLink(OS_BOOKINGS, OS_BOOKINGS, 'UB Beauty OS', ''), ' дээр хийнэ. Урилга 15–30 минутын дотор өөрөө шинэчлэгдэнэ; «Одоо шалгах» дарвал тэр дор нь.');
+  box.append(tip);
   return box;
 }
 function visitEl(v) {
@@ -144,9 +182,9 @@ function visitEl(v) {
   const mark = dayMark(v.startMs, Date.now());
   if (mark) time.append(row('small', '', mark));
   const who = row('span', 'cs-visit__who');
-  who.append(row('strong', '', v.name || 'Нэргүй'), row('small', '', v.doctor || 'Эмч тодорхойгүй'));
+  who.append(row('strong', '', v.name || 'Нэргүй'), row('small', '', v.sample ? 'Зохиомол үзлэг' : v.doctor || 'Эмч тодорхойгүй'));
   const badges = row('span', 'cs-visit__badges');
-  for (const [text, kind] of visitBadges(v)) { const b = row('span', 'badge', text); b.dataset.ub = kind; badges.append(b); }
+  for (const [text, kind] of visitBadges(v, Date.now())) { const b = row('span', 'badge', text); b.dataset.ub = kind; badges.append(b); }
   sum.append(time, who, badges);
   box.append(sum);
   if (flags.length) {
@@ -293,6 +331,21 @@ async function saveEmail(v) {
     return [`И-мэйлийг солилоо.${j.visit.state !== 'booked' ? '' : sent ? ` Урилгыг ${j.visit.email} хаяг руу илгээлээ.` : ' Урилга удахгүй очно.'}`, 'ok'];
   }, 'email');
 }
+/** Юу устахыг нэрлэж асууна. Манай бичлэг тэр дороо устана; зургийн сан, Google хариу өгөөгүй бол үлдэгдлийг нь сервер дараа гүйцээнэ */
+async function erase(v) {
+  const o = eraseOf(v);
+  if (!o || !(await dialog({ title: o.title, body: o.body, confirm: 'Устгах', cancel: 'Болих', danger: true })) || opened !== v.id) return;
+  run('Устгаж байна…', async () => {
+    let j;
+    try { j = await api('visit-erase', { id: v.id, how: v.erase }); } catch (e) { return [eraseErrMsg(e), 'err']; }
+    if (j.how === 'changed') { accept(j.visit); return ['Энэ хооронд үзлэгийн төлөв өөрчлөгдсөн тул юу ч устгаагүй. Дахин дарж, юу устахыг уншаад баталгаажуулна уу.', '']; }
+    if (j.how !== 'all') { accept(j.visit); return eraseResult(o.done, j.left); }
+    rows = (rows || []).filter((r) => r.id !== v.id);
+    opened = ''; detail = null; editing = false;
+    window.dispatchEvent(new CustomEvent('consult-erased', { detail: v.id }));   // m-consult.js: устсан туршилтын асуумжийн холбоос үлдэхгүй
+    return eraseResult(o.done, j.left);
+  }, 'erase');
+}
 el.list.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled) return;
@@ -305,9 +358,10 @@ el.list.addEventListener('click', async (e) => {
   }
   if (act === 'open-again') { open(id); return; }
   if (!detail || busy) return;
-  if (act === 'copy-meet') { if (await copyText(detail.meet)) say('Meet холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true }); return; }
+  if (act === 'copy-meet' || act === 'copy-form') { if (await copyText(act === 'copy-meet' ? detail.meet : detail.formUrl)) say('Холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true }); return; }
   if (act === 'check') run('Шалгаж байна…', async () => { const j = await api('visit-check', { id }); accept(j.visit); return visitCheckResult(j.visit, Date.now()); }, 'check');
   else if (act === 'resend') resend(detail);
+  else if (act === 'erase') erase(detail);
   else if (act === 'email') { editing = true; draft = detail.email; note = ['', '']; paint(); $('#cs-visit-email', el.list)?.focus(); }
   else if (act === 'email-cancel') closeEdit();
 });

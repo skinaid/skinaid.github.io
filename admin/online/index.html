@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Онлайн үзлэг | SkinAid</title>
+  <meta name="robots" content="noindex, nofollow">
+  <!-- Эмчийн хуудас: үйлчлүүлэгчийн эрүүл мэндийн мэдээлэл гарна. Гадны скрипт = зөвхөн Google-ийн нэвтрэлт; фонт, хэмжилт, inline style,
+       inline script оруулахгүй (vercel.json-ийн Content-Security-Policy хориглоно) -->
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
+  <link rel="stylesheet" href="/admin/online.css?v=bb8dd8e4">
+</head>
+<body>
+  <!-- Нэвтрэлт шалгаж буй, эсвэл нэвтрэх хуудас -->
+  <main class="gate" id="olGate">
+    <img src="/assets/img/logo.png?v=8f412ce0" width="175" height="44" alt="SkinAid арьсны эмнэлэг">
+    <div class="wait" id="olWait" role="status"><p>Нэвтрэлтийг шалгаж байна…</p><p class="wait--late">Удаж байна. Интернэтээ шалгаад хуудсыг дахин ачаална уу.</p></div>
+    <div class="gate__box" id="olGateBox" hidden>
+      <h1 id="olGateH" tabindex="-1">Онлайн үзлэг</h1>
+      <p>Эмнэлэгт бүртгүүлсэн Google хаягаараа нэвтэрнэ үү. Нууц үгийг энд хэзээ ч асуухгүй.</p>
+      <p class="warn warn--red" id="olGateErr" role="alert" hidden></p>
+      <button class="btn btn--line" type="button" id="olLogin">
+        <svg aria-hidden="true" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.5 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.3 0 11.7-2.1 15.6-5.7l-7.7-6c-2.1 1.4-4.8 2.3-7.9 2.3-6.3 0-11.6-4-13.5-9.7l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+        <span id="olLoginText">Google-ээр нэвтрэх</span>
+      </button>
+      <p class="hint">Нэвтрэх цонх нээгдэхгүй бол энэ хуудсыг Safari эсвэл Chrome дээр нээнэ үү. <button class="link" type="button" id="olCopy">Хуудасны хаягийг хуулах</button></p>
+    </div>
+  </main>
+
+  <div id="olApp" hidden>
+    <header class="bar">
+      <img src="/assets/img/logo.png?v=8f412ce0" width="127" height="32" alt="SkinAid">
+      <span class="bar__who" id="olWho"></span>
+      <button class="btn btn--quiet" type="button" id="olLogout">Гарах</button>
+    </header>
+
+    <!-- Жагсаалт -->
+    <main class="page" id="olList" hidden>
+      <div class="head">
+        <h1 id="olListH" tabindex="-1">Онлайн үзлэг</h1>
+        <button class="btn btn--quiet" type="button" id="olListReload">Шинэчлэх</button>
+      </div>
+      <div class="warn warn--red" id="olListErr" role="alert" hidden><p id="olListErrText"></p><button class="btn btn--line" type="button" id="olListRetry">Дахин оролдох</button></div>
+      <p class="wait" id="olListMsg" role="status"></p>
+      <div id="olAhead"></div>
+      <details class="past" id="olPastBox" hidden>
+        <summary id="olPastH">Өнгөрсөн үзлэг</summary>
+        <div id="olPast"></div>
+        <p class="warn warn--red" id="olMoreErr" role="alert" hidden></p>
+        <button class="btn btn--line more" type="button" id="olMore" hidden>Өмнөх үзлэгүүд</button>
+      </details>
+    </main>
+
+    <!-- Нэг үзлэг -->
+    <main class="page page--wide" id="olVisit" hidden>
+      <div class="head no-print">
+        <button class="btn btn--quiet back" type="button" id="olBack">Жагсаалт</button>
+        <span class="head__acts">
+          <button class="btn btn--quiet" type="button" id="olReload">Шинэчлэх</button>
+          <button class="btn btn--quiet" type="button" id="olPrint" hidden>Хэвлэх, PDF</button>
+        </span>
+      </div>
+      <p class="paper">SkinAid арьсны өвчин, гоо заслын эмнэлэг · Онлайн үзлэгийн асуумж<br><span id="olPaper"></span></p>
+      <div class="visit">
+        <h1 id="olName" tabindex="-1"></h1>
+        <p class="visit__time" id="olTime"></p>
+        <p class="visit__patient" id="olPatient"></p>
+        <p class="visit__who" id="olDoctor"></p>
+        <p class="tags no-print" id="olTags"></p>
+        <div class="acts no-print" id="olActs"></div>
+        <p class="status no-print" id="olStatus" role="status"></p>
+      </div>
+      <p class="warn" id="olNote" hidden></p>
+      <div class="warn warn--red" id="olErr" role="alert" hidden><p id="olErrText"></p><button class="btn btn--line" type="button" id="olRetry">Дахин оролдох</button></div>
+      <div class="cols" id="olBody" hidden>
+        <section class="box box--mark" id="olMarks" aria-labelledby="olMarksH" hidden><h2 id="olMarksH">Анхаарах хариулт</h2><ul class="marks" id="olMarkList"></ul></section>
+        <section class="box box--photos" id="olPhotos" aria-labelledby="olPhotosH">
+          <div class="box__head"><h2 id="olPhotosH" tabindex="-1">Зураг</h2><button class="btn btn--line btn--s no-print" type="button" id="olAskOpen" aria-label="Зураг дахин хүсэх" hidden>Дахин хүсэх</button></div>
+          <p class="note no-print" id="olAsked" hidden></p>
+          <div id="olPhotoSets"></div>
+        </section>
+        <div class="answers" id="olAnswers"></div>
+      </div>
+      <details class="log no-print" id="olLog" hidden><summary>Хэн, хэзээ нээсэн бэ</summary><ul id="olLogList"></ul></details>
+    </main>
+  </div>
+
+  <!-- Зураг дахин хүсэх -->
+  <dialog class="ask" id="olAsk" aria-labelledby="olAskH">
+    <form id="olAskForm" novalidate>
+      <h2 id="olAskH" tabindex="-1">Зураг дахин хүсэх</h2>
+      <p id="olAskHow"></p>
+      <p>Нууц эрхтэн орчмын зургийг онлайнаар хүсэхгүй.</p>
+      <label for="olAskNote">Ямар зураг хэрэгтэй вэ?</label>
+      <div class="hints" id="olAskHints" role="group" aria-label="Бэлэн тайлбар"></div>
+      <textarea id="olAskNote" rows="3" maxlength="300"></textarea>
+      <div class="ask__acts"><button class="btn btn--quiet" type="button" id="olAskCancel">Болих</button><button class="btn btn--main" type="submit">Хүсэлт илгээх</button></div>
+    </form>
+  </dialog>
+
+  <!-- Томоор үзэх -->
+  <dialog class="zoom" id="olZoom" aria-labelledby="olZoomN">
+    <div class="zoom__bar"><p id="olZoomN" tabindex="-1"></p><button class="btn btn--dark" type="button" id="olZoomClose">Хаах</button></div>
+    <div class="zoom__view" id="olZoomView"><img id="olZoomImg" alt=""></div>
+    <div class="zoom__nav"><button class="btn btn--dark" type="button" id="olZoomPrev">Өмнөх</button><button class="btn btn--dark" type="button" id="olZoomNext">Дараагийн</button></div>
+  </dialog>
+
+  <noscript><p class="wait">Энэ хуудас ажиллахын тулд хөтчийнхөө JavaScript-ийг асаана уу.</p></noscript>
+  <script type="module" src="/admin/online.js?v=d7f45f50"></script>
+</body>
+</html>

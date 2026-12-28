@@ -118,10 +118,12 @@ export function setWrite(path, data, opt = {}) {
   return w;
 }
 
+/** @param {string} path @param {{ exists?: boolean, updateTime?: string }} [opt] */
 export function deleteWrite(path, opt = {}) {
   assertDocPath(path);
   const w = { delete: path };
-  if (opt.exists !== undefined) w.currentDocument = { exists: opt.exists };
+  if (opt.updateTime) w.currentDocument = { updateTime: opt.updateTime };
+  else if (opt.exists !== undefined) w.currentDocument = { exists: opt.exists };
   return w;
 }
 

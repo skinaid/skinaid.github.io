@@ -17,13 +17,14 @@ import * as home from './m-home.js?v=0226cd38';
 import * as catalog from './m-catalog.js?v=35abbd22';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=155f4f45';
-import * as consult from './m-consult.js?v=52ba9cf4';
+import * as consult from './m-consult.js?v=802039b8';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=c3638063';
 import * as desk from './m-desk.js?v=2904fec6';
 
 const splash = $('#splash'), gate = $('#gate'), shell = $('#shell'), gateErr = $('#gateErr'), btnLogin = $('#btnLogin');
 let gateMessage = '';
+let signingIn = false;   // нэвтрэлтийг энэ цонхноос эхлүүлсэн
 
 // Дүрс (inline SVG) — HTML-д data-icon="…"
 $$('[data-icon]').forEach((el) => { el.innerHTML = ICON[el.dataset.icon] || ''; });
@@ -35,14 +36,19 @@ const showGate = () => {
   btnLogin.disabled = false;
 };
 const isAdminUser = (u) => !!u && !!u.email && u.emailVerified && ADMIN_EMAILS.includes(u.email.toLowerCase());
+const refuse = (u) => { gateMessage = `«${u.email || 'энэ бүртгэл'}» хаягт удирдлагын эрх байхгүй. Эрхтэй Google бүртгэлээр нэвтэрнэ үү.`; };
 
 btnLogin.addEventListener('click', async () => {
   gateMessage = ''; gateErr.hidden = true; btnLogin.disabled = true;
+  signingIn = true;
   try {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    const { user } = await signInWithPopup(auth, provider);
+    // Аль хэдийн нэвтэрсэн (эрхгүй) хаягаа дахин сонгов: хэрэглэгч солигдоогүй тул onAuthStateChanged дуудагдахгүй — товч идэвхгүй гацахгүй
+    if (signingIn && !isAdminUser(user)) { signingIn = false; refuse(user); showGate(); }
   } catch (e) {
+    signingIn = false;
     gateMessage = errText(e); showGate();
   }
 });
@@ -58,9 +64,13 @@ $$('[data-logout]').forEach((b) => b.addEventListener('click', async () => {
 
 onAuthStateChanged(auth, async (user) => {
   if (!user) { teardown(); showGate(); return; }
+  const mine = signingIn;
+  signingIn = false;
   if (!isAdminUser(user)) {
-    gateMessage = `«${user.email || 'энэ бүртгэл'}» хаягт удирдлагын эрх байхгүй. Эрхтэй Google бүртгэлээр нэвтэрнэ үү.`;
-    await signOut(auth);   // onAuthStateChanged(null) → showGate() gateMessage-тэй
+    refuse(user);
+    // Нэвтрэлт хөтчийн бүх цонхонд нэг: өөр цонхонд эмчийн хуудсаа (/admin/online) нээсэн эмчийг эндээс ГАРГАХГҮЙ
+    if (mine) await signOut(auth);   // onAuthStateChanged(null) → showGate() gateMessage-тэй
+    else { teardown(); showGate(); }
     return;
   }
   session.user = user;

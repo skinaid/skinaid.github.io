@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
 import { UB_LINKS } from '../../assets/js/ub-catalog.js';
-import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, T0 } from './_consult-env.mjs';
+import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, photoOf, T0 } from './_consult-env.mjs';
 
 const read = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 const html = read('index.html');
@@ -170,7 +171,7 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   assert.equal(p.$('#ub-service').value, CONSULT_SERVICE_ID);
   assert.equal(p.$('[data-cs-pick]').hidden, true);
   assert.match(p.text('.ub__online'), /20 минут.*И-мэйл хаяг шаардлагатай, доод тал нь 3 цагийн өмнө.*Яаралтай тусламж биш.*103/);
-  assert.ok(!/асуумж|зураг/i.test(p.text('#ubForm').replace('Арьсны асуудал', '')), 'асуумжийн шат хараахан байхгүй');
+  assert.ok(!/асуумж|зураг/i.test(p.text('#ubForm').replace('Арьсны асуудал', '')), 'зургийн сан холбогдоогүй: асуумжийн тухай юу ч гарахгүй');
   assert.deepEqual(p.slotLabels(), ['13:00', '14:00'], '3 цагаас ойрын цагийг санал болгохгүй');
   // Овог заавал, товч чагтлах хүртэл идэвхгүй
   assert.equal(p.$('#ub-last-name').required, true);
@@ -205,6 +206,7 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   assert.equal(a.rel, 'noopener');
   assert.equal(a.textContent, 'Google Meet-ээр нэгдэх', 'урилгын товчтой ижил нэр');
   assert.match(p.done(), /5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу\. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай\./);
+  assert.ok(!/асуумж/i.test(p.done()));
   assert.deepEqual(e.g.invitations.map((x) => x.to), [[GUEST.email, DOC1_MAIL]]);
   assert.deepEqual(p.waits(), [], 'урилга, холбоос бэлэн — дахин асуухгүй');
   // Хуудас дахин ачаалсан ч (энэ таб) байдал, холбоос харагдана; туршилтын түлхүүргүй болсон ч
@@ -390,6 +392,57 @@ test('маягт бөглөж байх хооронд нөхцөл өөрчлө�
   assert.match(late.done(), /Нөхцөл шинэчлэгдсэн байна.*Хамгийн шинэ нөхцөл/);
   await late.click('[data-cs-answer="yes"]');
   assert.match(f.doc(bid(2)).consent.refund, /^Хамгийн шинэ нөхцөл/);
+});
+
+test('асуумж: төлсний дараа «Асуумж бөглөх» товч (тусдаа таб); бөглөөд буцаж ирэхэд «хүлээн авлаа» болж, Meet-ийн товч үндсэн болно; өөр хаяг руу товч гарахгүй', async (t) => {
+  const e = await consultEnv({ photos: true });
+  const p = await page(t, e, { hash: link(e) });
+  await p.click('[data-cs-pick]');
+  assert.match(p.text('.ub__online'), /Төлсний дараа асуумж бөглөж, арьсныхаа зургийг оруулна\. Яаралтай тусламж биш/);
+  await p.choose();
+  p.fill();
+  await p.agree();
+  await p.send();
+  assert.ok(!/асуумж/i.test(p.done()), 'төлөхөөс өмнө асуумж нээгдэхгүй');
+  e.fub.pay(bid(1));
+  await p.poll();
+  const buttons = () => [...p.d.querySelectorAll('#ub-done a[target="_blank"]')].map((a) => [a.textContent, a.className.includes('btn--primary'), a.rel]);
+  assert.match(p.done(), /Одоо асуумжаа бөглөнө үү\. 5–10 минут орно, төгсгөлд нь арьсныхаа зургийг оруулна\. Дараа бөглөх бол урилга дахь «Асуумж бөглөх» товчоор орно\. Асуумж бөглөх.*илгээлээ\./, 'дараагийн ажил нь урилгын тайлбараас өмнө (утсан дээр гүйлгэлгүй харагдана)');
+  assert.deepEqual(buttons(), [['Асуумж бөглөх', true, 'noopener'], ['Google Meet-ээр нэгдэх', false, 'noopener']], 'дараагийн ажил нь ганц үндсэн товч');
+  assert.equal(p.$('#ub-done a[target="_blank"]').href, `https://www.skinaid.mn/online-uzleg/asuumj#${bid(1)}.${e.link(bid(1))}`);
+  assert.deepEqual(p.waits(), []);
+  // Өөр табд бөглөөд буцаж ирэв
+  await e.upload(bid(1), photoOf());
+  await e.upload(bid(1), photoOf({ w: 900, h: 1200 }));
+  assert.equal((await e.ask('submit', bid(1), { v: FORM_VERSION, answers: ANSWERS })).json.form.state, 'sent');
+  const back = async () => { p.d.dispatchEvent(new p.w.Event('visibilitychange')); await flush(); };
+  await back();
+  assert.match(p.done(), /Асуумжийг тань хүлээн авлаа\. Эмч үзлэгийн өмнө хариулт, зургийг тань үзнэ\./);
+  assert.deepEqual(buttons(), [['Google Meet-ээр нэгдэх', true, 'noopener']]);
+  const n = p.consultCalls.length;
+  await back();
+  assert.equal(p.consultCalls.length, n, 'бүх зүйл болсон: таб солиход дахин асуухгүй');
+  // Серверээс ирсэн хаяг манай асуумжийн хуудас биш бол товч гарахгүй
+  for (const formUrl of ['javascript:alert(1)', 'https://example.com/online-uzleg/asuumj#x', 'https://www.skinaid.mn/online-uzleg/asuumj#"><img src=x>', undefined]) {
+    p.consultFail = () => ({ status: 200, body: { ok: true, visit: { state: 'booked', refund: false, startMs: 1, endMs: 2, doctor: 'x', email: 'x', fixesLeft: 0, invite: { state: 'sending', meet: '' }, form: 'open', formUrl } } });
+    const q = await page(t, e, { storage: { 'skinaid:ub-pay': JSON.stringify(p.saved()) }, consultFail: p.consultFail });
+    assert.match(q.done(), /илгээж байна/);
+    assert.equal(q.$('#ub-done a[target="_blank"]'), null, String(formUrl));
+    assert.equal(q.$('#ub-done img[src="x"]'), null);
+  }
+});
+
+test('асуумж: урилга саатсан ч асуумжаа бөглөж болно', async (t) => {
+  const e = await consultEnv({ photos: true, connected: false });
+  const p = await booked(t, e);
+  e.fub.pay(bid(1));
+  await p.poll();
+  assert.match(p.done(), /Одоо асуумжаа бөглөнө үү.*урилгыг bold@example\.com хаяг руу илгээж байна…/);
+  assert.equal(p.$('#ub-done a[target="_blank"]').textContent, 'Асуумж бөглөх');
+  const link0 = p.$('#ub-done a[target="_blank"]');
+  while (p.waits().includes(5000)) await p.wait(5000);
+  assert.match(p.done(), /Одоо асуумжаа бөглөнө үү.*15 минутын дотор ирэхгүй бол 7600-0505/);
+  assert.ok(link0.href);
 });
 
 test('урилга саатсан: «илгээж байна» → 2 минутын дараа утсаар лавлах мөр; Google сэргэхэд дэлгэц өөрөө шинэчлэгдэнэ; 15 минутын дараа асуухаа болино', async (t) => {

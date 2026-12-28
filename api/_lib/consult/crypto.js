@@ -9,7 +9,7 @@
  *   · `sign` / `signedOk` — HMAC-SHA256: OAuth-ийн `state` (google-oauth.js).
  * Түлхүүр, token, задалсан утгыг ХЭЗЭЭ Ч логлохгүй, алдааны мессежид оруулахгүй (алдаа = тогтмол код).
  */
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 /** HKDF-ийн тогтмол salt (нууц биш — зориулалтыг энэ системд уяна) */
 const SALT = 'skinaid-consult-v1';
@@ -94,3 +94,4 @@ export function sameText(a, b) {
 
 export const sha256hex = (s) => createHash('sha256').update(String(s), 'utf8').digest('hex');
 export const randomHex = (bytes = 16) => randomBytes(bytes).toString('hex');
+export const uuid = () => randomUUID();

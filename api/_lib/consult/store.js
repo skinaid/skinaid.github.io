@@ -5,26 +5,38 @@
  *   consult_settings/main   — тохиргоо (settings.js)
  *   consult_settings/sweep  — автомат шалгагчийн сүүлийн ажиллагаа (тоо, цаг; хувийн мэдээлэлгүй)
  *   consults/{захиалгын id} — үзлэг (flow.js readConsult). УТАСНЫ ДУГААР ХАДГАЛАХГҮЙ (эзэмшигчийн шийдвэр 2026-12-03, 12-26).
+ *   consult_forms/{ижил id} — асуумжийн хариулт, зургийн жагсаалт (forms.js readFormDoc). Зураг өөрөө = photo-store.js
+ *   consult_access_log/{ижил id} — хариулт, зургийг хэн, хэзээ нээсэн
+ *
+ * Бүх бичлэг нь устсан үзлэгийн оронд `gone` (устгасан цаг) тэмдэгтэй, ХУВИЙН МЭДЭЭЛЭЛГҮЙ баримт хэдэн минут үлдэнэ: зургийн файл,
+ * календарийн тэмдэглэлийг нь гүйцээж арилгахад (runner.js finish). Ийм баримтыг `get`, `form` «алга» гэж үзнэ.
  *
  * Үзлэг, тохиргооны бичилт бүр нөхцөлтэй: уншсан хувилбар (`updateTime`) хэвээр бол л, эсвэл баримт байвал л — зэрэг ажиллаж буй
  * хөтчийн хүсэлт, 5 минутын шалгагч, админ бие биеийнхээ өөрчлөлтийг дарахгүй, устгасан баримтыг «сэргээхгүй».
  */
-import { deleteWrite, setWrite } from '../firestore.js';
+import { deleteWrite, setWrite, transforms } from '../firestore.js';
 import { readConsult } from './flow.js';
+import { readFormDoc } from './forms.js';
 import { readSettings } from './settings.js';
 import { isBookingId } from './ub-consult.js';
 
 export const SETTINGS_DOC = 'consult_settings/main';
 export const SWEEP_DOC = 'consult_settings/sweep';
 export const CONSULTS = 'consults';
+export const FORMS = 'consult_forms';
+export const ACCESS_LOG = 'consult_access_log';
 /** Тохиргоог нэг instance энэ хугацаанд дахин уншихгүй (хөтөч төлөвөө хэдэн секунд тутам асуудаг) */
 export const SETTINGS_CACHE_MS = 15_000;
 
-const path = (id) => {
+const at = (collection) => (id) => {
   if (!isBookingId(id)) throw new TypeError('consult: буруу захиалгын id');
-  return `${CONSULTS}/${id}`;
+  return `${collection}/${id}`;
 };
+const path = at(CONSULTS);
+const formPath = at(FORMS);
+const logPath = at(ACCESS_LOG);
 const toConsult = (d) => ({ c: readConsult(d.id, d.data), updateTime: d.updateTime });
+const alive = (d) => Boolean(d) && !d.data.gone;
 
 /** @param {{ fs: any, now?: () => number }} deps */
 export function createConsultStore(deps) {
@@ -54,7 +66,7 @@ export function createConsultStore(deps) {
 
     async get(id) {
       const doc = await fs.get(path(id));
-      return doc ? toConsult(doc) : null;
+      return alive(doc) ? toConsult(doc) : null;
     },
     /** Шинэ үзлэг; аль хэдийн байвал isPrecondition алдаа */
     async create(id, data) {
@@ -76,8 +88,71 @@ export function createConsultStore(deps) {
     async putResult(id, fields) {
       await fs.commit([setWrite(path(id), fields, { mask: Object.keys(fields), exists: true })]);
     },
+    /** Төлөөгүй бүртгэлийг устгана (зураг, урилга хэзээ ч байгаагүй) */
     async remove(id) {
-      await fs.commit([deleteWrite(path(id))]);
+      await fs.commit([deleteWrite(formPath(id)), deleteWrite(logPath(id)), deleteWrite(path(id))]);
+    },
+    /**
+     * Үзлэг, хариулт, нээсэн бүртгэлийг НЭГ бичилтээр, уншсан хувилбар хэвээр бол л (эс бөгөөс isPrecondition алдаа) устгаж, оронд нь
+     * арилгах үлдэгдлийн тэмдгийг үлдээнэ. Дундаа тасарвал шалгагч шууд үргэлжлүүлнэ (`nextAt`).
+     * @param {string} id @param {{ c: any, updateTime: string, stamp: string }} got `form`-ын хариу
+     */
+    async bury(id, got) {
+      const { inv, form } = got.c;
+      const gone = now();
+      await fs.commit([
+        ...(got.stamp ? [deleteWrite(formPath(id), { updateTime: got.stamp })] : []),
+        deleteWrite(logPath(id)),
+        setWrite(path(id), { v: 1, gone, left: gone, nextAt: gone, inv: { gen: inv.state === 'cancelled' ? 0 : inv.gen }, form: { used: form.used } }, { updateTime: got.updateTime }),
+      ]);
+    },
+    /** Устсан үзлэгийн тэмдэг. @returns {Promise<{ c: any, updateTime: string, gone: number } | null>} */
+    async grave(id) {
+      const doc = await fs.get(path(id));
+      return doc && doc.data.gone ? { ...toConsult(doc), gone: doc.data.gone } : null;
+    },
+    /** …үлдэгдэлгүй болсон: тэмдгийг нь арилгана (устгах мөчид нээж байсан хүний бүртгэл хожуу бичигдсэн бол түүнийг ч) */
+    async forget(id, updateTime) {
+      await fs.commit([deleteWrite(formPath(id)), deleteWrite(logPath(id)), deleteWrite(path(id), { updateTime })]);
+    },
+
+    /** Үзлэг ба асуумж нь хамт. @returns {Promise<{ c: any, updateTime: string, doc: any, stamp: string } | null>} stamp '' = асуумж хараахан алга */
+    async form(id) {
+      const docs = await fs.batchGet([path(id), formPath(id)]);
+      const visit = docs.get(path(id));
+      const form = docs.get(formPath(id));
+      return alive(visit) ? { ...toConsult(visit), doc: readFormDoc(form && form.data), stamp: form ? form.updateTime : '' } : null;
+    },
+    /**
+     * Асуумж ба түүний үзлэг дэх товч байдлыг НЭГ бичилтээр, хоёул уншсан хувилбар хэвээр бол л (өөр таб, шалгагч, админ энэ хооронд
+     * өөрчилсөн бол isPrecondition алдаа — аль нь ч бичигдэхгүй).
+     * @param {{ updateTime: string, stamp: string }} got @param {object} fields @param {object|null} [visit] үзлэгийн талбарууд
+     */
+    async putForm(id, got, fields, visit = null) {
+      await fs.commit([
+        setWrite(formPath(id), { v: 1, ...fields }, { mask: ['v', ...Object.keys(fields)], ...(got.stamp ? { updateTime: got.stamp } : { exists: false }) }),
+        ...(visit ? [setWrite(path(id), visit, { mask: Object.keys(visit), updateTime: got.updateTime })] : []),
+      ]);
+    },
+    /**
+     * Хариулт, зургийн жагсаалтыг устгаж, үзлэгт тэмдэглэнэ — хоёул уншсан хувилбар хэвээр бол л (эс бөгөөс isPrecondition алдаа)
+     */
+    async removeForm(id, got, visit) {
+      await fs.commit([
+        ...(got.stamp ? [deleteWrite(formPath(id), { updateTime: got.stamp })] : []),
+        setWrite(path(id), visit, { mask: Object.keys(visit), updateTime: got.updateTime }),
+      ]);
+    },
+    /** Хариултыг нээхийн ӨМНӨ бичнэ. Нэг минутад нэг хүний нэг мөр (хуудсаа дахин ачаалсан нь давхар бичлэг үүсгэхгүй) */
+    async logAccess(id, who) {
+      const minute = Math.floor(now() / 60_000) * 60_000;
+      await fs.commit([setWrite(logPath(id), { v: 1 }, { mask: ['v'], transforms: [transforms.appendMissing('log', [{ at: minute, who }])] })]);
+    },
+    /** @returns {Promise<{ at: number, who: string }[]>} шинээсээ */
+    async accessLog(id, limit) {
+      const doc = await fs.get(logPath(id));
+      const log = doc && Array.isArray(doc.data.log) ? doc.data.log : [];
+      return log.map((x) => ({ at: Number(x && x.at) || 0, who: String((x && x.who) || '') })).sort((a, b) => b.at - a.at).slice(0, limit);
     },
 
     /** Шалгах цаг нь болсон үзлэгүүд, хамгийн удаан хүлээснээс нь */
@@ -88,9 +163,13 @@ export function createConsultStore(deps) {
     async ahead(limit) {
       return (await fs.query({ collection: CONSULTS, where: [['endMs', '>', now()]], orderBy: [['endMs', 'asc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
     },
-    /** Өнгөрсөн үзлэгүүд, саяхнаас нь */
-    async past(limit) {
-      return (await fs.query({ collection: CONSULTS, where: [['endMs', '<=', now()]], orderBy: [['endMs', 'desc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
+    /** Өнгөрсөн үзлэгүүд, саяхнаас нь. `before` = түүнээс хойш дууссаныг алгасна (дараагийн хуудас) */
+    async past(limit, before = now()) {
+      return (await fs.query({ collection: CONSULTS, where: [['endMs', '<=', Math.min(before, now())]], orderBy: [['endMs', 'desc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
+    },
+    /** Устгасан үзлэг, асуумжийн файл / тэмдэглэлийг `ms`-ээс удаан арилгаж чадаагүй хэд вэ (дээд тал нь `limit`) */
+    async stuck(ms, limit) {
+      return (await fs.query({ collection: CONSULTS, where: [['left', '>', 0], ['left', '<=', now() - ms]], orderBy: [['left', 'asc']], limit })).length;
     },
     /** Дараагийн шалгалтыг урагшлуулна / хойшлуулна (бусад талбарт хүрэхгүй). Баримт устсан бол орхино. */
     async touch(id, nextAt) {
