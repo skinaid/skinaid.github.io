@@ -43,6 +43,8 @@ export function tags(v) {
   if (v.state === 'cancelled') out.push(['Цуцлагдсан', 'off']);
   else if (!v.doneAt) {
     if (f && f.urgent) out.push(['Яаралтай шинж', 'err']);
+    // Мөрийн нэр = цаг захиалсан хүн. Үзлэгт өөр хүн орох бол эмч нээхээсээ өмнө мэднэ
+    if (f && (f.child || f.other)) out.push([f.child ? 'Хүүхэд' : 'Өөр хүн орно', 'off']);
     if (!f) out.push(v.quiet ? ['Асуумж устгасан', 'off'] : ['Асуумж ирээгүй', 'wait']);
     else if (f.asked) out.push(['Зураг дахин хүссэн', 'wait']);
     else out.push([`Асуумж ирсэн · ${f.photos ? `${f.photos} зураг` : 'зураггүй'}`, 'ok']);
@@ -58,7 +60,8 @@ const STATE = {
   lapsed: 'Төлбөр төлөгдөөгүй тул энэ цаг чөлөөлөгдсөн.',
   cancelled: 'Энэ үзлэг цуцлагдсан.',
 };
-export const stateNote = (v) => (v.state === 'cancelled' && v.doneAt ? 'Үзлэг хийсний дараа захиалгыг нь цуцалсан.' : own(STATE, v.state));
+export const stateNote = (v) => (v.state === 'cancelled' && v.doneAt ? 'Үзлэг хийсний дараа захиалгыг нь цуцалсан.' : own(STATE, v.state))
+  || (v.form && v.form.oldLink ? 'Асуумж и-мэйл хаяг засагдахаас өмнөх холбоосоор ирсэн: өөр хүн бөглөсөн байж болзошгүй. Үзлэгийн эхэнд гол хариултуудыг нь асууж тулгаарай.' : '');
 /** Үзлэгт орох хүн: «29 настай, эмэгтэй»; цаг захиалсан хүнээс өөр бол «Үзлэгт орох: Бат Сараа, 7 настай, эмэгтэй» */
 export function patientText(p) {
   if (!p) return '';

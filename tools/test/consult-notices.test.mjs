@@ -52,6 +52,7 @@ test('яаралтай шинжтэй асуумж: гарчиг «Анхаар�
   await e.pass(5 * MIN);
   const m = all(e).at(-1);
   assert.ok(m.subject.startsWith('Анхаар. Асуумж ирлээ') && m['text/plain'].includes('Анхаар: яаралтай байж болзошгүй шинж'));
+  assert.match(m['text/plain'], /шаардлагатай бол үйлчлүүлэгч рүү залгана уу\. Дугаар нь ресепшнд бий: 7600-0505\./, 'утасны дугаар нь биш, хаанаас авах нь');
   assert.ok(!/хавагн|амьсгал/i.test(m['text/plain']));
   assert.deepEqual(await flags(e), ['urgent']);
   await until(e, 0, 30 * MIN);

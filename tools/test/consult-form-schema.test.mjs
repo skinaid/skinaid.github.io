@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADULT, AGE_MAX, ALERTS, alertsFor, FORM_VERSION, isUrgent, NAME_MAX, NO_PRIVATE, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, photoProblem, privateOnly, QUESTIONS, readAnswers, rowsOf, shows,
-  STEPS, TEXT_MAX,
+  ADULT, AGE_MAX, alertOf, ALERTS, alertsFor, FORM_VERSION, isUrgent, NAME_MAX, NO_PRIVATE, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, photoProblem, privateOnly, QUESTIONS, readAnswers, rowsOf, shows,
+  STEPS, TEXT_MAX, urgentAlerts,
 } from '../../assets/js/consult-form-schema.js';
 
 /** Бүрэн зөв бөглөсөн, тууралттай эрэгтэй */
@@ -30,10 +30,12 @@ test('бүтэц: асуултын код давтагдахгүй, сонгол
     assert.ok(q.label.length > 2 && q.label === q.label.trim(), q.id);
     if (q.type !== 'one' && q.type !== 'many') { assert.equal(q.opts, undefined, q.id); continue; }
     assert.equal(new Set(q.opts.map((o) => o[0])).size, q.opts.length, q.id);
-    for (const [id, text, more] of q.opts) {
+    for (const opt of q.opts) {
+      const [id, text, more] = opt;
       assert.match(id, /^[a-z][A-Za-z]*$/, q.id);
       assert.ok(text.length > 1, `${q.id}.${id}`);
-      if (more && more.alert) assert.ok(ALERTS[more.alert], more.alert);
+      const keys = ['acne', 'mole', 'rash'].map((complaint) => alertOf(opt, { complaint })).filter(Boolean);
+      if (more && more.alert) assert.ok(keys.length && keys.every((k) => ALERTS[k]), `${q.id}.${id}`); else assert.deepEqual(keys, []);
       if (more && more.alone) assert.equal(q.type, 'many', `${q.id}.${id}`);
     }
   }
@@ -80,6 +82,14 @@ test('жирэмслэлтийн асуулт: зөвхөн 12–55 насны �
     assert.equal(asked({ ...WOMAN, sex, age }).includes('pregnant'), shown, `${sex} ${age}`);
     assert.equal(asked({ ...WOMAN, sex, age }).includes('cycle'), shown, `${sex} ${age}`);
   }
+  // Жирэмсэн гэж хариулсан: жирэмслэх төлөвлөгөө, сарын тэмдгийг асуухгүй; хөхүүл, дааврын асуулт хэвээр
+  const PLAN = ['planning', 'cycle', 'cycleAcne'];
+  for (const [pregnant, shown] of [['yes', false], ['no', true], ['unknown', true]]) {
+    const list = asked({ ...WOMAN, pregnant });
+    assert.deepEqual(PLAN.map((id) => list.includes(id)), PLAN.map(() => shown), pregnant);
+    assert.ok(list.includes('nursing') && list.includes('hormone') && list.includes('gyn'), pregnant);
+  }
+  assert.equal(readAnswers({ ...WOMAN, pregnant: 'yes', planning: 'yes' }).answers.planning, undefined);
 });
 
 test('батганы алхам зөвхөн батгатай хүнд; өөрчилбөл хариулт нь хаягдана', () => {
@@ -111,6 +121,23 @@ test('яаралтай: 4 шинж, батганы хүнд хэлбэр; нуу
   assert.deepEqual(alertsFor(q('where'), { where: ['private'] }), ['private']);
   assert.ok(!isUrgent(readAnswers(MAN).answers) && !isUrgent({}));
   assert.match(ALERTS.emergency.text, /103/);
+});
+
+test('мэнгээр хандсан хүний цус гарах, тархах шинж: «Аль нь ч үгүй» гэсэн ч яаралтай; өөр зовиурт биш', () => {
+  const q = (id) => QUESTIONS.find((x) => x.id === id);
+  const bleed = { signs: ['none'], symptoms: ['itch', 'bleed'] };
+  const worse = { signs: ['none'], symptoms: ['none'], trend: 'worse' };
+  for (const more of [bleed, worse]) {
+    const { answers } = readAnswers({ ...MAN, complaint: 'mole', ...more });
+    assert.deepEqual(urgentAlerts(answers), ['mole'], JSON.stringify(more));
+    const mark = rowsOf(answers).flatMap((s) => s.rows).filter((r) => r.mark).map((r) => r.q);
+    assert.ok(mark.includes(q(more.trend ? 'trend' : 'symptoms').label), JSON.stringify(mark));
+    const other = readAnswers({ ...MAN, complaint: 'rash', ...more }).answers;
+    assert.ok(!isUrgent(other) && !rowsOf(other).flatMap((s) => s.rows).some((r) => r.mark && r.q === q('symptoms').label));
+  }
+  const same = readAnswers({ ...MAN, complaint: 'mole', signs: ['none'], symptoms: ['none'], trend: 'same' }).answers;
+  assert.ok(!isUrgent(same));
+  assert.deepEqual(urgentAlerts(readAnswers({ ...MAN, complaint: 'mole', signs: ['mole'], symptoms: ['bleed'], trend: 'worse' }).answers), ['mole'], 'нэг л удаа');
 });
 
 test('бичвэр: зай, мөр, үл харагдах тэмдэгт цэвэрлэгдэнэ; хэт урт бол алдаа (таслахгүй)', () => {

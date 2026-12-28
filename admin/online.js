@@ -262,6 +262,7 @@ function paintVisit(error = '') {
   el.marks.hidden = !hits.length;
   el.marks.classList.toggle('box--red', v.form.urgent);
   el.marksH.textContent = v.form.urgent ? 'Яаралтай шинж тэмдэглэсэн' : 'Анхаарах хариулт';
+  el.call.hidden = !v.form.urgent || Boolean(v.doneAt);
   el.markList.replaceChildren(...hits.map((r) => { const li = row('li'); li.append(row('small', '', r.q), row('strong', '', r.a.join('; '))); return li; }));
   paintPhotos();
   el.answers.replaceChildren(...ordered(v.rows).map(stepEl));
@@ -452,6 +453,6 @@ el.print.addEventListener('click', async () => {
   status(missing ? `${missing} зураг татагдаагүй тул хэвлэсэн хуудсанд орохгүй.` : '', 'err');
   // PDF-ийн нэр = хуудасны гарчиг; хэвлэж дуусмагц үйлчлүүлэгчийн нэрийг гарчгаас авна
   window.addEventListener('afterprint', () => { document.title = TITLE; }, { once: true });
-  document.title = `Онлайн үзлэг ${visit.name} ${when(visit.startMs).slice(0, 10)}`;
+  document.title = `Онлайн үзлэг ${visit.patient?.name || visit.name} ${when(visit.startMs).slice(0, 10)}`;
   window.print();
 });

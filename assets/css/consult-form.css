@@ -106,13 +106,16 @@ main { flex: 1; padding-block: 8px 28px; }
 .q--sub { padding-left: 14px; border-left: 3px solid #d6c7e6; }
 .q--check { display: grid; gap: 12px; }
 .q--check h2 { margin-top: 2px; }
-.opts { display: grid; gap: 9px; margin-top: 12px; }
+.opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-top: 12px; }
 /* Мөрөндөө ганцаараа үлдсэн сонголт мөрөө дүүргэнэ: дутуу нүд гарахгүй */
 .opts--row, .opts--two { display: flex; flex-wrap: wrap; }
 .opts--row .opt { flex: 1 1 auto; }
 .opts--two .opt { flex: 1 1 calc(50% - 5px); }
 .opts--two .opt--long { flex-basis: 100%; }
-.opt { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 10px 13px; border: 1.5px solid var(--line); border-radius: var(--r); background: #fff; font-size: 16px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; cursor: pointer; }
+.opt { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 10px 13px; border: 1.5px solid var(--line); border-radius: var(--r); background: #fff; font-size: 16px; line-height: 1.35; color: var(--ink); overflow-wrap: break-word; cursor: pointer; }
+/* Үг дундуураа таслагдахгүй: багтахгүй бол сонголт дараагийн мөрөнд бууна. Мөрөөс ч урт үг л таслагдана */
+.opt { max-width: 100%; }
+.opt span { min-width: 0; }
 .opt input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--purple); cursor: pointer; }
 .opt:has(input:focus-visible) { outline: 3px solid var(--purple); outline-offset: 2px; }
 @supports selector(:has(a)) { .opt input:focus-visible { outline: none; } }
@@ -189,6 +192,11 @@ textarea:focus, input[type=text]:focus { border-color: var(--purple); outline: 3
 .more .photos { margin-top: 20px; }
 
 @media (max-width: 359px) { .opts--two .opt { flex-basis: 100%; } .shots { font-size: 13px; } }
+@media (max-width: 299px) {
+  .shots { grid-template-columns: 1fr; font-size: 14px; }
+  .shots li { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 12px; align-content: start; }
+  .shots svg { grid-row: 1 / 3; margin: 0; }
+}
 @media (min-width: 620px) {
   h1 { font-size: 34px; letter-spacing: -.8px; }
   h2 { font-size: 21px; }

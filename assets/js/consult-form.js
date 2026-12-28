@@ -10,7 +10,7 @@
    - Хуудсанд гадны юм (фонт, хэмжилт, скрипт) байхгүй: vercel.json-ийн CSP хориглоно. Бичвэр зөвхөн textContent-оор орно.
    Тест: tools/test/consult-form-page.test.mjs
    ========================================================================== */
-import { ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=cb751c37';
+import { alertOf, ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=cb751c37';
 import { openDraft } from './consult-draft.js?v=09991bf4';
 import { preparePhoto } from './consult-photo.js?v=80b83af2';
 
@@ -209,17 +209,19 @@ function alertNode(key) {
 /**
  * Анхааруулгыг төрүүлсэн сонголтынх нь ЯГ доор гаргана: урт жагсаалтын төгсгөлд бол утасны дэлгэцээс гадуур үлдэнэ. Аль хэдийн харагдаж
  * байгаа нь байрандаа үлдэнэ (дэлгэц үсрэхгүй).
+ * @param {Set<string>} seen энэ алхмын өмнөх асуултад гарсан нь: нэг анхааруулга хоёр газар гарахгүй
  * @returns {Element[]} шинээр гарсан нь
  */
-function placeAlerts(q, node, answers) {
-  const on = alertsFor(q, answers);
+function placeAlerts(q, node, answers, seen) {
+  const on = alertsFor(q, answers).filter((key) => !seen.has(key));
+  for (const key of on) seen.add(key);
   const given = [].concat(answers[q.id] ?? []);
   const here = new Set();
   for (const box of node.querySelectorAll('.alerts')) {
     if (on.includes(box.dataset.key) && given.includes(box.dataset.opt)) here.add(box.dataset.key); else box.remove();
   }
   return on.filter((key) => !here.has(key)).map((key) => {
-    const [code] = q.opts.find((o) => o[2]?.alert === key && given.includes(o[0]));
+    const [code] = q.opts.find((o) => alertOf(o, answers) === key && given.includes(o[0]));
     const box = el('div', { class: 'alerts', role: 'alert', 'data-key': key, 'data-opt': code }, alertNode(key));
     const opts = node.querySelector('.opts');
     // Нэг мөрөнд байгаа «Тийм / Үгүй»-г салгахгүй
@@ -347,6 +349,7 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
   function refresh() {
     const r = readAnswers(S.answers);
     const fresh = [];
+    const seen = new Set();
     let at = list.firstElementChild;
     for (const q of step.ask) {
       const n = nodes.get(q.id);
@@ -357,7 +360,7 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
         continue;
       }
       if (n === at) at = n.nextElementSibling; else list.insertBefore(n, at);
-      if (q.opts) fresh.push(...placeAlerts(q, n, r.answers));
+      if (q.opts) fresh.push(...placeAlerts(q, n, r.answers, seen));
       // `noPhoto`: чагтлах, эсвэл зургаа оруулах хоёрын аль нэгээр алдаа нь арилна
       if (q.id === 'noPhoto' ? !lacking(r.answers) : !r.errors.some((e) => e.id === q.id)) S.errors.delete(q.id);
       const err = n.querySelector('.err');
@@ -566,7 +569,8 @@ function paintPhotos() {
     const ok = list.filter((p) => p.state === 'ok').length;
     const busy = list.filter(inWork).length;
     const full = left(kind) < 1;
-    const note = [busy ? `${busy} зураг оруулж байна…` : ok ? `${ok} зураг орсон.` : '', full && !busy ? 'Нэмэх боломжгүй: зургийн тоо дүүрсэн.' : ''].filter(Boolean).join(' ');
+    const go = S.view.state === 'sent' ? ' Одоо эмчид илгээнэ үү.' : '';       // нэмэлт зураг: орсон нь илгээгдсэн гэсэн үг биш
+    const note = [busy ? `${busy} зураг оруулж байна…` : ok ? `${ok} зураг орсон.${go}` : '', full && !busy ? 'Нэмэх боломжгүй: зургийн тоо дүүрсэн.' : ''].filter(Boolean).join(' ');
     const at = box.querySelector('.ph__note');
     if (at.textContent !== note) at.textContent = note;
     for (const input of box.querySelectorAll('.picks input')) { input.disabled = full; input.parentElement.classList.toggle('is-off', full); }
@@ -782,9 +786,15 @@ function sentScreen({ fresh = false, note = '' } = {}) {
   const say = el('p', { class: 'sum', role: 'alert' });
   const send = el('button', { type: 'button', class: 'btn btn--main', click: () => once(sendMore) });
   const words = () => (shown().length > 1 ? `${shown().length} зургийг эмчид илгээх` : 'Зургийг эмчид илгээх');
-  const parts = () => [
-    PHOTO_KINDS.filter((k) => (view.ask && k === 'skin') || view.room[k] > 0 || of(k).length > 0).map((k) => photoBox(k)),
-    say, el('div', { class: 'acts' }, send)];
+  const kinds = PHOTO_KINDS.filter((k) => (view.ask && k === 'skin') || view.room[k] > 0 || of(k).length > 0);
+  const boxes = kinds.map((k) => photoBox(k));
+  const acts = el('div', { class: 'send' }, say, el('div', { class: 'acts' }, send));
+  const parts = () => [boxes, acts];
+  /** «Илгээх» нь зурагтай сүүлийн хэсгийн яг доор: заавал биш шошгоны хэсгийн ард нуугдвал зургаа илгээсэн гэж бодоод хаадаг */
+  const place = () => {
+    const at = boxes[Math.max(0, kinds.map((k) => of(k).length > 0).lastIndexOf(true))];
+    if (at && at.nextElementSibling !== acts) at.after(acts);
+  };
   // Эмч хүссэн бол шууд нээлттэй; үгүй бол нэг мөр: асуумжаа дөнгөж дуусгасан хүнд дахин ажил нэхэхгүй. Арьсны зураг авдаггүй асуумжид
   // (асуудал нь нууц эрхтэн орчимд — forms.js room) зураг нэмэхийг огт санал болгохгүй
   const more = view.ask ? el('section', {}, shots(), guide(), parts())
@@ -794,7 +804,7 @@ function sentScreen({ fresh = false, note = '' } = {}) {
     say: (t) => { say.textContent = t; },
     label: (text = words(), off = false) => { send.replaceChildren(text); send.disabled = off; send.toggleAttribute('data-busy', off); },
     // Илгээх зүйлгүй үед товч байхгүй
-    painted: () => { send.hidden = !shown().length; if (!mine.going) mine.label(); },
+    painted: () => { place(); send.hidden = !shown().length; if (!mine.going) mine.label(); },
   };
   screen = mine;
   show([sampleBar(), el('section', { class: 'end' },
