@@ -12,10 +12,11 @@ import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, deleteDo
 import { db, $, $$, esc, fmtDate, errText, session, msOf, updateTitle } from './core.js?v=2c361933';
 import { ICON, dialog, snack, announce, registerForm, refreshDirty } from './ui.js?v=c5fa361e';
 import { dayKey, dayGroup, GROUP_ORDER, relTime, matchBooking, telHref, isOnline, ubBadge, ubPayText, liveErrorText, withLive, apptText, liveTargets } from './lib.js?v=ed36d419';
-import { initDash, paintDash, resetDash } from './bk-dash.js?v=6fc6680e';
+import { initDash, paintDash, resetDash } from './bk-dash.js?v=4cd4fbca';
 
 const STATUS = { new: 'Шинэ', contacted: 'Холбогдсон', confirmed: 'Баталгаажсан', cancelled: 'Цуцалсан' };
 const PAGE = 300;
+const DASH_MAX = 1500;       // тойм өөрөө нэмж ачаалах дээд тоо (Firestore-ийн уншилт); цааш нь «Цааш ачаалах»
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';   // UB Beauty OS → Ирсэн захиалгууд (бүрэн жагсаалт, цуцлах, шилжүүлэх)
 const LIVE_CHUNK = 25;          // нэг хүсэлтэд уншуулах дугаар (api/_lib/admin-bookings-api.js ADMIN_BOOKINGS_MAX_IDS)
 const LIVE_STALE_MS = 60000;    // мөр нээхэд амьд утга үүнээс хуучин бол дахин уншина
@@ -58,7 +59,8 @@ const live = new Map();
 let liveGen = 0;                 // teardown-ы дараа ирсэн хуучин хариуг хаяна
 const viewOf = (b) => (isOnline(b) ? withLive(b, live.get(b.ubId)) : b);
 // Тоймын «Төлвийг уншуулах»: өнгөрсөн цагийн онлайн мөрийн төлвийг хэрэглэгч хүссэн үед л UB Beauty-ээс уншина
-initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }), onLoadDay: async (day) => (await postLive({ day })).stats || { error: 'ub' } });
+initDash({ onLoadStatus: (ids) => loadLive(ids, { force: true }), onLoadVisits: async (key) => (await postLive(key.length === 7 ? { month: key } : { day: key })).stats || { error: 'ub' },
+  onNeedMore: () => { if (pageLimit >= DASH_MAX || bookings.length < pageLimit) return false; pageLimit += PAGE; more.disabled = true; start(); return true; } });
 const passFilter = (b) => filter === 'all' || (filter === 'online' ? isOnline(b) : !isOnline(b) && b.status === filter);
 
 /* ---------- Шүүлтийн chip, хайлт ---------- */

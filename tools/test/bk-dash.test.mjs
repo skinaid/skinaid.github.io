@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { payJourney, dashState, dashRows, dashStats, ranked, niceScale, addDays, weekday, payKind } from '../../admin/bk-dash-lib.js';
+import { addMonths, monthEnd, payJourney, dashState, dashRows, dashStats, ranked, niceScale, addDays, weekday, payKind } from '../../admin/bk-dash-lib.js';
 
 // 2026-12-11 14:00 Улаанбаатар (UTC+8)
 const NOW = Date.UTC(2026, 11, 11, 6, 0);
@@ -169,4 +169,18 @@ test('Төлбөрийн зам хүнээр: дахин оролдоод төл
   assert.deepEqual(j.bands.map((b) => [b.key, b.paid, b.n]), [['low', 1, 2], ['mid', 1, 2], ['high', 0, 2]]);
   assert.deepEqual(j.hours.map((b) => [b.key, b.paid, b.n]), [['day', 2, 3], ['eve', 0, 1], ['night', 0, 2]]);
   assert.ok(!/9911|8800|Нэр/.test(JSON.stringify(j)), 'нэр, утас буцаасан');
+});
+
+test('Сараар: хуанлийн сар, дуусаагүй сар өнөөдөр хүртэл, өмнөх сарын мөн үетэй; дууссан сар бүтэн', () => {
+  assert.deepEqual([addMonths('2026-01', -1), addMonths('2026-12', 1), monthEnd('2028-02'), monthEnd('2026-12')], ['2025-12', '2027-01', '2028-02-29', '2026-12-31']);
+  const at = (d) => ({ toMillis: () => ms(d, 12) });
+  const rows = dashRows(['2026-11-05', '2026-11-20', '2026-11-30', '2026-12-01', '2026-12-10', '2026-12-31', '2027-01-02'].map((d, i) => ({ id: String(i), status: 'new', createdAt: at(d) })), () => null, msOf);
+  const part = dashStats(rows, { month: '2026-12', now: ms('2026-12-11', 15) });
+  assert.deepEqual([part.start, part.end, part.days, part.total, part.prev, part.buckets.length], ['2026-12-01', '2026-12-11', 11, 2, 1, 11]);
+  assert.deepEqual([part.per, part.prevPer], ['12-р сард', '11-р сарын эхний 11 хоногт']);
+  const full = dashStats(rows, { month: '2026-12', now: ms('2027-01-05', 15) });
+  assert.deepEqual([full.end, full.total, full.prev, full.prevPer, full.buckets.length], ['2026-12-31', 3, 3, '11-р сард', 31]);
+  assert.equal(dashStats(rows, { month: '2026-12', now: ms('2027-01-05', 15), capped: true }).prev, null);
+  // 3-р сарын 31 ↔ 2-р сарын 28: өмнөх сараас хальж 3-р сарыг давхар тоолохгүй
+  assert.equal(dashStats(rows, { month: '2027-03', now: ms('2027-03-30', 15) }).prev, 0);
 });
