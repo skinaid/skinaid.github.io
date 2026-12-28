@@ -8,7 +8,7 @@
  *
  * Хамгаалалт (дарааллаар — api/_lib/admin-api.js-тэй ижил): Origin = https://www.skinaid.mn → Content-Type JSON →
  * Firebase ID token (admin-auth.js: гарын үсэг, aud/iss/exp, email_verified, allowlist = firestore.rules) → body ≤ 4 KB →
- * `ids`: 1–25 UUID. Token, дугаар, нэр, утсыг ХЭЗЭЭ Ч логлохгүй (тогтмол код л). Хариу `Cache-Control: no-store`.
+ * `ids`: 1–25 UUID, эсвэл `day`: YYYY-MM-DD (тэр өдрийн ирцийн ТОО — нэр, утасгүй). Token, дугаар, нэр, утсыг ХЭЗЭЭ Ч логлохгүй (тогтмол код л). Хариу `Cache-Control: no-store`.
  */
 import { AuthError, createTokenVerifier } from './admin-auth.js';
 
@@ -42,8 +42,15 @@ export function cleanIds(v) {
   return [...out];
 }
 
+/** `day` → бодит огноо (YYYY-MM-DD) эсэх */
+export function cleanDay(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
+}
+
 /**
- * @param {{ reader: { configured(): boolean, read(id: string): Promise<Record<string, any>> },
+ * @param {{ reader: { configured(): boolean, read(id: string): Promise<Record<string, any>>, readDay?(day: string): Promise<Record<string, any>> },
  *   verifyIdToken?: (t: unknown) => Promise<{ email: string, uid: string }>, log?: (m: string) => void, origin?: string }} deps
  */
 export function createAdminBookingsHandler(deps) {
@@ -80,6 +87,18 @@ export function createAdminBookingsHandler(deps) {
       return fail(400, 'bad_json');
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'bad_json');
+    if (body.day !== undefined) {
+      const day = cleanDay(body.day);
+      if (!day) return fail(400, 'bad_day');
+      if (!reader.configured()) return fail(503, 'not_configured');
+      let stats;
+      try {
+        stats = await reader.readDay(day);
+      } catch {
+        stats = { error: 'ub' };
+      }
+      return json({ ok: true, day, stats });
+    }
     const ids = cleanIds(body.ids);
     if (!ids) return fail(400, 'bad_ids');
     if (!reader.configured()) return fail(503, 'not_configured');
