@@ -13,7 +13,7 @@ import { NOTICE_REFUND } from '../../api/_lib/consult/texts.js';
 import { COPIES, KEEP_MS, LATE_PAY_MS, LOOK_BACK_MS, READS, readUnlinked, REREAD_MS, ROOM, WAIT_MS } from '../../api/_lib/consult/unlinked.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
-import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, GUEST, HOUR, MIN, photoOf, SENDER, T0 } from './_consult-env.mjs';
+import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, photoOf, SENDER, T0 } from './_consult-env.mjs';
 
 const STAFF = 'resepshn@example.org';
 const act = async (e, body) => (await e.admin.handle(body, { email: 'hello@skinaid.mn' }, e.now()));
@@ -572,6 +572,48 @@ for (const [status, code, logged] of [[503, 'UNAVAILABLE', false], [429, 'RESOUR
   assert.deepEqual(said().flat().sort(), ['1-р сарын 15', '1-р сарын 16', '1-р сарын 18'], 'тус бүр яг нэг удаа');
 });
 
+test('мэдэгдэл: Google татгалзаад, «мэдэгдсэн» тэмдгийг БУЦААХ бичилт нь ч нэг удаа саатсан: мэдээ алга болохгүй, дараагийн ажиллагаанд очно', async () => {
+  const late = { told: 0, list: 0 };
+  let refused = false;
+  const e = await open({ settings: { alertEmail: STAFF }, wrap: { fs: (f) => async (url, init) => {
+    if (refused && String(url).endsWith(':commit')) {
+      const w = JSON.parse(init.body).writes[0];
+      const kind = marks(init, bid(1)) ? 'told' : w.update?.name.endsWith(UNLINKED_DOC) ? 'list' : '';
+      if (kind && !late[kind]) { late[kind] += 1; return new Response(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE' } }), { status: 503 }); }
+    }
+    return f(url, init);
+  } } });
+  await e.register(bid(1), {}, { startMs: T0 + 3 * DAY });
+  e.fub.pay(bid(1));
+  await e.pass(10 * MIN);
+  e.fub.set(bid(1), { status: 'cancelled' });
+  e.stray(bid(2), { startMs: T0 + 4 * DAY }, { at: T0 - 10 * MIN });                          // цуцлалттай нэг ажиллагаанд илэрнэ
+  e.g.failNext.push({ match: (u, init) => { const hit = toStaff(u, init); if (hit) refused = true; return hit; }, status: 429, body: {} });
+  for (let i = 0; i < 12 && !refused; i += 1) await e.pass(5 * MIN);
+  assert.deepEqual([refused, staff(e).length], [true, 0]);
+  refused = false;
+  await e.pass(40 * MIN);
+  const text = news(e).map((m) => m['text/plain']).join();
+  assert.deepEqual([STAFF_TEXT.paid_cancelled, STAFF_TEXT.unlinked].map((s) => text.split(s).length - 1), [1, 1], JSON.stringify(late));
+  assert.ok(late.told + late.list > 0, 'буцаах бичилт саатсан нь үнэхээр шалгагдсан');
+});
+
+test('мэдэгдэл: нэг үзлэгт дараа нь ӨӨР зүйл нэмэгдвэл захидалд зөвхөн шинэ нь бичигдэнэ', async () => {
+  const e = await open({ settings: { alertEmail: STAFF } });
+  await e.register(bid(1), {}, { startMs: T0 + 3 * DAY });
+  e.fub.pay(bid(1));
+  await e.pass(10 * MIN);
+  e.setSettings({ mode: 'on', alertEmail: STAFF, doctors: [{ ...DOC1, email: '' }, { ...DOC2, email: DOC2_MAIL }] });
+  await e.pass(HOUR);
+  assert.deepEqual([news(e).length, e.doc(bid(1)).told], [1, ['doctor_email']]);
+  for (let i = 0; i < 2; i += 1) await e.upload(bid(1), photoOf({ fill: 60 + i }));
+  assert.equal((await e.ask('submit', bid(1), { v: FORM_VERSION, answers: { ...ANSWERS, signs: ['swelling'] } })).json.ok, true);
+  await e.pass(HOUR);
+  assert.deepEqual([news(e).length, e.doc(bid(1)).told], [2, ['doctor_email', 'urgent']]);
+  const last = news(e)[1]['text/plain'];
+  assert.deepEqual([last.includes(STAFF_TEXT.urgent), last.includes(STAFF_TEXT.doctor_email)], [true, false], last);
+});
+
 test('мэдэгдэл: «мэдэгдсэн» гэсэн бичилт нь орсон ч ХАРИУ нь тасарсан: захидал алга болохгүй, давхардахгүй — бүртгэлтэй, бүртгэлгүй, өглөөний захидал', async () => {
   const lost = { told: 0, list: 0, day: 0 };
   let armed = false;
@@ -738,11 +780,31 @@ test('өглөөний захидал: 09:00-оос нэг удаа — өнөө
   assert.ok(text.includes('Өнөөдөр 2 онлайн үзлэгтэй. Шийдээгүй зүйлтэй 1 үзлэг байна.'), text);
   assert.ok(text.includes('11:00 · Эмч Зохиомол эмч Нэг\nАсуумж ирсэн.') && text.includes('15:00 · Эмч Зохиомол эмч Хоёр\nАсуумж хараахан ирээгүй.'), text);
   for (const s of ['Болд', 'example.com', 'тууралт', 'Туршилт']) assert.ok(!text.includes(s), s);
+  /** Өнөөдрийн үзлэгүүдийг асуусан тоо: зөвхөн өглөөний захидалд хэрэгтэй */
+  const asked = () => e.ffs.calls.filter((c) => c.url.endsWith(':runQuery') && c.body.structuredQuery.from[0].collectionId === 'consults' && JSON.stringify(c.body.structuredQuery.where ?? '').includes('endMs')).length;
+  const k = asked();
+  assert.ok(k > 0);
   await e.pass(12 * HOUR, 15 * MIN);
   assert.equal(staff(e).length, n + 1, 'өдөрт нэг');
+  assert.equal(asked(), k, 'явсан өдрөө ажиллагаа бүрд дахин асуухгүй (сангийн өдрийн хязгаар)');
   // Маргааш нь: үзлэг 1, мөн шийдээгүй нь хэвээр → дахин нэг
   await e.pass(DAY, 15 * MIN);
   assert.deepEqual([staff(e).length, staff(e).at(-1).subject], [n + 2, '1-р сарын 13: онлайн үзлэг 1, шийдээгүй 1']);
+});
+
+test('өглөөний захидал: мэдээ нь татгалзагдсан ажиллагаанд тусад нь оролдохгүй (Google-д давхар хүсэлт, завсар хоёр үсэрнэ); дараагийн ажиллагаанд хоёулаа', async () => {
+  const e = await open();
+  await e.register(bid(1), {}, { startMs: T0 + 3 * DAY });
+  e.fub.pay(bid(1));
+  await e.pass(10 * MIN);
+  e.fub.set(bid(1), { status: 'cancelled' });
+  await e.pass(20 * MIN);
+  e.setSettings({ mode: 'on', alertEmail: STAFF });                                          // хаяг дөнгөж нэмэгдсэн: мэдээ, өглөөний захидал хоёулаа хүлээж байна
+  e.g.failNext.push({ match: toStaff, status: 429, body: {} });
+  await e.pass(5 * MIN);
+  assert.deepEqual([staff(e).length, e.ffs.read('consult_settings/sweep').mail.fails], [0, 1]);
+  await e.pass(5 * MIN);
+  assert.deepEqual(staff(e).map((m) => m.subject), ['Шийдэх зүйл: онлайн үзлэг, 1-р сарын 13, 10:00', '1-р сарын 10: онлайн үзлэг 0, шийдээгүй 1']);
 });
 
 // ── Цэвэр: бичвэр, тоолол ───────────────────────────────────────────────────

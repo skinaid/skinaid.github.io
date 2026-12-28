@@ -120,7 +120,7 @@ export function createVisitsAdmin(deps) {
       settings: { mode: settings.mode, minNoticeH: settings.minNoticeH, openMeet: settings.openMeet, alertEmail: settings.alertEmail, notices: settings.notices, updatedAt: settings.updatedAt, by: settings.by },
       stamp, doctors, doctorsError: list.error || '', testLink: tokenKey ? `${TEST_LINK}${testKey(tokenKey)}` : '',
       ready: { ub: ub.configured(), cron: deps.cronReady(), forms: deps.formsReady() },
-      sweep: { at: Number.isSafeInteger(sweep.at) ? sweep.at : 0, failed: Number.isSafeInteger(sweep.failed) ? sweep.failed : 0 }, stuck,
+      sweep: { at: Number.isSafeInteger(sweep.at) ? sweep.at : 0, failed: Number.isSafeInteger(sweep.failed) ? sweep.failed : 0 }, now: now(), stuck,
       limits: { minNoticeH: MAX_MIN_NOTICE_H, notice: NOTICE_LIMITS },
     });
   }

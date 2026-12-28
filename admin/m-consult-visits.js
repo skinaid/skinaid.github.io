@@ -269,14 +269,17 @@ export async function load() {
   if (!session.user) return;
   if (busy) { again = true; return; }
   const mine = ++gen;
-  const id = detail && !detail.lost ? opened : '';
+  const id = opened && (detail ? !detail.lost : detailError) ? opened : '';   // өмнө нь уншигдаагүй дэлгэрэнгүйг ч дахин уншина
   loading = 'list';
   if (!rows) paint(); else el.more.disabled = true;
   try {
-    const [j, d] = await Promise.all([api('visits', { when: tab }), id ? api('visit', { id }).catch(() => null) : null]);
+    const [j, d] = await Promise.all([api('visits', { when: tab }), id ? api('visit', { id }).catch((e) => ({ failed: errMsg(e) })) : null]);
     if (mine !== gen) return;
     take(j);
-    if (d) accept(d.visit);
+    if (d && d.failed) {
+      // Мөр нь шинэ, дэлгэрэнгүй нь хуучин байвал зөрчилдөнө (жишээ нь «Цуцлагдсан» мөрийн доор Meet холбоос). Бичиж буй хаягийг хөндөхгүй
+      if (id === opened && !unsaved()) { detail = null; editing = false; detailError = d.failed; }
+    } else if (d) { detailError = ''; accept(d.visit); }
   } catch (e) {
     if (mine !== gen) return;
     error = `Захиалгуудыг уншиж чадсангүй. ${errMsg(e)}`;

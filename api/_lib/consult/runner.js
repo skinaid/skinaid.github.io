@@ -435,7 +435,10 @@ export function createRunner(deps) {
     const soon = lease || (plan.op === 'wait' ? plan.at : 0);
     if (soon) next.nextAt = Math.min(next.nextAt, soon);
 
-    if (lease || opts.force || c.nextAt <= now() || facts(next) !== facts(c)) {
+    // Яг одоо өөр хүсэлт уншиж байна (хоёр таб): ирсэн хугацааг нь түүнд үлдээнэ. Уншаагүй нь түрүүлж бичвэл уншсан нь бичиж чадахгүй,
+    // зөөсөн, цуцалсан нь дараагийн шалгалт хүртэл мэдэгдэхгүй үлдэнэ
+    const due = c.nextAt <= now() && (read || isOver(c, now()));
+    if (lease || opts.force || due || facts(next) !== facts(c)) {
       const all = Object.fromEntries(['inv', ...Object.values(SLOTS)].map((key) => [key, next[key]]));
       try {
         await store.put(id, { ...stateFields(next), ...(opts.force ? all : claimed) }, updateTime);

@@ -896,6 +896,8 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .form__alert { margin: 12px 0 4px; }
 .form__retry { display: inline; padding: 0; color: var(--purple); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .ub.is-sent .ub__body { display: none; }
+.ub.is-sent .form__ok { animation-name: ubShow; }   /* байрлал нь хөдлөхгүй: booking.js reveal гүйлгэх газраа буруу тооцохгүй */
+@keyframes ubShow { from { opacity: 0; } }
 .ub__receipt { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 14px 0; padding: 14px 16px; border-radius: 14px; background: #fff; border: 1px solid var(--purple-200); font-size: 14.5px; }
 .ub__receipt dt { color: var(--muted); font-weight: 600; }
 .ub__receipt dd { margin: 0; font-weight: 700; color: var(--purple-900); }

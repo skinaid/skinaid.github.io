@@ -402,7 +402,8 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
     keep();
     clearTimeout(ageTimer);
     if (q.type === 'age' && /^\s*\d\s*$/.test(e.target.value)) { ageTimer = setTimeout(refresh, AGE_MS); return; }
-    refresh().fresh[0]?.scrollIntoView({ block: 'nearest' });
+    // Өмнөх хариултаа өөрчлөхөд доорх асуултад гарсан анхааруулга руу хуудсыг үсэргэхгүй: доош уншихад нь замд нь байна
+    refresh().fresh.find((a) => n.contains(a))?.scrollIntoView({ block: 'nearest' });
   });
   form.addEventListener('change', (e) => { if (e.target.id === 'q-age') { clearTimeout(ageTimer); refresh(); } });
   form.addEventListener('submit', (e) => {

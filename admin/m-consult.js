@@ -15,8 +15,8 @@ import {
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
 } from './consult-lib.js?v=7a25b740';
 import * as preview from './m-consult-preview.js?v=e393d94a';
-import * as settings from './m-consult-settings.js?v=144a0dee';
-import * as visits from './m-consult-visits.js?v=399680f6';
+import * as settings from './m-consult-settings.js?v=8e809e9c';
+import * as visits from './m-consult-visits.js?v=f45eeca8';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';

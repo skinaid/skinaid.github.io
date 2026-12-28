@@ -19,7 +19,9 @@ const el = {
   alertEmail: $('#cs-alert-email'), now: $('#csNow'),
 };
 
-let server = null;    // сүүлд уншсан `settings-get`-ийн хариу; null = уншаагүй → хадгалахгүй
+// Сүүлд уншсан `settings-get`-ийн хариу; null = уншаагүй → хадгалахгүй. `now` = серверийн уншсан мөч: шалгагчийн насыг түүгээр тооцно,
+// эс бөгөөс хуудас хагас цаг нээлттэй байхад (эсвэл компьютерийн цаг зөрүүтэй бол) «ажиллаагүй» болж харагдана
+let server = null;
 let saved = null;     // маягтын хадгалсан утга
 let saving = false;
 let gen = 0;          // хуучин / гарсны дараах хариуг хаяна
@@ -89,7 +91,7 @@ function paintNotes() {
   el.openNote.hidden = !text;
   const doctors = v ? doctorsNow(v) : [];
   doctors.forEach((d, i) => paintDoctor(d, server.doctors[i]));
-  const [state, stop] = v ? modeNote(mode, saved.mode, google && openGaps(server, google, doctors, Date.now(), v.alertEmail)) : ['', false];
+  const [state, stop] = v ? modeNote(mode, saved.mode, google && openGaps(server, google, doctors, server.now, v.alertEmail)) : ['', false];
   if (el.modeNote.textContent !== state) el.modeNote.textContent = state;
   el.modeNote.classList.toggle('is-err', stop);
   el.modeNote.hidden = !state;
@@ -101,7 +103,7 @@ function paintNotes() {
     : 'Холбоос зөвхөн «Туршилт» горимыг сонгож ХАДГАЛСНЫ дараа ажиллана.';
 }
 function paint() {
-  el.ready.replaceChildren(...readyRows(server, Date.now(), when).map(({ ok, label, note }) => {
+  el.ready.replaceChildren(...readyRows(server, server && server.now, when).map(({ ok, label, note }) => {
     const li = row('li', ok ? 'is-ok' : 'is-miss');
     li.append(row('span', '', ok ? '✓ ' : '— '), `${label} `, row('small', '', `(${note})`));
     return li;

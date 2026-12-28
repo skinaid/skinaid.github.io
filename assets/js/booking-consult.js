@@ -19,6 +19,7 @@ const START_RETRY_MS = [1500, 4000];                 // бүртгэх авто�
 const TIP_MS = 300;                                  // и-мэйлийн алдааны сануулга талбараас гарснаас хойш
 const FAST_MS = 5000, FAST_FOR = 120000;             // урилгын байдлыг эхний 2 минут 5 секунд тутам,
 const SLOW_MS = 20000, WATCH_FOR = 900000;           // дараа нь 15 минут хүртэл 20 секунд тутам асууна
+const STALE_MS = 180000;                             // үүнээс удсан таб руу буцаж ирэхэд байдлыг заавал дахин асууна
 const SENDER = 'sales.skinaid@gmail.com';
 const MEET = /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i;
 const FORM = /^https:\/\/www\.skinaid\.mn\/online-uzleg\/asuumj#[\w.-]+$/;
@@ -53,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * @param h booking.js-ээс: { form, el, key, esc, tel, phone, contacts(), announce(t), sync() (илгээх товчийг шинэчилнэ),
  *   pick(serviceId), reveal() (#ub-done-г харуулна), remember() (дахин ачаалахад үргэлжлүүлэх мэдээллийг хадгална),
- *   started() (маягтыг бөглөж эхэлсэн үү) }
+ *   started() (маягтыг бөглөж эхэлсэн үү), recheck() (дэлгэц дэх цаг хуучирсан бол UB Beauty-ээс дахин уншиж зурна) }
  */
 export function createConsult(h) {
   const { form, el, esc } = h;
@@ -69,6 +70,8 @@ export function createConsult(h) {
   let timer = 0;
   let run = 0;                  // байдал асуух ажлын дугаар: шинэ нь эхлэхэд хуучин нь зогсоно (зэрэг хоёр давталт явахгүй)
   let watchFrom = 0;            // одоогийн хаягт урилга хүлээж эхэлсэн цаг; 0 = эхлээгүй
+  let heardAt = 0;              // байдлын сүүлийн хариу ирсэн мөч
+  let drawnFor = '';            // баталгаажсан дэлгэцэд бичсэн цаг, эмч
   let waiting = false;          // эмнэлэг цагийг гараар баталгаажуулах горим (UB Beauty «pending_confirmation»)
   let draft = null;             // засаж буй хаяг (null = засаагүй): төлбөр орж дэлгэц солигдсон ч бичсэн нь алга болохгүй
   let draftNote = '';
@@ -104,6 +107,7 @@ export function createConsult(h) {
   /** Утасны дугаар мөр дамжин таслагдахгүй */
   const prose = (s) => esc(s).replace(/\d{4}-\d{4}/g, '<span class="ub__nowrap">$&</span>');
   const noticesHtml = (n) => `<li>${prose(n.refund)}</li><li>${prose(n.reschedule)}</li>`;
+  const noticesOf = (n) => (n && typeof n.refund === 'string' && typeof n.reschedule === 'string' ? { refund: n.refund, reschedule: n.reschedule } : null);
 
   const ready = () => Boolean(cfg) && !problem;
   /** Серверийн тохиргоог (шинээр) уншина. @returns {Promise<''|'closed'|'down'>} '' = бэлэн */
@@ -117,8 +121,8 @@ export function createConsult(h) {
   }
   /** @param c серверийн тохиргоо: `config`-ийн хариу, эсвэл бүх зочинд нээлттэй үед booking.js-ийн асуусан хариу */
   function use(c) {
-    const n = c.notices;
-    if (!n || typeof n.refund !== 'string' || typeof n.reschedule !== 'string' || typeof c.rev !== 'string') { problem = 'down'; return; }
+    const n = noticesOf(c.notices);
+    if (!n || typeof c.rev !== 'string') { problem = 'down'; return; }
     cfg = {
       notices: n, rev: c.rev, minNoticeH: c.minNoticeH, forms: c.forms === true, test: c.test !== false,
       doctors: Array.isArray(c.doctors) ? c.doctors.map((id) => String(id).toLowerCase()) : null,   // null = бүгд
@@ -161,7 +165,7 @@ export function createConsult(h) {
     if (on === was) return;                    // жагсаалт дахин ачаалагдсан: бичиж буй талбарыг хөдөлгөхгүй (фокус алдагдана)
     if (on) {
       el.phone.closest('.field').after(mailField);
-      form.querySelector('.form__foot').before(terms);
+      el.alert.before(terms);                  // алдааны мэдэгдэл товчныхоо дээр хэвээр: өндөр нөхцөлийн цаана дэлгэцээс гарахгүй
     } else {
       mailField.remove(); terms.remove();
       el.lastName.setCustomValidity('');       // үлдээвэл бусад үйлчилгээний захиалгыг хориглоно
@@ -241,21 +245,22 @@ export function createConsult(h) {
     clearTimeout(timer);
     run += 1;
     visit = v;
-    view = null; draft = null; draftNote = ''; saving = false; watchFrom = 0;
+    view = null; draft = null; draftNote = ''; saving = false; watchFrom = 0; heardAt = 0;
   }
   /**
    * UB Beauty-д үүссэн захиалгыг манай серверт бүртгэнэ.
    * @param who илгээх агшны { phone, ...person() }
-   * @param rev үйлчлүүлэгчийн уншиж зөвшөөрсөн нөхцөлийн хувилбар
+   * @param {{ rev: string, notices: object }} seen үйлчлүүлэгчийн уншиж зөвшөөрсөн нөхцөл: төлбөрийн дэлгэцэд ч ЭНЭ нь гарна
    * @returns {Promise<'ok'|'gone'|'left'>} 'ok' биш бол booking.js QR ХАРУУЛАХГҮЙ (цаг нь хугацаагаараа чөлөөлөгдөнө)
    */
-  async function register(b, who, rev) {
-    const body = { action: 'start', key: h.key, id: b.id, ...who, agree: true, rev };
+  async function register(b, who, seen) {
+    const body = { action: 'start', key: h.key, id: b.id, ...who, agree: true, rev: seen.rev };
+    let notices = noticesOf(seen.notices) || cfg.notices;
     for (;;) {
       const r = await start(body);
       if (r.token) {
         problem = '';
-        track({ id: b.id, token: r.token, email: who.email, notices: cfg.notices });
+        track({ id: b.id, token: r.token, email: who.email, notices });
         return 'ok';
       }
       if (r.error === 'gone') return 'gone';
@@ -266,6 +271,7 @@ export function createConsult(h) {
       if (r.error === 'reload' && !changed) {
         again = await ask(`<strong>Нөхцөл шинэчлэгдсэн байна. Уншаад үргэлжлүүлнэ үү.</strong><ul class="ub__notices ub__next">${noticesHtml(cfg.notices)}</ul>`, 'Уншлаа, зөвшөөрч байна');
         body.rev = cfg.rev;                              // сая харуулж, зөвшөөрүүлсэн бичвэр
+        notices = cfg.notices;
       } else if (TEMPORARY.has(r.error) || changed === 'down') {
         again = await ask('<strong>Захиалгыг бүртгэж чадсангүй.</strong><p>Төлбөр төлөгдөөгүй, цаг тань түр хадгалагдаж байна. Интернэт холболтоо шалгаад «Дахин оролдох» дарна уу.</p>', 'Дахин оролдох');
       } else if (r.error === 'no_doctor') {
@@ -286,9 +292,9 @@ export function createConsult(h) {
   const saved = () => (visit ? { token: visit.token, email: visit.email, notices: visit.notices } : null);
   /** Хуудас дахин ачаалагдсаны дараа (booking.js resumePayment) */
   function resume(id, s) {
-    const n = s && s.notices;
-    if (!s || typeof s.token !== 'string' || !cleanEmail(s.email) || !n || typeof n.refund !== 'string' || typeof n.reschedule !== 'string') return;
-    track({ id, token: s.token, email: cleanEmail(s.email), notices: { refund: n.refund, reschedule: n.reschedule } });
+    const notices = noticesOf(s && s.notices);
+    if (!notices || typeof s.token !== 'string' || !cleanEmail(s.email)) return;
+    track({ id, token: s.token, email: cleanEmail(s.email), notices });
   }
   /**
    * Дэлгэцийн манай хэсэг: дээр нь байдал (өөрчлөгдөхөд дэлгэц уншигч хэлнэ), доор нь хаяг засах товч / талбар. Тусдаа байгаа тул
@@ -299,6 +305,7 @@ export function createConsult(h) {
   const payHtml = () => `<ul class="ub__notices">${noticesHtml(visit.notices)}</ul>${visitHtml('pay')}`;
   function doneHtml(b, when, receipt) {
     waiting = b.status === 'pending_confirmation';
+    drawnFor = `${Date.parse(b.start)} ${(b.doctor && b.doctor.name) || ''}`;
     const paid = Boolean(b.payment && b.payment.status === 'paid');
     return `<strong>${waiting ? 'Хүсэлтийг хүлээн авлаа.' : `${paid ? 'Төлбөр төлөгдөж, таны' : 'Таны'} онлайн үзлэг ${when}-д баталгаажлаа.`}</strong>
       ${visitHtml('done')}
@@ -438,6 +445,8 @@ export function createConsult(h) {
           const r = await call({ action: 'status', id: cur.id, token: cur.token });
           if (mine !== run) return;
           view = r.visit;
+          heardAt = Date.now();
+          if (view.state === 'cancelled' || `${view.startMs} ${view.doctor}` !== drawnFor) h.recheck();   // гарчиг, цаг, эмчийг booking.js зурдаг
         } catch (_) { /* түр алдаа — урилга серверээс ямар ч байсан явна, дараагийн асуултаар шинэчлэгдэнэ */ }
         if (mine !== run) return;
         paint();
@@ -449,9 +458,11 @@ export function createConsult(h) {
     tick();
   }
 
-  // Далд байсан таб (үйлчлүүлэгч шуудангаа шалгаад, асуумжаа бөглөөд буцаж ирсэн): хуучирсан байдлыг үлдээхгүй
+  // Далд байсан таб (үйлчлүүлэгч шуудангаа шалгаад, асуумжаа бөглөөд буцаж ирсэн): хуучирсан байдлыг үлдээхгүй. Урилга нь очсон ч удсан бол
+  // дахин асууна: энэ хооронд эмнэлэг хаягийг зассан, Meet холбоос нь солигдсон байж болно
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden' && visit && (!settled() || toFill()) && spot() && spot().dataset.csVisit === 'done') watch();
+    if (document.visibilityState === 'hidden' || !visit || !spot() || spot().dataset.csVisit !== 'done') return;
+    if (!settled() || toFill() || Date.now() - heardAt > STALE_MS) watch();
   });
 
   /** Шинэ захиалга эхлэх: өмнөх захиалгыг мартаж, чагтыг арилгана (зөвшөөрөл захиалга бүрд тусдаа) */
@@ -494,6 +505,6 @@ export function createConsult(h) {
 
   return {
     open, mount, select, slotOk, doctorOk, check, confirmEmail, person, emailRefused, register, owns, saved, resume, payHtml, doneHtml, paint, watch, leave, ready,
-    use, on: () => on, agreed: () => agree.checked, rev: () => cfg.rev, shut: () => problem === 'closed',
+    use, on: () => on, agreed: () => agree.checked, seen: () => ({ rev: cfg.rev, notices: cfg.notices }), shut: () => problem === 'closed',
   };
 }

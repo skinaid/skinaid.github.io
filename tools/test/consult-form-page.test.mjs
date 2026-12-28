@@ -528,11 +528,16 @@ test('мэнгээр хандсан хүн «Цус гарна», «Тархаж
   const boxes = () => p.$$('.qs .alerts').map((x) => [x.closest('[data-q]').dataset.q, x.previousElementSibling.querySelector('input').value, x.dataset.key]);
   p.tick('signs', 'none'); p.tick('symptoms', 'bleed'); p.tick('trend', 'worse');
   assert.deepEqual(boxes(), [], 'зовиур нь мэнгэ биш');
+  // Дээрх асуултын хариултаа өөрчлөхөд доорх асуултад гарсан анхааруулга руу хуудас үсрэхгүй: хариулж байсан газраа үлдэнэ
+  p.scrolled = null;
   p.tick('complaint', 'mole');
-  assert.deepEqual(boxes(), [['symptoms', 'bleed', 'mole']]);
+  assert.deepEqual([boxes(), p.scrolled], [[['symptoms', 'bleed', 'mole']], null]);
   assert.match(p.text('.qs .alerts'), /эмнэлэгт биечлэн үзүүлэх нь зүйтэй.*7600-0505/);
   p.tick('symptoms', 'bleed'); p.tick('symptoms', 'itch');
-  assert.deepEqual(boxes(), [['trend', 'worse', 'mole']]);
+  assert.deepEqual([boxes(), p.scrolled], [[['trend', 'worse', 'mole']], null]);
+  p.tick('trend', 'worse'); p.tick('trend', 'same'); p.tick('symptoms', 'bleed');
+  assert.equal(p.scrolled, p.$('[data-q=symptoms] .alerts'), 'хариулсан асуултад нь гарсан бол харагдуулна');
+  p.tick('symptoms', 'bleed'); p.tick('trend', 'worse');
   p.tick('signs', 'mole');
   assert.deepEqual(boxes(), [['signs', 'mole', 'mole']]);
   p.tick('signs', 'none'); p.tick('complaint', 'pigment');

@@ -59,14 +59,14 @@ async function fill(e, id, answers = {}) {
  * @param {{ rows?: number, hash?: string }} [o] rows = нэвтрэхэд харагдах үзлэг · hash = нээсэн цэс
  */
 async function admin(t, e, { rows = 2, hash = '#/consult' } = {}) {
-  const p = { calls: [], errors: [], hold: null, outs: 0, popup: null, every: [] };
+  const p = { calls: [], errors: [], hold: null, outs: 0, popup: null, every: [], skew: 0 };          // skew = компьютерийн цагийн зөрүү
   const vc = new VirtualConsole();
   vc.on('jsdomError', (x) => { const m = String(x?.detail?.message ?? x?.message ?? x); if (!/not implemented/i.test(m)) p.errors.push(m); });
   const dom = new JSDOM(HTML, { url: `https://www.skinaid.mn/admin/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
   t.after(() => { dom.window.close(); assert.deepEqual(p.errors, []); });
   const w = dom.window;
   const d = w.document;
-  w.Date.now = () => e.clock.t;
+  w.Date.now = () => e.clock.t + p.skew;
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   w.scrollTo = () => {};
   w.HTMLElement.prototype.scrollIntoView = () => {};
@@ -229,6 +229,38 @@ test('«Дахин ачаалах»: нээлттэй дэлгэрэнгүй м�
   assert.equal(p.$$('#csVisits .cs-visit').length, 4);
 });
 
+test('жагсаалт шинэчлэгдсэн ч дэлгэрэнгүй нь уншигдаагүй: хуучин дэлгэрэнгүйг (Meet холбоос, төлөв) үлдээхгүй, дахин уншуулна; бичиж буй хаяг үлдэнэ', async (t) => {
+  const e = await world();
+  const p = await admin(t, e);
+  await p.open(1);
+  assert.match(p.fact('Google Meet'), /meet\.google\.com|нэгдэх|нээх/i);
+  e.fub.set(bid(1), { status: 'cancelled', pay: 'refunded' });
+  await e.pass(20 * MIN);
+  let down = true;
+  p.hold = (b) => (b.action === 'visit' && down ? new TypeError('offline') : null);
+  await p.click('#csReload');
+  assert.equal(p.badges(1)[0], 'Цуцлагдсан');
+  assert.ok(!/meet\.google\.com|Google Meet|илгээсэн/.test(p.text('#csVisitDetail')), p.text('#csVisitDetail'));
+  assert.match(p.text('#csVisitDetail'), /Дахин оролдох$/);
+  // Дараагийн уншилтаар өөрөө сэргэнэ
+  down = false;
+  await p.click('#csReload');
+  assert.match(p.fact('Төлбөр'), /Буцаасан/);
+  // …эсвэл товчоор
+  down = true;
+  await p.click('#csReload');
+  down = false;
+  await p.act('open-again');
+  assert.match(p.fact('Төлбөр'), /Буцаасан/);
+  // Хаяг бичиж байсан: бичсэн нь алга болохгүй
+  await p.open(2);
+  await p.act('email');
+  p.type('#cs-visit-email', 'hagas@bichsen');
+  down = true;
+  await p.click('#csReload');
+  assert.equal(p.$('#cs-visit-email').value, 'hagas@bichsen');
+});
+
 test('бичээд хадгалаагүй и-мэйлийг чимээгүй хаяхгүй; «Болих», «өөрчлөгдөөгүй» үед фокус товч дээрээ үлдэж, мэдэгдэнэ', async (t) => {
   const e = await world();
   const p = await admin(t, e);
@@ -339,17 +371,27 @@ test('«Нээлттэй» болгох: дутууг нь тэр дор нь х
   assert.deepEqual([p.dialog(), p.text('#csSetStatus'), p.$(`#cs-doc-${DOC2.id}`).value], ['', 'Хадгалагдлаа.', DOC2_MAIL]);
   await pick('on');
   assert.match(p.text('#csModeNote'), /^Холболт бүрэн\./);
+  // Хуудас хагас цаг нээлттэй: шалгагч ажиллаж байгаа тул «ажиллахгүй байна» гэхгүй (насыг нь уншсан мөчөөр тооцно)
+  e.clock.t += 30 * MIN;
+  p.type('#cs-notice-h', '3');
+  assert.match(p.text('#csModeNote'), /^Холболт бүрэн\./);
+  assert.match(p.text('#csReady'), /Автомат шалгагч \(ажиллаж байна/);
+  await e.sweep();
   const saves = p.count('settings-save');
   await p.submit('#csSettingsForm');
   await p.answer('cancel');
   assert.deepEqual([await mode(), p.count('settings-save') - saves, p.$('input[name="cs-mode"]:checked').value], ['test', 0, 'on'], '«Болих»: юу ч хадгалахгүй, сонгосон нь хэвээр');
-  // Асууж байх хооронд тохиргоо дахин уншигдсан: хуучин маягтыг хадгалахгүй
+  // Асууж байх хооронд тохиргоо дахин уншигдсан: хуучин маягтыг хадгалахгүй. Компьютерийн цаг хоёр цаг түрүүлсэн ч шалгагч «ажиллаж байна»
   await p.submit('#csSettingsForm');
+  p.skew = 2 * HOUR;
   p.$('#csSetRetry').click();
   await flush();
   await p.answer('ok');
   assert.deepEqual([await mode(), p.count('settings-save') - saves], ['test', 0]);
+  assert.match(p.text('#csReady'), /Автомат шалгагч \(ажиллаж байна/);
   await pick('on');
+  assert.match(p.text('#csModeNote'), /^Холболт бүрэн\./);
+  p.skew = 0;
   await p.submit('#csSettingsForm');
   await p.answer('ok');
   assert.match(p.text('#csNow'), /НЭЭЛТТЭЙ\.$/);
@@ -694,6 +736,13 @@ test('нээлттэй атлаа Google тасарсан: сайт захиал
   await e.pass(30 * MIN);
   await p.click('#csReload');
   assert.deepEqual([p.sum(), p.$('#csBar').classList.contains('is-err'), p.meta()], [[0, 'Шийдэх'], false, `Шийдэх зүйл алга. Шинэчилсэн ${p.meta().slice(-6)}`]);
+  // Дахин тасарсан, энэ удаа холболтын дэлгэрэнгүй нь уншигдсангүй: зогссоныг дээд мөр хэлсэн хэвээр, дахин оролдох товчтой
+  e.g.revokeAll('sales.skinaid@gmail.com');
+  await e.pass(2 * HOUR);
+  p.hold = (b) => (b.action === 'state' ? new TypeError('offline') : null);
+  await p.beat();
+  assert.match(p.text('#csBar'), /^Сайт онлайн үзлэгийн захиалгыг ТҮР ЗОГСООСОН/);
+  assert.deepEqual([p.$('#csBar').classList.contains('is-err'), p.sum(), p.$('#csLoad').hidden], [true, [1, 'Шийдэх (1)'], false]);
 });
 
 test('тохиргоо хадгалсны хариу алдагдсан: «хадгалагдсан эсэх тодорхойгүй» гэж хэлнэ, дахин дарахад «өөр хүн» гэж буруутгахгүй', async (t) => {

@@ -4,6 +4,7 @@
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   decide, eventId, isOver, KEEP_CLOSED_MS, KEEP_UNPAID_MS, KEEP_UNSURE_MS, KEEP_VISIT_MS, LEASE_MS, planInvite, purgeAt, readConsult, retryDelay, schedule, SETTLE_MS, wantedInvite,
 } from '../../api/_lib/consult/flow.js';
@@ -285,6 +286,25 @@ test('ресепшн UB Beauty-д цагийг шилжүүлсэн: урилг�
   assert.deepEqual([v.startMs, v.invite.state, v.invite.meet], [moved, 'sent', meet]);
   await e.pass(2 * HOUR);
   assert.equal(e.g.invitations.filter((x) => x.kind === 'update').length, 1, 'нэг өөрчлөлтөд нэг мэдэгдэл');
+});
+
+test('цаг зөөсний дараа зэрэг ирсэн хоёр асуулт (хоёр таб): UB Beauty-ээс уншсан нь бичнэ; уншаагүй нь түрүүлж хуваарь бичээд өөрчлөлтийг дарахгүй', async () => {
+  const e = await consultEnv();
+  const token = await e.register(ID);
+  e.fub.pay(ID);
+  e.clock.t += 5_000;
+  await e.status(ID, token);
+  assert.equal(e.doc(ID).inv.state, 'sent');
+  for (const [n, wait] of [[1, HOUR], [2, 5 * HOUR]]) {      // дараагийн шалгалтын хугацаа нь аль хэдийн болсон үе
+    e.clock.t += wait;
+    const moved = VISIT_AT + n * DAY;
+    e.fub.set(ID, { startMs: moved, endMs: moved + 20 * MIN });
+    const reads = e.fub.calls.length;
+    await Promise.all([e.status(ID, token), e.status(ID, token)]);
+    assert.equal(e.fub.calls.length, reads + 1, 'нэг л удаа уншина');
+    assert.deepEqual([e.doc(ID).startMs, e.live()[0].start.dateTime], [moved, new Date(moved).toISOString()]);
+    assert.equal(e.g.invitations.filter((x) => x.kind === 'update').length, n);
+  }
 });
 
 test('cron минутынхаа дотор хэдэн ч секундэд эхэлдэг: цаг шилжсэнийг гурав дахь ажиллагаа (15 минут) мэднэ, ээлж алгасахгүй', async () => {
@@ -1025,6 +1045,44 @@ test('жинхэнэ холболт: UB Beauty-ийн түлхүүр эсвэл 
     return (await rt.runner.erase(ID, 'all')).settings.forms;
   };
   assert.deepEqual([await inRunner({ ...all, ...store }), await inRunner({ ...all, ...store, CONSULT_TOKEN_KEY: '' }), await inRunner(all)], [true, false, false]);
+});
+
+test('жинхэнэ холболт: оролтын файл, wiring.js логик бүрийн шаарддаг хамаарлыг БҮГДИЙГ өгдөг (тест хуурамч орчинд ажилладаг тул мартсан нь сайтад гарч байж л мэдэгдэнэ)', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  /** Логикийн заавал хэрэглэдэг хамаарлууд: орлох утгатай (`??`, `=`) нь орохгүй */
+  const needs = (src, name) => {
+    const body = src.slice(src.indexOf(`export function ${name}(`));
+    const names = (list) => list.split(',').map((x) => x.trim()).filter((x) => x && !x.includes('=')).map((x) => x.split(':')[0].trim());
+    const inline = /^export function \w+\(\{([^}]*)\}\)/.exec(body);
+    return new Set([...(inline ? names(inline[1]) : []), ...[...body.matchAll(/const \{([^}]*)\} = deps;/g)].flatMap((m) => names(m[1])),
+      ...[...body.matchAll(/\bdeps\.(\w+)\b(?!\s*\?\?)/g)].map((m) => m[1]).filter((x) => x !== 'fetchImpl')]);
+  };
+  /** `name({ … })` дуудлагын хамаарлууд, жинхэнэ утгаар нь */
+  const given = (src, name, scope) => {
+    const from = src.indexOf(`${name}({`) + name.length;
+    let depth = 0;
+    let to = from;
+    do { depth += '({['.includes(src[to]) ? 1 : ')}]'.includes(src[to]) ? -1 : 0; to += 1; } while (depth);
+    return new Function('scope', `with (scope) return (${src.slice(from + 1, to - 1)});`)(scope);
+  };
+  const env = { FIREBASE_SERVICE_ACCOUNT: '{"client_email":"a"}', CONSULT_TOKEN_KEY: TOKEN_KEY, UBBEAUTY_SECRET_KEY: UB_KEY, CRON_SECRET };
+  const check = (file, src, scope) => {
+    const calls = [...src.matchAll(/^import \{ (create\w+) \} from '(\.[^']+)';$/gm)].filter(([, name, path]) => /consult\/|^\.\//.test(path) && src.includes(`${name}({`));
+    for (const [, name, path] of calls) {
+      const has = given(src, name, scope);
+      for (const key of needs(read(new URL(path, `file:///${file}`).pathname.slice(1)), name)) assert.notEqual(has[key], undefined, `${file}: ${name}({ ${key} })`);
+    }
+    return calls.length;
+  };
+  const rt = createConsultRuntime(env);
+  const files = { 'api/consult.js': 1, 'api/consult-form.js': 1, 'api/consult-doctor.js': 1, 'api/consult-admin.js': 2, 'api/consult-google.js': 1, 'api/cron/consult.js': 1 };
+  for (const [file, n] of Object.entries(files)) assert.equal(check(file, read(file), { rt, visits: {}, createConsultRuntime: () => rt, consultStatus: () => ({}) }), n, file);
+  // Шалгагчийн нэмэлт ажлууд заавал биш хамаарал тул дээрхэд баригдахгүй: мартвал бүртгэлгүй үзлэг, ажилтны захидал чимээгүй зогсоно
+  assert.equal(given(read('api/cron/consult.js'), 'createConsultCron', { rt }).jobs, rt.jobs);
+  assert.deepEqual(Object.entries(rt.jobs).map(([k, v]) => [k, typeof v]), [['unlinked', 'function'], ['alerts', 'function']]);
+  // wiring.js дотор: түрүүлж үүсгэснийг нь дараагийнх нь авна → нэр бүр байгаа эсэх
+  const any = new Proxy(function f() {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 'x' : any), apply: () => any });
+  assert.equal(check('api/_lib/consult/wiring.js', read('api/_lib/consult/wiring.js'), new Proxy({}, { has: (_, k) => typeof k === 'string', get: (_, k) => (k === Symbol.unscopables ? undefined : any) })), 10);
 });
 
 // ── Цэвэр дүрэм ─────────────────────────────────────────────────────────────
