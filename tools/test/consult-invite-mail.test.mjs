@@ -215,3 +215,19 @@ test('эзэмшигчийн сонголт (2026-12-28): суурь нь цаг
   assert.ok(palette.length > 30);
   for (let i = 0; i < palette.length; i += 3) assert.ok(palette[i] <= palette[i + 2], `логоны шаргал өнгө: ${palette.subarray(i, i + 3).toString('hex')}`);
 });
+
+test('эзэмшигчийн сонголт (2026-12-28): толгой, хөлд утасны дугаар байхгүй — зөвхөн «Орж чадахгүй бол» ба цаг өөрчлөх, эмчийн зааврын мөрөнд', () => {
+  for (const m of [customer(), doctor(), customer({ kind: 'moved', was: START - 60 * MIN }), customer({ test: true })]) {
+    const { d } = read(m);
+    const rows = [...d.querySelectorAll('td.px')].map((x) => flat(x.textContent));
+    const head = rows.find((x) => x.includes(flat(d.querySelector('h1').textContent)));
+    const foot = rows.at(-1);
+    assert.ok(!head.includes(CLINIC_PHONE), head);
+    assert.ok(foot.startsWith('SkinAid арьсны эмнэлэг') && foot.includes('www.skinaid.mn') && !foot.includes(CLINIC_PHONE), foot);
+    assert.equal(d.querySelectorAll('a[href^="tel:"]').length, 1);
+    assert.equal(m.html.split(CLINIC_PHONE).length - 1, 2);
+    assert.equal(m.text.split(CLINIC_PHONE).length - 1, 2);
+    assert.ok(m.text.includes(`Орж чадахгүй бол: ${CLINIC_PHONE}`));
+    assert.ok(m.text.split('\n').includes('SkinAid арьсны эмнэлэг · www.skinaid.mn'));
+  }
+});

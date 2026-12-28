@@ -4,12 +4,13 @@
  * үүрэгтэй хэвээр (texts.js inviteDescription), уншихад зориулсан урилга нь энэ.
  *
  * Загвар = эзэмшигчийн сонгосон «зураггүй» хувилбар (2026-12-27): дээр нь лого, нимгэн зураас, гарчиг, цаг том тоогоор. 2026-12-28:
- * том дэлгэцэнд ӨРГӨН (1080 цэг хүртэл), суурь нь ЦАГААН — шаргал өнгө хэрэглэхгүй. Дүрэм:
+ * том дэлгэцэнд ӨРГӨН (1080 цэг хүртэл), суурь нь ЦАГААН — шаргал өнгө хэрэглэхгүй; толгой, хөлд нь утасны дугаар ТАВИХГҮЙ (дугаар зөвхөн
+ * «Орж чадахгүй бол», цаг өөрчлөх мөрөнд). Дүрэм:
  *   · Агуулгыг НЭГ удаа (`content`) бүрдүүлж, HTML ба энгийн текст хоёр хувилбарт ижил гаргана.
  *   · Утас эхэнд: мэдээ нь 390 цэгийн дэлгэцийн эхний нүүрэнд цаг, эмч, «нэгдэх» товчтойгоо багтана; том дэлгэцийн хэмжээ нь STYLE-д.
  *   · Хүснэгт + inline style, гадны фонт, зураг, скриптгүй (Gmail, Outlook бусдыг нь хасдаг). Лого захидлынхаа дотор явна (mail-logo.js).
  *   · Өнгөний ялгарал ≥ 4.5 (WCAG AA), дарах зүйлс ≥ 44 цэг өндөр.
- *   · Өвчин, зовиурын мэдээлэл, утасны дугаар ХЭЗЭЭ Ч орохгүй. Гаднаас ирсэн утга бүр `esc`-ээр орно.
+ *   · Өвчин, зовиурын мэдээлэл, үйлчлүүлэгчийн утасны дугаар ХЭЗЭЭ Ч орохгүй. Гаднаас ирсэн утга бүр `esc`-ээр орно.
  * Эмнэлгийн агуулгатай мөр (яаралтай шинж тэмдэг) нь ТӨСӨЛ — эмч хянаж батална.
  */
 import { MAIL_LOGO } from './mail-logo.js';
@@ -126,7 +127,7 @@ function toText(m) {
     ...(m.form ? [m.form.title, m.form.text, m.form.link, ''] : []),
     m.how.title, ...m.how.steps.map((s, i) => `${i + 1}. ${s}`), m.calendar, '',
     ...m.care.flatMap((c) => [c.title, ...c.lines.map((l) => `• ${l}`), '']),
-    `${CONSULT_SENDER_NAME} · ${CLINIC_PHONE} · ${CLINIC_SITE}`,
+    `${CONSULT_SENDER_NAME} · ${CLINIC_SITE}`,
     m.foot,
   ].join('\n');
 }
@@ -173,18 +174,15 @@ const STYLE = [
   '@media (min-width:600px){.px{padding-left:40px !important;padding-right:40px !important}.out{padding:26px 16px 36px !important}.h1{font-size:34px !important;letter-spacing:-.8px !important}.time{font-size:72px !important;letter-spacing:-3px !important;margin-right:24px !important}.day{font-size:21px !important}}',
   '@media (min-width:800px){.px{padding-left:56px !important;padding-right:56px !important}.h2{font-size:19px !important;line-height:1.3 !important}.hello{font-size:19px !important}.time{font-size:68px !important;margin-right:20px !important}.day{font-size:20px !important}.tap{padding:5px 0 !important}.air{padding-top:30px !important;padding-bottom:28px !important}'
     + `.l{float:left !important;${COLUMN}}.r{float:right !important;${COLUMN}}}`,
-  // Нарийн самбарт лого, утас хоёр нэг мөрөнд багтах ёстой тул томруулах нь хамгийн өргөн цонхонд л
+  // Лого, гарчгийг хамгийн өргөн цонхонд л томруулна: түүнээс нарийн цонхонд захидлын самбар нь утас шиг нарийн байж болно
   '@media (min-width:1200px){.logo{width:181px !important;height:50px !important}.h1{font-size:38px !important}}',
 ].join('');
 
 function toHtml(m) {
   const mark = m.mark ? row(`<p style="margin:0;font-size:14px;line-height:1.45;font-weight:700;color:${C.ink}">${prose(m.mark)}</p>`, { bg: C.mark, pad: '12px 22px', style: 'border-radius:14px 14px 0 0;' }) : '';
-  const phone = (style, cls = '') => `<a href="${TEL}"${cls} style="text-decoration:none;white-space:nowrap;${style}">${CLINIC_PHONE}</a>`;
 
-  const head = row(`<table ${TABLE}><tr>
-<td valign="middle" style="padding:0 0 13px;font-size:20px;line-height:42px;font-weight:700;letter-spacing:1px;color:${C.brand}"><img class="logo" src="cid:${MAIL_LOGO.cid}" width="${MAIL_LOGO.width}" height="${MAIL_LOGO.height}" alt="${MAIL_LOGO.alt}" style="display:block;width:${MAIL_LOGO.width}px;height:${MAIL_LOGO.height}px;border:0"></td>
-<td valign="middle" align="right" style="padding:0 0 13px;font-size:15px;line-height:20px;font-weight:700">${phone(`display:inline-block;padding:12px 0 12px 14px;color:${C.ink}`)}</td>
-</tr><tr><td colspan="2" style="border-top:1px solid ${C.brand};border-bottom:1px solid ${C.brand};padding:13px 0 15px"><h1 class="h1" style="margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.6px;color:${C.ink}">${esc(m.title)}</h1></td></tr></table>`,
+  const head = row(`<table ${TABLE}><tr><td style="padding:0 0 13px;font-size:20px;line-height:42px;font-weight:700;letter-spacing:1px;color:${C.brand}"><img class="logo" src="cid:${MAIL_LOGO.cid}" width="${MAIL_LOGO.width}" height="${MAIL_LOGO.height}" alt="${MAIL_LOGO.alt}" style="display:block;width:${MAIL_LOGO.width}px;height:${MAIL_LOGO.height}px;border:0"></td></tr>
+<tr><td style="border-top:1px solid ${C.brand};border-bottom:1px solid ${C.brand};padding:13px 0 15px"><h1 class="h1" style="margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.6px;color:${C.ink}">${esc(m.title)}</h1></td></tr></table>`,
   { pad: '20px 22px 0', style: m.mark ? '' : 'border-radius:14px 14px 0 0;' });
 
   const old = m.old ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:${C.muted}">Өмнөх цаг: <s style="text-decoration:line-through">${whole(m.old)}</s></p>` : '';
@@ -200,14 +198,14 @@ function toHtml(m) {
 <p style="margin:0;font-size:16px;line-height:1.5;color:${C.onBrand}">${lines(m.join)}</p>`,
   `${button(m.meet, 'Google Meet-ээр нэгдэх', { bg: '#ffffff', fg: C.deep })}
 <p style="margin:7px 0 0;${small}">Холбоос: <a href="${esc(m.meet)}" target="_blank" class="tap" style="${onBrand}">${esc(m.meet.replace(/^https:\/\//, ''))}</a></p>
-<p style="margin:0;${small}">Орж чадахгүй бол: ${phone(onBrand, ' class="tap"')}</p>`, '16px'), { bg: C.brand, pad: '24px 22px 14px', cls: ' air' });
+<p style="margin:0;${small}">Орж чадахгүй бол: <a href="${TEL}" class="tap" style="white-space:nowrap;${onBrand}">${CLINIC_PHONE}</a></p>`, '16px'), { bg: C.brand, pad: '24px 22px 14px', cls: ' air' });
 
   const form = m.form ? row(pair(`${h2(m.form.title)}${p(m.form.text, 'margin:0;')}`, button(m.form.link, m.form.button, { bg: C.card, fg: C.brand, line: C.brand }), '18px'), { pad: '28px 22px 30px', cls: ' air' }) : '';
   const how = `${h2(m.how.title)}<table ${TABLE}>${m.how.steps.map(step).join('')}<tr><td colspan="2" style="border-top:1px solid ${C.line};padding:12px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${prose(m.calendar)}</td></tr></table>`;
   const care = m.care.map((c, i) => `<h2 class="h2" style="margin:${i ? '20px' : '0'} 0 6px;font-size:16px;line-height:1.4;font-weight:700;color:${C.ink}">${prose(c.title)}</h2>${c.lines.map((l) => p(l, 'font-size:15px;margin-bottom:8px;').replace(/\b103\b/, `<b style="color:${C.ink}">103</b>`)).join('')}`).join('');
   const info = row(care ? pair(how, care, '30px') : how, { pad: '26px 22px 20px', style: form ? `border-top:1px solid ${C.line};` : '', cls: ' air' });
-  const foot = row(`<table ${TABLE}><tr><td style="font-size:15px;line-height:20px;font-weight:700">${phone(`display:inline-block;padding:12px 14px 12px 0;color:${C.brand}`)}</td><td align="right" style="font-size:15px;line-height:20px;font-weight:700"><a href="https://${CLINIC_SITE}/" target="_blank" style="display:inline-block;padding:12px 0 12px 14px;color:${C.brand};text-decoration:none">${CLINIC_SITE}</a></td></tr></table>
-<p style="margin:4px 0 0;font-size:13px;line-height:1.5;color:${C.muted}"><b style="color:${C.text}">${esc(CONSULT_SENDER_NAME)}.</b> ${prose(m.foot)}</p>`, { pad: '12px 22px 22px', style: `border-radius:0 0 14px 14px;border-top:1px solid ${C.line};` });
+  const foot = row(`<table ${TABLE}><tr><td style="padding:12px 0;font-size:14px;line-height:20px;font-weight:700;color:${C.text}">${esc(CONSULT_SENDER_NAME)}</td><td align="right" style="font-size:14px;line-height:20px;font-weight:700"><a href="https://${CLINIC_SITE}/" target="_blank" style="display:inline-block;padding:12px 0 12px 10px;white-space:nowrap;color:${C.brand};text-decoration:none">${CLINIC_SITE}</a></td></tr></table>
+<p style="margin:0;font-size:13px;line-height:1.5;color:${C.muted}">${prose(m.foot)}</p>`, { pad: '12px 22px 22px', style: `border-radius:0 0 14px 14px;border-top:1px solid ${C.line};` });
 
   return `<!DOCTYPE html>
 <html lang="mn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="format-detection" content="telephone=no,date=no,address=no,email=no"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(m.subject)}</title>
