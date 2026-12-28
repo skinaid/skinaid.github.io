@@ -482,12 +482,17 @@ test('зураг дахин хүсэх: захидал нь явсан эсэх�
   const submit = () => p.$('#olAskForm').dispatchEvent(new p.w.Event('submit', { bubbles: true, cancelable: true }));
   e.clock.t += MIN;
   const toGuest = (url, init) => url.includes('gmail') && Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8').includes('To: <bold@example.com>');
-  e.g.failNext.push({ match: toGuest, throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: toGuest, throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
   p.click('#olAskOpen');
   assert.match(p.text('#olAsk'), /Үйлчлүүлэгчид захидал очно\. Тайлбар нь захидалд биш, асуумжийн хуудсанд нь харагдана\. Нууц эрхтэн орчмын зургийг онлайнаар хүсэхгүй\./);
   submit();
   await p.until(() => p.on('#olAsked'));
   assert.equal(p.text('#olStatus'), 'Хүсэлтийг хадгаллаа. Захидлынх нь байдлыг зургийн дээр харна уу.');
+  assert.match(p.text('#olAsked'), /Үйлчлүүлэгч хараахан илгээгээгүй\. Захидал нь явж байна\.$/);
+  assert.equal(p.on('#olAskOpen'), false, 'хариу ирээгүй захидлыг шалгагч ганц удаа өөрөө давтана');
+  await e.pass(10 * MIN);
+  p.click('#olReload');
+  await p.until(() => /тодорхойгүй/.test(p.text('#olAsked')));
   assert.match(p.text('#olAsked'), /Үйлчлүүлэгч хараахан илгээгээгүй\. Захидал нь очсон эсэх тодорхойгүй: дахин хүсэж болно\.$/);
   assert.equal(p.on('#olAskOpen'), true);
   // Google татгалзсан: захидал нь дараагийн шалгалтаар явна

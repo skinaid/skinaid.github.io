@@ -57,6 +57,10 @@ const CONSULT_NOTICE = 'api/_lib/consult/notice-mail.js';
 const CONSULT_PARTS = 'api/_lib/consult/mail-parts.js';
 const CONSULT_LETTER = 'api/_lib/consult/invite-mail.js';
 const CONSULT_LIMIT = 'api/_lib/consult/limit.js';
+// …бүртгэлгүй орсон үзлэг, ажилтанд мэдэгдэх
+const CONSULT_UNLINKED = 'api/_lib/consult/unlinked.js';
+const CONSULT_ALERTS = 'api/_lib/consult/alerts.js';
+const CONSULT_STAFF = 'api/_lib/consult/staff-mail.js';
 const CONSULT_LOGO = 'api/_lib/consult/mail-logo.js';
 const CONSULT_MEET = 'api/_lib/consult/meet.js';
 const CONSULT_PUBLIC = 'api/_lib/consult/public-api.js';
@@ -152,6 +156,15 @@ test('архитектур: захиалгын (bookings) өгөгдөлд хү�
     if (f === UB_READER) continue;
     // …ба «Онлайн үзлэг»-ийн уншигч (ЗӨВХӨН `GET …/bookings/{id}`, `GET …/doctors` — доорх «онлайн үзлэг: UB Beauty» тест хязгаарлана)
     if (f === CONSULT_UB) continue;
+    // …ба «Онлайн үзлэг»-ийн сан: сайтаар орсон захиалгын хуулбарыг ЗӨВХӨН уншина, нэр, утасны талбарыг авахгүй
+    if (f === CONSULT_STORE) {
+      assert.deepEqual([...s.matchAll(/[^\n]*(?:\bBOOKINGS\b|['"`/]bookings['"`/])[^\n]*/g)].map((m) => m[0].trim()), [
+        "export const BOOKINGS = 'bookings';",
+        "collection: BOOKINGS, where: [['createdAt', '>', new Date(after)], ['createdAt', '<=', new Date(until)]], orderBy: [['createdAt', 'asc']], limit,",
+      ]);
+      assert.match(s, /fs\.query\(\{\s*collection: BOOKINGS,[^\n]*\n\s*select: \['source', 'ubId', 'service', 'createdAt'\],\s*\}\)/);
+      continue;
+    }
     assert.ok(!/['"`/]bookings['"`/]/.test(s), `${f}: bookings collection`);
   }
   // store.js-д psid (hash-гүй) талбар бичигдэхгүй
@@ -414,6 +427,7 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
     CONSULT_ADMIN_API, CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_CALLBACK, CONSULT_HTTP, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_TEXTS, CONSULT_WIRING,
     CONSULT_FLOW, CONSULT_LETTER, CONSULT_LOGO, CONSULT_MEET, CONSULT_PUBLIC, CONSULT_RUNNER, CONSULT_SETTINGS, CONSULT_STORE, CONSULT_SWEEP, CONSULT_TOKENS,
     CONSULT_UB, CONSULT_VISITS, CONSULT_FORMS, CONSULT_FORM_API, CONSULT_DOCTOR_API, CONSULT_REPLY, CONSULT_JPEG, CONSULT_PHOTOS, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_LIMIT,
+    CONSULT_UNLINKED, CONSULT_ALERTS, CONSULT_STAFF,
   ].sort());
   const entries = [CONSULT_ADMIN, CONSULT_GOOGLE, CONSULT_SITE, CONSULT_FORM, CONSULT_DOCTOR, CONSULT_CRON];
   const all = [...consult, ...entries];
@@ -425,16 +439,16 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.deepEqual(localImports(CONSULT_LOGO), []);
   for (const f of [CONSULT_REPLY, CONSULT_JPEG, CONSULT_LIMIT]) assert.deepEqual(localImports(f), [], f);
   assert.deepEqual(localImports(CONSULT_PARTS).sort(), [CONSULT_LOGO, CONSULT_TEXTS].sort());
-  for (const f of [CONSULT_LETTER, CONSULT_NOTICE]) assert.deepEqual(localImports(f).sort(), [CONSULT_PARTS, CONSULT_TEXTS].sort(), f);
+  for (const f of [CONSULT_LETTER, CONSULT_NOTICE, CONSULT_STAFF]) assert.deepEqual(localImports(f).sort(), [CONSULT_PARTS, CONSULT_TEXTS].sort(), f);
   assert.deepEqual(localImports(CONSULT_CALENDAR).sort(), [CONSULT_HTTP, CONSULT_TEXTS].sort());
   assert.deepEqual(localImports(CONSULT_MAILER).sort(), [CONSULT_HTTP, CONSULT_TEXTS, CONSULT_RULES].sort());
   assert.deepEqual(localImports(CONSULT_MEET), [CONSULT_HTTP]);
   assert.deepEqual(localImports(CONSULT_OAUTH).sort(), ['api/_lib/firestore.js', CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_TEXTS].sort());
   assert.deepEqual(localImports(CONSULT_CALLBACK), [CONSULT_OAUTH]);
-  assert.deepEqual(localImports(CONSULT_ADMIN_API).sort(), ['api/_lib/admin-auth.js', 'api/_lib/firestore.js', CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_LETTER, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_VISITS].sort());
+  assert.deepEqual(localImports(CONSULT_ADMIN_API).sort(), ['api/_lib/admin-auth.js', 'api/_lib/firestore.js', CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_LETTER, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_SETTINGS, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_VISITS].sort());
   // Захиалгын хэсэг. Дүрэм (flow, settings, tokens, texts) = цэвэр: сан, сүлжээнд хүрэхгүй; санд ЗӨВХӨН store.js; UB Beauty-д ЗӨВХӨН
   // ub-consult.js; гүйцэтгэгч (runner) бүгдийг deps-ээр авна — сан, UB Beauty, Google-ийн холболтыг өөрөө импортлохгүй
-  assert.deepEqual(localImports(CONSULT_SETTINGS).sort(), [CONSULT_RULES, CONSULT_CRYPTO, CONSULT_TEXTS].sort());
+  assert.deepEqual(localImports(CONSULT_SETTINGS).sort(), ['api/_lib/admin-auth.js', CONSULT_RULES, CONSULT_CRYPTO, CONSULT_TEXTS].sort());
   assert.deepEqual(localImports(CONSULT_TOKENS), [CONSULT_CRYPTO]);
   assert.deepEqual(localImports(CONSULT_FLOW).sort(), [CONSULT_RULES, CONSULT_CRYPTO, CONSULT_FORMS, CONSULT_SETTINGS].sort());
   assert.deepEqual(localImports(CONSULT_FORMS), [CONSULT_SCHEMA]);
@@ -448,12 +462,15 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.deepEqual(localImports(CONSULT_FORM_API).sort(), [CONSULT_SCHEMA, CONSULT_CRYPTO, CONSULT_FORMS, CONSULT_REPLY, CONSULT_JPEG, CONSULT_TOKENS, CONSULT_UB].sort());
   assert.deepEqual(localImports(CONSULT_DOCTOR_API).sort(), ['api/_lib/admin-auth.js', CONSULT_FLOW, CONSULT_FORMS, CONSULT_REPLY, CONSULT_SETTINGS, CONSULT_UB].sort());
   assert.deepEqual(localImports(CONSULT_SWEEP).sort(), [CONSULT_CRYPTO, CONSULT_HTTP].sort());
+  // Шалгагчийн нэмэлт ажлууд: сан, UB Beauty, захидлын холболтыг deps-ээр
+  assert.deepEqual(localImports(CONSULT_UNLINKED).sort(), [CONSULT_RULES, CONSULT_UB].sort());
+  assert.deepEqual(localImports(CONSULT_ALERTS).sort(), [CONSULT_FLOW, CONSULT_HTTP, CONSULT_STAFF].sort());
   // Сангийн бичилт (setWrite / deleteWrite, fs.commit) энэ хавтаст ЗӨВХӨН: үзлэг → store.js, холболт → google-oauth.js, туршилтын бүртгэл → admin-api.js
   for (const f of all) if (![CONSULT_STORE, CONSULT_OAUTH, CONSULT_ADMIN_API].includes(f)) assert.ok(!/setWrite|deleteWrite|\.commit\(/.test(src[f]), `${f}: санд шууд бичиж байна`);
   // Жинхэнэ холболт (env, серверийн эрх) ЗӨВХӨН wiring.js-д; түүнийг зургаан entry л импортолно; entry-г хэн ч импортлохгүй
   assert.deepEqual(localImports(CONSULT_WIRING).sort(), [
     'api/_lib/config.js', 'api/_lib/firestore.js', 'api/_lib/gcp-auth.js', CONSULT_CALENDAR, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_TEXTS, CONSULT_MEET, CONSULT_PHOTOS, CONSULT_RUNNER,
-    CONSULT_STORE, CONSULT_TOKENS, CONSULT_UB,
+    CONSULT_STORE, CONSULT_TOKENS, CONSULT_UB, CONSULT_UNLINKED, CONSULT_ALERTS,
   ].sort());
   assert.deepEqual(importers(CONSULT_WIRING).sort(), [...entries].sort());
   assert.deepEqual(localImports(CONSULT_ADMIN).sort(), ['api/_lib/config.js', CONSULT_ADMIN_API, CONSULT_VISITS, CONSULT_WIRING].sort());
@@ -470,7 +487,7 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.deepEqual(importers(CONSULT_DOCTOR_API), [CONSULT_DOCTOR]);
   assert.deepEqual(importers(CONSULT_SWEEP), [CONSULT_CRON]);
   assert.deepEqual(importers(CONSULT_VISITS).sort(), [CONSULT_ADMIN, CONSULT_ADMIN_API].sort());
-  for (const f of [CONSULT_RUNNER, CONSULT_PHOTOS]) assert.deepEqual(importers(f), [CONSULT_WIRING], f);
+  for (const f of [CONSULT_RUNNER, CONSULT_PHOTOS, CONSULT_UNLINKED, CONSULT_ALERTS]) assert.deepEqual(importers(f), [CONSULT_WIRING], f);
   // api/-ийн бусад хэсэг (Messenger, захиалга, видео, cron) онлайн үзлэгийн кодыг импортлохгүй — тусдаа зам
   for (const f of API) if (!all.includes(f)) assert.ok(!localImports(f).some((i) => i.startsWith(CONSULT_DIR)), `${f}: consult/-ийг импортолж байна`);
   // …мөн онлайн үзлэг Messenger-ийн илгээх зам, хүлээн авагч, AI, чатын болон admin-ийн UB Beauty-ийн клиент, видеоны санд хүрэхгүй
@@ -531,7 +548,7 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.ok(at(/id\.email !== sender/) < at(/enc: seal\(/), 'хаягийг шалгасны ДАРАА л хадгална');
   assert.ok(at(/REQUIRED_SCOPES\.every\(/) < at(/enc: seal\(/));
   // Нууц утга (token, код, state, түлхүүр) лог, алдааны мессежид орохгүй: энэ хавтаст log() дуудлага бүр тогтмол угтвар + код
-  const LOGGERS = [CONSULT_ADMIN_API, CONSULT_CALLBACK, CONSULT_PUBLIC, CONSULT_FORM_API, CONSULT_DOCTOR_API, CONSULT_RUNNER, CONSULT_SWEEP];
+  const LOGGERS = [CONSULT_ADMIN_API, CONSULT_CALLBACK, CONSULT_PUBLIC, CONSULT_FORM_API, CONSULT_DOCTOR_API, CONSULT_RUNNER, CONSULT_SWEEP, CONSULT_ALERTS];
   for (const f of all) if (!LOGGERS.includes(f)) assert.ok(!/\blog\(|console\./.test(src[f]), `${f}: өөрөө логлохгүй`);
   const logs = LOGGERS.flatMap((f) => [...src[f].matchAll(/\blog\((`[^`]*`)\)/g)].map((m) => m[1]));
   assert.deepEqual(logs.sort(), [
@@ -539,7 +556,8 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
     '`[consult] хуучин тэмдэглэл арилгаж чадсангүй (${googleCode(e)})`', ...Array(2).fill('`[consult] зураг устгаж чадсангүй (${kindOf(e)})`'),
     '`[consult] асуумж: хүсэлт амжилтгүй (${kindOf(e)})`',
     '`[consult] эмч: хүсэлт амжилтгүй (${kindOf(e)})`', '`[consult] эмч: захидал хойшлогдлоо (${kindOf(e)})`', '`[consult] эмч: нэвтрэлт татгалзсан (${e.code})`',
-    '`[consult] шалгагч: нэг үзлэг амжилтгүй (${kindOf(e)})`', '`[consult] шалгагч: алдаа (${kindOf(e)})`',
+    '`[consult] шалгагч: нэг үзлэг амжилтгүй (${kindOf(e)})`', '`[consult] шалгагч: алдаа (${kindOf(e)})`', '`[consult] шалгагч: ${name} амжилтгүй (${kindOf(e)})`',
+    "`[consult] ажилтны захидал амжилтгүй (${e instanceof GoogleError ? googleCode(e) : 'internal'})`",
     '`[consult] admin: Google-ийн алдаа (${googleCode(e)})`', '`[consult] admin: дотоод алдаа (${name})`', '`[consult] admin: нэвтрэлт татгалзсан (${code})`',
     '`[consult] admin: төлөв уншигдсангүй (${kind})`', '`[consult] admin: хадгалалтын алдаа (${kind})`',
     '`[consult] google: зөвшөөрөл олгогдсонгүй (${why})`', '`[consult] google: холболт татгалзсан (${code})`',
@@ -600,7 +618,9 @@ test('архитектур (онлайн үзлэг: захиалга): UB Beaut
   assert.match(u, /AbortSignal\.timeout\(/);
   assert.ok(!/internal_price|qr_image|qr_text|deeplinks|short_url|invoice|\.note\b|allow_duplicate|\.message\b/.test(u), 'уншигч: авах ёсгүй талбар');
   // Утасны дугаар: зөвхөн тулгахад (runner), админд тэр дор нь харуулахад (visits-admin) — баримтын загварт (flow), санд (store) ийм талбар алга
-  for (const f of [CONSULT_FLOW, CONSULT_STORE, CONSULT_SETTINGS, CONSULT_SWEEP]) assert.ok(!/\bphone\b/i.test(src[f]), `${f}: утас`);
+  for (const f of [CONSULT_FLOW, CONSULT_STORE, CONSULT_SETTINGS, CONSULT_SWEEP, CONSULT_UNLINKED, CONSULT_ALERTS, CONSULT_STAFF]) assert.ok(!/\bphone\b/i.test(src[f]), `${f}: утас`);
+  // Бүртгэлгүй үзлэгийн жагсаалт, ажилтны захидал: үйлчлүүлэгчийн нэр, хаяг, хариулт ч орохгүй
+  for (const f of [CONSULT_UNLINKED, CONSULT_ALERTS, CONSULT_STAFF]) assert.ok(!/\b(?:firstName|lastName|b\.name|c\.email|answers\.(?:who|age)|formUrl)\b/.test(src[f]), `${f}: хувийн мэдээлэл`);
   const r = src[CONSULT_RUNNER];
   assert.deepEqual([...r.matchAll(/[^\n]*\bphone\b[^\n]*/gi)].map((m) => m[0].trim()), ["if (!b.found || !b.phone || b.phone !== v.phone) return { error: 'not_found' };"], 'runner: утас зөвхөн тулгахад');
   // Сайтын API: Origin → Content-Type → хэмжээ → JSON → түлхүүр (гарын үсэг) → сан / UB Beauty
@@ -608,15 +628,15 @@ test('архитектур (онлайн үзлэг: захиалга): UB Beaut
   const at = (s, re) => { const i = s.search(re); assert.ok(i >= 0, String(re)); return i; };
   assert.ok(at(p, /fail\(403, 'origin'\)/) < at(p, /fail\(415, 'content_type'\)/));
   assert.ok(at(p, /fail\(415, 'content_type'\)/) < at(p, /await request\.text\(\)/));
-  assert.match(p, /return settings\.mode === 'on' \|\| \(settings\.mode === 'test' && testKeyOk\(tokenKey, key\)\) \? settings : null;/, '«Туршилт» = түлхүүртэй л, «Унтраалттай» = хэн ч үгүй');
-  assert.match(p, /if \(!starts\.take\(ip\)\) return fail\(429, 'busy'\);\s*const r = await runner\.start\(/, 'нэг хаягийн хязгаар UB Beauty-ийн уншилтаас ӨМНӨ');
+  assert.match(p, /return \(settings\.mode === 'test' \? testKeyOk\(tokenKey, key\) : settings\.mode === 'on' && await deliverable\(\)\) \? settings : null;/, '«Туршилт» = түлхүүртэй л, «Унтраалттай» = хэн ч үгүй, «Нээлттэй» = урилга хүргэх боломжтой үед л');
+  assert.match(p, /if \(!starts\.take\(ip\)\) return fail\(429, 'busy'\);\s*if \(!reads\.take\(''\)\) return fail\(503, 'busy'\);\s*const r = await runner\.start\(/, 'нэг хаягийн, нийт хязгаар UB Beauty-ийн уншилтаас ӨМНӨ');
   for (const [fn, call] of [['status', 'runner\\.advance'], ['fixEmail', 'runner\\.fixEmail']]) {
     assert.match(p, new RegExp(`async function ${fn}\\(body, startedAt\\) \\{\\s*const ver = allowed\\(body\\);\\s*if \\(!ver\\) return fail\\(403, 'bad_token'\\);[\\s\\S]*?await ${call}\\(`), fn);
   }
   assert.match(p, /async function start\(body, ip\) \{\s*const s = await open\(body\.key\);\s*if \(!s\) return fail\(403, 'closed'\);/);
   assert.match(p, /const json = \(obj, status = 200, cache = 'no-store'\) => new Response\(/);
   assert.equal(p.match(/\bOPEN_CACHE\b/g).length, 2, 'CDN зөвхөн «нээлттэй юу» гэсэн, хувийн мэдээлэлгүй хариуг хадгална');
-  assert.match(p, /async function site\(\) \{\s*const s = await store\.settings\(\);\s*return json\(\{ ok: true, open: s\.mode === 'on',[^\n]*\}, 200, OPEN_CACHE\);\s*\}/);
+  assert.match(p, /async function site\(\) \{\s*const s = await open\(''\);\s*const old = !s && [^\n]*mode === 'test';\s*return json\(\{ ok: true, open: Boolean\(s\),[^\n]*\}, 200, OPEN_CACHE\);\s*\}/);
   assert.ok(!/calendar|mailer|\bub\.|googleapis/i.test(p), 'сайтын API Google, UB Beauty-д өөрөө хүрэхгүй — зөвхөн гүйцэтгэгчээр');
   // Гүйцэтгэгч: «түрээс»-ийг уншсан хувилбар хэвээр бол л бичсэний ДАРАА Google-д хүрнэ. Захидал гурван газраас (эхний алхам, нэг хүсэлтэд
   // үргэлжлэх алхам, админ «Дахин илгээх») илгээгдэнэ — гурвуулаа түрээсээ бичсэний дараа, нэг л функцээр (`post`)

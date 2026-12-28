@@ -15,7 +15,7 @@
  *
  * Бичсэн хариулт, оруулсан зургийг ХЭЗЭЭ Ч буцаахгүй (холбоос бусдын гарт орж болно). Лог = тогтмол мессеж + код.
  */
-import { FORM_VERSION, isUrgent, PHOTO, PHOTO_KINDS, photoProblem, privateOnly, readAnswers, rowsOf } from '../../../assets/js/consult-form-schema.js';
+import { ADULT, FORM_VERSION, isUrgent, PHOTO, PHOTO_KINDS, photoProblem, privateOnly, readAnswers, rowsOf } from '../../../assets/js/consult-form-schema.js';
 import { randomHex } from './crypto.js';
 import { countKinds, drafts, eraseAt, fileName, formOpen, formView, isPhotoId, MAX_DROPPED, room } from './forms.js';
 import { conflict, fail, isType, json, kindOf, readBytes, readJson, SITE_ORIGIN } from './http.js';
@@ -170,7 +170,8 @@ export function createFormHandler(deps) {
     const problem = lost ? LOST_PHOTO : photoProblem(answers, countKinds(chosen));
     if (problem) return wrong(problem);
     const t = now();
-    return send(id, got, chosen, { version: FORM_VERSION, answers, rows: rowsOf(answers), sentAt: t }, { at: t, urgent: isUrgent(answers) });
+    return send(id, got, chosen, { version: FORM_VERSION, answers, rows: rowsOf(answers), sentAt: t },
+      { at: t, urgent: isUrgent(answers), via: ver, other: answers.who === 'other', child: answers.age < ADULT });
   });
 
   const add = (id, ver, body) => change(id, ver, async (got) => {

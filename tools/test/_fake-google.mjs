@@ -163,8 +163,18 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
         const body = isJson(init) ? parse(init) : null;
         if (!body) return apiErr(400, 'parseError', 'INVALID_ARGUMENT');
         if (!ev) return apiErr(404, 'notFound', 'NOT_FOUND');
-        // Хатуу: манай код цуцлагдсан тэмдэглэлийг өөрчлөх, Meet-ийг солих ёсгүй
-        if (ev.status === 'cancelled' || body.conferenceData !== undefined || (body.id !== undefined && body.id !== id)) return apiErr(400, 'invalid', 'INVALID_ARGUMENT');
+        // Хатуу: манай код цуцлагдсан тэмдэглэлийг өөрчлөх, БАЙГАА Meet-ийг солих ёсгүй
+        if (ev.status === 'cancelled' || (body.id !== undefined && body.id !== id)) return apiErr(400, 'invalid', 'INVALID_ARGUMENT');
+        if (body.conferenceData !== undefined) {
+          if (ev.hangoutLink || Object.keys(body).length !== 1 || badEvent({ ...ev, conferenceData: body.conferenceData }) || u.searchParams.get('conferenceDataVersion') !== '1') return apiErr(400, 'invalid', 'INVALID_ARGUMENT');
+          // Жинхэнэ Google: өмнөхтэй ижил requestId-г ҮЛ ТООНО
+          const { requestId } = body.conferenceData.createRequest;
+          if (requestId !== ev.conferenceData?.createRequest.requestId) {
+            Object.assign(ev, meetOf(id, opts.meet), { reads: 0 });
+            if (ev.conferenceData) ev.conferenceData.createRequest.requestId = requestId;
+          }
+          return reply(200, { ...ev, reads: undefined });
+        }
         const next = { ...ev, ...body, id, extendedProperties: { private: { ...ev.extendedProperties?.private, ...body.extendedProperties?.private } } };
         const bad = badEvent({ ...next, conferenceData: undefined });
         if (bad) return apiErr(400, bad, 'INVALID_ARGUMENT');

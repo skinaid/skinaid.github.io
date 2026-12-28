@@ -27,34 +27,37 @@ test('settings-get: тохиргоо + UB Beauty-ийн эмч нар + турш
   const e = await consultEnv({ settings: { doctors: [{ ...DOC1, email: DOC1_MAIL }] } });
   await e.sweep();
   const r = (await act(e, { action: 'settings-get' })).body;
-  assert.deepEqual(r.settings, { mode: 'test', minNoticeH: 3, openMeet: false, notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, updatedAt: 0, by: '' });
-  assert.deepEqual(r.doctors, [{ ...DOC1, email: DOC1_MAIL, gone: false }, { ...DOC2, email: '', gone: false }]);
+  assert.deepEqual(r.settings, { mode: 'test', minNoticeH: 3, openMeet: false, alertEmail: '', notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, updatedAt: 0, by: '' });
+  assert.deepEqual(r.doctors, [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false }, { ...DOC2, email: '', ok: false, gone: false }]);
   assert.equal(r.testLink, `https://www.skinaid.mn/#onlain-uzleg=${e.key}`);
   assert.ok(!r.testLink.includes(TOKEN_KEY));
   assert.deepEqual([r.ready, r.doctorsError, r.sweep, r.stuck], [{ ub: true, cron: true, forms: false }, '', { at: T0, failed: 0 }, 0]);
   assert.deepEqual(r.limits, { minNoticeH: 72, notice: { min: 20, max: 400 } });
   // Эмч UB Beauty-ийн жагсаалтаас гарсан: хаяг нь харагдсаар
   e.fub.state.doctors = [DOC2];
-  assert.deepEqual((await act(e, { action: 'settings-get' })).body.doctors, [{ ...DOC2, email: '', gone: false }, { ...DOC1, email: DOC1_MAIL, gone: true }]);
+  assert.deepEqual((await act(e, { action: 'settings-get' })).body.doctors, [{ ...DOC2, email: '', ok: false, gone: false }, { ...DOC1, email: DOC1_MAIL, ok: true, gone: true }]);
   e.fub.state.fail = { status: 500, body: '{}' };
   const down = (await act(e, { action: 'settings-get' })).body;
-  assert.deepEqual([down.doctorsError, down.doctors], ['ub', [{ ...DOC1, email: DOC1_MAIL, gone: false }]]);
+  assert.deepEqual([down.doctorsError, down.doctors], ['ub', [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false }]]);
 });
 
 test('settings-save «Нээлттэй»: бүх холболт, эмч бүрийн хаяг бэлэн үед л; дутууг нэрлэнэ, юу ч хадгалахгүй; нээлттэй үед бичвэр засахад саадгүй', async () => {
-  const e = await consultEnv({ photos: true });
+  const e = await consultEnv({ photos: true, seen: [DOC1_MAIL] });
   const save = async (over) => {
     const g = (await act(e, { action: 'settings-get' })).body;
-    return act(e, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, doctors: g.doctors, ...over } });
+    return act(e, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, alertEmail: 'resepshn@example.org', doctors: g.doctors, ...over } });
   };
   const refused = async (missing, over = {}) => {
     const r = await save({ mode: 'on', ...over });
     assert.deepEqual([r.status, r.body.error, r.body.field, r.body.missing], [409, 'not_open', 'mode', missing]);
     assert.equal(e.ffs.read(SETTINGS_DOC).mode, 'test');
   };
-  await refused(['checker']);
+  await refused(['checker', 'signin']);
   await e.sweep();
   await refused(['doctors'], { doctors: [{ ...DOC1, email: DOC1_MAIL }] });
+  await refused(['signin']);
+  await e.see('emch.hoyor@example.org', 'list');                      // эмч өөрөө нэг удаа нэвтэрлээ
+  await refused(['alert'], { alertEmail: '' });
   e.photos.state.on = false;
   await refused(['forms']);
   e.photos.state.on = true;
@@ -70,6 +73,8 @@ test('settings-save «Нээлттэй»: бүх холболт, эмч бүри
   e.clock.t += 60 * MIN;
   e.fub.state.fail = { status: 500, body: '{}' };
   assert.equal((await save({ minNoticeH: 6 })).body.settings.minNoticeH, 6);
+  const mute = await save({ alertEmail: '' });
+  assert.deepEqual([mute.status, mute.body.error, mute.body.missing], [409, 'not_open', ['alert']], 'нээлттэй байхад мэдэгдэл авах хүнгүй үлдээхгүй');
   assert.equal((await save({ mode: 'off' })).body.settings.mode, 'off');
   await refusedOff();
   async function refusedOff() { const r = await save({ mode: 'on' }); assert.deepEqual([r.status, r.body.missing], [409, ['ub', 'checker']]); }
@@ -77,7 +82,7 @@ test('settings-save «Нээлттэй»: бүх холболт, эмч бүри
   const f = await consultEnv({ photos: true, connected: false });
   await f.sweep();
   const g = (await act(f, { action: 'settings-get' })).body;
-  assert.deepEqual((await act(f, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, mode: 'on', doctors: g.doctors } })).body.missing, ['google']);
+  assert.deepEqual((await act(f, { action: 'settings-save', stamp: g.stamp, settings: { ...g.settings, mode: 'on', alertEmail: 'resepshn@example.org', doctors: g.doctors } })).body.missing, ['google']);
 });
 
 test('settings-save: уншсан хувилбар хэвээр бол л; зэрэг өөрчилсөн бол conflict; анхны хадгалалт', async () => {

@@ -10,7 +10,8 @@
  *
  * Үйлдлүүд — хариу бүр `Cache-Control: no-store`; алдаа = `{ ok:false, error:<код>[, reason] }`:
  *   · state             — Vercel-ийн тохиргоо (boolean), илгээх хаяг, Google-д бүртгэх буцах хаяг, холболтын төлөв, сүүлийн
- *                         туршилтууд. Юу ч бичихгүй.
+ *                         туршилтууд; `stopped` = нээлттэй атлаа сайт захиалга авахаа түр зогсоосон шалтгаан (settings.js blockers). Юу ч
+ *                         бичихгүй.
  *   · preview           — урилгын загвар: жинхэнэ захидлуудтай ИЖИЛ кодоор, жишээ нэр, цагтай, одоо хадгалсан мэдэгдлүүдтэй. Илгээхгүй.
  *   · google-start      — зөвшөөрлийн урсгалыг эхлүүлнэ: `{ url }` + хөтчид богино хугацааны cookie (google-oauth.js).
  *                         `meet: true` — «холбоостой хүн шууд орно» боломжид хэрэгтэй нэмэлт зөвшөөрлийг мөн хүснэ.
@@ -41,6 +42,7 @@ import { inviteMail } from './invite-mail.js';
 import { previewHtml } from './mail-parts.js';
 import { cleanEmail } from './mailer.js';
 import { noticeMail } from './notice-mail.js';
+import { blockers } from './settings.js';
 import { CONSULT_MINUTES, inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from './tokens.js';
 import { VISIT_ACTIONS } from './visits-admin.js';
@@ -131,7 +133,8 @@ export function readTests(data, nowMs) {
  *   visits: { handle(body: object, admin: { email: string }, startedAt: number): Promise<{ status: number, body: object }> },
  *   mailer: { send(m: object): Promise<any> },
  *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
- *   status: () => Record<string, boolean>, formsReady: () => boolean, settings: () => Promise<{ notices: { refund: string, reschedule: string } }>,
+ *   status: () => Record<string, boolean>, formsReady: () => boolean, sweepInfo: () => Promise<{ at?: number }>,
+ *   settings: () => Promise<{ mode: string, notices: { refund: string, reschedule: string } }>,
  *   verifyIdToken?: (token: unknown) => Promise<{ email: string, uid: string }>, log?: (m: string) => void, origin?: string,
  *   now?: () => number, newId?: () => string, cookieName?: string,
  * }} deps
@@ -254,11 +257,13 @@ export function createConsultAdminHandler(deps) {
       limits: { guests: MAX_TEST_GUESTS, perHour: MAX_TESTS_PER_HOUR },
       google: null,
       tests: null,
+      stopped: [],
     };
     try {
-      out.google = await google.status();
-      const t = await loadTests();
+      const [connection, t, settings, sweep] = await Promise.all([google.status(), loadTests(), deps.settings(), deps.sweepInfo()]);
+      out.google = connection;
       out.tests = { left: Math.max(0, MAX_TESTS_PER_HOUR - t.sends.length), recent: [...t.events].reverse() };
+      if (settings.mode === 'on') out.stopped = blockers({ google: connection, forms: deps.formsReady(), sweepAt: Number(sweep.at) || 0 }, now());
     } catch (e) {
       const kind = e && e.name === 'FirestoreError' ? `firestore_${e.status || e.httpStatus}` : 'error';
       log(`[consult] admin: төлөв уншигдсангүй (${kind})`);

@@ -38,7 +38,7 @@ test('эмч зөвхөн өөрийнхөө үзлэгийг харна: өөр
   assert.deepEqual([r.json.who, r.json.ahead.map((v) => v.id), r.json.past], [{ email: DOC1_MAIL, admin: false }, [ID], []]);
   const { startMs, endMs } = e.fub.rows.get(ID);
   assert.deepEqual(r.json.ahead[0], {
-    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false },
+    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false, other: false, child: false, oldLink: false },
   });
   assert.deepEqual((await e.see(DOC2_MAIL, 'list')).json.ahead, [], 'төлөгдөөгүй');
   e.fub.pay(ID2);
@@ -186,12 +186,14 @@ test('зураг дахин хүсэх: хариу ирээгүй бол өдр�
 
   const u = await sent();
   await u.pass(5 * MIN);
-  u.g.failNext.push({ match: (x) => x.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  for (let i = 0; i < 2; i += 1) u.g.failNext.push({ match: (x) => x.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
   let v = (await u.see(DOC1_MAIL, 'ask', { id: ID, note: 'нэг' })).json.visit;
-  assert.deepEqual([v.ask.mail, v.can.ask], ['unsure', true]);
-  assert.deepEqual((await u.admin.handle({ action: 'visit', id: ID }, {}, u.clock.t)).body.visit.flags, ['urgent', 'ask_failed']);
+  const note = async () => { const { visit } = (await u.admin.handle({ action: 'visit', id: ID }, {}, u.clock.t)).body; return [visit.flags, visit.notes.photos.state]; };
+  assert.deepEqual([v.ask.mail, v.can.ask, ...(await note())], ['sending', false, ['urgent'], 'sending'], 'шалгагч ганц удаа өөрөө давтана');
   await u.pass(20 * MIN);
-  assert.equal(u.g.mails.filter((m) => u.g.mailParts(m.mime).subject.startsWith('Зургаа дахин')).length, 0, 'тодорхойгүйг өөрөө давтахгүй');
+  assert.equal(u.g.mails.filter((m) => u.g.mailParts(m.mime).subject.startsWith('Зургаа дахин')).length, 0, 'түүнээс олон давтахгүй');
+  v = (await u.see(DOC1_MAIL, 'visit', { id: ID })).json.visit;
+  assert.deepEqual([v.ask.mail, v.can.ask, ...(await note())], ['unsure', true, ['urgent', 'ask_failed'], 'unsure']);
   v = (await u.see(DOC1_MAIL, 'ask', { id: ID, note: 'хоёр' })).json.visit;
   assert.deepEqual([v.ask.mail, v.can.ask], ['sent', false]);
 

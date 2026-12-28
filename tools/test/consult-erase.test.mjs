@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
+import { STATUS_FRESH_MS } from '../../api/_lib/consult/public-api.js';
 import { MAX_SAMPLES } from '../../api/_lib/consult/visits-admin.js';
 import { FORM_PAGE, readFormToken } from '../../api/_lib/consult/tokens.js';
 import { ANSWERS, bid, consultEnv, DAY, DOC1_MAIL, GUEST, HOUR, MIN, photoOf, SENDER, T0, TOKEN_KEY } from './_consult-env.mjs';
@@ -40,6 +41,7 @@ test('баталгаажсан дэлгэц: төлөгдмөгц хувийн �
   assert.equal((await e.ask('open', ID, {}, { token: rest.slice(ID.length + 1) })).json.form.state, 'open');
   assert.deepEqual((await e.post({ action: 'status', id: ID, token: 'x' })).json, { ok: false, error: 'bad_token' });
   await fill(e);
+  e.clock.t += STATUS_FRESH_MS;
   r = (await e.status(ID, token)).visit;
   assert.deepEqual([r.form, r.formUrl], ['sent', '']);
   const off = await booked({ photos: false });
@@ -380,7 +382,7 @@ test('жагсаалт, дэлгэрэнгүй: асуумжийн байдал 
   await fill(e);
   await e.pass(5 * MIN);
   const list = (await act(e, 'visits', { when: 'ahead' })).body.visits;
-  assert.deepEqual([list[0].forms, list[0].form, list[0].doneAt, list[0].sample], [true, { at: e.doc(ID).form.at, photos: 2, urgent: false, asked: false }, 0, false]);
+  assert.deepEqual([list[0].forms, list[0].form, list[0].doneAt, list[0].sample], [true, { at: e.doc(ID).form.at, photos: 2, urgent: false, asked: false, oldLink: false }, 0, false]);
   const { visit } = (await act(e, 'visit', { id: ID })).body;
   assert.deepEqual([visit.notes.form.state, visit.notes.photos.state, visit.notes.day.state, visit.notes.soon.state], ['sent', 'none', 'none', 'none']);
   for (const s of ['тууралт', e.photos.of(ID)[0], e.formDoc(ID).photos[0].id, 'answers', 'rows']) assert.ok(!JSON.stringify(visit).includes(s), s);

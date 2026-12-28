@@ -33,6 +33,8 @@ const flush = async (n = 60) => { for (let i = 0; i < n; i += 1) await new Promi
 /** Тест өөрөө нээх хаалт: серверийн хариуг барихад */
 const gate = () => { let open; const wait = new Promise((r) => { open = r; }); return { wait, open }; };
 
+/** Gmail руу явсан захидлын бүтэн текст */
+const raw = (init) => Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
 /** Төлбөр нь орж урилга явсан нэг (bid 1), төлбөр хүлээж буй нэг (bid 2) үзлэгтэй орчин. photos = зургийн сан холбогдсон (асуумж ажиллана) */
 async function world(o = {}) {
   const e = await consultEnv(o);
@@ -70,7 +72,7 @@ async function admin(t, e) {
   w.clearTimeout = (id) => { waits.delete(id); };
   const handler = createConsultAdminHandler({
     google: e.google, calendar: e.calendar, mailer: e.mailer, fs: e.fs, meet: e.meet, visits: e.admin, now: e.now, log: () => {},
-    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true, photos: e.photos.configured() }), formsReady: () => e.photos.configured(),
+    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true, photos: e.photos.configured() }), formsReady: () => e.photos.configured(), sweepInfo: () => e.store.sweepInfo(),
     verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
   });
   w.fetch = async (url, init) => {
@@ -345,9 +347,9 @@ test('дэлгэрэнгүй: загвартай урилга яваагүй / �
   await e.register(bid(1));
   await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
   e.fub.pay(bid(1));
-  e.g.failNext.push({ match: (u) => u.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
-  await e.pass(5 * MIN);
-  await e.pass(5 * MIN);
+  // Эхний оролдлого, автомат давталт хоёулаа хариугүй
+  for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${GUEST.email}>`), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  await e.pass(15 * MIN);
   const p = await admin(t, e);
   await p.open(2);
   assert.deepEqual([p.fact('SkinAid-ийн урилга'), p.letters()], ['', []], 'төлөөгүй: мөр гарахгүй');
@@ -370,10 +372,8 @@ test('«Урилга дахин илгээх»: зөвхөн ЭМЧИЙН ури
   await e.register(bid(1));
   await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
   e.fub.pay(bid(1));
-  const raw = (init) => Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
-  e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${DOC1_MAIL}>`), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
-  await e.pass(5 * MIN);
-  await e.pass(5 * MIN);
+  for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${DOC1_MAIL}>`), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  await e.pass(15 * MIN);
   const p = await admin(t, e);
   await p.open(1);
   assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн, очсон эсэх тодорхойгүй']);
@@ -391,7 +391,6 @@ test('«Урилга дахин илгээх», хуучирсан хуудас:
   await e.register(bid(1));
   await e.register(bid(2), { firstName: 'Сараа', email: 'saraa@example.com', phone: '88112233' }, { phone: '88112233', doctor: DOC2 });
   e.fub.pay(bid(1));
-  const raw = (init) => Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
   for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: (u, init) => u.includes('gmail') && raw(init).includes(`To: <${DOC1_MAIL}>`), status: 429, body: {} });
   await e.pass(5 * MIN);
   await e.pass(5 * MIN);

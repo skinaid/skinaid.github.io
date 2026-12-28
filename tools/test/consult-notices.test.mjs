@@ -105,7 +105,7 @@ test('эмчийн хаяг дутуу: асуумж хүлээнэ, хаяги�
   await over.pass(3 * DAY, HOUR);
   assert.equal(notes(over).length, n);
   // …дууссаны ДАРАА ирсэн асуумж 1 өдөр, эрт хийсэн үзлэгийнх огт
-  const [end, W] = [start(over) + 20 * MIN, { forms: true, doctors: [{ ...DOC1, email: DOC1_MAIL }] }];
+  const [end, W] = [start(over) + 20 * MIN, { forms: true, doctors: [{ ...DOC1, email: DOC1_MAIL, ok: true }] }];
   const c = readConsult(ID, over.doc(ID));
   const at = (roundAt, t, more = {}) => Boolean(wantedNote({ ...c, ...more, form: { ...c.form, roundAt } }, W, 'form', t));
   assert.deepEqual([at(end - DAY / 2, end + DAY / 2), at(end - DAY / 2, end + DAY / 2 + 1), at(end - 3 * DAY, end), at(end - 3 * DAY, end + 1)], [true, false, true, false]);
@@ -115,7 +115,7 @@ test('эмчийн хаяг дутуу: асуумж хүлээнэ, хаяги�
 
 test('сануулга: өмнөх өдөр ба 3 цагийн өмнө — бөглөөгүй бол холбоостой хоёр захидал; бөглөсөн бол зөвхөн цагийг нь сануулна', async () => {
   const e = await booked();
-  await until(e, DAY + MIN);
+  await until(e, 26 * HOUR + MIN);
   assert.deepEqual(notes(e), []);
   await e.pass(16 * MIN);
   assert.deepEqual(notes(e), [[GUEST.email, 'Онлайн үзлэг маргааш']], 'үзлэг бүрийг 15 минут тутам шалгадаг');
@@ -123,7 +123,7 @@ test('сануулга: өмнөх өдөр ба 3 цагийн өмнө — б�
   assert.ok(m['text/plain'].includes(`${FORM_PAGE}#${ID}.${e.link(ID)}`) && m['text/plain'].includes('хараахан бөглөөгүй') && m['text/plain'].includes(e.doc(ID).inv.meet));
   await until(e, 3 * HOUR + MIN);
   assert.equal(notes(e).length, 1);
-  assert.deepEqual(await flags(e), ['no_form'], '12 цагаас бага үлдсэн ч асуумжгүй');
+  assert.deepEqual(await flags(e), ['no_form'], '18 цагаас бага үлдсэн ч асуумжгүй');
   await e.pass(16 * MIN);
   assert.deepEqual(notes(e)[1], [GUEST.email, 'Асуумжаа бөглөнө үү']);
   await until(e, 0);
@@ -167,7 +167,7 @@ test('сануулгын хугацаа: урилгаа дөнгөж авсан 
 
 test('сануулга: UB Beauty цагаас удаан уншигдахгүй бол явахгүй (цаг нь шилжсэн, цуцлагдсан байж болно); илгээж байгаад тасарсан урилга гацаахгүй', async () => {
   const e = await booked();
-  await until(e, DAY + 2 * HOUR, 30 * MIN);
+  await until(e, 28 * HOUR, 30 * MIN);
   e.fub.state.fail = { status: 503, body: 'x' };
   await e.pass(4 * HOUR);
   assert.deepEqual(notes(e), []);
@@ -176,7 +176,7 @@ test('сануулга: UB Beauty цагаас удаан уншигдахгүй
   assert.deepEqual(notes(e), [[GUEST.email, 'Онлайн үзлэг маргааш']]);
   // Түр саатал (1 цагаас бага) сануулгыг зогсоохгүй
   const b = await booked();
-  await until(b, DAY + 20 * MIN);
+  await until(b, 26 * HOUR + 20 * MIN);
   b.fub.state.fail = { status: 503, body: 'x' };
   await b.pass(40 * MIN);
   assert.equal(notes(b).length, 1);
@@ -262,7 +262,7 @@ test('и-мэйлээ зассан: шинэ хаягт шинэ холбоос�
   assert.ok(text.includes(e.link(ID, 2)) && !text.includes(e.link(ID, 1)));
 });
 
-test('Google татгалзвал дахин оролдоно; хариу ирээгүй (явсан байж болно) бол ДАХИН явуулахгүй, админд тэмдэглэнэ; хоёр шалгагч зэрэг ажиллахад нэг л захидал', async () => {
+test('Google татгалзвал дахин оролдоно; хариу ирээгүй (явсан байж болно) бол ганц удаа давтаад админд тэмдэглэнэ; хоёр шалгагч зэрэг ажиллахад нэг л захидал', async () => {
   const e = await booked();
   await fill(e);
   const busy = { match: (u) => isMail(u), status: 429, body: { error: { code: 429, status: 'RESOURCE_EXHAUSTED' } } };
@@ -272,12 +272,15 @@ test('Google татгалзвал дахин оролдоно; хариу ирэ
   await e.pass(15 * MIN);
   assert.deepEqual([notes(e).length, await flags(e)], [1, []]);
 
-  const u = await booked();
-  await fill(u);
-  u.g.failNext.push({ match: (x) => isMail(x), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
-  await u.pass(5 * MIN);
-  await u.pass(LEASE_MS + 6 * HOUR, 15 * MIN);
-  assert.deepEqual([notes(u).length, await flags(u)], [0, ['note_failed']]);
+  for (const [times, want] of [[1, [1, []]], [2, [0, ['note_failed']]]]) {
+    const u = await booked();
+    await fill(u);
+    for (let i = 0; i < times; i += 1) u.g.failNext.push({ match: (x) => isMail(x), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+    await u.pass(5 * MIN);
+    assert.deepEqual([notes(u).length, await flags(u)], [0, []], 'давтагдах гэж байгааг админд тэмдэглэхгүй');
+    await u.pass(LEASE_MS + 6 * HOUR, 15 * MIN);
+    assert.deepEqual([notes(u).length, await flags(u)], want);
+  }
 
   const two = await booked();
   await fill(two);
@@ -296,8 +299,9 @@ test('туршилтын асуумж хэнд ч захидал явуулах�
   await e.pass(20 * HOUR, 30 * MIN);
   assert.deepEqual([e.g.mails.length, e.g.calls.filter((x) => /gmail|calendar/.test(x.url)).length, e.fub.calls.length], [0, 0, 0]);
   const c = readConsult(ID, { state: 'booked', email: GUEST.email, doctorId: DOC1.id, startMs: T0 + 2 * HOUR, endMs: T0 + 3 * HOUR, form: { state: 'sent', roundAt: T0 } });
-  const s = { forms: true, doctors: [{ ...DOC1, email: DOC1_MAIL }] };
+  const s = { forms: true, doctors: [{ ...DOC1, email: DOC1_MAIL, ok: true }] };
   assert.equal(wantedNote(c, s, 'form', T0).to, DOC1_MAIL);
+  assert.equal(wantedNote(c, { ...s, doctors: [{ ...DOC1, email: DOC1_MAIL, ok: false }] }, 'form', T0), null, 'эмч хараахан нэвтэрч баталгаажаагүй хаяг');
   for (const x of [{ ...c, state: 'awaiting' }, { ...c, state: 'cancelled' }, { ...c, sample: true }]) assert.equal(wantedNote(x, s, 'form', T0), null);
   assert.equal(wantedNote(c, { ...s, doctors: [] }, 'form', T0), null);
   assert.equal(wantedNote(c, s, 'day', T0), null, 'урилга нь очоогүй хүнд сануулахгүй');
@@ -308,7 +312,7 @@ test('wantedNote цэвэр: сануулгын цонхноос өмнө, хо�
   const c = readConsult(ID, e.doc(ID));
   const s = { ...(await e.store.settings(true)), forms: true };
   const at = (what, t, more = {}, set = s) => Boolean(wantedNote({ ...c, ...more }, set, what, t));
-  assert.deepEqual([24.1, 24, 6, 5.9].map((h) => at('day', c.startMs - h * HOUR)), [false, true, true, false]);
+  assert.deepEqual([26.1, 26, 6, 5.9].map((h) => at('day', c.startMs - h * HOUR)), [false, true, true, false]);
   assert.deepEqual([3.1, 3, 1, .9].map((h) => at('soon', c.startMs - h * HOUR)), [false, true, true, false]);
   assert.deepEqual(['day', 'soon'].map((what) => at(what, c.startMs - (what === 'day' ? 20 : 2) * HOUR, {}, { ...s, forms: false })), [true, false], 'холбоосгүй «Асуумжаа бөглөнө үү» явахгүй');
   // Эмчийн хүсэлт: холбоос нь хаагдсан бол захидал ч хэрэггүй
@@ -316,7 +320,7 @@ test('wantedNote цэвэр: сануулгын цонхноос өмнө, хо�
   assert.deepEqual([form.ask, form.ask + OPEN_ASKED_MS, form.ask + OPEN_ASKED_MS + 1].map((t) => at('photos', t, { form })), [true, true, false]);
   const sig = (what, more, set = s) => wantedNote({ ...c, form, ...more }, set, what, form.ask).sig;
   assert.notEqual(sig('photos', {}), sig('photos', { form: { ...form, ver: 3 } }), 'хаягаа буцааж зассан: өмнөх захидлын холбоос хүчингүй');
-  const shared = { ...s, doctors: [DOC1, DOC2].map((d) => ({ ...d, email: DOC1_MAIL })) };
+  const shared = { ...s, doctors: [DOC1, DOC2].map((d) => ({ ...d, email: DOC1_MAIL, ok: true })) };
   assert.notEqual(sig('form', {}, shared), sig('form', { doctorId: DOC2.id }, shared), 'нэг шуудантай хоёр эмч');
 });
 

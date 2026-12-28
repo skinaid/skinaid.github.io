@@ -5,6 +5,7 @@ import './_no-network.mjs';
 import { randomBytes } from 'node:crypto';
 import { ADMIN_EMAILS, AuthError } from '../../api/_lib/admin-auth.js';
 import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
+import { createStaffAlerts } from '../../api/_lib/consult/alerts.js';
 import { createCalendar } from '../../api/_lib/consult/calendar.js';
 import { createDoctorHandler } from '../../api/_lib/consult/doctor-api.js';
 import { createFormHandler } from '../../api/_lib/consult/form-api.js';
@@ -14,11 +15,12 @@ import { createMeet } from '../../api/_lib/consult/meet.js';
 import { createConsultPublicHandler } from '../../api/_lib/consult/public-api.js';
 import { createRunner } from '../../api/_lib/consult/runner.js';
 import { noticeRev, readSettings } from '../../api/_lib/consult/settings.js';
-import { createConsultStore, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
+import { createConsultStore, DOCTORS_DOC, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { createConsultCron } from '../../api/_lib/consult/sweep.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME } from '../../api/_lib/consult/texts.js';
 import { formToken, formUrl, testKey } from '../../api/_lib/consult/tokens.js';
 import { createUbConsult } from '../../api/_lib/consult/ub-consult.js';
+import { createUnlinked } from '../../api/_lib/consult/unlinked.js';
 import { createVisitsAdmin } from '../../api/_lib/consult/visits-admin.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -114,7 +116,7 @@ export function createFakePhotos({ on = true } = {}) {
 }
 
 /**
- * @param {{ settings?: object, connected?: boolean, scopes?: string[], t?: number, photos?: boolean,
+ * @param {{ settings?: object, seen?: string[], connected?: boolean, scopes?: string[], t?: number, photos?: boolean,
  *   wrap?: { fs?: (f: Function) => Function, google?: (f: Function) => Function, ub?: (f: Function) => Function } }} [o]
  *   wrap = гадны хүсэлт бүрийг ороох (саатал дуурайхад — consult-chaos.test.mjs)
  *   photos = зургийн сан холбогдсон (асуумж ажиллана). Анхдагч: холбогдоогүй — асуумжийн тухай юу ч гарахгүй
@@ -150,13 +152,15 @@ export async function consultEnv(o = {}) {
     const store = createConsultStore({ fs, now });
     const runner = createRunner({ store, ub, calendar, meet, mailer, photos, formUrl: (c) => formUrl(TOKEN_KEY, c.id, c.form.ver), now, log });
     const formsReady = () => photos.configured();
+    const unlinked = createUnlinked({ store, ub, now });
+    const alerts = createStaffAlerts({ store, unlinked, google, mailer, formsReady, now, log });
     return {
-      google, calendar, mailer, meet, ub, store, runner,
+      google, calendar, mailer, meet, ub, store, runner, unlinked, alerts,
       form: createFormHandler({ store, photos, tokenKey: TOKEN_KEY, ready: formsReady, now, log }),
       doctor: createDoctorHandler({ store, runner, photos, ready: formsReady, verifyIdToken: signIn(store), now, log }),
-      site: createConsultPublicHandler({ store, runner, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
-      cron: createConsultCron({ store, runner, google, secret: CRON_SECRET, ready: () => true, now, log }),
-      admin: createVisitsAdmin({ store, runner, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
+      site: createConsultPublicHandler({ store, runner, google, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
+      cron: createConsultCron({ store, runner, google, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run }, now, log }),
+      admin: createVisitsAdmin({ store, runner, unlinked, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
     };
   };
   const e = { clock, now, ffs, fs, g, fub, photos, logs, hooks, instance, ...instance() };
@@ -167,6 +171,10 @@ export async function consultEnv(o = {}) {
   };
   e.setSettings = (v) => ffs.seed(SETTINGS_DOC, { v: 1, mode: 'test', minNoticeH: 3, openMeet: false, doctors: [{ ...DOC1, email: DOC1_MAIL }, { ...DOC2, email: DOC2_MAIL }], ...v }, encodeFields);
   e.setSettings(o.settings ?? {});
+  /** Эмч нар аль хэдийн нэг удаа нэвтэрсэн (settings.js `ok`) */
+  /** Эмчийн хуудсанд нэвтэрч баталгаажсан хаягууд */
+  e.setSeen = (seen) => ffs.seed(DOCTORS_DOC, { v: 1, seen }, encodeFields);
+  e.setSeen(o.seen ?? [DOC1_MAIL, DOC2_MAIL]);
   if (o.connected !== false) await e.connect();
   g.calls.length = 0;
   ffs.calls.length = 0;

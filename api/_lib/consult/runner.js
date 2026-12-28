@@ -9,7 +9,7 @@
  *   3. Урьд нэг ч удаа оролдсон бол ЭХЛЭЭД Google-ээс уншина: тэмдэглэл хүссэн баримттай (`sig`) таарвал юу ч илгээхгүй.
  *   4. Үр дүн нь тодорхойгүй (хариу ирээгүй) бол түрээс дуустал хүлээгээд 3-р алхмаар үргэлжилнэ.
  * Урилгын ЗАХИДАЛ (flow.js planLetter) мөн түрээстэй, гэхдээ явсан эсэхийг нь Google-ээс асуух боломжгүй (зөвшөөрөл = зөвхөн илгээх) тул
- * тодорхойгүй үлдсэнийг дахин явуулахгүй. Эмчид өгөх мэдэгдэл, үйлчлүүлэгчийн сануулга (notice-mail.js) яг ижил замаар явна.
+ * тодорхойгүй үлдсэнийг ганц л удаа давтана. Эмчид өгөх мэдэгдэл, үйлчлүүлэгчийн сануулга (notice-mail.js) яг ижил замаар явна.
  *
  * Хариулт, зургийг УСТГАХ нь мөн энд. ЭХЛЭЭД манай бичлэг (нэр, хариулт — нэг бичилтээр), ДАРАА нь гадны үлдэгдэл (зургийн файл, календарийн
  * тэмдэглэл): зургийн сан, Google тасарсан нь хувийн мэдээллийг үлдээхгүй. Амжаагүй үлдэгдлийн тэмдэг (`left`; бүх бичлэг нь устсан үзлэгт
@@ -17,17 +17,17 @@
  *
  * Лог = тогтмол мессеж + код. Нэр, хаяг, утас, холбоос, захиалгын дугаар логлохгүй.
  */
-import { isConsultService } from '../../../assets/js/consult-rules.js';
+import { cleanName, isConsultService } from '../../../assets/js/consult-rules.js';
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
-  canFix, canRemove, claimLetter, cleanAt, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, letterView, MAX_EMAIL_FIXES, NO_INVITE, planNext, purgeAt,
-  readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, SLOTS, wantedInvite, wantedLetter,
+  alertFields, alertsOf, canFix, canRemove, claimLetter, cleanAt, cleanDue, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, letterView, MAX_EMAIL_FIXES, MAX_MEET_ASKS,
+  NO_INVITE, onHold, planNext, purgeAt, readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, SLOTS, wantedInvite, wantedLetter,
 } from './flow.js';
 import { asked, eraseAt, erased, formOpen, hushed, keeps, onlySpare, sentPhotos } from './forms.js';
 import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
 import { inviteMail } from './invite-mail.js';
 import { noticeMail } from './notice-mail.js';
-import { noticesByRev } from './settings.js';
+import { doctorEmail, noticesByRev } from './settings.js';
 import { inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, MAX_VERSION } from './tokens.js';
 
@@ -84,15 +84,16 @@ export function createRunner(deps) {
 
   const stateFields = (c) => ({
     state: c.state, why: c.why, refund: c.refund, missing: c.missing, startMs: c.startMs, endMs: c.endMs, doctorId: c.doctorId, doctorName: c.doctorName,
-    ub: c.ub, doneAt: c.doneAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, nextAt: c.nextAt, purgeAt: c.purgeAt,
+    ub: c.ub, doneAt: c.doneAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, movedAt: c.movedAt, fails: c.fails, alert: c.alert, news: c.news, ack: c.ack,
+    told: c.told, nextAt: c.nextAt, purgeAt: c.purgeAt,
   });
   /** Зөвхөн «хэзээ шалгасан» ялгаатай юу — тэгвэл бичихгүй (хөтөч төлбөр хүлээхдээ хэдэн секунд тутам асуудаг) */
   const facts = (c) => JSON.stringify({ ...stateFields(c), ub: { ...c.ub, at: 0 }, nextAt: 0, purgeAt: 0 });
-  /** Үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр (дараа нь тохиргоонд өөрчилсөн ч энэ үзлэгт хэвээр) */
+  /** Үйлчлүүлэгчийн ЧАГТАЛСАН (утсаар бүртгэсэн бол тэр үед хүчинтэй байсан) бичвэр: дараа нь тохиргоонд өөрчилсөн ч энэ үзлэгт хэвээр */
   const agreed = (c) => (c.consent.refund && c.consent.reschedule ? { refund: c.consent.refund, reschedule: c.consent.reschedule } : undefined);
   const eventFacts = (c, want) => ({
     title: inviteTitle(),
-    description: inviteDescription({ customerName: `${c.lastName} ${c.firstName}`, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, notices: agreed(c) }),
+    description: inviteDescription({ customerName: `${c.lastName} ${c.firstName}`.trim(), doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, notices: agreed(c) }),
     startMs: c.startMs, endMs: c.endMs, guests: want.guests, sig: want.sig,
   });
   /** Google-ийн холболт өөрөө тасарсан (эзэмшигч дахин холбох ёстой) — тэр хүртэл ойр ойрхон оролдоно */
@@ -106,7 +107,7 @@ export function createRunner(deps) {
   async function sync(c, want, first, startedAt) {
     let inv = c.inv;
     const facts = eventFacts(c, want);
-    const next = async () => { inv = { ...inv, gen: inv.gen + 1 }; await store.putResult(c.id, { inv }); };
+    const next = async () => { inv = { ...inv, gen: inv.gen + 1, madeAt: now() }; await store.putResult(c.id, { inv }); };
     const insert = () => { const id = eventId(c.id, inv.gen); return calendar.insert(buildConsultEvent({ id, requestId: id, kind: 'visit', ...facts }), { startedAt }); };
     /** Google-д байгаа тэмдэглэл → Meet (хэрэгтэй бол өөрчилнө); байхгүй / цуцлагдсан бол null */
     const settle = async () => {
@@ -116,7 +117,10 @@ export function createRunner(deps) {
       if (cur.cancelled) { await next(); return null; }
       return cur.sig === want.sig ? cur.meet : (await calendar.patch(eventId(c.id, inv.gen), buildConsultChange(facts, cur.attendees))).meet;
     };
-    let got = first ? null : await settle();
+    // Буруу хаягт очсон өрөө рүү холбоостой хүн шууд орж чаддаг байсан: хуучныг нь цуцалж, ШИНЭ өрөөтэй тэмдэглэл үүсгэнэ
+    const renew = !first && c.renewAt > inv.madeAt;
+    if (renew) { await calendar.cancel(eventId(c.id, inv.gen)); await next(); }
+    let got = first || renew ? null : await settle();
     if (!got) {
       const r = await insert();
       if (r.created && !r.cancelled) got = r.meet;
@@ -131,7 +135,7 @@ export function createRunner(deps) {
       }
     }
     const same = !first && inv.gen === c.inv.gen;
-    return { ...NO_INVITE, state: 'sent', gen: inv.gen, sig: want.sig, at: c.startMs, sentAt: now(), meet: got.link || (same ? c.inv.meet : ''), access: same ? c.inv.access : '' };
+    return { ...NO_INVITE, state: 'sent', gen: inv.gen, sig: want.sig, at: c.startMs, sentAt: now(), madeAt: first ? now() : inv.madeAt, meet: got.link || (same ? c.inv.meet : ''), access: same ? c.inv.access : '' };
   }
 
   /** Төлөвлөсөн ажлыг хийж, урилгын шинэ төлвийг буцаана. Google-ийн алдаа шидэхгүй (төлөвт бичнэ). */
@@ -146,8 +150,17 @@ export function createRunner(deps) {
       }
       if (plan.op === 'meet') {
         const cur = await calendar.read(eventId(c.id, inv.gen));
-        if (cur.found && !cur.cancelled && cur.meet.link) return { ...inv, meet: cur.meet.link, checks: 0, nextTry: 0 };
-        return { ...inv, checks: inv.checks + 1, nextTry: now() + (inv.checks < 3 ? 15_000 : 300_000) };
+        const live = cur.found && !cur.cancelled;
+        let { link } = cur.meet;
+        let { asks } = inv;
+        // Google холбоос үүсгэж чадаагүй / удаж байна: ижил тэмдэглэлд дахин хүснэ
+        if (live && !link && asks < MAX_MEET_ASKS && (cur.meet.state !== 'pending' || inv.checks >= 3)) {
+          asks += 1;
+          const id = eventId(c.id, inv.gen);
+          ({ link } = (await calendar.askMeet(id, `${id}r${asks}`)).meet);
+        }
+        if (live && link) return { ...inv, meet: link, checks: 0, asks: 0, nextTry: 0 };
+        return { ...inv, checks: inv.checks + 1, asks, nextTry: now() + (inv.checks < 3 ? 15_000 : 300_000) };
       }
       await meet.open(inv.meet);
       return { ...inv, access: 'open', accessErr: '', checks: 0, nextTry: 0 };
@@ -222,6 +235,8 @@ export function createRunner(deps) {
       }
       const base = schedule(after, now()).nextAt;
       fields.nextAt = then.op === 'none' ? base : Math.min(base, at);
+      after = { ...after, ...fields };
+      Object.assign(fields, alertFields(after, settings, now()));
       after = { ...after, ...fields };
       try {
         await store.put(id, fields, cur.updateTime);
@@ -316,7 +331,7 @@ export function createRunner(deps) {
       const { c, doc } = got;
       const t = now();
       const left = c.form.used ? t : c.left;
-      const mark = { left, nextAt: left ? Math.min(c.nextAt, cleanAt(left, t)) : c.nextAt };
+      const mark = { left, nextAt: left ? Math.min(c.nextAt, cleanAt(left, 0)) : c.nextAt };
       try {
         if (!byRequest && onlySpare(c)) await store.putForm(id, got, { photos: sentPhotos(doc) }, { ...mark, form: { ...c.form, gen: c.form.gen + 1, tidy: true } });
         else await store.removeForm(id, got, { ...mark, form: erased(c, t, byRequest) });
@@ -341,8 +356,8 @@ export function createRunner(deps) {
       if (!c.left) return { c, updateTime, clean: true };
       const ok = await clear(id, keeps(c, got.doc));
       const t = now();
-      const next = { ...c, left: ok && t - c.left >= SETTLE_MS ? 0 : c.left };
-      const fields = { left: next.left, nextAt: Math.min(c.nextAt > t ? c.nextAt : Infinity, schedule(next, t).nextAt) };
+      const next = { ...c, left: ok && t - c.left >= SETTLE_MS ? 0 : c.left, leftTry: t };
+      const fields = { left: next.left, leftTry: t, nextAt: Math.min(c.nextAt > t ? c.nextAt : Infinity, schedule(next, t).nextAt) };
       last = { c: { ...next, ...fields }, updateTime, clean: ok };
       try {
         return { ...last, updateTime: await store.put(id, fields, updateTime) };
@@ -371,7 +386,7 @@ export function createRunner(deps) {
     let { c, updateTime } = got;
     const dead = (x) => x.state !== 'awaiting' && x.state !== 'lapsed' && x.endMs > 0 && purgeAt(x, now()) <= now();
     if (dead(c)) { await bury(id, dead); return null; }
-    const dirty = c.left > 0 && c.nextAt <= now();
+    const dirty = cleanDue(c, now());
     if (c.sample) return { c: ((dirty && await clean(id)) || got).c, settings };   // UB Beauty, Google-д байхгүй: өөр ажилгүй
 
     const read = opts.force === true || (!isOver(c, now()) && now() - Math.max(c.ub.at, seen.get(id) ?? 0) >= UB_FRESH_MS);
@@ -390,7 +405,7 @@ export function createRunner(deps) {
     }
     if (opts.force) {
       const retry = (key) => [key, { ...next[key], fail: { ...next[key].fail, next: 0 } }];
-      next = { ...next, inv: { ...next.inv, nextTry: 0, checks: 0 }, ...Object.fromEntries(Object.values(SLOTS).map(retry)) };
+      next = { ...next, inv: { ...next.inv, nextTry: 0, checks: 0, asks: 0 }, ...Object.fromEntries(Object.values(SLOTS).map(retry)) };
       // Хүн календариас гараар устгасан урилгыг (манай санд «илгээсэн» хэвээр) дахин илгээнэ
       if (next.inv.state === 'sent' && wantedInvite(next, settings, now()) && await lost(next)) next.inv = { ...next.inv, sig: '' };
     }
@@ -412,8 +427,8 @@ export function createRunner(deps) {
       claimed[key] = claimLetter(next[key], next, plan.want, now());
       lease = claimed[key].leaseUntil;
     }
-    next = { ...next, ...claimed };
-    next = { ...next, ...schedule(next, now()) };
+    next = { ...next, ...claimed, fails: 0 };
+    next = { ...next, ...alertFields(next, settings, now()), ...schedule(next, now()) };
     // Ажил дундаа тасарвал (функц унтарсан) түрээс дуусмагц шалгагч үргэлжлүүлнэ
     const soon = lease || (plan.op === 'wait' ? plan.at : 0);
     if (soon) next.nextAt = Math.min(next.nextAt, soon);
@@ -445,11 +460,13 @@ export function createRunner(deps) {
 
   /**
    * Захиалга UB Beauty-д үүссэний дараа, ТӨЛӨХИЙН ӨМНӨ бүртгэнэ (public-api.js шалгасан утгууд).
-   * @param {{ id: string, phone: string, lastName: string, firstName: string, email: string, rev: string, test: boolean }} v
-   * @returns {Promise<{ token: number } | { error: 'reload'|'busy'|'not_found'|'not_consult'|'gone' }>}
+   * @param {{ id: string, phone: string, lastName: string, firstName: string, email: string, rev: string, test: boolean, strict?: boolean }} v
+   *   strict = эмч нь хаягтай (урилга авч чадна) байх ёстой: бүх зочинд нээлттэй үед
+   * @returns {Promise<{ token: number } | { error: 'reload'|'busy'|'not_found'|'not_consult'|'gone'|'no_doctor' }>}
    */
   async function start(v) {
-    const notices = noticesByRev(await store.settings(), v.rev, now());
+    const settings = await store.settings();
+    const notices = noticesByRev(settings, v.rev, now());
     if (!notices) return { error: 'reload' };
     const b = await readUb(v.id);
     if (b.error) return { error: 'busy' };
@@ -457,6 +474,7 @@ export function createRunner(deps) {
     if (!b.found || !b.phone || b.phone !== v.phone) return { error: 'not_found' };
     if (!isConsultService(b.serviceId)) return { error: 'not_consult' };
     if (b.status === 'cancelled') return { error: 'gone' };
+    if (v.strict && !doctorEmail(settings, b.doctorId)) return { error: 'no_doctor' };
     const t = now();
     const person = { lastName: v.lastName, firstName: v.firstName, email: v.email, consent: { at: t, rev: v.rev, ...notices } };
     const c = decide(readConsult(v.id, { ...person, test: v.test === true, token: 1, createdAt: t }), b, t);
@@ -483,7 +501,53 @@ export function createRunner(deps) {
   }
 
   /**
-   * И-мэйл засах. Урилга явсан байсан бол хуучин хаягт цуцалсан, шинэ хаягт урилга очно (advance → sync).
+   * Манайд бүртгэлгүй орсон захиалгыг (unlinked.js) ажилтан утсаар асуусан и-мэйлээр нь бүртгэнэ: урилга, асуумж ердийнхөөрөө явна. Нэр нь
+   * UB Beauty-д бичигдсэнээрээ; мэдэгдлийг чагтлаагүй тул `consent.at` хоосон.
+   * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ startedAt?: number }} [opts]
+   */
+  async function adopt(id, email, opts = {}) {
+    const [b, settings] = await Promise.all([readUb(id), store.settings()]);
+    if (b.error) return { error: 'busy' };
+    if (!b.found || !isConsultService(b.serviceId)) return { error: 'not_found' };
+    const t = now();
+    if (b.status === 'cancelled' || b.endMs <= t) return { error: 'closed' };
+    const words = b.name.split(' ');
+    const person = { firstName: cleanName(words.pop()), lastName: cleanName(words.join(' ')), email, consent: { at: 0, ...settings.notices } };
+    const c = decide(readConsult(id, { ...person, token: 1, createdAt: t }), b, t);
+    const { id: _, ...data } = { ...c, ...schedule(c, t), nextAt: t };
+    try {
+      await store.create(id, data);
+    } catch (e) {
+      if (!conflict(e)) throw e;
+      return { error: 'exists' };
+    }
+    return (await advance(id, { startedAt: opts.startedAt })) ?? { error: 'not_found' };
+  }
+
+  /**
+   * Ажилтан «Шийдсэн» гэж тэмдэглэнэ: одоо гарсан зүйлс цэсийн тоо, «Шийдэх» жагсаалтаас хасагдана (анхааруулга өөрөө үзлэг дээрээ үлдэнэ).
+   * Өөр төрлийнх гарвал, эсвэл арилаад дахин гарвал шинээр мэдэгдэнэ.
+   */
+  async function acknowledge(id) {
+    const settings = await rules();
+    for (let i = 0; i < TRIES; i += 1) {
+      const got = await store.get(id);
+      if (!got) return { error: 'not_found' };
+      const c = { ...got.c, ack: [...got.c.ack, ...alertsOf(got.c, settings, now())] };
+      const fields = alertFields(c, settings, now());
+      try {
+        await store.put(id, fields, got.updateTime);
+        return { c: { ...c, ...fields }, settings };
+      } catch (e) {
+        if (!conflict(e)) throw e;
+      }
+    }
+    return { error: 'busy' };
+  }
+
+  /**
+   * И-мэйл засах. Урилга явсан байсан бол хуучин хаягт цуцалсан, шинэ хаягт урилга очно (advance → sync). Уулзалт «холбоостой хүн шууд орно»
+   * горимд бол хуучин хаягийн эзэн холбоосоороо орж чадахгүй байх ёстой: шинэ өрөөтэй урилга үүснэ (`renewAt`).
    * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ admin?: boolean, startedAt?: number, ver?: number }} [opts]
    */
   async function fixEmail(id, email, opts = {}) {
@@ -499,7 +563,8 @@ export function createRunner(deps) {
         const retry = c.inv.state === 'failed' ? { inv: { ...c.inv, tries: 0, nextTry: 0 } } : {};
         // Өмнөх хаягт очсон асуумжийн холбоос хүчингүй болно: шинэ захидалд шинэ холбоос явна
         const form = { ...c.form, ver: Math.min(c.form.ver + 1, MAX_VERSION) };
-        await store.put(id, { email, fixes: c.fixes + (opts.admin ? 0 : 1), nextAt: Math.min(c.nextAt, now()), form, ...retry }, updateTime);
+        const renew = c.inv.gen > 0 && (c.inv.access === 'open' || (await store.settings()).openMeet) ? { renewAt: now() } : {};
+        await store.put(id, { email, fixes: c.fixes + (opts.admin ? 0 : 1), nextAt: Math.min(c.nextAt, now()), form, ...retry, ...renew }, updateTime);
         break;
       } catch (e) {
         if (!conflict(e)) throw e;
@@ -527,6 +592,15 @@ export function createRunner(deps) {
     const current = await rules(true);
     const plan = resendPlan(before.c, current, now());
     if (opts.to && String(opts.to) !== String(plan.who)) return { c: before.c, settings: current, how: 'changed', who: [] };
+    // Төлбөргүй баталгаажсан захиалга: ажилтан мэдээд зөвшөөрлөө
+    if (onHold(before.c)) {
+      try {
+        await store.put(id, { allow: true }, before.updateTime);
+      } catch (e) {
+        if (!conflict(e)) throw e;
+        return { error: 'busy' };
+      }
+    }
     const r = await advance(id, { startedAt, force: true });
     const got = r && await store.get(id);
     if (!got) return { error: 'not_found' };
@@ -586,5 +660,5 @@ export function createRunner(deps) {
     return done ? { how, left: done.clean ? [] : ['photos'], c: done.c, settings: await rules() } : { error: 'busy' };
   }
 
-  return { advance, start, fixEmail, resend, erase };
+  return { advance, start, adopt, acknowledge, fixEmail, resend, erase };
 }

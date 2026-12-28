@@ -441,11 +441,12 @@ test('дүрэм (цэвэр): өрөө, эмчийн хүсэлт, «Үзлэг
   assert.deepEqual([['private'], ['private', 'arm'], ['arm'], []].map((where) => ask(doc(2, 1, 2, { answers: { where } }))), [false, true, true, true], 'асуудал нь зөвхөн нууц эрхтэн орчимд бол хэзээ ч хүсэхгүй');
   assert.deepEqual([ask(doc(2), {}), ask(doc(2), { ...sent, round: MAX_ROUNDS }), ask(doc(2), sent, { state: 'cancelled', doneAt: 5 })], [false, false, false]);
   assert.deepEqual([0, 1].map((ms) => ask(doc(2), sent, {}, T0 + 20 * MIN + ASK_LATE_MS + ms)), [true, false]);
-  // Хариу хүлээж байгаа бол хүсэхгүй; өдрийн дараа, эсвэл захидал нь очсон эсэх тодорхойгүй бол болно
+  // Хариу хүлээж байгаа бол хүсэхгүй; өдрийн дараа, эсвэл захидал нь (автомат давталтын дараа ч) очсон эсэх тодорхойгүй бол болно
   const open = { ...sent, ask: T0 - HOUR };
   const note = (state, more = {}) => ({ notePhotos: { state, at: T0 - HOUR, ...more } });
-  assert.deepEqual([ask(doc(2), { ...sent, ask: sent.roundAt - 1 }), ask(doc(2), open), ask(doc(2), open, note('sent')), ask(doc(2), open, note('unsure')), ask(doc(2), open, note('sending', { leaseUntil: T0 - 1 })), ask(doc(2), open, note('sending', { leaseUntil: T0 + 1 }))], [true, false, false, true, true, false]);
-  assert.equal(ask(doc(2), open, note('unsure', { at: T0 - 2 * HOUR })), false, 'өмнөх хүсэлтийн захидал');
+  assert.deepEqual([ask(doc(2), { ...sent, ask: sent.roundAt - 1 }), ask(doc(2), open), ask(doc(2), open, note('sent')), ask(doc(2), open, note('unsure', { again: 1 })), ask(doc(2), open, note('sending', { again: 1, leaseUntil: T0 - 1 })), ask(doc(2), open, note('sending', { again: 1, leaseUntil: T0 + 1 }))], [true, false, false, true, true, false]);
+  assert.deepEqual([ask(doc(2), open, note('unsure')), ask(doc(2), open, note('sending', { leaseUntil: T0 - 1 }))], [false, false], 'удахгүй өөрөө давтагдах захидал');
+  assert.equal(ask(doc(2), open, note('unsure', { again: 1, at: T0 - 2 * HOUR })), false, 'өмнөх хүсэлтийн захидал');
   assert.deepEqual([-1, 0].map((ms) => ask(doc(2), open, note('sent'), open.ask + ASK_AGAIN_MS + ms)), [false, true]);
   assert.deepEqual([canFinish(c(), T0 - 30 * MIN), canFinish(c(), T0 - 30 * MIN - 1), canFinish(c({}, { state: 'cancelled' }), T0)], [true, false, false]);
   // Хэзээ устгах

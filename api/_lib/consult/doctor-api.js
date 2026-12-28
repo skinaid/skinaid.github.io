@@ -4,6 +4,7 @@
  *
  * Хэн юу харах вэ:
  *   · эмч   — «Тохиргоо»-нд хаяг нь бүртгэгдсэн Google хаяг: ЗӨВХӨН өөрт нь товлогдсон үзлэг. Эмч солигдвол өмнөх эмч харахаа болино.
+ *             Анх нэвтрэхэд нь хаяг баталгаажна (settings.js `ok`): тэр хүртэл урилга, мэдэгдэл очихгүй.
  *   · админ — ADMIN_EMAILS (firestore.rules-тэй ижил): бүгд.
  * Эрхгүй үзлэгийг «алга»-тай ижил хариулна. Хариултыг нээх бүрийг ӨМНӨ нь бүртгэнэ (store.js logAccess): бүртгэж чадахгүй бол гаргахгүй.
  *
@@ -16,10 +17,10 @@
  * Лог = тогтмол мессеж + код.
  */
 import { ADMIN_EMAILS, AuthError, createTokenVerifier } from '../admin-auth.js';
-import { canAsk, letterState } from './flow.js';
+import { canAsk, letterState, willRepeat } from './flow.js';
 import { ASK_NOTE_MAX, asked, canFinish, held, hushed } from './forms.js';
 import { conflict, fail, isType, jpeg, json, kindOf, readJson, SITE_ORIGIN } from './http.js';
-import { doctorEmail } from './settings.js';
+import { account, doctorEmail } from './settings.js';
 import { isBookingId } from './ub-consult.js';
 
 export const DOCTOR_MAX_BODY = 4096;
@@ -29,8 +30,6 @@ const TRIES = 3;
 /** Эрхийн алдаа (401 биш 403): нэвтэрсэн ч бүртгэлгүй */
 const FORBIDDEN = new Set(['not_admin', 'email_not_verified', 'bad_provider']);
 
-/** Gmail хаягийг цэгтэй, цэггүй, «+»-тай бичсэн нь нэг л хаяг: админ эмчийн хаягийг өөрөөр бичсэн ч эмч өөрийнхөөрөө нэвтэрнэ */
-const account = (email) => email.toLowerCase().replace(/^([^@+]+)(?:\+[^@]*)?@(?:gmail|googlemail)\.com$/, (_, name) => `${name.replaceAll('.', '')}@gmail.com`);
 /** Үзлэгт орох хүн: цаг захиалсан хүн биш бол (хүүхэд нь г.м.) нэртэй нь */
 const patientOf = (a) => ({ name: a.who === 'other' ? String(a.whoName ?? '') : '', age: Number.isInteger(a.age) ? a.age : null, sex: a.sex === 'female' || a.sex === 'male' ? a.sex : '' });
 /** Тайлбар: удирдах, үл харагдах тэмдэгтгүй, мөрөө хадгална */
@@ -48,8 +47,9 @@ export function createDoctorHandler(deps) {
   const log = deps.log ?? ((m) => console.warn(m));
   const origin = deps.origin ?? SITE_ORIGIN;
   const isAdmin = (email) => ADMIN_EMAILS.includes(email);
-  const isDoctor = (settings, email) => settings.doctors.some((d) => d.email && account(d.email) === account(email));
-  const verify = deps.verifyIdToken ?? createTokenVerifier({ now, fetchImpl: deps.fetchImpl, allow: async (email) => isAdmin(email) || isDoctor(await store.settings(), email) });
+  /** Тохиргоонд энэ хаягаар бичигдсэн эмч нар */
+  const rowsFor = (settings, email) => settings.doctors.filter((d) => d.email && account(d.email) === account(email));
+  const verify = deps.verifyIdToken ?? createTokenVerifier({ now, fetchImpl: deps.fetchImpl, allow: async (email) => isAdmin(email) || rowsFor(await store.settings(), email).length > 0 });
 
   /** Энэ хүн энэ үзлэгийг харж болох уу */
   function mine(who, settings, c) {
@@ -60,7 +60,9 @@ export function createDoctorHandler(deps) {
   const row = (c) => ({
     id: c.id, state: c.state, name: `${c.lastName} ${c.firstName}`.trim(), startMs: c.startMs, endMs: c.endMs, doctor: c.doctorName, meet: c.inv.meet, sample: c.sample, doneAt: c.doneAt,
     quiet: hushed(c.form),
-    form: c.form.state === 'sent' ? { at: c.form.at, photos: c.form.photos, urgent: c.form.urgent, asked: asked(c.form) } : null,
+    form: c.form.state === 'sent' ? {
+      at: c.form.at, photos: c.form.photos, urgent: c.form.urgent, asked: asked(c.form), other: c.form.other, child: c.form.child, oldLink: c.form.via > 0 && c.form.via < c.form.ver,
+    } : null,
   });
 
   async function list(who, body) {
@@ -78,6 +80,14 @@ export function createDoctorHandler(deps) {
     return got && mine(who, settings, got.c) ? got : null;
   }
 
+  /** Зураг дахин хүссэн захидал: sent · sending · unsure (очсон эсэх тодорхойгүй) · waiting (хараахан яваагүй) · '' (туршилтын үзлэгт захидалгүй) */
+  function askMail(c) {
+    const l = c.notePhotos;
+    if (c.sample) return '';
+    if (l.at < c.form.ask) return 'waiting';
+    return willRepeat(l, now()) ? 'sending' : letterState(l, now());
+  }
+
   async function detail(who, { c, doc }) {
     const sent = c.form.state === 'sent';
     if (sent) await store.logAccess(c.id, who.email);
@@ -86,8 +96,7 @@ export function createDoctorHandler(deps) {
       visit: {
         ...row(c), sentAt: doc.sentAt, patient: sent ? patientOf(doc.answers) : null, rows: sent ? doc.rows : [],
         photos: sent ? doc.photos.filter((p) => p.round > 0).map(({ id, kind, at, round }) => ({ id, kind, at, round })) : [],
-        // mail: sent · sending · unsure (очсон эсэх тодорхойгүй) · waiting (хараахан яваагүй) · '' (туршилтын үзлэгт захидалгүй)
-        ask: c.form.ask ? { at: c.form.ask, note: doc.ask.note, open: asked(c.form), mail: c.sample ? '' : c.notePhotos.at >= c.form.ask ? letterState(c.notePhotos, now()) : 'waiting' } : null,
+        ask: c.form.ask ? { at: c.form.ask, note: doc.ask.note, open: asked(c.form), mail: askMail(c) } : null,
         can: { ask: canAsk(c, doc, now()), done: canFinish(c, now()) },
         ...(who.admin ? { log: await store.accessLog(c.id, LOG_ROWS) } : {}),
       },
@@ -150,6 +159,7 @@ export function createDoctorHandler(deps) {
       try {
         const { email } = await verify(m ? m[1] : '');
         who = { email, admin: isAdmin(email) };
+        if (rowsFor(await store.settings(), email).some((d) => !d.ok)) await store.confirmDoctor(account(email));
       } catch (e) {
         if (!(e instanceof AuthError)) throw e;
         if (e.code === 'certs_unavailable') return fail(503, 'auth_unavailable');      // манай тал: «эрхгүй» гэж хэлэхгүй

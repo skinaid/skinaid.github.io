@@ -3,17 +3,22 @@
  * (visits-admin.js) өөрчилнө, нийтийн API (public-api.js), шалгагч (runner.js) уншина.
  *
  * Горим:
- *   off  — шинэ бүртгэл авахгүй (сайт өмнөх хэвээр). Аль хэдийн бүртгэгдсэн үзлэгүүд үргэлжилнэ.
- *   test — ЗӨВХӨН туршилтын холбоостой зочинд (tokens.js testKey).
- *   on   — бүх зочинд. Анх нээхэд бүх холболт бэлэн (openingGaps хоосон) байх ёстой: visits-admin.js settingsSave.
+ *   off  — ЗАРАХГҮЙ: сайтаас онлайн үзлэг захиалж болохгүй (утас харуулна). Аль хэдийн бүртгэгдсэн үзлэгүүд үргэлжилнэ.
+ *   test — шинэ маягт ЗӨВХӨН туршилтын холбоостой зочинд (tokens.js testKey); бусад зочин хуучин журмаар (и-мэйл, урилгагүй) захиална.
+ *   on   — бүх зочинд. Анх нээхэд бүх холболт бэлэн (openingGaps хоосон) байх ёстой: visits-admin.js settingsSave. Нээлттэй байхад урилга
+ *          хүргэх боломжгүй болвол (холболт тасарсан, шалгагч зогссон) public-api.js захиалга авахаа өөрөө зогсооно.
+ *
+ * Эмчийн хаяг эмч өөрөө энэ Google хаягаараа `/admin/online`-д НЭГ УДАА нэвтэрч байж хүчинтэй болно (`ok`; store.js confirmDoctor): нэг үсэг
+ * буруу бичсэн хаяг өөр хүнийх байж болно — тэр хүнд үйлчлүүлэгчийн нэр, хариулт, зураг хүрэх ёсгүй.
  *
  * Мэдэгдлийн бичвэр өөрчлөгдвөл `rev` (бичвэрийн хэш) өөрчлөгдөнө: үйлчлүүлэгч ЯГ АЛЬ хувилбарыг уншиж чагталсныг захиалга бүрт
  * хадгална. Маягт бөглөж байх хооронд өөрчилсөн бол зочин өөрийн УНШСАН хувилбараа зөвшөөрсөн хэвээр (`noticeLog`), гэхдээ зөвхөн
  * дараагийн 24 цаг: хэд хоног нээлттэй байсан таб шинэ бичвэрийг уншуулж байж үргэлжилнэ.
  */
 import { cleanEmail } from '../../../assets/js/consult-rules.js';
+import { ADMIN_EMAILS } from '../admin-auth.js';
 import { sha256hex } from './crypto.js';
-import { NOTICE_REFUND, NOTICE_RESCHEDULE, oneLine } from './texts.js';
+import { CONSULT_SENDER_EMAIL, NOTICE_REFUND, NOTICE_RESCHEDULE, oneLine } from './texts.js';
 
 export const MODES = Object.freeze(['off', 'test', 'on']);
 export const DEFAULT_MIN_NOTICE_H = 3;
@@ -34,16 +39,24 @@ const notice = (v) => {
 /** Мэдэгдлийн хоёр бичвэрийн хувилбар */
 export const noticeRev = (n) => sha256hex(`${n.refund}\n${n.reschedule}`).slice(0, 12);
 
-/** Хадгалсан баримт → бүрэн тохиргоо (дутуу, буруу утга = анхны утга). Горим анхнаасаа УНТРААЛТТАЙ. */
-export function readSettings(data) {
+/** Gmail хаягийг цэгтэй, цэггүй, «+»-тай бичсэн нь нэг л хаяг: админ эмчийн хаягийг өөрөөр бичсэн ч эмч өөрийнхөөрөө нэвтэрнэ */
+export const account = (email) => email.toLowerCase().replace(/^([^@+]+)(?:\+[^@]*)?@(?:gmail|googlemail)\.com$/, (_, name) => `${name.replaceAll('.', '')}@gmail.com`);
+
+/**
+ * Хадгалсан баримт → бүрэн тохиргоо (дутуу, буруу утга = анхны утга). Горим анхнаасаа УНТРААЛТТАЙ.
+ * @param {unknown} data @param {unknown} [seen] эмчийн хуудсанд нэвтэрч байсан хаягууд (`account` хэлбэрээр)
+ */
+export function readSettings(data, seen) {
   const d = obj(data);
+  const known = new Set([...(Array.isArray(seen) ? seen : []), ...ADMIN_EMAILS]);
   const n = obj(d.notices);
   const notices = { refund: notice(n.refund) || NOTICE_REFUND, reschedule: notice(n.reschedule) || NOTICE_RESCHEDULE };
   const doctors = [];
   for (const x of Array.isArray(d.doctors) ? d.doctors : []) {
     const id = typeof obj(x).id === 'string' ? x.id.toLowerCase() : '';
     if (!UUID.test(id) || doctors.some((y) => y.id === id) || doctors.length >= MAX_DOCTORS) continue;
-    doctors.push({ id, name: oneLine(x.name, 80), email: cleanEmail(x.email) });
+    const email = cleanEmail(x.email);
+    doctors.push({ id, name: oneLine(x.name, 80), email, ok: Boolean(email) && known.has(account(email)) });
   }
   const log = (Array.isArray(d.noticeLog) ? d.noticeLog : []).map(obj)
     .filter((x) => notice(x.refund) && notice(x.reschedule))
@@ -52,6 +65,7 @@ export function readSettings(data) {
     mode: MODES.includes(d.mode) ? d.mode : 'off',
     minNoticeH: Number.isInteger(d.minNoticeH) && d.minNoticeH >= 0 && d.minNoticeH <= MAX_MIN_NOTICE_H ? d.minNoticeH : DEFAULT_MIN_NOTICE_H,
     openMeet: d.openMeet === true,
+    alertEmail: cleanEmail(d.alertEmail),   // ажилтанд очих мэдэгдэл (staff-mail.js); '' = явуулахгүй
     doctors,
     notices,
     noticeLog: log.slice(-NOTICE_LOG),
@@ -62,11 +76,27 @@ export function readSettings(data) {
 
 /** Автомат шалгагч (5 минут тутам) ийм хугацаанд ажиллаагүй бол зогссон гэж үзнэ (admin/consult-lib.js-тэй ижил) */
 export const SWEEP_LATE_MS = 20 * 60_000;
+/** …ийм хугацаанд ажиллаагүй бол сайт шинэ захиалга авахаа түр зогсооно */
+export const SWEEP_DEAD_MS = 30 * 60_000;
 /**
- * «Нээлттэй» болгоход дутуу зүйлс ([] = бэлэн). Аль нэг нь дутуу бол төлсөн үйлчлүүлэгч урилга, асуумжгүй, эсвэл эмч нь мэдээгүй үлдэнэ.
- * @param {{ ub: boolean, forms: boolean, google: any, sweepAt: number, doctors: { id: string, name: string, email: string }[]|null }} s
- *   doctors = UB Beauty-д онлайн үзлэг авдаг эмч нар, ХАДГАЛАХ хаягтайгаа (null = жагсаалт уншигдсангүй)
- * @returns {('ub'|'forms'|'google'|'checker'|'doctors')[]}
+ * «Нээлттэй» үед сайт захиалга авахаа түр зогсоох шалтгаанууд ([] = хэвийн): урилга, асуумж хүргэх боломжгүй байхад төлбөр авахгүй.
+ * Шалтгаан арилмагц өөрөө үргэлжилнэ (public-api.js); админы дээд мөрөнд гарна (admin-api.js state).
+ * @param {{ google: { connected: boolean }|null, forms: boolean, sweepAt: number }} s @returns {('google'|'forms'|'checker')[]}
+ */
+export function blockers(s, nowMs) {
+  const out = [];
+  if (!s.google || s.google.connected !== true) out.push('google');
+  if (!s.forms) out.push('forms');
+  if (!(nowMs - s.sweepAt <= SWEEP_DEAD_MS)) out.push('checker');
+  return out;
+}
+/**
+ * «Нээлттэй» болгоход дутуу зүйлс ([] = бэлэн). Аль нэг нь дутуу бол төлсөн үйлчлүүлэгч урилга, асуумжгүй, эсвэл эмч, ажилтан нь мэдээгүй
+ * үлдэнэ.
+ * @param {{ ub: boolean, forms: boolean, google: any, sweepAt: number, alertEmail: string,
+ *   doctors: { id: string, name: string, email: string, ok: boolean }[]|null }} s
+ *   doctors = UB Beauty-д онлайн үзлэг авдаг эмч нар, ХАДГАЛАХ хаягтайгаа (null = жагсаалт уншигдсангүй); ok = эмч нэвтэрч баталгаажуулсан
+ * @returns {('ub'|'forms'|'google'|'checker'|'doctors'|'signin'|'alert')[]}
  */
 export function openingGaps(s, nowMs) {
   const gaps = [];
@@ -75,14 +105,19 @@ export function openingGaps(s, nowMs) {
   if (!s.forms) gaps.push('forms');
   if (!(nowMs - s.sweepAt <= SWEEP_LATE_MS)) gaps.push('checker');
   if (s.doctors && (!s.doctors.length || s.doctors.some((d) => !d.email))) gaps.push('doctors');
+  if (s.doctors && s.doctors.some((d) => d.email && !d.ok)) gaps.push('signin');
+  if (!s.alertEmail) gaps.push('alert');
   return gaps;
 }
 
-/** Эмчийн урилга очих хаяг ('' = тохируулаагүй) */
+const doctorOf = (settings, doctorId) => settings.doctors.find((x) => x.id === String(doctorId || '').toLowerCase());
+/** Эмчийн урилга, мэдэгдэл очих, хуудсандаа нэвтрэх хаяг ('' = тохируулаагүй, эсвэл эмч хараахан нэвтэрч баталгаажуулаагүй) */
 export function doctorEmail(settings, doctorId) {
-  const d = settings.doctors.find((x) => x.id === String(doctorId || '').toLowerCase());
-  return d ? d.email : '';
+  const d = doctorOf(settings, doctorId);
+  return d && d.ok ? d.email : '';
 }
+/** Бичсэн хаяг нь, баталгаажсан эсэхээс үл хамааран (админы «Тохиргоо»-нд) */
+export const savedDoctor = (settings, doctorId) => { const d = doctorOf(settings, doctorId); return { email: d ? d.email : '', ok: Boolean(d && d.ok) }; };
 
 /** Үйлчлүүлэгчийн чагталсан хувилбар → бичвэр (одоогийн, эсвэл 24 цагийн дотор солигдсон); бусад тохиолдолд null (шинийг уншуулна) */
 export function noticesByRev(settings, rev, nowMs) {
@@ -100,6 +135,9 @@ export function cleanSettings(input, prev, meta) {
   if (!MODES.includes(v.mode)) return { error: 'bad_settings', field: 'mode' };
   if (!Number.isInteger(v.minNoticeH) || v.minNoticeH < 0 || v.minNoticeH > MAX_MIN_NOTICE_H) return { error: 'bad_settings', field: 'minNoticeH' };
   if (typeof v.openMeet !== 'boolean') return { error: 'bad_settings', field: 'openMeet' };
+  const alertRaw = typeof v.alertEmail === 'string' ? v.alertEmail.trim() : '';
+  const alertEmail = cleanEmail(alertRaw);
+  if (alertRaw && !alertEmail) return { error: 'bad_email', field: 'alertEmail' };
   const refund = notice(obj(v.notices).refund);
   const reschedule = notice(obj(v.notices).reschedule);
   if (!refund) return { error: 'bad_settings', field: 'refund' };
@@ -112,6 +150,9 @@ export function cleanSettings(input, prev, meta) {
     const raw = typeof x.email === 'string' ? x.email.trim() : '';
     const email = cleanEmail(raw);
     if (raw && !email) return { error: 'bad_email', field: id };
+    // Урилга илгээгч өөрөө зочин болж чадахгүй; нэг хаягийг хоёр эмчид хуулчихвал нэг нь нөгөөгийнхөө үйлчлүүлэгчийг харна
+    if (email && account(email) === account(CONSULT_SENDER_EMAIL)) return { error: 'sender_email', field: id };
+    if (email && !ADMIN_EMAILS.includes(email) && doctors.some((y) => account(y.email) === account(email))) return { error: 'dup_email', field: id };
     // Хаяггүй эмчийг хадгалахгүй: жагсаалт UB Beauty-ээс ирдэг, энд зөвхөн хаяг нь хэрэгтэй
     if (email) doctors.push({ id, name: oneLine(x.name, 80), email });
   }
@@ -119,7 +160,7 @@ export function cleanSettings(input, prev, meta) {
   const changed = noticeRev(notices) !== noticeRev(prev.notices);
   return {
     data: {
-      v: 1, mode: v.mode, minNoticeH: v.minNoticeH, openMeet: v.openMeet, doctors, notices,
+      v: 1, mode: v.mode, minNoticeH: v.minNoticeH, openMeet: v.openMeet, alertEmail, doctors, notices,
       noticeLog: (changed ? [...prev.noticeLog, { ...prev.notices, at: meta.nowMs }] : prev.noticeLog).slice(-NOTICE_LOG),
       updatedAt: meta.nowMs, by: String(meta.by || '').slice(0, 254),
     },

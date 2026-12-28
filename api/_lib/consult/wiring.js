@@ -7,6 +7,7 @@
 import { consultConfig, consultStatus, cronSecret } from '../config.js';
 import { createFirestore } from '../firestore.js';
 import { createGcpAuth } from '../gcp-auth.js';
+import { createStaffAlerts } from './alerts.js';
 import { createCalendar } from './calendar.js';
 import { createGoogleConnection } from './google-oauth.js';
 import { createMailer } from './mailer.js';
@@ -17,6 +18,7 @@ import { createConsultStore } from './store.js';
 import { CONSULT_SENDER_NAME } from './texts.js';
 import { formUrl } from './tokens.js';
 import { createUbConsult } from './ub-consult.js';
+import { createUnlinked } from './unlinked.js';
 
 export function createConsultRuntime(env = process.env) {
   const auth = createGcpAuth({ env });
@@ -30,12 +32,16 @@ export function createConsultRuntime(env = process.env) {
   const store = createConsultStore({ fs });
   const photos = createPhotoStore({ env });
   const runner = createRunner({ store, ub, calendar, meet, mailer, photos, formUrl: config.tokenKey ? (c) => formUrl(config.tokenKey, c.id, c.form.ver) : null });
+  const unlinked = createUnlinked({ store, ub });
+  /** Асуумж, эмчийн хуудас: түлхүүр, сан, зургийн сан гурвуулаа бэлэн */
+  const formsReady = () => Boolean(config.tokenKey && consultStatus(env).serverAuth && photos.configured());
+  const alerts = createStaffAlerts({ store, unlinked, google, mailer, formsReady });
   return {
-    fs, google, calendar, mailer, meet, ub, store, photos, runner, tokenKey: config.tokenKey, cronSecret: cronSecret(env),
+    fs, google, calendar, mailer, meet, ub, store, photos, runner, unlinked, formsReady, tokenKey: config.tokenKey, cronSecret: cronSecret(env),
+    /** Шалгагчийн нэмэлт ажлууд (sweep.js), дарааллаараа */
+    jobs: { unlinked: unlinked.run, alerts: alerts.run },
     /** Захиалга бүртгэх, төлбөр шалгах боломжтой юу (Google холбогдсон эсэх ХАМААРАХГҮЙ — урилга дараалалд хүлээнэ) */
     ready: () => Boolean(config.tokenKey && consultStatus(env).serverAuth && ub.configured()),
-    /** Асуумж, эмчийн хуудас: түлхүүр, сан, зургийн сан гурвуулаа бэлэн */
-    formsReady: () => Boolean(config.tokenKey && consultStatus(env).serverAuth && photos.configured()),
     /** Автомат шалгагчид сан л хэрэгтэй: UB Beauty-ийн түлхүүр алга болсон ч үзлэг бүрт тэмдэглэгдэж, хадгалах хугацаа дууссан нь устна */
     sweepReady: () => Boolean(consultStatus(env).serverAuth),
   };
