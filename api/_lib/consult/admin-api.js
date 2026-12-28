@@ -1,6 +1,6 @@
 /**
  * Admin «Онлайн үзлэг» — POST https://www.skinaid.mn/api/consult-admin (admin/m-consult.js дуудна). api/consult-admin.js
- * жинхэнэ deps-ээр холбоно; тест хуурамч deps тарина. Энд: нэвтрэлт, Google-ийн холболт, ТУРШИЛТЫН урилга / захидал.
+ * жинхэнэ deps-ээр холбоно; тест хуурамч deps тарина. Энд: нэвтрэлт, Google-ийн холболт, ТУРШИЛТЫН урилга, урилгын загвар.
  * Захиалгууд, модулийн тохиргоо = visits-admin.js (VISIT_ACTIONS — энэ файл нэвтрэлтийг шалгаад л дамжуулна).
  *
  * Хамгаалалт (дарааллаар — admin-video-api.js-тэй ижил): Origin = https://www.skinaid.mn → Content-Type JSON → Firebase ID
@@ -10,22 +10,25 @@
  *
  * Үйлдлүүд — хариу бүр `Cache-Control: no-store`; алдаа = `{ ok:false, error:<код>[, reason] }`:
  *   · state             — Vercel-ийн тохиргоо (boolean), илгээх хаяг, Google-д бүртгэх буцах хаяг, холболтын төлөв, сүүлийн
- *                         туршилтууд, урилгын бичвэрийн жишээ. Юу ч бичихгүй.
+ *                         туршилтууд. Юу ч бичихгүй.
+ *   · preview           — урилгын загвар: жинхэнэ захидлуудтай ИЖИЛ кодоор, жишээ нэр, цагтай, одоо хадгалсан мэдэгдлүүдтэй. Илгээхгүй.
  *   · google-start      — зөвшөөрлийн урсгалыг эхлүүлнэ: `{ url }` + хөтчид богино хугацааны cookie (google-oauth.js).
  *                         `meet: true` — «холбоостой хүн шууд орно» боломжид хэрэгтэй нэмэлт зөвшөөрлийг мөн хүснэ.
  *   · google-disconnect — Google талд зөвшөөрлийг цуцалж, хадгалсан token-ийг устгана.
- *   · test-invite       — admin-ий бичсэн 1–2 хаяг руу «ТУРШИЛТ» гэсэн календарийн урилга (Meet холбоостой). Захиалга,
- *                         төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ. `open: true` — үүссэн Meet-ийг мөн нээлттэй болгож
- *                         үзнэ (meet.js); үр дүн `open: 'ok' | <код>`, бүтээгүй ч урилга явсан хэвээр.
+ *   · test-invite       — admin-ий бичсэн 1–2 хаяг руу жинхэнэ үзлэгийнх шиг хоёр захидал, «ТУРШИЛТ» гэсэн тэмдэгтэй: Google
+ *                         Calendar-ийн урилга + загвартай урилга (invite-mail.js; эхний хаягт үйлчлүүлэгчийнх, хоёр дахьд эмчийнх),
+ *                         ижил Meet холбоостой. Захиалга, төлбөргүй. Тэмдэглэлийн id-г сервер үүсгэнэ. Загвартай нь `letters:
+ *                         { customer, doctor? }`, хүн бүрд 'ok' | <код>; холбоосгүй бол null (илгээгээгүй). `open: true` — Meet-ийг мөн
+ *                         нээлттэй болгож үзнэ (meet.js), `open: 'ok' | <код>`.
+ *                         Аль нь ч бүтээгүй байсан календарийн урилга явсан хэвээр.
  *   · test-check        — ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгын одоогийн байдлыг Google-ээс дахин уншина (Meet холбоос
  *                         хожуу үүссэн, эсвэл илгээлт дундаа тасарсан эсэх). Юу ч илгээхгүй. Бүртгэлийн мөрийн төлөв:
  *                         sending = илгээсэн эсэх тодорхойгүй (хариу ирээгүй) · error = Google татгалзсан / календарьт алга.
  *                         «sending» мөр календарьт алга ч илгээснээс хойш CHECK_GRACE_MS өнгөрөөгүй бол дүгнэхгүй: `early: true`.
  *   · test-cancel       — ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгыг цуцална (өөр календарийн тэмдэглэлд хүрэхгүй). Google-д
  *                         ийм тэмдэглэл алга (404) бол «цуцалсан» гэж ТЭМДЭГЛЭХГҮЙ — test-check-тэй ижил дүгнэлт (`test`, `early`).
- *   · test-mail         — admin-ий бичсэн НЭГ хаяг руу «Асуумж бөглөх» захидлын туршилт (холбоос = сайтын нүүр хуудас).
- * Туршилтын илгээлт (урилга + захидал) цагт MAX_TESTS_PER_HOUR-аас хэтрэхгүй: хулгайлсан admin token-оор эмнэлгийн хаягаас
- * олон хүн рүү захидал цацахаас сэргийлнэ. Бүртгэл = TESTS_DOC (зөвхөн серверийн баримт; ХҮЛЭЭН АВАГЧИЙН ХАЯГИЙГ ХАДГАЛАХГҮЙ —
+ * Туршилтын илгээлт цагт MAX_TESTS_PER_HOUR-аас хэтрэхгүй: хулгайлсан admin token-оор эмнэлгийн хаягаас олон хүн рүү захидал
+ * цацахаас сэргийлнэ. Бүртгэл = TESTS_DOC (зөвхөн серверийн баримт; ХҮЛЭЭН АВАГЧИЙН ХАЯГИЙГ ХАДГАЛАХГҮЙ —
  * тоо, цаг, тэмдэглэлийн id, Meet холбоос л). Илгээхээс ӨМНӨ бүртгэнэ (уншсан хувилбар хэвээр бол л).
  */
 import { AuthError, createTokenVerifier } from '../admin-auth.js';
@@ -34,8 +37,9 @@ import { buildConsultEvent, isEventId } from './calendar.js';
 import { randomHex } from './crypto.js';
 import { GoogleError, googleCode, refusedByGoogle } from './google-http.js';
 import { STATE_COOKIE } from './google-oauth.js';
+import { inviteMail, previewHtml } from './invite-mail.js';
 import { cleanEmail } from './mailer.js';
-import { CONSULT_MINUTES, formMail, inviteDescription, inviteTitle } from './texts.js';
+import { CONSULT_MINUTES, inviteDescription, inviteTitle } from './texts.js';
 import { VISIT_ACTIONS } from './visits-admin.js';
 
 export { refusedByGoogle };
@@ -59,9 +63,11 @@ export const KEEP_TESTS = MAX_TESTS_PER_HOUR;
  */
 export const CHECK_GRACE_MS = 2 * 60_000;
 const HOUR_MS = 3_600_000;
-/** Туршилтын захидлын товчны холбоос (асуумжийн хуудас дараагийн шатанд нэмэгдэнэ) */
-export const TEST_MAIL_LINK = 'https://www.skinaid.mn/';
-const SAMPLE = { customerName: 'Туршилт Үйлчлүүлэгч', firstName: 'Үйлчлүүлэгч', doctorName: 'Туршилтын эмч' };
+const DAY_MS = 24 * HOUR_MS;
+/** Туршилт, загварын ЗОХИОМОЛ нэр; загварын холбоос (уулзалт биш) */
+export const SAMPLE = Object.freeze({ lastName: 'Жишээ', firstName: 'Сараа', doctorName: 'Б.Жишээ' });
+export const SAMPLE_MEET = 'https://meet.google.com/abc-defg-hij';
+const SAMPLE_CUSTOMER = `${SAMPLE.lastName} ${SAMPLE.firstName}`;
 /** Эрхийн алдаа (401 биш 403): нэвтэрсэн ч admin биш */
 const FORBIDDEN = new Set(['not_admin', 'email_not_verified', 'bad_provider']);
 
@@ -75,6 +81,12 @@ const fail = (status, error, more = {}) => json({ ok: false, error, ...more }, s
 export function testSlot(nowMs) {
   const half = 30 * 60_000;
   const startMs = Math.ceil((nowMs + half) / half) * half;
+  return { startMs, endMs: startMs + CONSULT_MINUTES * 60_000 };
+}
+
+/** Загварын цаг: маргааш 14:00 (Улаанбаатар = UTC+8, зуны цаггүй) */
+export function sampleSlot(nowMs) {
+  const startMs = (Math.floor((nowMs + 8 * HOUR_MS) / DAY_MS) + 1) * DAY_MS + 6 * HOUR_MS;
   return { startMs, endMs: startMs + CONSULT_MINUTES * 60_000 };
 }
 
@@ -116,7 +128,7 @@ export function readTests(data, nowMs) {
  *   visits: { handle(body: object, admin: { email: string }, startedAt: number): Promise<{ status: number, body: object }> },
  *   mailer: { send(m: object): Promise<any> },
  *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
- *   status: () => Record<string, boolean>,
+ *   status: () => Record<string, boolean>, settings: () => Promise<{ notices: { refund: string, reschedule: string } }>,
  *   verifyIdToken?: (token: unknown) => Promise<{ email: string, uid: string }>, log?: (m: string) => void, origin?: string,
  *   now?: () => number, newId?: () => string, cookieName?: string,
  * }} deps
@@ -162,7 +174,7 @@ export function createConsultAdminHandler(deps) {
    * Илгээлтийг ӨМНӨ нь бүртгэнэ (цагийн хязгаар). Зэрэг хүсэлттэй зөрвөл НЭГ удаа дахин уншиж оролдоно. Бичилт хийгдсэн ч
    * хариу нь алдагдвал (хадгалалтын алдаа) нэг суудал зарцуулагдаж, «sending» мөр үлдэнэ — юу ч илгээгдээгүй; мөрийг
    * «Дахин шалгах» 2 минутын дараа «илгээгдээгүй» болгоно (аюулгүй тал, засахгүй).
-   * @param {object|null} event бүртгэх туршилтын урилга (захидалд null)
+   * @param {object} event бүртгэх туршилтын урилга
    * @returns {Promise<boolean>} false = цагийн хязгаар хүрсэн
    */
   async function reserve(event) {
@@ -170,7 +182,7 @@ export function createConsultAdminHandler(deps) {
       const t = await loadTests();
       if (t.sends.length >= MAX_TESTS_PER_HOUR) return false;
       try {
-        await saveTests(t.doc, [...t.sends, now()], event ? [...t.events, event] : t.events);
+        await saveTests(t.doc, [...t.sends, now()], [...t.events, event]);
         return true;
       } catch (e) {
         if (!(e && e.isPrecondition) || attempt >= 1) throw e;
@@ -231,15 +243,12 @@ export function createConsultAdminHandler(deps) {
   }
 
   async function state() {
-    const config = deps.status();
-    const slot = testSlot(now());
     const out = {
       ok: true,
-      config,
+      config: deps.status(),
       sender: google.sender,
       redirectUri: google.redirectUri,
       limits: { guests: MAX_TEST_GUESTS, perHour: MAX_TESTS_PER_HOUR },
-      preview: { title: inviteTitle(), description: inviteDescription({ customerName: SAMPLE.customerName, doctorName: SAMPLE.doctorName, ...slot }) },
       google: null,
       tests: null,
     };
@@ -256,6 +265,17 @@ export function createConsultAdminHandler(deps) {
     return json(out);
   }
 
+  async function preview() {
+    const { notices } = await deps.settings();
+    const slot = sampleSlot(now());
+    const mail = (key, v) => { const m = inviteMail({ ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices, ...v }); return { key, subject: m.subject, html: previewHtml(m) }; };
+    return json({
+      ok: true,
+      calendar: { title: inviteTitle(), description: inviteDescription({ customerName: SAMPLE_CUSTOMER, doctorName: SAMPLE.doctorName, notices, ...slot }) },
+      mails: [mail('customer', { to: 'customer' }), mail('doctor', { to: 'doctor' }), mail('moved', { to: 'customer', kind: 'moved', was: slot.startMs - DAY_MS })],
+    });
+  }
+
   async function googleStart(body, admin) {
     const s = await google.start({ by: admin.email, meet: body.meet === true });
     return json({ ok: true, url: s.url }, 200, { 'Set-Cookie': `${cookieName}=${s.cookie}; Path=/; Max-Age=${s.maxAgeS}; Secure; HttpOnly; SameSite=Lax` });
@@ -268,11 +288,12 @@ export function createConsultAdminHandler(deps) {
     if (!google.configured()) return fail(503, 'not_configured');
     const id = newId();
     if (!isEventId(id)) throw new TypeError('consult: буруу id');
+    const { notices } = await deps.settings();
     const slot = testSlot(now());
     const event = buildConsultEvent({
       id, requestId: id, kind: 'test', guests, ...slot,
       title: inviteTitle({ test: true }),
-      description: inviteDescription({ customerName: SAMPLE.customerName, doctorName: SAMPLE.doctorName, test: true, ...slot }),
+      description: inviteDescription({ customerName: SAMPLE_CUSTOMER, doctorName: SAMPLE.doctorName, notices, test: true, ...slot }),
     });
     const stop = await sendGate();
     if (stop) return stop;
@@ -287,8 +308,24 @@ export function createConsultAdminHandler(deps) {
       throw e;
     }
     await patchEvent(id, { state: sent.meet.state, meet: sent.meet.link });
-    const open = body.open === true ? await tryOpen(sent.meet.link) : undefined;
-    return json({ ok: true, open, test: { id, at: now(), guests: guests.length, state: sent.meet.state, meet: sent.meet.link, startMs: slot.startMs, endMs: slot.endMs } });
+    const [letters, open] = await Promise.all([
+      tryLetters(guests, { ...slot, meet: sent.meet.link, notices }), body.open === true ? tryOpen(sent.meet.link) : undefined,
+    ]);
+    return json({ ok: true, open, letters, test: { id, at: now(), guests: guests.length, state: sent.meet.state, meet: sent.meet.link, startMs: slot.startMs, endMs: slot.endMs } });
+  }
+
+  /**
+   * Загвартай урилгыг хаяг бүрт илгээнэ → хүн бүрд 'ok' эсвэл алдааны код; null = холбоосгүй тул илгээгээгүй. Календарийн урилга аль хэдийн
+   * явсан тул Google-ийн алдаа шидэхгүй.
+   */
+  async function tryLetters(guests, v) {
+    if (!v.meet) return null;
+    const who = ['customer', 'doctor'];
+    const sent = await Promise.allSettled(guests.map((to, i) => mailer.send({ ...inviteMail({ ...SAMPLE, ...v, to: who[i], test: true }), to })));
+    return Object.fromEntries(sent.map((x, i) => {
+      if (x.status === 'rejected' && !(x.reason instanceof GoogleError)) throw x.reason;
+      return [who[i], x.status === 'rejected' ? googleCode(x.reason) : 'ok'];
+    }));
   }
 
   /** Туршилтын Meet-ийг «холбоостой хүн шууд орно» болгож үзнэ → 'ok' эсвэл алдааны код (урилга аль хэдийн явсан — алдаа шидэхгүй) */
@@ -333,19 +370,6 @@ export function createConsultAdminHandler(deps) {
     return json({ ok: true, gone: r.gone });
   }
 
-  async function testMail(body) {
-    const to = cleanEmail(body.email);
-    if (!to) return fail(400, 'bad_emails');
-    if (!google.configured()) return fail(503, 'not_configured');
-    const slot = testSlot(now());
-    const mail = formMail({ firstName: SAMPLE.firstName, doctorName: SAMPLE.doctorName, link: TEST_MAIL_LINK, test: true, ...slot });
-    const stop = await sendGate();
-    if (stop) return stop;
-    if (!(await reserve(null))) return fail(429, 'too_many');
-    await mailer.send({ to, subject: mail.subject, text: mail.text, html: mail.html });
-    return json({ ok: true });
-  }
-
   return async function POST(request) {
     const startedAt = now();
     if ((request.headers.get('origin') ?? '') !== origin) return fail(403, 'origin');
@@ -380,6 +404,8 @@ export function createConsultAdminHandler(deps) {
       switch (body.action) {
         case 'state':
           return await state();
+        case 'preview':
+          return await preview();
         case 'google-start':
           return await googleStart(body, admin);
         case 'google-disconnect': {
@@ -392,8 +418,6 @@ export function createConsultAdminHandler(deps) {
           return await testCheck(body);
         case 'test-cancel':
           return await testCancel(body);
-        case 'test-mail':
-          return await testMail(body);
         default: {
           if (!VISIT_ACTIONS.includes(body.action)) return fail(400, 'bad_request');
           const r = await visits.handle(body, admin, startedAt);

@@ -8,8 +8,8 @@ import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, copyText, EMAIL_RE, meetLink, refocus, row, say, when } from './consult-api.js?v=0300c666';
 import {
-  dayMark, ERR, errMsg, flagRows, googleCodeMsg, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=7ab16a6e';
+  addresses, dayMark, ERR, errMsg, flagRows, googleCodeMsg, letterText, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
+} from './consult-lib.js?v=c784f241';
 import { telHref } from './lib.js?v=380592c0';
 
 const OS_BOOKINGS = 'https://os.ubbeauty.mn/clinic/bookings';
@@ -91,9 +91,15 @@ function detailEl(v) {
     if (d.open) line.append(row('small', 'cs-soft', 'холбоостой хүн шууд орно'));
     fact(dl, 'Google Meet', line);
   }
-  fact(dl, 'Урилга', d.sentAt ? `${when(d.sentAt)}-д илгээсэн` : d.state === 'booked' ? 'Хараахан яваагүй' : '');
+  fact(dl, 'Google Calendar-ийн урилга', d.sentAt ? `${when(d.sentAt)}-д илгээсэн` : d.state === 'booked' ? 'Хараахан яваагүй' : '');
   const why = d.error ? googleCodeMsg(d.error) : '';
   if (why) fact(dl, 'Шалтгаан', why);
+  const letters = row('span', 'cs-lines');
+  for (const [who, l] of [['Үйлчлүүлэгчид', d.letters?.customer], ['Эмчид', d.letters?.doctor]]) {
+    const text = letterText(l, when);
+    if (text) letters.append(row('span', '', `${who}: ${text}`));
+  }
+  fact(dl, 'SkinAid-ийн урилга', letters.childElementCount ? letters : d.state === 'booked' && d.invite === 'sent' && !link ? 'Google Meet холбоос үүсмэгц явна' : '');
   if (d.mails) fact(dl, 'Дахин илгээсэн', `${d.mails} удаа, сүүлд ${when(d.mailAt)}`);
   fact(dl, 'Захиалсан', when(d.createdAt));
   fact(dl, 'Баталгаажсан', when(d.bookedAt));
@@ -265,9 +271,9 @@ async function mayLeave() {
   return yes && mine === openGen && !busy;
 }
 async function resend(v) {
-  const yes = await dialog({ title: 'Урилгыг дахин илгээх үү?', body: `${v.name}: ${v.email} хаяг руу үзлэгийн Google Meet холбоостой захидал очно.`, confirm: 'Илгээх', cancel: 'Болих' });
+  const yes = await dialog({ title: 'Урилгыг дахин илгээх үү?', body: `${addresses(v, v.resendTo, true)} хаяг руу Google Meet холбоостой урилга очно.`, confirm: 'Илгээх', cancel: 'Болих' });
   if (!yes || opened !== v.id) return;
-  run('Илгээж байна…', async () => { const j = await api('visit-resend', { id: v.id }); accept(j.visit); return resendResult(j.how, j.visit.email); }, 'resend');
+  run('Илгээж байна…', async () => { const j = await api('visit-resend', { id: v.id, to: v.resendTo }); accept(j.visit); return resendResult(j.how, addresses(j.visit, j.who), j.visit); }, 'resend');
 }
 async function saveEmail(v) {
   const input = $('#cs-visit-email', el.list);

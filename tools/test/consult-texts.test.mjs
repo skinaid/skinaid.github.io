@@ -1,12 +1,12 @@
-// «Онлайн үзлэг» — үйлчлүүлэгч, эмчид очих бичвэр (api/_lib/consult/texts.js): эзэмшигчийн 2026-12-26-нд баталсан хоёр
-// мэдэгдэл үг үсгээр, утас = сайтын утас, цаг = Улаанбаатарын цагаар, урилга / захидалд өвчний мэдээлэл, HTML тарилт байхгүй.
-// Сүлжээгүй. Бүх нэр ЗОХИОМОЛ.
+// «Онлайн үзлэг» — Google Calendar-ийн урилгын бичвэр, мэдэгдлүүд (api/_lib/consult/texts.js): эзэмшигчийн 2026-12-26-нд баталсан
+// хоёр мэдэгдэл үг үсгээр, утас = сайтын утас, цаг = Улаанбаатарын цагаар, урилгад өвчний мэдээлэл, HTML тарилт байхгүй. Загвартай
+// урилга = consult-invite-mail.test.mjs. Сүлжээгүй. Бүх нэр ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { site } from '../../content/site.mjs';
 import {
-  CLINIC_PHONE, CONSULT_MINUTES, CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, CONSULT_TZ, formMail, inviteDescription, inviteTitle, NOTICE_REFUND, NOTICE_RESCHEDULE,
-  oneLine, visitMail, whenLabels,
+  CLINIC_PHONE, CONSULT_MINUTES, CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, CONSULT_TZ, inviteDescription, inviteTitle, NOTICE_REFUND, NOTICE_RESCHEDULE,
+  oneLine, whenLabels,
 } from '../../api/_lib/consult/texts.js';
 
 const START = Date.parse('2027-01-12T06:00:00Z');   // УБ 14:00, Мягмар
@@ -47,7 +47,7 @@ test('oneLine: мөр таслах, удирдах тэмдэгтийг зай �
   assert.equal(oneLine('x'.repeat(300), 10).length, 10);
 });
 
-test('урилга: гарчиг; тайлбарт нэр, эмч, цаг, Meet-ийн заавар, хоёр мэдэгдэл, 103, утас — өвчний мэдээлэлгүй', () => {
+test('календарийн урилга: гарчиг; тайлбарт нэр, эмч, цаг, хэрхэн орох, хоёр мэдэгдэл, 103, утас, загвартай урилга хаанаас очих — өвчний мэдээлэлгүй', () => {
   assert.equal(inviteTitle(), 'SkinAid — Онлайн үзлэг');
   assert.equal(inviteTitle({ test: true }), 'ТУРШИЛТ — SkinAid — Онлайн үзлэг');
   const d = inviteDescription({ customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END });
@@ -59,6 +59,10 @@ test('урилга: гарчиг; тайлбарт нэр, эмч, цаг, Meet-
   assert.ok(lines.includes(`• ${NOTICE_RESCHEDULE}`) && lines.includes(`• ${NOTICE_REFUND}`), 'хоёр мэдэгдэл хоёулаа урилгад');
   assert.ok(d.includes('103 руу залгана уу') && d.includes('яаралтай тусламж биш'));
   assert.ok(d.includes('Google Meet') && d.includes('7600-0505') && d.includes('www.skinaid.mn'));
+  assert.ok(d.includes(`Дэлгэрэнгүй заавартай урилга ${CONSULT_SENDER_EMAIL} хаягаас тусдаа захидлаар очно.`));
+  assert.ok(!/асуумж/i.test(d), 'илгээдэггүй захидлыг амлахгүй');
+  // Google энэ бичвэрийг өөрийн захидалд бүтнээр нь, хэлбэргүй харуулдаг тул БОГИНО байна
+  assert.ok(lines.length <= 16 && d.length < 900, `${lines.length} мөр, ${d.length} тэмдэгт`);
   assert.ok(!d.includes('ТУРШИЛТ'));
   assert.ok(!/<[a-z/]/i.test(d), 'энгийн текст (HTML биш)');
   // Өвчин, зовиурын мэдээлэл: функц ийм талбар хүлээж авдаггүй — дуудагч андуурч дамжуулсан ч урилгад орохгүй (зочдын шуудан,
@@ -84,45 +88,9 @@ test('урилга: гарчиг; тайлбарт нэр, эмч, цаг, Meet-
   assert.equal(noName, lines.filter((l) => !l.startsWith('Эмч: ')).join('\n'));
 });
 
-test('«Асуумж бөглөх» захидал: гарчиг, текст, HTML; нэр / эмчийн нэр дэх HTML-ийг саармагжуулна; холбоос зөвхөн https', () => {
-  const m = formMail({ firstName: 'Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END, link: 'https://www.skinaid.mn/online-uzleg/asuumj/' });
-  assert.equal(m.subject, 'SkinAid: Онлайн үзлэгийн асуумжаа бөглөнө үү (01/12 14:00)');
-  assert.ok(m.text.startsWith('Сайн байна уу, Болд?\n'));
-  assert.ok(m.text.includes('Үзлэг: 2027-01-12, Мягмар 14:00–14:20, эмч Зохиомол эмч.'));
-  assert.ok(m.text.includes('\nhttps://www.skinaid.mn/online-uzleg/asuumj/\n'));
-  assert.ok(m.text.includes('Асуух зүйл байвал 7600-0505.'));
-  assert.ok(m.html.includes('<a href="https://www.skinaid.mn/online-uzleg/asuumj/"') && m.html.includes('>Асуумж бөглөх</a>'));
-  assert.ok(m.html.startsWith('<!DOCTYPE html><html lang="mn">') && m.html.endsWith('</div></body></html>'));
-  assert.ok(!m.subject.includes('ТУРШИЛТ') && !m.text.includes('ТУРШИЛТ') && !m.html.includes('ТУРШИЛТ'));
-  assert.ok(!/<script|<img|<link|<iframe|url\(|@import/i.test(m.html), 'захидалд гадны эх сурвалж, скрипт алга');
-
-  // Туршилт
-  const t = formMail({ firstName: 'Болд', doctorName: 'Эмч', startMs: START, endMs: END, link: 'https://www.skinaid.mn/', test: true });
-  assert.ok(t.subject.startsWith('ТУРШИЛТ: SkinAid: '));
-  assert.ok(t.text.startsWith('ЭНЭ БОЛ ТУРШИЛТЫН ЗАХИДАЛ') && t.html.includes('ЭНЭ БОЛ ТУРШИЛТЫН ЗАХИДАЛ'));
-
-  // Нэр хоосон → «Сайн байна уу?»; нэр дэх HTML, мөр таслалт
-  assert.ok(formMail({ firstName: '', doctorName: 'Эмч', startMs: START, endMs: END, link: 'https://www.skinaid.mn/' }).text.startsWith('Сайн байна уу?\n'));
-  const x = formMail({ firstName: '<img src=x onerror=alert(1)>\r\nBcc: z@q.mn', doctorName: '"><script>alert(2)</script>', startMs: START, endMs: END, link: 'https://www.skinaid.mn/?a=1&b=2' });
-  assert.ok(!/<img|<script/i.test(x.html), 'HTML тарилт саармагжсан');
-  assert.ok(x.html.includes('&lt;img src=x onerror=alert(1)&gt; Bcc: z@q.mn') && x.html.includes('&quot;&gt;&lt;script&gt;'));
-  assert.ok(x.html.includes('href="https://www.skinaid.mn/?a=1&amp;b=2"'));
-  assert.ok(!x.subject.includes('\n') && !x.subject.includes('\r'));
-
-  // Холбоос: https биш, зайтай, HTML тэмдэгттэй → алдаа
-  for (const link of ['http://www.skinaid.mn/', 'javascript:alert(1)', 'https://x.mn/ a', 'https://x.mn/"onclick="x', "https://x.mn/'", 'https://x.mn/<b>', '', undefined]) {
-    assert.throws(() => formMail({ firstName: 'А', doctorName: 'Б', startMs: START, endMs: END, link }), TypeError, String(link));
-  }
-});
-
-test('урилгын тайлбар: үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр орно (админ сүүлд нь өөрчилсөн ч); асуумжийн мөр зөвхөн асуумж үнэхээр илгээгддэг болсон үед', () => {
+test('календарийн урилгын тайлбар: үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр орно (админ сүүлд нь өөрчилсөн ч)', () => {
   const base = { customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END };
   const plain = inviteDescription(base);
-  assert.ok(!/асуумж/i.test(plain) && !plain.includes('ҮЗЛЭГИЙН ӨМНӨ'), 'илгээгээгүй захидлыг амлахгүй');
-  const form = inviteDescription({ ...base, form: true });
-  assert.ok(form.includes('\nҮЗЛЭГИЙН ӨМНӨ\nТанд тусад нь «Асуумж бөглөх» захидал илгээсэн.'));
-  assert.ok(form.indexOf('ХЭРХЭН ОРОХ ВЭ') < form.indexOf('ҮЗЛЭГИЙН ӨМНӨ') && form.indexOf('ҮЗЛЭГИЙН ӨМНӨ') < form.indexOf('ЦАГ ӨӨРЧЛӨХ, ТӨЛБӨР'));
-
   const notices = { refund: 'Төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана.', reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' };
   const own = inviteDescription({ ...base, notices }).split('\n');
   assert.ok(own.includes(`• ${notices.refund}`) && own.includes(`• ${notices.reschedule}`));
@@ -133,19 +101,4 @@ test('урилгын тайлбар: үйлчлүүлэгчийн ЧАГТАЛС
   const evil = inviteDescription({ ...base, notices: { refund: 'А <a href="https://evil.example">энд</a>\nЭмч: Хуурамч', reschedule: notices.reschedule } });
   assert.ok(!/[<>]/.test(evil));
   assert.equal(evil.split('\n').filter((l) => l.startsWith('Эмч: ')).length, 1);
-});
-
-test('«Үзлэгийн холбоос» захидал (админ «Дахин илгээх»): цаг, эмч, Meet холбоос; өвчний мэдээлэлгүй; HTML тарилт, буруу холбоос орохгүй', () => {
-  const v = { firstName: 'Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END, link: 'https://meet.google.com/abc-defg-hij' };
-  const m = visitMail(v);
-  assert.equal(m.subject, 'SkinAid: Онлайн үзлэгийн холбоос (01/12 14:00)');
-  assert.ok(m.text.startsWith('Сайн байна уу, Болд?\n'));
-  assert.ok(m.text.includes('Үзлэг: 2027-01-12, Мягмар 14:00–14:20 (Улаанбаатарын цагаар), эмч Зохиомол эмч.'));
-  assert.ok(m.text.includes('\nhttps://meet.google.com/abc-defg-hij\n') && m.text.includes('7600-0505'));
-  assert.ok(m.html.includes('<a href="https://meet.google.com/abc-defg-hij"') && m.html.includes('>Үзлэгт орох</a>'));
-  assert.ok(!/асуумж|ТУРШИЛТ/i.test(m.subject + m.text + m.html), 'асуумжийн захидалтай андуурагдахгүй');
-  assert.ok(visitMail({ ...v, doctorName: '' }).text.includes('Үзлэг: 2027-01-12, Мягмар 14:00–14:20 (Улаанбаатарын цагаар).'), 'эмчийн нэр хоосон');
-  const x = visitMail({ ...v, firstName: '<img src=x onerror=alert(1)>\r\nBcc: z@q.mn', doctorName: '"><script>alert(2)</script>' });
-  assert.ok(!/<img|<script/i.test(x.html) && !/[\r\n]/.test(x.subject));
-  for (const link of ['http://meet.google.com/abc', 'javascript:alert(1)', 'https://x.mn/"onclick="x', '', undefined]) assert.throws(() => visitMail({ ...v, link }), TypeError, String(link));
 });

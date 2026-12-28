@@ -82,7 +82,7 @@ export function createConsult(h) {
   const mailField = node(`<div class="field field--full">
       <label for="ub-email">И-мэйл</label>
       <input id="ub-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="${EMAIL_MAX}" required placeholder="neree@gmail.com" aria-describedby="ub-email-hint">
-      <span class="ub__hint" id="ub-email-hint">Google Meet-ийн урилга энэ хаягаар очно. Gmail (Google) хаяг байвал хамгийн амар: тэр хаягаараа нэвтэрсэн бол хүлээлгүй шууд орно.</span>
+      <span class="ub__hint" id="ub-email-hint">Онлайн үзлэгийн урилга энэ хаягаар очно. Gmail (Google) хаяг байвал хамгийн амар: тэр хаягаараа нэвтэрсэн бол хүлээлгүй шууд орно.</span>
       <div class="ub__alert" data-cs-tip role="alert" hidden></div>
     </div>`);
   const terms = node(`<div class="ub__terms field--full">
@@ -285,16 +285,16 @@ export function createConsult(h) {
   const mailText = () => `<strong>${esc(foreign() ? view.email : visit.email)}</strong>`;
   const late = () => Date.now() - watchFrom >= FAST_FOR;
   function statusHtml() {
-    if (waiting && (!view || view.state === 'awaiting')) return `<p>Цаг баталгаажмагц Google Meet-ийн урилга ${mailText()} хаягаар очно.</p>`;
+    if (waiting && (!view || view.state === 'awaiting')) return `<p>Цаг баталгаажмагц онлайн үзлэгийн урилга ${mailText()} хаягаар очно.</p>`;
     // «awaiting» = төлбөрийг хөтөч түрүүлж мэдсэн, сервер хараахан уншиж амжаагүй
     if (!view || view.state === 'booked' || view.state === 'awaiting') {
       if (view && view.invite.state === 'sent') {
         const link = MEET.test(view.invite.meet) ? view.invite.meet : '';
-        return `<p>Google Meet-ийн урилгыг ${mailText()} хаяг руу илгээлээ. Захидал ${SENDER} хаягаас ирнэ — олдохгүй бол Spam хавтсаа шалгана уу.</p>
-          ${link ? `<p><a class="btn btn--primary btn--sm" href="${esc(link)}" target="_blank" rel="noopener">Google Meet-ээр орох</a></p><p class="ub__hint">Товлосон цагт энэ товчоор эсвэл урилгаараа орно.</p>` : ''}`;
+        return `<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
+          ${link ? `<p><a class="btn btn--primary btn--sm" href="${esc(link)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>` : ''}`;
       }
-      return late() ? `<p>Google Meet-ийн урилга удахгүй ${mailText()} хаягаар очно. 15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.</p>`
-        : `<p class="ub__loading">Google Meet-ийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`;
+      return late() ? `<p>Онлайн үзлэгийн урилга удахгүй ${mailText()} хаягаар очно. 15 минутын дотор ирэхгүй бол ${call7600} руу залгана уу.</p>`
+        : `<p class="ub__loading">Онлайн үзлэгийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`;
     }
     return view.refund ? `<p>Захиалга цуцлагдсаны дараа төлбөр орсон байна. Буцаан олголтын талаар ${call7600} утсаар холбогдоно уу.</p>`
       : `<p>Энэ онлайн үзлэг цуцлагдсан байна. ${call7600} дугаараас лавлана уу.</p>`;
@@ -318,7 +318,7 @@ export function createConsult(h) {
   function paint() {
     const at = spot();
     if (!at || !visit) return;
-    const status = at.dataset.csVisit === 'pay' ? `<p>Google Meet-ийн урилга ${mailText()} хаягаар очно.</p>` : statusHtml();
+    const status = at.dataset.csVisit === 'pay' ? `<p>Онлайн үзлэгийн урилга ${mailText()} хаягаар очно.</p>` : statusHtml();
     put(at.querySelector('[data-cs-status]'), status, status);
     const mail = at.querySelector('[data-cs-mail]');
     if (draft === null) {

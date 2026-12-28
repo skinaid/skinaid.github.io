@@ -419,7 +419,7 @@ function setup(form) {
     const pay = readPay();
     if (!consultKey && !(pay && pay.consult)) return;
     const work = async () => {
-      const { createConsult } = await import('./booking-consult.js?v=d9c2b3de');
+      const { createConsult } = await import('./booking-consult.js?v=aa995dfc');
       if (!consult) {                                          // «дахин ачаалах» дарсан бол хоёр дахь хувь үүсгэхгүй (товч хоёр удаа ажиллана)
         consult = createConsult({
           form, el, key: consultKey, esc, tel: TEL, phone: PHONE_TXT, sync: syncSubmit, reveal: () => reveal(true),

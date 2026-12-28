@@ -6,7 +6,7 @@
 import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
 import { attachCounters, captureFocus, clearErrors, clearFieldError, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
 import { api, copyText, EMAIL_RE, row, say, when } from './consult-api.js?v=0300c666';
-import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=7ab16a6e';
+import { doctorsNote, errMsg, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=c784f241';
 
 const form = $('#csSettingsForm');
 const el = {
@@ -142,6 +142,7 @@ async function save() {
     const j = await api('settings-save', { settings: v, stamp: server.stamp });
     if (mine !== gen) return;
     accept(j);
+    window.dispatchEvent(new Event('consult-settings'));   // урилгын загвар: шинэ мэдэгдэлтэйгээ (m-consult-preview.js)
     setStatus(el.status, 'Хадгалагдлаа.', 'ok');
     say('Онлайн үзлэгийн тохиргоо хадгалагдлаа');
   } catch (e) {

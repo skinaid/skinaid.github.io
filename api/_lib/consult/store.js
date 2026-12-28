@@ -70,11 +70,10 @@ export function createConsultStore(deps) {
       return (res.writeResults[0] && res.writeResults[0].updateTime) || '';
     },
     /**
-     * Урилгын үр дүн — ЗӨВХӨН «түрээс» эзэмшиж буй ажил бичнэ (runner.js), тиймээс хувилбар тулгахгүй: энэ хооронд үйлчлүүлэгч и-мэйлээ
-     * зассан байсан ч үр дүн алдагдахгүй. Баримт устсан бол бичихгүй (NOT_FOUND).
+     * Урилга / захидлын үр дүн — ЗӨВХӨН тэр талбарын «түрээс»-ийг эзэмшиж буй ажил бичнэ (runner.js), тиймээс хувилбар тулгахгүй: энэ
+     * хооронд үйлчлүүлэгч и-мэйлээ зассан байсан ч үр дүн алдагдахгүй. Баримт устсан бол бичихгүй (NOT_FOUND).
      */
-    async putInvite(id, inv, extra = {}) {
-      const fields = { inv, ...extra };
+    async putResult(id, fields) {
       await fs.commit([setWrite(path(id), fields, { mask: Object.keys(fields), exists: true })]);
     },
     async remove(id) {

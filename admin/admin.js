@@ -17,7 +17,7 @@ import * as home from './m-home.js?v=0226cd38';
 import * as catalog from './m-catalog.js?v=35abbd22';
 import { renderPages } from './m-pages.js?v=26a525a2';
 import * as messenger from './m-messenger.js?v=155f4f45';
-import * as consult from './m-consult.js?v=3f3ca93a';
+import * as consult from './m-consult.js?v=52ba9cf4';
 
 import { showModuleMenu, resetModuleMenu } from './module-nav.js?v=c3638063';
 import * as desk from './m-desk.js?v=2904fec6';

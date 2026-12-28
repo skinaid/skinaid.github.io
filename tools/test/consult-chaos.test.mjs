@@ -1,16 +1,19 @@
 // «Онлайн үзлэг» — САНАМСАРГҮЙ саатлын туршилт: серверийн ЖИНХЭНЭ код (гурван «instance»), хуурамч сан, Google, UB Beauty. Зэрэг ирсэн
-// ажлуудын дунд хүсэлт тасрах, биелсэн боловч хариу нь алдагдах, хожуу биелэх, функц дундуураа унтрах, Google-ийн зөвшөөрөл тасрах,
+// ажлуудын дунд хүсэлт тасрах, биелсэн боловч хариу нь алдагдах эсвэл 503 гэж ирэх, хожуу биелэх, функц дундуураа унтрах, Google-ийн зөвшөөрөл тасрах,
 // UB Beauty саатах, ресепшн цаг / эмч солих, цуцлах, хаяг засах — бүгд санамсаргүй дарааллаар. Үргэлж биелэх ёстой дүрэм:
 //   1. Нэг үзлэгт нэгээс олон идэвхтэй тэмдэглэл ХЭЗЭЭ Ч байхгүй. Юу ч өөрчлөөгүй PATCH, давхар үүсгэх оролдлого (409) байхгүй —
 //      хэнд ч давхар захидал очихгүй.
 //   2. Үйлчлүүлэгчид «илгээлээ», «цуцлагдсан» гэж харуулсан бол Google-д үнэхээр тийм байна (цаг, хаяг).
 //   3. Саатал арилмагц урилга UB Beauty-тэй таарна; цуцлагдсан бол тэмдэглэл үлдэхгүй; админд гацсан тэмдэг үлдэхгүй.
+//   4. Загвартай урилга: нэг удаа шийдсэн захидал нэг л удаа очно (админ «Дахин илгээх» дарснаас бусад); хүн бүрд хамгийн СҮҮЛД очсон нь
+//      одоогийн цаг, холбоостой; «илгээсэн» гэж тэмдэглэсэн бол үнэхээр очсон, очоогүй байж болзошгүй бол админд тэмдэгтэй.
 // Дараалал тогтмол (seed): унасан дугаарыг `CHAOS_FIRST=<seed> CHAOS_RUNS=1`, удаан туршилтыг `CHAOS_RUNS=2000` гэж ажиллуулна.
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { eventId, flagsOf, publicView, readConsult } from '../../api/_lib/consult/flow.js';
+import { eventId, flagsOf, LETTERS, letterState, publicView, readConsult, wantedLetter } from '../../api/_lib/consult/flow.js';
+import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
@@ -30,7 +33,14 @@ const random = (a) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-/** Нэг зохиомол «өдөр». @returns {Promise<{ problems: string[], sent: number, killed: number }>} */
+/** Загвартай урилгын баримт: цаг, хэн, холбоос (энгийн текстээс нь) */
+function mailFacts(text) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => /^(?:Товлосон|Шинэ) цаг: /.test(l));
+  return [lines[at].split(': ')[1], lines[at + 1], lines.find((l) => l.startsWith('https://meet.google.com/'))];
+}
+
+/** Нэг зохиомол «өдөр». @returns {Promise<{ problems: string[], sent: number, letters: number, killed: number }>} */
 async function world(seed, openMeet) {
   const R = random(seed);
   const int = (n) => Math.floor(R() * n);
@@ -40,6 +50,22 @@ async function world(seed, openMeet) {
   let e = null;
   let faults = false;
   let killed = 0;
+  const visits = [];
+  /**
+   * Үзлэг, хүн бүрийн захидлын «ээлж»: ӨӨР захидал (`sig`) илгээхээр тэмдэглэх («sending») бүрд нэмэгдэнэ — цаг шилжээд буцсан бол дахин
+   * мэдэгдэх нь зөв. Татгалзагдаад өмнөх рүүгээ буцсан нь шинэ ээлж БИШ: дараа нь ижил захидал очвол давхардсан гэсэн үг.
+   */
+  const claims = new Map();
+  const turns = [];                          // Gmail хүлээж авсан захидал бүрийн мөчид claims-ийн ээлж
+  function watchClaims() {
+    for (const { id } of visits) {
+      for (const [who, field] of Object.entries(LETTERS)) {
+        const { state, sig } = e.doc(id)?.[field] ?? {};
+        const last = claims.get(`${id} ${who}`) ?? { sig: '', turn: 0 };
+        if (state === 'sending' && sig !== last.sig) claims.set(`${id} ${who}`, { sig, turn: last.turn + 1 });
+      }
+    }
+  }
 
   /* ---------- Саатал ---------- */
   const jobs = new AsyncLocalStorage();      // ажил (функцийн нэг дуудлага) бүр: { at, max, dead, kill }
@@ -62,6 +88,7 @@ async function world(seed, openMeet) {
       await step();
       if (faults && chance(0.012)) throw new TypeError('fetch failed');
       const res = await f(url, init);
+      watchClaims();
       if (faults && chance(0.01)) await die();                                             // бичээд унтарсан
       await step();
       return res;
@@ -74,7 +101,8 @@ async function world(seed, openMeet) {
       if (x < 0.04) throw new TypeError('fetch failed');                                    // явсангүй
       if (x < 0.10) { await f(url, init); throw timeout(); }                                // биелсэн, хариу алдагдсан
       if (x < 0.14 && !String(url).includes('oauth2')) { late.push({ at: e.clock.t + int(30_000), go: () => f(url, init) }); throw timeout(); }
-      if (x < 0.17) return new Response('{}', { status: 503 });
+      if (x < 0.155) return new Response('{}', { status: 503 });                            // явсангүй, 503
+      if (x < 0.17) { await f(url, init); return new Response('{}', { status: 503 }); }     // биелсэн ч 503
       if (x < 0.185) await die();                                                           // явуулахын өмнө унтарсан
       const res = await f(url, init);
       if (x < 0.215) await die();                                                           // явуулаад унтарсан
@@ -102,6 +130,7 @@ async function world(seed, openMeet) {
     const id = (/\/events\/([a-v0-9]+)/.exec(String(url)) || [])[1];
     const before = face(e.g.events.get(id));
     const res = await real(url, init);
+    if (e.g.mails.length > turns.length) turns.push(new Map([...claims].map(([k, v]) => [k, v.turn])));
     if (init.method === 'PATCH' && id && res.status === 200 && before === face(e.g.events.get(id))) problems.add('юу ч өөрчлөөгүй PATCH');
     if (init.method === 'POST' && /\/events(\?|$)/.test(String(url)) && res.status === 409) problems.add('давхар үүсгэх оролдлого (409)');
     return res;
@@ -112,9 +141,19 @@ async function world(seed, openMeet) {
   });
   const site = (at, body) => job(30_000, () => e.post(body, { handler: at.site }));
   const admin = (at, body) => job(30_000, () => at.admin.handle(body, ADMIN, e.clock.t));
+  /** «Урилга дахин илгээх»: цонхонд нэрлэсэн хүмүүс (`resendTo`) нь хуудас НЭЭСЭН үеийнх — энэ хооронд бүх юм өөрчлөгдсөн байж болно */
+  const pages = new Map();
+  async function press(at, id) {
+    if (!pages.has(id) || chance(0.5)) {
+      const seen = await admin(at, { action: 'visit', id });
+      if (seen && seen.body && seen.body.ok) pages.set(id, seen.body.visit.resendTo);
+    }
+    const to = pages.get(id);
+    const r = await admin(at, { action: 'visit-resend', id, to });
+    if (to && r && r.body && r.body.how === 'mail' && r.body.who.some((who) => !to.includes(who))) problems.add('цонхонд нэрлээгүй хүнд дахин илгээсэн');
+  }
   const sweep = () => job(60_000, () => e.sweep(pick(instances).cron));
 
-  const visits = [];
   for (let n = 1 + int(2); n > 0; n -= 1) {
     const id = bid(n);
     e.fub.book(id, { startMs: T0 + 3 * DAY + int(120) * HOUR, doctor: pick([DOC1, DOC2]) });
@@ -132,13 +171,42 @@ async function world(seed, openMeet) {
   const ids = new Map();
   const mine = (id) => { if (!ids.has(id)) ids.set(id, new Set(Array.from({ length: 40 }, (_, k) => eventId(id, k + 1)))); return ids.get(id); };
   const now = () => readSettings(e.ffs.read(SETTINGS_DOC));
+  /** Gmail-ийн ҮНЭХЭЭР хүлээж авсан захидлууд, үзлэг, хүнээр нь (холбоос → календарийн тэмдэглэл → үзлэг) */
+  const posted = new Map();
+  let counted = 0;
+  function collect() {
+    for (; counted < e.g.mails.length; counted += 1) {
+      const m = e.g.mails[counted];
+      const text = e.g.mailParts(m.mime)['text/plain'];
+      const facts = mailFacts(text);
+      const owner = visits.find(({ id }) => [...e.g.events.values()].some((ev) => ev.hangoutLink === facts[2] && mine(id).has(ev.id)));
+      const key = `${owner.id} ${facts[1].startsWith('Үйлчлүүлэгч: ') ? 'doctor' : 'customer'}`;
+      const list = posted.get(key) ?? [];
+      posted.set(key, list);
+      const turn = turns[counted].get(key);
+      if (!text.includes('дахин илгээж байна') && list.some((x) => x.turn === turn)) problems.add('нэг хүнд ижил урилгын захидал хоёр удаа');
+      list.push({ to: m.to, facts, turn });
+    }
+  }
+  /** «Илгээсэн» гэж тэмдэглэсэн захидал үнэхээр, одоогийн мэдээллээр, СҮҮЛД нь очсон байх ёстой */
+  function lookLetters(c) {
+    for (const [who, field] of Object.entries(LETTERS)) {
+      const want = wantedLetter(c, now(), who, e.clock.t);
+      if (!want || c[field].sig !== want.sig || c[field].state !== 'sent') continue;
+      const got = posted.get(`${c.id} ${who}`)?.at(-1);
+      const facts = mailFacts(inviteMail({ to: who, lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet }).text);
+      if (!got || String([got.to, ...got.facts]) !== String([want.to, ...facts])) problems.add(`«илгээсэн» гэсэн захидал очоогүй эсвэл хуучин (${who})`);
+    }
+  }
   function look() {
+    collect();
     for (const { id } of visits) {
       const events = live(id);
       if (events.length > 1) problems.add(`нэг үзлэгт ${events.length} идэвхтэй тэмдэглэл`);
       const doc = e.doc(id);
       if (!doc) continue;
       const c = readConsult(id, doc);
+      lookLetters(c);
       const told = publicView(c, now(), e.clock.t);
       if (told.invite.state === 'cancelled' && events.length) problems.add('«цуцлагдсан» гэсэн ч урилга идэвхтэй');
       if (told.state !== 'booked' || told.invite.state !== 'sent' || c.endMs <= e.clock.t) continue;
@@ -186,7 +254,7 @@ async function world(seed, openMeet) {
       else if (x < 0.6) work.push(sweep());
       else if (x < 0.7) work.push(site(at, { action: 'fix-email', id, token, email: `shine${int(5)}.${who}@example.com` }));
       else if (x < 0.76) work.push(admin(at, { action: 'visit-email', id, email: `admin${int(5)}.${who}@example.com` }));
-      else work.push(admin(at, { action: x < 0.9 ? 'visit-check' : 'visit-resend', id }));
+      else work.push(x < 0.9 ? admin(at, { action: 'visit-check', id }) : press(at, id));
     }
     if (e.clock.t >= nextSweep) { work.push(sweep()); nextSweep = e.clock.t + 5 * MIN; }
     await Promise.all(work);
@@ -212,24 +280,38 @@ async function world(seed, openMeet) {
       else if (doc.inv.state !== 'sent' || !doc.inv.meet || (openMeet && doc.inv.access !== 'open')) problems.add('эцэст: урилгын тэмдэглэгээ дутуу');
     } else if (events.length) problems.add('эцэст: байх ёсгүй урилга үлдсэн');
     if (!doc) continue;
+    const c = readConsult(id, doc);
+    // Загвартай урилга: хоёуланд нь одоогийн мэдээллээр явсан, эсвэл явсан эсэх нь тодорхойгүй (дахин явуулахгүй, админд тэмдэгтэй)
+    let unsure = false;
+    for (const [who, field] of Object.entries(LETTERS)) {
+      const want = wantedLetter(c, now(), who, e.clock.t);
+      if (!want) continue;
+      const state = letterState(c[field], e.clock.t);
+      if (c[field].sig !== want.sig || !['sent', 'unsure'].includes(state)) problems.add(`эцэст: урилгын захидал дутуу (${who}: ${state})`);
+      if (state === 'unsure') unsure = true;
+    }
     // Буцаалтын тэмдэг бодит; хуурамч UB Beauty хугацаа дууссан захиалгыг өөрөө цуцалдаггүй тул `stuck` мөн
-    const expected = ['refund', 'paid_cancelled', ...(row.status === 'pending_payment' ? ['stuck'] : [])];
-    const flags = flagsOf(readConsult(id, doc), now(), e.clock.t).filter((f) => !expected.includes(f));
+    const expected = ['refund', 'paid_cancelled', ...(row.status === 'pending_payment' ? ['stuck'] : []), ...(unsure ? ['letter_unsure'] : [])];
+    const all = flagsOf(c, now(), e.clock.t);
+    const flags = all.filter((f) => !expected.includes(f));
     if (flags.length) problems.add(`эцэст: админд гацсан тэмдэг (${flags})`);
+    if (unsure && !all.includes('letter_unsure')) problems.add('эцэст: очсон эсэх тодорхойгүй захидал админд тэмдэггүй');
   }
-  return { problems: [...problems], sent: e.g.invitations.filter((x) => x.kind === 'invite').length, killed };
+  return { problems: [...problems], sent: e.g.invitations.filter((x) => x.kind === 'invite').length, letters: counted, killed };
 }
 
 test(`санамсаргүй саатал × ${RUNS}: урилга давхардахгүй, худал «илгээлээ» гэхгүй, эцэст нь UB Beauty-тэй таарна`, async () => {
   const bad = [];
   let sent = 0;
+  let letters = 0;
   let killed = 0;
   for (let seed = FIRST; seed < FIRST + RUNS; seed += 1) {
     const r = await world(seed, seed % 4 === 0);
     if (r.problems.length) bad.push({ seed, problems: r.problems });
     sent += r.sent;
+    letters += r.letters;
     killed += r.killed;
   }
   assert.deepEqual(bad, []);
-  if (RUNS >= 40) assert.ok(sent > RUNS && killed > RUNS, `туршилт өөрөө ажилласан байх ёстой: ${sent} урилга, ${killed} унтарсан ажил`);
+  if (RUNS >= 40) assert.ok(sent > RUNS && letters > 2 * RUNS && killed > RUNS, `туршилт өөрөө ажилласан байх ёстой: ${sent} урилга, ${letters} захидал, ${killed} унтарсан ажил`);
 });

@@ -24,8 +24,8 @@ export const ERR = {
   bad_settings: 'Тохиргооны утга буруу байна. Тэмдэглэсэн талбарыг шалгана уу.',
   bad_email: 'И-мэйл хаяг буруу байна (жишээ: ner@gmail.com).',
   closed: 'Энэ үзлэг цуцлагдсан, төлөгдөөгүй эсвэл цаг нь өнгөрсөн тул энэ үйлдлийг хийх боломжгүй.',
-  busy: 'Яг одоо энэ үзлэг дээр өөр ажил явж байна. Хэдэн секундийн дараа дахин оролдоно уу.',
-  too_soon: 'Захидлыг дөнгөж сая илгээсэн. Нэг минутын дараа дахин оролдоно уу.',
+  busy: 'Энэ үзлэг дээр өөр ажил явж байна. Түр хүлээгээд (2 минут хүртэл) дахин оролдоно уу.',
+  too_soon: 'Урилгыг дөнгөж сая дахин илгээсэн. Нэг минутын дараа оролдоно уу.',
   no_server: 'Энэ хаяг дээр сервер ажиллахгүй байна (www.skinaid.mn/admin дээр нээнэ үү).',
   server_error: 'Серверийн алдаа гарлаа. Түр хүлээгээд дахин оролдоно уу.',
   network: 'Сүлжээний алдаа. Интернэт холболтоо шалгана уу.',
@@ -139,7 +139,7 @@ export const TEST_STATE = {
 /** Бүртгэлийн мөрийн төлөв → шошго (танихгүй төлөв = «үүсээгүй») */
 export const testLabel = (state) => own(TEST_STATE, state) || TEST_STATE.none;
 /**
- * Илгээх хүсэлт алдаа буцаасан ч урилга / захидал ЯВСАН байж болзошгүй юу. Серверийн refusedByGoogle()-ийн толин тусгал:
+ * Илгээх хүсэлт алдаа буцаасан ч урилга ЯВСАН байж болзошгүй юу. Серверийн refusedByGoogle()-ийн толин тусгал:
  * Google 4xx-ээр ТОДОРХОЙ татгалзсан, эсвэл хүсэлт Google руу гараагүй (эрх, хязгаар, хадгалалт) бол үгүй; хариу ирээгүй /
  * ойлгомжгүй (сүлжээ, хугацаа, 5xx, уншигдахгүй хариу, дотоод алдаа) бол тийм. e = { apiCode, body? }
  */
@@ -166,22 +166,38 @@ export function errMsg(e) {
 }
 
 /**
- * Илгээх үйлдлийн (what = 'invite' | 'mail') алдааны тайлбар. Илгээгдсэн байж болзошгүй бол «дахин оролдоно уу» гэж ХЭЛЭХГҮЙ
- * (давхар урилга явна) — эхлээд шалгуулна. Илгээхээс ӨМНӨ сервер бүртгэдэг тул жагсаалтад шинэ мөр алга = юу ч илгээгдээгүй.
+ * Туршилтын урилга илгээх алдааны тайлбар. Илгээгдсэн байж болзошгүй бол «дахин оролдоно уу» гэж ХЭЛЭХГҮЙ (давхар урилга явна) —
+ * эхлээд шалгуулна. Илгээхээс ӨМНӨ сервер бүртгэдэг тул жагсаалтад шинэ мөр алга = юу ч илгээгдээгүй.
  */
-export function sendErrMsg(e, what) {
+export function sendErrMsg(e) {
   if (!maybeSent(e)) return errMsg(e);
   // Google 5xx = Google талын түр алдаа; төлөвгүй (0) = хариу нь уншигдаагүй
   const cause = e.apiCode === 'google_error' && Number(e.body && e.body.status) >= 500 ? CAUSE.google_5xx : own(CAUSE, e.apiCode) || CAUSE.server_error;
-  if (what === 'mail') return `${cause} Захидал илгээгдсэн эсэх тодорхойгүй. Шуудангаа (Spam хавтсыг ч) шалгаад, ирээгүй бол дахин илгээнэ үү.`;
   return `${cause} Урилга илгээгдсэн эсэх тодорхойгүй. Дахин илгээхээсээ өмнө доорх жагсаалтыг шалгана уу («Дахин ачаалах» дарж шинэчилнэ): «Илгээсэн эсэх тодорхойгүй» гэсэн мөр гарвал «Дахин шалгах» дарна уу; шинэ мөр гараагүй бол илгээгдээгүй.`;
 }
 
 /** Туршилтын урилга илгээсний үр дүн (`test-invite`-ийн `test.state`) → эзэмшигчид хэлэх өгүүлбэр */
 export function inviteResult(state) {
-  if (state === 'ready') return 'Туршилтын урилга илгээгдлээ — Meet холбоос үүссэн. Шуудангаа шалгана уу.';
-  if (state === 'pending') return 'Урилга илгээгдлээ. Meet холбоос хараахан үүсээгүй байна — хэдэн секундийн дараа «Дахин шалгах» дарна уу.';
+  if (state === 'ready') return 'Google Calendar-ийн урилга илгээгдлээ — Meet холбоос үүссэн.';
+  if (state === 'pending') return 'Google Calendar-ийн урилга илгээгдлээ.';
   return 'Урилга илгээгдсэн боловч Meet холбоос ҮҮСЭЭГҮЙ. Энэ үр дүнг хөгжүүлэгчид мэдэгдэнэ үү.';
+}
+/**
+ * Загвартай урилгын үр дүн → нэмэлт өгүүлбэр. letters = `test-invite`-ийн хариу: { customer, doctor? }, хүн бүрд 'ok' эсвэл Google-ийн богино
+ * код; null = Meet холбоосгүй тул илгээгээгүй (state = холбоосны төлөв)
+ */
+export function lettersResult(letters, state) {
+  if (!letters || typeof letters !== 'object') {
+    return state === 'pending' ? ' Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй. Нэг минутын дараа туршилтыг дахин илгээнэ үү.' : ' SkinAid-ийн урилга холбоосгүй тул яваагүй.';
+  }
+  const bad = Object.keys(letters).filter((who) => letters[who] !== 'ok');
+  if (!bad.length) return ' SkinAid-ийн урилга мөн илгээгдлээ. Шуудангаа (Spam хавтсыг ч) шалгана уу.';
+  const same = bad.length > 1 && letters[bad[0]] === letters[bad[1]];
+  return (same ? [bad[0]] : bad).map((who) => {
+    const code = String(letters[who]);
+    const to = ` ${same ? 'Хоёр' : who === 'doctor' ? 'Эмчийн' : 'Үйлчлүүлэгчийн'} хаяг руу SkinAid-ийн урилга`;
+    return NO_ANSWER.test(code) ? `${to} очсон эсэх тодорхойгүй (${code}). Шуудангаа шалгана уу.` : `${to} яваагүй. ${refusalMsg(code)}`;
+  }).join('');
 }
 /**
  * «Дахин шалгах»-ын үр дүн (`test-check`-ийн `test`: { state, cancelledAt }) → өгүүлбэр.
@@ -244,15 +260,20 @@ export function barText(data) {
 }
 
 /* ---------- Meet-ийг «холбоостой хүн шууд орно» болгох (заавал биш боломж — api/_lib/consult/meet.js) ---------- */
-/** Google-ийн богино код («http_403_SERVICE_DISABLED», «reconnect_invalid_grant») → юу хийх вэ */
+/** Google-ээс хариу ирээгүй / ойлгомжгүй ирсэн код: үйлдэл нь хийгдсэн байж болзошгүй */
+const NO_ANSWER = /^(timeout|network|http_5|bad_response)/;
+/** Google-ийн тодорхой татгалзлын богино код («http_403_SERVICE_DISABLED», «reconnect_invalid_grant») → юу хийх вэ */
+function refusalMsg(c) {
+  if (/^(not_connected|reconnect)/.test(c)) return 'Google холболт тасарсан — «Google холболт» хэсэгт «Дахин холбох» дарна уу.';
+  if (/SERVICE_DISABLED|accessNotConfigured/.test(c)) return 'Google Cloud-д энэ үйлчилгээ идэвхжээгүй байна — хөгжүүлэгчид хэлнэ үү.';
+  return own(GOOGLE_REASON, c.split('_').slice(2).join('_')) || `Google татгалзсан (${c}).`;
+}
+/** Үзлэгийн урилгын алдаа. Систем өөрөө дахин оролддог: «та дахин оролдоно уу» гэдэг нь гараар илгээх туршилтын урилгад л хамаарна */
 export function googleCodeMsg(code) {
   const c = typeof code === 'string' ? code : '';
   if (!c) return '';
-  if (/^(not_connected|reconnect)/.test(c)) return 'Google холболт тасарсан — «Google холболт» хэсэгт «Дахин холбох» дарна уу.';
-  if (/^(timeout|network|http_5|bad_response)/.test(c)) return 'Google-ээс хариу ирээгүй эсвэл ойлгомжгүй ирсэн — систем өөрөө дахин оролдоно.';
-  const reason = c.split('_').slice(2).join('_');
-  if (/SERVICE_DISABLED|accessNotConfigured/.test(c)) return 'Google Cloud-д энэ үйлчилгээ идэвхжээгүй байна — хөгжүүлэгчид хэлнэ үү.';
-  return own(GOOGLE_REASON, reason) || `Google татгалзсан (${c}).`;
+  if (NO_ANSWER.test(c)) return 'Google-ээс хариу ирээгүй эсвэл ойлгомжгүй ирсэн — систем өөрөө дахин оролдоно.';
+  return refusalMsg(c).replace(/ (Түр хүлээгээд|Маргааш) дахин оролдоно уу\.$/, ' Систем өөрөө дахин оролдоно.');
 }
 /** Туршилтын урилгын `open` үр дүн → нэмэлт өгүүлбэр ('' = хүсээгүй) */
 export function openResult(open) {
@@ -307,6 +328,8 @@ export const FLAGS = {
   no_meet: 'Google Meet холбоос үүсээгүй байна. «Одоо шалгах» дарна уу; дахин гарвал хөгжүүлэгчид хэлнэ үү.',
   meet_closed: 'Уулзалтыг «холбоостой хүн шууд орно» болгож чадсангүй: үйлчлүүлэгч урилга авсан Google хаягаараа нэвтэрч орно.',
   cancel_failed: 'Урилгыг цуцалж чадсангүй (дахин оролдож байгаа). Үйлчлүүлэгч, эмчид утсаар мэдэгдэнэ үү.',
+  letter_failed: 'SkinAid-ийн урилга бүрэн яваагүй байна — систем өөрөө дахин оролдож байгаа. Google Calendar-ийн урилга, Meet холбоос нь очсон.',
+  letter_unsure: 'SkinAid-ийн урилга очсон эсэх тодорхойгүй. Google Calendar-ийн урилга, Meet холбоос нь очсон. Хүсвэл «Урилга дахин илгээх» дарна уу.',
 };
 /** Яаралтай (улаан) тэмдэглэгээ */
 const URGENT = ['refund', 'paid_cancelled', 'missing', 'ub_error', 'invite_failed', 'update_failed', 'cancel_failed'];
@@ -318,7 +341,9 @@ export function visitBadges(v) {
   // Цаг чөлөөлөгдсөний ДАРАА төлбөр нь орсон: «Төлөөгүй» гэвэл буцаалтын сануулгатай зөрчилдөнө
   const late = v && v.state === 'lapsed' && Array.isArray(v.flags) && v.flags.includes('refund');
   const out = [late ? ['Оройтож төлсөн', 'err'] : pair(VISIT_STATE, v && v.state, 'Тодорхойгүй')];
-  if (v && (v.state === 'booked' || (v.state === 'cancelled' && v.invite !== 'none'))) out.push(pair(INVITE_STATE, v.invite, 'Урилга: тодорхойгүй'));
+  // Google Calendar-ийнх очсон ч SkinAid-ийн урилга дутуу бол ногоон «илгээсэн» гэхгүй (доорх анхааруулгатайгаа зөрчилдөнө)
+  const partly = v && v.invite === 'sent' && Array.isArray(v.flags) && v.flags.some((f) => f === 'letter_failed' || f === 'letter_unsure');
+  if (v && (v.state === 'booked' || (v.state === 'cancelled' && v.invite !== 'none'))) out.push(partly ? ['Урилга дутуу', 'wait'] : pair(INVITE_STATE, v.invite, 'Урилга: тодорхойгүй'));
   if (v && v.test === true) out.push(['Туршилт', 'idle']);
   return out;
 }
@@ -345,22 +370,52 @@ export function visitCheckResult(v, nowMs) {
     const ask = v && ['key', 'paused'].includes(v.ubError) ? 'Хөгжүүлэгчид хэлнэ үү.' : 'Түр хүлээгээд дахин дарна уу.';
     return [`UB Beauty-ээс уншиж ЧАДСАНГҮЙ: төлбөр, цаг шинэчлэгдээгүй — энд өмнөх уншилт харагдаж байна. ${ask}`, 'err'];
   }
-  if (Array.isArray(v.flags) && v.flags.includes('missing')) return ['UB Beauty-ээс шалгалаа: энэ захиалга тэнд ОЛДСОНГҮЙ — доорх мэдээлэл өмнөх уншилт.', 'err'];
+  if (Array.isArray(v.flags) && v.flags.includes('missing')) return ['UB Beauty-ээс шалгалаа: энэ захиалга тэнд ОЛДСОНГҮЙ — дээрх мэдээлэл өмнөх уншилт.', 'err'];
   // Урилга хэрэгтэй (баталгаажсан) эсвэл цуцлах ёстой (цуцлагдсан) ч Google талын ажил дуусаагүй
   const left = Number(v.endMs) > nowMs && (v.state === 'booked' ? v.invite !== 'sent' : v.state === 'cancelled' && !['none', 'cancelled'].includes(v.invite));
   if (left && v.error) return ['UB Beauty-ээс шалгалаа, харин урилгын ажил Google талд ДУУСААГҮЙ — «Шалтгаан» мөр, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
   if (left) return ['UB Beauty-ээс шалгалаа. Урилгын ажил явж байна — хоёр минутын дараа дахин шалгана уу.', ''];
   return ['UB Beauty, Google-ээс шалгалаа.', 'ok'];
 }
-/** «Урилга дахин илгээх»-ийн үр дүн (`how`) → [өгүүлбэр, өнгө] */
-export function resendResult(how, email) {
-  if (how === 'invite') return [`Урилгыг ${email} хаяг руу илгээлээ.`, 'ok'];
-  if (how === 'mail') return [`Урилга өмнө нь очсон тул Meet холбоостой захидлыг ${email} хаяг руу илгээлээ.`, 'ok'];
-  return ['Одоогоор илгээж чадсангүй — доорх төлөв, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
+/** Нэг хүний SkinAid-ийн урилга (серверийн letterView) → «Үйлчлүүлэгчид: …» гэсэн мөрийн үргэлжлэл ('' = энэ хүнд урилга явах ёсгүй). when = огноо форматлагч */
+export function letterText(l, when) {
+  const at = l && l.at ? when(l.at) : '';
+  switch (l && l.state) {
+    case 'sent': return `${at}-д илгээсэн`;
+    case 'sending': return 'илгээж байна';
+    case 'unsure': return `${at}-д илгээсэн, очсон эсэх тодорхойгүй`;
+    case 'waiting': return 'удахгүй явна';
+    case 'failed': return `яваагүй. ${googleCodeMsg(l.err)}`;
+    default: return '';
+  }
+}
+/** `resendTo`, `who` дахь хүмүүсийн хаяг: «a@b.mn, c@d.mn»; names = нэртэй нь. v = дэлгэрэнгүй */
+export const addresses = (v, who, names = false) => (Array.isArray(who) ? who : [])
+  .map((w) => (w === 'doctor' ? [`${v.doctor} эмч`, v.doctorEmail] : [v.name, v.email])).map(([name, email]) => (names ? `${name}: ${email}` : email)).join(', ');
+/**
+ * «Урилга дахин илгээх»-ийн үр дүн → [өгүүлбэр, өнгө]. how = серверийн runner.js resend; to = хэнд очсон (addresses); v = шинэ дэлгэрэнгүй.
+ * Нэг нь очоод нөгөө нь дутуу үлдсэн бол ногоон болгож дуусгахгүй.
+ */
+export function resendResult(how, to, v) {
+  const states = v && v.letters ? Object.values(v.letters).map((l) => l && l.state) : [];
+  const left = states.some((s) => ['waiting', 'failed', 'unsure'].includes(s));
+  const noLink = Boolean(v) && v.invite === 'sent' && !v.meet;
+  if (how === 'changed') return ['Энэ хооронд төлөв нь өөрчлөгдсөн тул юу ч илгээгээгүй. Дээрх төлвийг шалгаад, шаардлагатай бол дахин дарна уу.', ''];
+  if (how === 'invite' || how === 'mail') {
+    const text = how === 'invite' ? `Урилгыг ${to} хаяг руу илгээлээ.` : `SkinAid-ийн урилгыг ${to} хаяг руу дахин илгээлээ.`;
+    return left ? [`${text} Нөгөө урилга дутуу хэвээр, дээрх төлвийг харна уу.`, ''] : [text, 'ok'];
+  }
+  if (how === 'calendar') {
+    if (noLink) return ['Google Calendar-ийн урилга илгээгдлээ. Google Meet холбоос үүсмэгц SkinAid-ийн урилгыг систем өөрөө илгээнэ.', ''];
+    return left ? ['Google Calendar-ийн урилга илгээгдлээ. SkinAid-ийн урилга дутуу, дээрх төлвийг харна уу.', ''] : ['Google Calendar-ийн урилгыг шинэчиллээ.', 'ok'];
+  }
+  if (noLink) return ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', ''];
+  if (states.includes('unsure')) return ['Google хариу өгөөгүй тул урилга очсон эсэх тодорхойгүй. 2 минут хүлээгээд дахин дарна уу.', 'err'];
+  return ['Одоогоор илгээж чадсангүй. Дээрх төлөв, анхааруулгыг харна уу. Систем өөрөө дахин оролдоно.', 'err'];
 }
 /** Үзлэг дээрх үйлдлийн алдаа. Хариу ирээгүй бол үйлдэл хийгдсэн БАЙЖ БОЛЗОШГҮЙ — «дахин оролд» гэхийн оронд эхлээд төлвийг шалгуулна */
 export function visitErrMsg(e) {
-  if (e && e.apiCode === 'too_many') return 'Энэ үзлэгт холбоостой захидлыг хамгийн олон удаа (5) илгээсэн байна — үйлчлүүлэгч рүү утасдана уу.';
+  if (e && e.apiCode === 'too_many') return 'Энэ үзлэгийн урилгыг хамгийн олон удаа (5) дахин илгээсэн байна — үйлчлүүлэгч рүү утасдана уу.';
   if (!maybeSent(e)) return errMsg(e);
   return `${own(CAUSE, e.apiCode) || CAUSE.server_error} Үйлдэл хийгдсэн эсэх тодорхойгүй — «Одоо шалгах» дарж төлвийг шинэчилнэ үү.`;
 }

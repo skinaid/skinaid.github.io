@@ -1,6 +1,5 @@
-// Admin «Онлайн үзлэг» хуудас (admin/m-consult.js, m-consult-visits.js, m-consult-settings.js, consult-api.js, consult-lib.js,
-// index.html): серверийн гаргаж болох код бүрт
-// монгол тайлбар бий, буцах хаягийн үр дүнгийн код бүрт тайлбар бий, тохиргооны мөрүүд серверийнхтэй таарна, хуудасны элемент
+// Admin «Онлайн үзлэг» хуудас (admin/m-consult.js, m-consult-visits.js, m-consult-settings.js, m-consult-preview.js, consult-api.js,
+// consult-lib.js, index.html): серверийн гаргаж болох код бүрт монгол тайлбар бий, буцах хаягийн үр дүнгийн код бүрт тайлбар бий, тохиргооны мөрүүд серверийнхтэй таарна, хуудасны элемент
 // бүр HTML-д бий, дэлгэцэнд innerHTML-ээр юм тавихгүй, шилжих хаяг зөвхөн Google-ийнх. Статик + цэвэр функц. Сүлжээгүй.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,8 +13,9 @@ import { CONSULT_SENDER_EMAIL } from '../../api/_lib/consult/texts.js';
 import { VISIT_ACTIONS } from '../../api/_lib/consult/visits-admin.js';
 import {
   barText, cancelResult, checkResult, CONFIG_ROWS, configOk, configRows, CONNECTED_EXPIRING, ERR, errMsg, expiring, expiryNote, gates, GOOGLE_REASON, GOOGLE_RESULT, googleInfo, googleResult, HINT,
-  inviteResult, LEAVE_FIRST, maybeSent, NAV_STUCK, resultKind, sendErrMsg, TEST_STATE, testLabel,
-  dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, openMeetNote, openResult, PAY, payText, readyRows, resendResult, settingsErrMsg, settingsErrors, settingsField, SWEEP_LATE_MS,
+  inviteResult, LEAVE_FIRST, lettersResult, maybeSent, NAV_STUCK, resultKind, sendErrMsg, TEST_STATE, testLabel,
+  addresses, dayMark, doctorsNote, FLAGS, flagRows, googleCodeMsg, INVITE_STATE, letterText, openMeetNote, openResult, PAY, payText, readyRows, resendResult, settingsErrMsg, settingsErrors, settingsField,
+  SWEEP_LATE_MS,
   VISIT_STATE, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
 } from '../../admin/consult-lib.js';
 
@@ -25,8 +25,9 @@ const MODULE = stripComments(read('admin/m-consult.js'));
 const CALLS = stripComments(read('admin/consult-api.js'));
 const VISITS = stripComments(read('admin/m-consult-visits.js'));
 const SETTINGS = stripComments(read('admin/m-consult-settings.js'));
+const PREVIEW = stripComments(read('admin/m-consult-preview.js'));
 /** «Онлайн үзлэг»-ийн хөтчийн бүх код (цэвэр consult-lib.js-ээс бусад) */
-const ALL = [MODULE, CALLS, VISITS, SETTINGS].join('\n');
+const ALL = [MODULE, CALLS, VISITS, SETTINGS, PREVIEW].join('\n');
 const HTML = read('admin/index.html');
 const API = stripComments(read('api/_lib/consult/admin-api.js'));
 const VISITS_API = stripComments(read('api/_lib/consult/visits-admin.js'));
@@ -191,9 +192,20 @@ test('товчнуудын түгжээ ба тайлбар: төлөв УНША
 });
 
 test('туршилтын урилгын үр дүн: Meet үүссэн = ногоон; хүлээгдэж буй = ногоон + «Дахин шалгах»; Meet ҮҮСЭЭГҮЙ = УЛААН (энэ шатны гол сөрөг үр дүн)', () => {
-  // Илгээсний дараа
+  // Илгээсний дараа: календарийн урилга, дараа нь загвартай урилга (яваагүй / тодорхойгүйг «илгээгдлээ» гэхгүй)
   assert.match(inviteResult('ready'), /илгээгдлээ — Meet холбоос үүссэн/);
-  assert.match(inviteResult('pending'), /илгээгдлээ\. Meet холбоос хараахан үүсээгүй.*Дахин шалгах/);
+  for (const all of [{ customer: 'ok' }, { customer: 'ok', doctor: 'ok' }]) {
+    assert.equal(inviteResult('ready') + lettersResult(all, 'ready'), 'Google Calendar-ийн урилга илгээгдлээ — Meet холбоос үүссэн. SkinAid-ийн урилга мөн илгээгдлээ. Шуудангаа (Spam хавтсыг ч) шалгана уу.');
+  }
+  // Холбоосгүй (null): нэг л заавар — «Дахин шалгах» нь загвартай урилгыг илгээхгүй тул түүнийг зааж болохгүй
+  assert.equal(inviteResult('pending') + lettersResult(null, 'pending'), 'Google Calendar-ийн урилга илгээгдлээ. Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй. Нэг минутын дараа туршилтыг дахин илгээнэ үү.');
+  for (const [l, state] of [[null, 'failed'], [undefined, 'none'], ['ok', 'ready']]) assert.equal(lettersResult(l, state), ' SkinAid-ийн урилга холбоосгүй тул яваагүй.');
+  // Хэний хаяг болохыг нэрлэнэ; хариу ирээгүй, Google-ийн 5xx = явсан байж болзошгүй; тодорхой татгалзал = яваагүй, шалтгаантай
+  for (const c of ['timeout', 'network', 'bad_response', 'http_503_backendError']) assert.equal(lettersResult({ customer: c, doctor: 'ok' }, 'ready'), ` Үйлчлүүлэгчийн хаяг руу SkinAid-ийн урилга очсон эсэх тодорхойгүй (${c}). Шуудангаа шалгана уу.`);
+  assert.equal(lettersResult({ customer: 'ok', doctor: 'http_429_rateLimitExceeded' }, 'ready'), ` Эмчийн хаяг руу SkinAid-ийн урилга яваагүй. ${GOOGLE_REASON.rateLimitExceeded}`);
+  assert.equal(lettersResult({ customer: 'http_403_x', doctor: 'http_403_x' }, 'ready'), ' Хоёр хаяг руу SkinAid-ийн урилга яваагүй. Google татгалзсан (http_403_x).');
+  assert.match(lettersResult({ customer: 'timeout', doctor: 'reconnect_invalid_grant' }, 'ready'), /^ Үйлчлүүлэгчийн .*тодорхойгүй \(timeout\)\. Шуудангаа шалгана уу\. Эмчийн .*яваагүй\. .*«Дахин холбох» дарна уу\.$/);
+  for (const l of [{ customer: undefined }, { customer: '__proto__' }, { customer: 'http_500' }]) assert.ok(!/илгээгдлээ/.test(lettersResult(l, 'ready')), JSON.stringify(l));
   for (const s of ['failed', 'none', undefined, 'weird']) assert.match(inviteResult(s), /ҮҮСЭЭГҮЙ.*хөгжүүлэгчид мэдэгдэнэ үү/, String(s));
   assert.deepEqual(['ready', 'pending', 'failed', 'none', undefined].map((state) => resultKind({ state })), ['ok', 'ok', 'err', 'err', 'err']);
   // «Дахин шалгах»-ын дараа
@@ -228,7 +240,7 @@ test('туршилтын урилгын үр дүн: Meet үүссэн = ног�
   }
 });
 
-test('илгээх үйлдлийн алдаа: урилга / захидал явсан БАЙЖ БОЛЗОШГҮЙ бол «дахин оролдоно уу» гэж хэлэхгүй — эхлээд шалгуулна (давхар урилга)', () => {
+test('туршилтын урилга илгээх алдаа: урилга явсан БАЙЖ БОЛЗОШГҮЙ бол «дахин оролдоно уу» гэж хэлэхгүй — эхлээд шалгуулна (давхар урилга)', () => {
   const unsure = [
     { apiCode: 'google_unreachable' }, { apiCode: 'server_error' }, { apiCode: 'network' }, { apiCode: 'client_timeout' },
     { apiCode: 'google_error', body: { status: 503, reason: 'backendError' } }, { apiCode: 'google_error', body: { status: 500 } },
@@ -237,22 +249,18 @@ test('илгээх үйлдлийн алдаа: урилга / захидал я
   ];
   for (const e of unsure) {
     assert.equal(maybeSent(e), true, JSON.stringify(e));
-    for (const what of ['invite', 'mail']) {
-      const text = sendErrMsg(e, what);
-      assert.match(text, /илгээгдсэн эсэх тодорхойгүй/, JSON.stringify(e));
-      assert.ok(!/дахин оролдоно уу/i.test(text), `«дахин оролдоно уу» гэж зөрчилдөж болохгүй: ${text}`);
-      assert.match(text, MONGOLIAN);
-    }
-    assert.match(sendErrMsg(e, 'invite'), /«Дахин шалгах» дарна уу; шинэ мөр гараагүй бол илгээгдээгүй\.$/);
-    assert.match(sendErrMsg(e, 'mail'), /Шуудангаа \(Spam хавтсыг ч\) шалгаад, ирээгүй бол дахин илгээнэ үү\.$/);
+    const text = sendErrMsg(e);
+    assert.match(text, /илгээгдсэн эсэх тодорхойгүй/, JSON.stringify(e));
+    assert.ok(!/дахин оролдоно уу/i.test(text), `«дахин оролдоно уу» гэж зөрчилдөж болохгүй: ${text}`);
+    assert.match(text, /«Дахин шалгах» дарна уу; шинэ мөр гараагүй бол илгээгдээгүй\.$/);
   }
   // Шалтгааныг зөв нэрлэнэ: Google хариулаагүй / Google 5xx / уншигдаагүй хариу / манай сервер / хөтчийн сүлжээ
-  assert.match(sendErrMsg({ apiCode: 'google_unreachable' }, 'invite'), /^Google-ээс хариу ирсэнгүй\. /);
-  assert.match(sendErrMsg({ apiCode: 'google_error', body: { status: 503, reason: 'backendError' } }, 'invite'), /^Google талд түр алдаа гарлаа\. /);
-  assert.match(sendErrMsg({ apiCode: 'google_error', body: { status: 0, reason: '' } }, 'mail'), /^Google-ээс ойлгомжгүй хариу ирлээ\. /);
-  assert.match(sendErrMsg({ apiCode: 'server_error' }, 'mail'), /^Серверийн алдаа гарлаа\. /);
-  assert.match(sendErrMsg({ apiCode: 'network' }, 'invite'), /^Сүлжээний алдаа гарлаа\. /);
-  assert.match(sendErrMsg({ apiCode: 'client_timeout' }, 'invite'), /^Серверээс хариу ирсэнгүй\. /);
+  assert.match(sendErrMsg({ apiCode: 'google_unreachable' }), /^Google-ээс хариу ирсэнгүй\. /);
+  assert.match(sendErrMsg({ apiCode: 'google_error', body: { status: 503, reason: 'backendError' } }), /^Google талд түр алдаа гарлаа\. /);
+  assert.match(sendErrMsg({ apiCode: 'google_error', body: { status: 0, reason: '' } }), /^Google-ээс ойлгомжгүй хариу ирлээ\. /);
+  assert.match(sendErrMsg({ apiCode: 'server_error' }), /^Серверийн алдаа гарлаа\. /);
+  assert.match(sendErrMsg({ apiCode: 'network' }), /^Сүлжээний алдаа гарлаа\. /);
+  assert.match(sendErrMsg({ apiCode: 'client_timeout' }), /^Серверээс хариу ирсэнгүй\. /);
   // Тодорхой илгээгдээгүй: ердийн тайлбар (Google 4xx-ээр татгалзсан, эсвэл хүсэлт Google руу гараагүй)
   const sure = [
     { apiCode: 'google_error', body: { status: 400, reason: 'invalid' } }, { apiCode: 'google_error', body: { status: 403, reason: 'accessNotConfigured' } },
@@ -261,7 +269,7 @@ test('илгээх үйлдлийн алдаа: урилга / захидал я
   ];
   for (const e of sure) {
     assert.equal(maybeSent(e), false, JSON.stringify(e));
-    for (const what of ['invite', 'mail']) assert.equal(sendErrMsg(e, what), errMsg(e), JSON.stringify(e));
+    assert.equal(sendErrMsg(e), errMsg(e), JSON.stringify(e));
   }
   for (const junk of [null, undefined, {}, new Error('x'), { apiCode: 7 }]) assert.equal(maybeSent(junk), false);
 });
@@ -276,17 +284,20 @@ test('admin/index.html: цэс, хуудас, модулиудын хэрэгл�
   // Дэд цэсний үсрэх цэгүүд бий
   const nav = /<nav data-sections="consult"[\s\S]*?<\/nav>/.exec(HTML)[0];
   for (const m of nav.matchAll(/data-jump="([\w-]+)"/g)) assert.ok(HTML.includes(` id="${m[1]}"`), m[1]);
-  assert.deepEqual([...nav.matchAll(/data-jump="([\w-]+)"/g)].map((m) => m[1]), ['csVisitsH', 'csSettingsH', 'csSetupH', 'csGoogleH', 'csInviteH', 'csMailH', 'csPreview']);
+  assert.deepEqual([...nav.matchAll(/data-jump="([\w-]+)"/g)].map((m) => m[1]), ['csVisitsH', 'csSettingsH', 'csSetupH', 'csGoogleH', 'csInviteH', 'csPreview']);
   // Цэсний дүрс бий
   assert.match(HTML, /data-nav="consult"><span class="nav__ic" data-icon="video">/);
   assert.match(read('admin/ui.js'), /^\s*video: svg\(/m);
   // Хаягийн талбарууд: автоматаар бөглөх, том үсэг, зөв бичгийн засвар унтраалттай; алдааны мөртэй холбогдсон
-  for (const id of ['cs-mail1', 'cs-mail2', 'cs-mail3']) assert.match(HTML, new RegExp(`<input id="${id}" type="email"[^>]*autocomplete="off"[^>]*autocapitalize="none"[^>]*aria-describedby="cs(Invite|Mail)Status"`), id);
+  for (const id of ['cs-mail1', 'cs-mail2']) assert.match(HTML, new RegExp(`<input id="${id}" type="email"[^>]*autocomplete="off"[^>]*autocapitalize="none"[^>]*aria-describedby="csInviteStatus"`), id);
   // Төлөв уншигдахаас өмнө ч илгээх хаяг, буцах хаяг хоосон харагдахгүй — серверийн тогтмолтой ижил анхны утга
   assert.ok(HTML.includes(`<strong id="csSender">${CONSULT_SENDER_EMAIL}</strong>`));
   assert.ok(HTML.includes(`<code id="csRedirect">${CONSULT_REDIRECT_URI}</code>`));
   // Идэвхгүй товчны шалтгаан бичих мөрүүд (текстийг m-consult.js gates()-ээс тавина)
-  for (const id of ['csConnectHint', 'csInviteHint', 'csMailHint']) assert.ok(HTML.includes(`<p class="hint cs-need" id="${id}" hidden></p>`), id);
+  for (const id of ['csConnectHint', 'csInviteHint']) assert.ok(HTML.includes(`<p class="hint cs-need" id="${id}" hidden></p>`), id);
+  // Урилгын загвар: скриптгүй, тусгаарласан хайрцагт; дотор нь фокус орохгүй (товч нь дарагдахгүй загвар)
+  assert.match(HTML, /<iframe class="cs-letter is-phone" id="csPreviewMail" title="[^"]+" sandbox="allow-same-origin" tabindex="-1"><\/iframe>/);
+  assert.match(read('admin/admin.css'), /^\.cs-letter \{[^}]*pointer-events: none;/m);
   // Фокус буцаах газар
   assert.ok(HTML.includes('<h3 class="cs-sub" id="csTestsH" tabindex="-1">'));
   // admin.js: цэсийн жагсаалт, ороход ачаалах, гарахад цэвэрлэх
@@ -330,8 +341,9 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   for (const m of ALL.matchAll(/await dialog\(\{[^}]*confirm: '([^']+)', cancel: '([^']+)'/g)) assert.ok(!['Цуцлах', 'Болих'].includes(m[1]) || m[2] !== 'Цуцлах', `${m[1]} / ${m[2]}`);
   assert.match(MODULE, /confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх'/);
   assert.match(MODULE, /confirm: 'Салгах', cancel: 'Болих'/);
-  // Үр дүнгийн өнгийг серверийн төлөвөөс (resultKind) авна; илгээх хоёр үйлдлийн алдааг sendErrMsg-ээр (тодорхойгүй бол шалгуулна)
-  assert.match(MODULE, /const opened = j\.open === undefined \|\| j\.open === 'ok';\s*return \{ text: inviteResult\(j\.test && j\.test\.state\) \+ openResult\(j\.open\), kind: opened \? resultKind\(j\.test\) : 'err' \};/);
+  // Үр дүнгийн өнгийг серверийн төлөвөөс (resultKind) авна: загвартай урилга яваагүй бол ногоон биш; алдааг sendErrMsg-ээр (тодорхойгүй бол шалгуулна)
+  assert.match(MODULE, /const ok = Boolean\(j\.letters\) && Object\.values\(j\.letters\)\.every\(\(x\) => x === 'ok'\) && \(j\.open === undefined \|\| j\.open === 'ok'\);/);
+  assert.match(MODULE, /return \{ text: inviteResult\(state\) \+ lettersResult\(j\.letters, state\) \+ openResult\(j\.open\), kind: ok \? resultKind\(j\.test\) : 'err' \};/);
   assert.match(MODULE, /kind: resultKind\(j\.test, j\.early === true\)/);
   assert.match(MODULE, /const \[text, kind\] = cancelResult\(await api\('test-cancel', \{ id \}\)\); return \{ text, kind \};/);
   assert.ok(!MODULE.includes('Туршилтын урилгыг цуцаллаа'), 'цуцлалтын үр дүнгийн текст зөвхөн cancelResult-д');
@@ -340,8 +352,7 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   assert.match(MODULE, /el\.badge\.dataset\.ub = timed \? 'wait' : state;/);
   assert.match(MODULE, /googleResult\(returned, data && data\.google\)/);
   assert.match(MODULE, /setStatus\(el\.googleStatus, text, ok \? 'ok' : warn \? '' : 'err'\);/);
-  assert.match(MODULE, /api\('test-invite', \{ emails, open: el\.openTest\.checked \}\);\s*\} catch \(err\) \{\s*err\.text = sendErrMsg\(err, 'invite'\);\s*throw err;/);
-  assert.match(MODULE, /api\('test-mail', \{ email \}\);\s*\} catch \(err\) \{\s*err\.text = sendErrMsg\(err, 'mail'\);\s*throw err;/);
+  assert.match(MODULE, /api\('test-invite', \{ emails, open: el\.openTest\.checked \}\);\s*\} catch \(err\) \{\s*err\.text = sendErrMsg\(err\);\s*throw err;/);
   // Давхар даралт: үйлдэл эхлүүлэх ТАВАН газар бүгд түгжээтэй (run, холбох, салгах, шалгах, цуцлах)
   assert.equal((MODULE.match(/if \(busy \|\| !session\.user\) return;/g) || []).length, 2, 'run() + холбох');
   assert.equal((MODULE.match(/if \(busy\) return;/g) || []).length, 2, 'салгах, дахин ачаалах');
@@ -350,7 +361,6 @@ test('модулиуд: дэлгэцэнд innerHTML-ээр юм тавихгү�
   // Товчнуудын идэвх: нэг эх сурвалж (gates) + явж буй үйлдэл
   assert.match(MODULE, /el\.connect\.disabled = busy \|\| !gate\.canConnect;/);
   assert.match(MODULE, /el\.inviteSend\.disabled = busy \|\| !gate\.canSend;/);
-  assert.match(MODULE, /el\.mailSend\.disabled = busy \|\| !gate\.canSend;/);
   // Google руу шилжихийн ӨМНӨ: хадгалаагүй өөрчлөлттэй бол эхлүүлэхгүй (хөтчийн «Гарах уу?» → «Үлдэх» = цэс түгжигддэг байсан);
   // шилжилт эхлээгүй бол цаг хэмжигч түгжээг тайлна — зөвхөн ТЭР оролдлогынхыг
   const connect = MODULE.slice(MODULE.indexOf('async function connect('), MODULE.indexOf("el.disconnect.addEventListener('click'"));
@@ -388,6 +398,8 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
 
   const v = { id: 'x', test: false, state: 'booked', invite: 'sent', startMs: 2_000, endMs: 3_000, flags: [] };
   assert.deepEqual(visitBadges(v), [VISIT_STATE.booked, INVITE_STATE.sent]);
+  for (const f of ['letter_failed', 'letter_unsure']) assert.deepEqual(visitBadges({ ...v, flags: ['no_doctor', f] }), [VISIT_STATE.booked, ['Урилга дутуу', 'wait']], 'анхааруулгатай үед ногоон «илгээсэн» гэхгүй');
+  assert.deepEqual(visitBadges({ ...v, invite: 'failed', flags: ['invite_failed', 'letter_failed'] }), [VISIT_STATE.booked, INVITE_STATE.failed]);
   assert.deepEqual(visitBadges({ ...v, state: 'awaiting', invite: 'none', test: true }), [VISIT_STATE.awaiting, ['Туршилт', 'idle']], 'төлөөгүй үед «урилга яваагүй» гэж түгшээхгүй');
   assert.deepEqual(visitBadges({ ...v, state: 'cancelled', invite: 'none' }), [VISIT_STATE.cancelled]);
   assert.deepEqual(visitBadges({ ...v, state: 'cancelled', invite: 'failed' }), [VISIT_STATE.cancelled, INVITE_STATE.failed]);
@@ -409,9 +421,31 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   for (const state of ['lapsed', 'cancelled']) assert.deepEqual(visitActions({ ...v, state }, 1_000), { check: true, email: false, resend: false });
   assert.deepEqual(visitActions(null, 1), { check: false, email: false, resend: false });
 
-  assert.deepEqual(resendResult('invite', 'a@example.com'), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
-  assert.match(resendResult('mail', 'a@example.com')[0], /Meet холбоостой захидлыг a@example\.com хаяг руу/);
-  for (const how of ['none', undefined, 'x']) assert.equal(resendResult(how, 'a@example.com')[1], 'err', String(how));
+  const letters = (customer, doctor) => ({ ...v, invite: 'sent', meet: 'https://meet.google.com/a', letters: { customer: { state: customer }, doctor: { state: doctor } } });
+  assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', 'sent')), ['Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
+  assert.deepEqual(resendResult('mail', 'a@example.com', letters('sent', 'none')), ['SkinAid-ийн урилгыг a@example.com хаяг руу дахин илгээлээ.', 'ok']);
+  // Нэг нь очоод нөгөө нь дутуу: ногоон болгохгүй
+  for (const state of ['failed', 'unsure', 'waiting']) assert.deepEqual(resendResult('invite', 'a@example.com', letters('sent', state)), ['Урилгыг a@example.com хаяг руу илгээлээ. Нөгөө урилга дутуу хэвээр, дээрх төлвийг харна уу.', ''], state);
+  assert.deepEqual(resendResult('changed', '', letters('sent', 'sent')), ['Энэ хооронд төлөв нь өөрчлөгдсөн тул юу ч илгээгээгүй. Дээрх төлвийг шалгаад, шаардлагатай бол дахин дарна уу.', '']);
+  for (const how of ['none', undefined, 'x']) for (const now of [undefined, { ...v, meet: 'https://meet.google.com/a' }, { ...v, invite: 'failed', meet: '' }, letters('sent', 'failed')]) assert.equal(resendResult(how, '', now)[1], 'err', String(how));
+  assert.deepEqual(resendResult('none', '', letters('sent', 'unsure')), ['Google хариу өгөөгүй тул урилга очсон эсэх тодорхойгүй. 2 минут хүлээгээд дахин дарна уу.', 'err'], '«систем өөрөө оролдоно» гэж худал хэлэхгүй');
+  // Meet холбоос хараахан алга: алдаа биш, хүлээнэ
+  assert.deepEqual(resendResult('none', '', { ...v, meet: '' }), ['Google Meet холбоос хараахан үүсээгүй тул SkinAid-ийн урилга яваагүй байна. Холбоос үүсмэгц систем өөрөө илгээнэ.', '']);
+  // Зөвхөн Google-ийн урилга явсан
+  assert.deepEqual(resendResult('calendar', '', { ...v, meet: '' }), ['Google Calendar-ийн урилга илгээгдлээ. Google Meet холбоос үүсмэгц SkinAid-ийн урилгыг систем өөрөө илгээнэ.', '']);
+  assert.deepEqual(resendResult('calendar', '', letters('failed', 'sent')), ['Google Calendar-ийн урилга илгээгдлээ. SkinAid-ийн урилга дутуу, дээрх төлвийг харна уу.', '']);
+  assert.deepEqual(resendResult('calendar', '', letters('sent', 'none')), ['Google Calendar-ийн урилгыг шинэчиллээ.', 'ok']);
+  const two = { ...v, name: 'Бат Болд', email: 'a@example.com', doctor: 'Б.Зохиомол', doctorEmail: 'e@example.org' };
+  assert.equal(addresses(two, ['customer', 'doctor'], true), 'Бат Болд: a@example.com, Б.Зохиомол эмч: e@example.org');
+  assert.deepEqual([addresses(two, ['doctor']), addresses(two, []), addresses(two, undefined)], ['e@example.org', '', '']);
+
+  // Нэг хүний загвартай урилга: серверийн letterView-ийн төлөв бүр (`none` = мөргүй); очсон эсэх нь тодорхойгүйг «илгээсэн» гэж дуусгахгүй
+  const say = (l) => letterText(l, (ms) => `T${ms}`);
+  assert.deepEqual([say({ state: 'sent', at: 5, err: '' }), say({ state: 'sending', at: 5 }), say({ state: 'unsure', at: 5 }), say({ state: 'waiting', at: 0 }), say({ state: 'none', at: 0 }), say(undefined), say({ state: 'x' })],
+    ['T5-д илгээсэн', 'илгээж байна', 'T5-д илгээсэн, очсон эсэх тодорхойгүй', 'удахгүй явна', '', '', '']);
+  assert.equal(say({ state: 'failed', at: 5, err: 'http_403_quotaExceeded' }), 'яваагүй. Google-ийн өдрийн хязгаарт хүрлээ. Систем өөрөө дахин оролдоно.');
+  const view = flow.slice(flow.indexOf('export function letterView'));
+  for (const s of new Set([...listOf(/const LETTER = \[([^\]]+)\]/), ...[...view.slice(0, view.indexOf('\n}')).matchAll(/state: '([a-z]+)'/g)].map((m) => m[1])])) assert.equal(say({ state: s, at: 5, err: 'x' }) === '', s === 'none', s);
 
   // «Одоо шалгах»: ногоон «шалгалаа» зөвхөн UB Beauty уншигдаж, урилгын ажил дууссан үед (consult-admin-page.test.mjs дэлгэц дээр шалгана)
   const seen = { state: 'booked', invite: 'sent', endMs: 9_000, ubError: '', error: '', flags: [] };
@@ -438,7 +472,12 @@ test('Google-ийн богино код, Meet-ийг нээлттэй болго
   assert.match(googleCodeMsg('reconnect_invalid_grant'), /«Дахин холбох» дарна уу/);
   assert.match(googleCodeMsg('not_connected'), /«Дахин холбох» дарна уу/);
   for (const c of ['timeout', 'network', 'http_503_backendError', 'bad_response']) assert.match(googleCodeMsg(c), /систем өөрөө дахин оролдоно/, c);
-  assert.equal(googleCodeMsg('http_403_quotaExceeded'), GOOGLE_REASON.quotaExceeded);
+  // Урилгыг систем өөрөө дахин оролддог: түр саатлын «та дахин оролдоно уу» энд гарахгүй; хүн өөрөө хийх алхам (холбох, идэвхжүүлэх) хэвээр
+  for (const [reason, text] of Object.entries(GOOGLE_REASON)) {
+    const said = googleCodeMsg(`http_403_${reason}`);
+    if (/(Түр хүлээгээд|Маргааш) дахин оролдоно уу\.$/.test(text)) assert.match(said, /^Google-ийн [^.]+\. Систем өөрөө дахин оролдоно\.$/, reason);
+    else if (reason !== 'accessNotConfigured') assert.equal(said, text, reason);
+  }
   assert.match(googleCodeMsg('http_403_SERVICE_DISABLED'), /идэвхжээгүй/);
   assert.equal(googleCodeMsg('http_400_constructor'), 'Google татгалзсан (http_400_constructor).');
   assert.equal(openResult(undefined), '');
