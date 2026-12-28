@@ -1348,7 +1348,7 @@ html.navsheet-open { overflow: hidden; }
 .cs-letter__subject { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .cs-letter__subject strong { color: var(--purple-900); }
 /* Захидлын өөрийнх нь дэвсгэр өнгө; товч, холбоос нь дарагдахгүй, гүйлгэлт хуудсаараа явна */
-.cs-letter { display: block; width: 100%; max-width: 680px; margin: 0 auto; border: 1px solid var(--line); border-radius: 14px; background: #efebf4; pointer-events: none; }
+.cs-letter { display: block; width: 100%; max-width: 1114px; margin: 0 auto; border: 1px solid var(--line); border-radius: 14px; background: #efebf4; pointer-events: none; }
 .cs-letter.is-phone { max-width: 392px; }
 @media (max-width: 720px) { .cs-letter__bar .ce__devices { display: none; } }
 /* Нарийн утсанд захидал самбарын захад хүрнэ (.is-admin .panel-ийн 14 цэгийн зай) — тэгэхгүй бол баруун тал нь тайрагдана */

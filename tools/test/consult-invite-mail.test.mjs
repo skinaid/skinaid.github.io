@@ -186,3 +186,32 @@ test('хэлбэр: гадны зураг, фонт, скриптгүй; лог�
   assert.ok(t.text.startsWith('ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш') && read(t).body.startsWith('ТУРШИЛТЫН УРИЛГА. Жинхэнэ үзлэг биш'));
   assert.ok(t.text.includes(CLINIC_PHONE));
 });
+
+test('эзэмшигчийн сонголт (2026-12-28): суурь нь цагаан, шаргал өнгө алга (лого орно); том дэлгэцэнд өргөн, хэсгүүд зэрэгцэнэ', () => {
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const form = 'https://www.skinaid.mn/a/';
+  const was = START - 60 * MIN;
+  for (const [m, pairs, mark] of [[customer(), 3], [doctor(), 2], [customer({ kind: 'moved', was, form }), 4], [doctor({ kind: 'moved', was, form }), 2], [customer({ test: true }), 3, true]]) {
+    // Шаргал = улаан нь цэнхрээсээ их өнгө
+    for (const hex of new Set(m.html.match(/#[0-9a-f]{6}\b/gi))) { const [r, , b] = rgb(hex); assert.ok(r <= b, `шаргал өнгө: ${hex}`); }
+    const { d } = read(m);
+    const rows = [...d.querySelectorAll('td.px')].map((x) => x.getAttribute('bgcolor'));
+    assert.equal(rows.filter((x) => x === '#654186').length, 1, 'эмч, товчтой хэсэг л ягаан');
+    assert.equal(rows.filter((x) => x === '#ffffff').length, rows.length - (mark ? 2 : 1));
+    // Хос хэсэг: зэрэгцэх эхнийхийн дараа нь шууд хоёр дахь нь (утсанд тэр дарааллаар доош цуварна)
+    const left = [...d.querySelectorAll('.l')];
+    assert.equal(left.length, pairs);
+    for (const x of left) assert.equal(x.nextElementSibling.className, 'r');
+    assert.equal(d.querySelectorAll('.r').length, pairs);
+  }
+  const { html } = customer();
+  assert.ok(html.includes('max-width:1080px'));
+  // calc() мэддэггүй програмд (Yahoo, Outlook.com) хэсгүүд бүтэн өргөнөөрөө доош цуварна
+  for (const x of ['l', 'r']) assert.match(html, new RegExp(`\\.${x}\\{float:(left|right) !important;width:100% !important;width:calc\\([^;]+\\) !important;min-width:47% !important;max-width:100% !important\\}`));
+
+  const png = Buffer.from(MAIL_LOGO.base64, 'base64');
+  const at = png.indexOf('PLTE');
+  const palette = png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4));
+  assert.ok(palette.length > 30);
+  for (let i = 0; i < palette.length; i += 3) assert.ok(palette[i] <= palette[i + 2], `логоны шаргал өнгө: ${palette.subarray(i, i + 3).toString('hex')}`);
+});
