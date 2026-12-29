@@ -14,8 +14,8 @@ import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST,
 const ID = bid(1);
 const isMail = (u) => u.includes('gmail');
 const all = (e, from = 0) => e.g.mails.slice(from).map((m) => ({ to: m.to, ...e.g.mailParts(m.mime) }));
-/** Урилгаас бусад захидал: [хаяг, гарчгийн эхний хэсэг, хэзээ биш] */
-const notes = (e) => all(e).map((m) => [m.to, m.subject.split(':')[0]]).filter(([, s]) => !/урилга|товлогдлоо|өөрчлөгдлөө|солигдлоо|шинэчлэгдлээ/.test(s));
+/** Урилга, түүний цуцлалт, шилжилтээс (consult-letters.test.mjs) бусад захидал: [хаяг, гарчгийн эхний хэсэг, хэзээ биш] */
+const notes = (e) => all(e).map((m) => [m.to, m.subject.split(':')[0]]).filter(([, s]) => !/урилга|товлогдлоо|өөрчлөгдлөө|солигдлоо|шинэчлэгдлээ|цуцлагдлаа|шилжлээ/.test(s));
 async function booked(o = {}, booking = {}) {
   const e = await consultEnv({ photos: true, ...o });
   await e.register(ID, {}, booking);
@@ -60,7 +60,7 @@ test('яаралтай шинжтэй асуумж: гарчиг «Анхаар�
   assert.deepEqual(await flags(e), []);
 });
 
-test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг ирлээ»; шинээр хариуцсан эмчид харин «Асуумж ирлээ», өмнөх эмчид юу ч биш', async () => {
+test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг ирлээ»; шинээр хариуцсан эмчид харин «Асуумж ирлээ», өмнөх эмчид зөвхөн «шилжлээ»', async () => {
   const e = await booked();
   await fill(e);
   await e.pass(5 * MIN);
@@ -71,8 +71,10 @@ test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг
   await e.pass(5 * MIN);
   assert.deepEqual(notes(e).at(-1), [DOC1_MAIL, 'Нэмэлт зураг ирлээ']);
   e.fub.set(ID, { doctor: DOC2 });
+  const before = e.g.mails.length;
   await e.pass(20 * MIN);
   assert.deepEqual(notes(e).slice(2), [[DOC2_MAIL, 'Асуумж ирлээ']]);
+  assert.deepEqual(all(e, before).filter((m) => m.to === DOC1_MAIL).map((m) => m.subject.split(':')[0]), ['Үзлэг өөр эмчид шилжлээ']);
   // Цаг шилжсэн нь асуумжийн мэдэгдлийг дахин явуулахгүй
   e.fub.set(ID, { startMs: T0 + 3 * DAY, endMs: T0 + 3 * DAY + 20 * MIN });
   await e.pass(20 * MIN);

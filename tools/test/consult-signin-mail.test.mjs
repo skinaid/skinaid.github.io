@@ -62,7 +62,7 @@ test('signin-mail: хадгалсан, баталгаажаагүй хаяг р�
   const s = server(e);
   assert.deepEqual(await s.mailedAt(), { [DOC1.id]: 0, [DOC2.id]: 0 });
   assert.deepEqual((await s.send(DOC2, DOC2_MAIL)), { status: 200, json: { ok: true, at: T0 } });
-  assert.deepEqual([sent(e), e.g.mails[0].from, letter(e).subject, e.g.invitations.length], [[DOC2_MAIL], SENDER, SUBJECT, 0]);
+  assert.deepEqual([sent(e), e.g.mails[0].from, letter(e).subject, e.g.changes.length], [[DOC2_MAIL], SENDER, SUBJECT, 0]);
   const body = () => letter(e)['text/plain'].replace(/\r\n/g, '\n').trim();
   assert.ok(letter(e)['text/html'].includes(`href="${DOCTOR_PAGE}"`));
   assert.equal(body(), signinMail({ link: DOCTOR_PAGE, open: false }).text);
@@ -149,16 +149,18 @@ test('preview-send: сонгосон загвар ЗӨВХӨН нэвтэрсэ�
   const e = await consultEnv({ photos: true, seen: [] });
   const s = server(e);
   const { mails } = (await s.post({ action: 'preview' })).json;
-  assert.deepEqual(mails.map((m) => m.key), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form', 'signin']);
+  assert.deepEqual(mails.map((m) => m.key), ['customer', 'doctor', 'moved', 'cancelled', 'cancelled-doctor', 'passed', 'day', 'soon', 'photos', 'form', 'signin']);
   // Урилга «ТУРШИЛТ», сануулга, мэдэгдэл «ЖИШЭЭ»; нэвтрэх захидал нь жишээ биш (нэр, цаггүй): эмчид очихтой яг ижил
   const mark = { customer: 'ТУРШИЛТ: ', doctor: 'ТУРШИЛТ: ', moved: 'ТУРШИЛТ: ', signin: '' };
   for (const [i, m] of mails.entries()) {
+    // Загвар нь цагийн хязгаараас олон: үлдсэнийг нь дараагийн цагт
+    if (i === MAX_TESTS_PER_HOUR) e.clock.t += 60 * MIN;
     assert.deepEqual((await s.post({ action: 'preview-send', key: m.key, to: 'oor@example.org', email: 'oor@example.org' })), { status: 200, json: { ok: true, to: ADMIN } }, m.key);
     assert.equal(e.g.mails.length, i + 1);
     assert.equal(letter(e).subject, `${mark[m.key] ?? 'ЖИШЭЭ: '}${m.subject}`);
   }
   assert.ok(sent(e).every((to) => to === ADMIN));
-  assert.deepEqual([used(e), e.g.invitations.length, e.ffs.read(TESTS_DOC).events], [mails.length, 0, []]);
+  assert.deepEqual([used(e), e.g.changes.length, e.ffs.read(TESTS_DOC).events], [mails.length - MAX_TESTS_PER_HOUR, 0, []]);
   for (const key of ['nope', '', undefined, 'constructor']) assert.deepEqual((await s.post({ action: 'preview-send', key })).json, { ok: false, error: 'bad_request' });
   e.photos.state.on = false;
   assert.equal((await s.post({ action: 'preview-send', key: 'form' })).status, 400, 'асуумж ажиллахгүй байхад тэр захидал алга');
@@ -170,9 +172,9 @@ test('нэг цагийн хязгаар: эмчийн захидал, өөрт�
   const s = server(e);
   const ways = [() => s.send(DOC1, DOC1_MAIL), () => s.post({ action: 'preview-send', key: 'signin' }), () => s.post({ action: 'test-invite', emails: ['a@example.org'] })];
   for (let i = 0; i < MAX_TESTS_PER_HOUR; i += 1) assert.equal((await ways[i % ways.length]()).status, 200, String(i));
-  const before = e.g.mails.length + e.g.invitations.length;
+  const before = e.g.mails.length + e.g.changes.length;
   for (const way of ways) assert.deepEqual(await way(), { status: 429, json: { ok: false, error: 'too_many' } });
-  assert.deepEqual([e.g.mails.length + e.g.invitations.length, used(e)], [before, MAX_TESTS_PER_HOUR]);
+  assert.deepEqual([e.g.mails.length + e.g.changes.length, used(e)], [before, MAX_TESTS_PER_HOUR]);
   e.clock.t += 60 * MIN;
   assert.equal((await ways[0]()).status, 200);
   assert.ok(e.clock.t - T0 < DAY);

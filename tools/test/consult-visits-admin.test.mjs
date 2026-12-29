@@ -150,12 +150,13 @@ test('visit-resend: урилга яваагүй бол урилгыг, явса�
   e.clock.t += 1_000;
   let r = (await act(e, { action: 'visit-resend', id: ID })).body;
   assert.deepEqual([r.how, r.visit.invite], ['invite', 'sent'], 'завсар хүлээхгүй шууд илгээнэ');
-  assert.deepEqual([e.g.invitations.length, e.g.mails.map((m) => m.to)], [1, [GUEST.email, DOC1_MAIL]]);
-  assert.deepEqual(r.visit.letters, { customer: { state: 'sent', at: e.clock.t, err: '' }, doctor: { state: 'sent', at: e.clock.t, err: '' } });
+  assert.deepEqual([e.g.changes.length, e.g.mails.map((m) => m.to)], [1, [GUEST.email, DOC1_MAIL]]);
+  const letter = (state, at) => ({ state, at, err: '', gone: false });
+  assert.deepEqual(r.visit.letters, { customer: letter('sent', e.clock.t), doctor: letter('sent', e.clock.t), former: letter('none', 0) });
   e.clock.t += 5_000;
   r = (await act(e, { action: 'visit-resend', id: ID })).body;
   assert.deepEqual([r.how, r.visit.mails], ['mail', 1]);
-  assert.equal(e.g.invitations.length, 1, 'Google-ийн урилга давтагдахгүй');
+  assert.equal(e.g.changes.length, 1, 'Google-ийн урилга давтагдахгүй');
   assert.deepEqual(e.g.mails.slice(2).map((m) => m.to), [GUEST.email]);
   const parts = e.g.mailParts(e.g.mails[2].mime);
   assert.match(parts.subject, /^Онлайн үзлэгийн урилга: /);
@@ -194,7 +195,7 @@ test('visit-check: завсрыг тойрч шууд оролдоно; ГЭХД
   e.clock.t += 5 * MIN;
   await e.sweep();
   await e.pass(20 * MIN);
-  assert.equal(e.g.invitations.length, 1);
+  assert.equal(e.g.changes.length, 1);
   assert.equal(e.doc(ID).inv.state, 'sent');
 });
 
@@ -226,7 +227,7 @@ test('admin-api: үйлдлүүд нэвтрэлтийн АРД; танигда�
   e.g.opts.meet = 'pending';
   e.g.opts.pendingReads = 99;
   assert.equal((await post({ action: 'test-invite', emails: ['zochin@example.com'], open: true })).json.open, 'no_link');
-  assert.equal(e.g.invitations.length, 4);
+  assert.equal(e.g.changes.length, 4);
   // google-start: нэмэлт зөвшөөрлийг зөвхөн meet: true үед
   const scope = async (body) => new URL((await post({ action: 'google-start', ...body })).json.url).searchParams.get('scope').includes('meetings.space.settings');
   assert.deepEqual([await scope({}), await scope({ meet: false }), await scope({ meet: true })], [false, false, true]);

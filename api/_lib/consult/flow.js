@@ -6,19 +6,22 @@
  *   awaiting  — бүртгэгдсэн, төлбөр хүлээж буй
  *   booked    — UB Beauty «баталгаажсан» гэсэн (төлөгдсөн) → урилга хэрэгтэй
  *   lapsed    — төлөгдөлгүй цуцлагдсан (хугацаа дууссан)
- *   cancelled — баталгаажсаны / төлсний ДАРАА цуцлагдсан → урилгыг цуцална
- * Урилгын төлөв (`inv.state`): none · sending (илгээж буй / үр дүн нь тодорхойгүй) · sent · failed · cancelled.
- * Урилга Google Calendar-аар очмогц (Meet холбоос нь бэлэн) ижил мэдээлэлтэй УРИЛГЫН ЗАХИДАЛ (invite-mail.js) үйлчлүүлэгч, эмч хоёрт тус
- * тусдаа явна. Сүүлчийн захидлын төлөв (`letterCustomer.state`, `letterDoctor.state`): none · sending · sent · unsure (хариу ирээгүй:
- * очсон байж болно); Google татгалзсан оролдлого тусдаа — `fail`. Богино мэдэгдэл, сануулга (NOTES) ижил хөдөлгүүрээр явна.
+ *   cancelled — баталгаажсаны / төлсний ДАРАА цуцлагдсан → урилга авсан хүн бүрд «цуцлагдлаа» гэж бичнэ
+ * Хоёр төрлийн ажил:
+ *   · `inv` = Google Calendar-ийн тэмдэглэл: Meet өрөө, түүнд орох хүмүүс. none · sending (бичиж буй / үр дүн нь тодорхойгүй) · sent (Google-д
+ *     бичигдсэн) · failed · cancelled. Google энэ тухай ХЭНД Ч захидал илгээдэггүй (calendar.js).
+ *   · Захидал: хүн юу мэдэхийг ЗӨВХӨН энэ шийднэ. Тэмдэглэл, Meet холбоос нь бэлэн болмогц урилга (invite-mail.js) үйлчлүүлэгч, эмч хоёрт тус
+ *     тусдаа; цаг, эмч нь өөрчлөгдвөл дахин; үзлэг нь болохоо больсон хүнд «цуцлагдлаа», «өөр эмчид шилжлээ» (notice-mail.js). Нэг хүнд НЭГ
+ *     талбар (PEOPLE) = хамгийн сүүлд авсан захидал нь: none · sending · sent · unsure (хариу ирээгүй: очсон байж болно); Google татгалзсан
+ *     оролдлого тусдаа — `fail`. Сануулга, мэдэгдэл (NOTES) ижил хөдөлгүүрээр явна.
  * Асуумж, зургийн дүрэм = forms.js (`form` талбар).
  *
  * Гол зарчим:
  *   · Үнэний эх = UB Beauty. Хөтөч юу гэж хэлснээс үл хамаарна.
  *   · ЗӨВХӨН тодорхой хариугаар урагшилна: уншиж чадаагүй, захиалга олдоогүй (404) бол төлөвийг ӨӨРЧЛӨХГҮЙ — түлхүүр солигдох,
  *     түр саатал бүх үйлчлүүлэгчид «цуцлагдлаа» гэсэн захидал явуулах шалтгаан болох ёсгүй.
- *   · Урилга хэрэгтэй эсэхийг `sig` (цаг, эмч, хоёр хаяг) шийднэ: бичвэрийн загвар өөрчлөгдсөнөөс болж хуучин урилгууд дахин
- *     илгээгдэхгүй; цаг, эмч, хаяг өөрчлөгдвөл л шинэчилнэ. Захидал ч ижил (хүлээн авагч тус бүрийн `sig`).
+ *   · Тэмдэглэл, захидал шинэчлэх эсэхийг `sig` (цаг, эмч, хаяг) шийднэ: бичвэрийн загвар өөрчлөгдсөнөөс болж хуучин урилгууд дахин
+ *     илгээгдэхгүй. Захидалд хүлээн авагч тус бүрийн `sig`: нэгийнх нь өөрчлөлт нөгөөд нь захидал болохгүй.
  *   · Google захидлын давхардлыг таньдаггүй: очсон эсэх нь тодорхойгүй (`unsure`) захидлыг түрээс нь дуусмагц ГАНЦ удаа давтана (`again`) —
  *     хоёр ижил захидал огт захидалгүй үлдэхээс дээр. Тэр нь ч тодорхойгүй бол админд тэмдэглэнэ. Тодорхой татгалзсаныг дахин оролдоно.
  *   · Анхны урилга ТӨЛБӨР ОРСНЫ дараа л явна (`onHold`): UB Beauty төлбөргүйгээр баталгаажуулсан бол ажилтан зөвшөөрөх хүртэл хүлээнэ — эс бөгөөс
@@ -37,7 +40,7 @@ const DAY = 24 * HOUR;
 export const KEEP_UNPAID_MS = DAY;
 export const KEEP_VISIT_MS = 365 * DAY;
 export const KEEP_CLOSED_MS = 90 * DAY;
-/** Илгээж буй ажлын «түрээс»: энэ хугацаанд өөр ажил урилгад хүрэхгүй. Функцийн дээд хугацаанаас (60 с) хангалттай урт. */
+/** Хийж буй ажлын «түрээс»: энэ хугацаанд өөр ажил тэр тэмдэглэл, захидалд хүрэхгүй. Функцийн дээд хугацаанаас (60 с) хангалттай урт. */
 export const LEASE_MS = 2 * MIN;
 /**
  * Цэвэрлэгээ эхлэх мөчид ажиллаж байсан хүсэлт ийм хугацаанд гарцаагүй дууссан байна (зураг хүлээн авах функц 100 с, түрээс 2 мин): зураг,
@@ -63,14 +66,16 @@ const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 const codes = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^[a-z_]{1,30}$/.test(x)).slice(0, 40) : []);
 
-/** Хүлээн авагч → баримтын талбар. Дараалал = илгээх дараалал */
+/** Үзлэгт урих хоёр хүн → баримтын талбар. Дараалал = илгээх дараалал */
 export const LETTERS = Object.freeze({ customer: 'letterCustomer', doctor: 'letterDoctor' });
+/** Захидал авсан байж болох хүн бүр: дээрх хоёр ба үзлэгийг нь өөр эмчид шилжүүлсэн ӨМНӨХ эмч (`passOn`) */
+const PEOPLE = Object.freeze({ ...LETTERS, former: 'letterFormer' });
 /**
  * Богино захидлууд (notice-mail.js): эмчид асуумж, нэмэлт зураг ирснийг · үйлчлүүлэгчид зураг дахин авах хүсэлт, өмнөх өдрийн сануулга,
  * асуумжаа бөглөөгүй бол дахин нэг сануулга. Урилгын захидалтай ижил түрээс, тэмдэгтэй: нэг мэдээ нэг л удаа явна.
  */
 export const NOTES = Object.freeze({ form: 'noteForm', photos: 'notePhotos', day: 'noteDay', soon: 'noteSoon' });
-export const SLOTS = Object.freeze({ ...LETTERS, ...NOTES });
+export const SLOTS = Object.freeze({ ...PEOPLE, ...NOTES });
 /** Сануулга: үзлэгээс `from` өмнө явна, `until`-аас хойш оройтсонд тооцно; `calm` — урилга нь түүнээс доод тал нь ийм эрт очсон бол л */
 // `day` нь 26 цаг: «1 өдрийн өмнө мэдэгдэнэ» гэсэн хугацаа дуусахаас өмнө, 07:00–17:00-ийн хооронд очно
 const REMIND = Object.freeze({ day: { from: 26 * HOUR, until: 6 * HOUR, calm: 6 * HOUR }, soon: { from: 3 * HOUR, until: HOUR, calm: HOUR } });
@@ -91,8 +96,8 @@ function readInvite(v) {
   return {
     state: INVITE.includes(d.state) ? d.state : 'none',
     gen: num(d.gen),                 // календарийн тэмдэглэлийн дугаар (устгагдсаныг дахин үүсгэхэд +1); 0 = хэзээ ч оролдоогүй
-    sig: str(d.sig, 64),             // зочдод хамгийн сүүлд ОЧСОН урилгын баримт
-    at: num(d.at),                   // тэр урилгын эхлэх цаг (илгээж буй үед: очсон байж болох хамгийн хожуу нь)
+    sig: str(d.sig, 64),             // Google-д хамгийн сүүлд бичсэн баримт (`wantedInvite`); '' = тэмдэглэл байхгүй байж болно (устгаж эхэлсэн)
+    at: num(d.at),                   // тэр тэмдэглэлийн эхлэх цаг (бичиж буй үед: бичигдсэн байж болох хамгийн хожуу нь)
     meet: str(d.meet, 120),
     sentAt: num(d.sentAt),
     madeAt: num(d.madeAt),           // тэмдэглэл (Meet өрөө) үүссэн цаг: `renewAt`-аас өмнөх өрөөг дахин хэрэглэхгүй
@@ -116,6 +121,7 @@ function readLast(v) {
     start: num(d.start),             // захидалд бичигдсэн эхлэх цаг,
     doc: str(d.doc, 36),             //   эмч,
     to: str(d.to, 24),               //   хаягийн баримт (хаягийг нь давхар хадгалахгүй)
+    gone: d.gone === true,           // урилга биш, «энэ үзлэг танд болохгүй» гэсэн захидал: үүнээс хойш тэр хүн юу ч хүлээхгүй
     at: num(d.at),
   };
 }
@@ -184,7 +190,7 @@ export function readConsult(id, data) {
  * Цаг, эмч, хаяг дахин өөрчлөгдвөл өмнөх өөрчлөлт дээр «Шийдсэн», «мэдэгдсэн» гэж тэмдэглэсэн нь шинэд хамаарахгүй: ажилтан «6-нд орно» гэж
  * утсаар хэлснээс хойш 4-нд зөөсөн бол дахин хэлэх ёстой.
  */
-const PER_CHANGE = ['invite_failed', 'update_failed', 'cancel_failed', 'doctor_email'];
+const PER_CHANGE = ['invite_failed', 'update_failed', 'cancel_failed', 'letter_failed', 'letter_unsure', 'doctor_email'];
 export function unsettle(c) {
   const keep = (list) => list.filter((f) => !PER_CHANGE.includes(f));
   return { ack: keep(c.ack), told: keep(c.told) };
@@ -197,13 +203,26 @@ export function unsettle(c) {
 export const OWED = ['refund', 'paid_cancelled'];
 export const owed = (ub) => (ub.pay === 'refund_required' ? 'refund' : ub.status === 'cancelled' && ub.pay === 'paid' ? 'paid_cancelled' : '');
 
+/**
+ * Эмч солигдсон: захидал нь хүнээ дагана. Өмнөх эмчид «шилжлээ» гэж хэлэх нь түүний өөрийнх нь захидлаас тодорхой болно; буцаж ирсэн эмч юу
+ * мэддэгээрээ үргэлжилнэ (аль хэдийн хэлсэн бол шинэ урилга, амжаагүй бол юу ч биш).
+ */
+function passOn({ letterDoctor: last, letterFormer: former }, doctorId, nowMs) {
+  const back = Boolean(former.sig) && former.doc === doctorId;
+  const rest = back ? readLetter() : former;
+  // Үзлэг нь болохоо больсныг ТОДОРХОЙ мэдсэн хүнд хэлэх зүйл үлдээгүй; хариу нь ирээгүй захидлыг давтах болно
+  const done = (l) => !l.sig || (l.gone && letterState(l, nowMs) === 'sent');
+  return { letterDoctor: back ? former : readLetter(), letterFormer: done(last) || (last.gone && !done(rest)) ? rest : last };
+}
+
 /** UB Beauty-ийн уншилтаар төлөвийг шинэчилнэ (`c`-г өөрчлөхгүй, шинэ объект буцаана) */
 export function decide(c, ub, nowMs) {
   if (ub.error) return { ...c, ub: { ...c.ub, err: ub.error, since: (c.ub.err && c.ub.since) || nowMs } };
   if (!ub.found) return { ...c, missing: true, ub: { ...c.ub, at: nowMs, err: '', since: 0 } };
   const moved = c.startMs > 0 && ub.startMs !== c.startMs;
+  const passed = Boolean(c.doctorId) && ub.doctorId !== c.doctorId;
   const out = {
-    ...c, ...(moved || (c.doctorId && ub.doctorId !== c.doctorId) ? unsettle(c) : {}),
+    ...c, ...(moved || passed ? unsettle(c) : {}), ...(passed ? passOn(c, ub.doctorId, nowMs) : {}),
     missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
     movedAt: moved ? nowMs : c.movedAt,
     // «Хийсэн» гэж тэмдэглэснээс хойш шинэ цаг руу зөөсөн: тэр үзлэг хараахан болоогүй
@@ -226,23 +245,25 @@ export function decide(c, ub, nowMs) {
 /** Анхны урилга төлбөр хүлээж байна уу: баталгаажсан ч төлөгдөөгүй, ажилтан зөвшөөрөөгүй. Нэгэнт урилга явсан үзлэгт хамаарахгүй */
 export const onHold = (c) => c.state === 'booked' && !c.sample && c.inv.gen === 0 && c.ub.pay !== 'paid' && !c.allow;
 
-/** Зочдод очсон байх ёстой урилга; хэрэггүй бол null */
+/** Google-д бичигдсэн байх ёстой тэмдэглэл: баримт нь, зочид нь; хэрэггүй бол null */
 export function wantedInvite(c, settings, nowMs) {
   if (c.state !== 'booked' || c.missing || !c.email || c.endMs <= nowMs || c.endMs <= c.startMs || onHold(c)) return null;
   const doctor = doctorEmail(settings, c.doctorId);
   const sig = sha256hex(JSON.stringify(['consult-invite.v1', c.startMs, c.endMs, c.doctorId, c.email, doctor])).slice(0, 24);
   return { sig, guests: doctor && doctor !== c.email ? [c.email, doctor] : [c.email], doctor };
 }
+/** Урилга авах хаяг; эмч нь баталгаажсан хаяггүй бол '' */
+const guestOf = ({ guests }, who) => guests[who === 'doctor' ? 1 : 0] ?? '';
 
 /** Календарийн тэмдэглэлийн id: захиалга + дугаараас (давтахад ижил); UB Beauty-ийн захиалгын id-г урилгад ил гаргахгүй */
 export const eventId = (id, gen) => `c${sha256hex(`consult-event.v1.${id}.${gen}`).slice(0, 40)}`;
 
 /**
- * Урилгатай холбоотой ДАРААГИЙН ажил.
+ * Тэмдэглэлтэй холбоотой ДАРААГИЙН ажил.
  *   wait   — өөр ажил хийж байна / дараа дахин оролдоно (`at`)
- *   sync   — илгээнэ эсвэл шинэчилнэ (`want`)
- *   cancel — цуцална: үзлэг цуцлагдсан; эсвэл өнгөрсөн цаг руу зөөгдсөнийг оройтож мэдсэн (зочдын календарьт хуучин, ирээдүйн цаг үлдсэн)
- *   meet   — илгээсэн, Meet холбоос хараахан ирээгүй: дахин уншина
+ *   sync   — үүсгэнэ эсвэл шинэчилнэ (`want`)
+ *   cancel — устгана: үзлэг цуцлагдсан; эсвэл өнгөрсөн цаг руу зөөгдсөнийг оройтож мэдсэн (календарьт хуучин, ирээдүйн цаг үлдсэн)
+ *   meet   — бичигдсэн, Meet холбоос хараахан ирээгүй: дахин уншина
  *   access — уулзалтыг нээлттэй болгоно (settings.openMeet)
  *   none   — хийх зүйлгүй
  */
@@ -263,18 +284,46 @@ export function planInvite(c, settings, nowMs) {
 }
 
 const mark = (v) => sha256hex(JSON.stringify(['consult-letter.v1', ...v])).slice(0, 24);
+/** Тэмдэглэл Google-д ЯГ одоогийн цаг, эмч, хаягтай бичигдсэн */
+const synced = (c, want) => c.inv.state === 'sent' && c.inv.sig === want.sig;
+/** Урилгын захидлын баримт. Хаягаа сольж байгаад буцааж зассан бол ижил хаягт очсон асуумжийн холбоос хүчингүй болсон: шинэ холбоостойг явуулна */
+const inviteSig = (c, who, to) => mark([who, c.startMs, c.endMs, c.doctorId, to, c.inv.meet, ...(who === 'customer' && c.form.ver > 1 ? [c.form.ver] : [])]);
+/** Энэ хүн захидалд нь бичигдсэн цагийг хүлээж байгаа юу */
+const waits = (c, l, nowMs) => Boolean(l.sig) && l.start + c.endMs - c.startMs > nowMs;
 /**
- * Хүлээн авагчид очсон байх ёстой захидал. Календарийн урилга нь ЯГ одоогийн мэдээлэлтэй, Meet холбоостойгоо бэлэн болоогүй бол null.
- * Нэгийнх нь өөрчлөлт нөгөөд нь захидал болохгүй: үйлчлүүлэгч хаягаа зассанд эмчид дахин бичихгүй.
+ * Урилга авсан хүний үзлэг болохоо больсон уу: `cancelled` — цуцлагдсан, эсвэл өнгөрсөн цаг руу зөөгдсөн; `passed` — өөр эмчид шилжсэн; '' = үгүй.
+ * Хүнийг ӨӨРИЙНХ НЬ авсан захидлаар шүүнэ: тэнд бичигдсэн цаг нь аль хэдийн өнгөрсөн бол хэлэх зүйлгүй. Хэлсэн хүнд ч (`gone`) хэвээр гарна.
+ */
+function ending(c, who, nowMs) {
+  const l = c[PEOPLE[who]];
+  if (!waits(c, l, nowMs) || c.doneAt) return '';
+  if (c.state === 'cancelled') return 'cancelled';
+  if (c.state !== 'booked' || c.missing) return '';
+  return c.endMs <= nowMs ? 'cancelled' : who === 'former' && l.doc !== c.doctorId ? 'passed' : '';
+}
+/** …түүнийг хэлэх захидал. Шалтгаан нь дараа нь өөр болсон ч (шилжсэн → цуцлагдсан) нэг үзлэгийн тухай НЭГ л удаа хэлнэ: `sig`-д орохгүй */
+function wantedEnd(c, settings, who, nowMs) {
+  const end = ending(c, who, nowMs);
+  if (!end) return null;
+  const l = c[PEOPLE[who]];
+  const to = who === 'customer' ? c.email : doctorEmail(settings, l.doc);
+  // Хоёр эмч нэг хаягтай: одоогийнх нь захидал тэр хаягт өөрөө очно
+  if (!to || (who === 'former' && to === doctorEmail(settings, c.doctorId) && (end === 'passed' || c.letterDoctor.sig))) return null;
+  const addr = mark(['addr', to]);
+  // Хаягаа солихоос нь өмнө хэлсэн; тэр захидал нь очсон эсэх тодорхойгүй бол шинэ хаягт нь дахин
+  if (l.gone && l.to !== addr && letterState(l, nowMs) === 'sent') return null;
+  return { to, addr, sig: mark(['end', who === 'customer' ? who : 'doctor', l.start, l.doc, addr]), end, start: l.start, doc: l.doc };
+}
+/**
+ * Хүнд очсон байх ёстой захидал: урилга, эсвэл үзлэг нь болохоо больсныг хэлэх нь (`end`). Урилгад тэмдэглэл нь ЯГ одоогийн мэдээлэлтэй, Meet
+ * холбоостойгоо бэлэн болсон байх ёстой, үгүй бол null.
  */
 export function wantedLetter(c, settings, who, nowMs) {
+  const end = wantedEnd(c, settings, who, nowMs);
+  if (end || who === 'former') return end;
   const want = wantedInvite(c, settings, nowMs);
-  if (!want || c.inv.state !== 'sent' || c.inv.sig !== want.sig || !c.inv.meet) return null;
-  const to = who === 'doctor' ? want.guests[1] ?? '' : c.email;
-  if (!to) return null;
-  // Хаягаа сольж байгаад буцааж зассан: ижил хаягт очсон захидал дахь асуумжийн холбоос хүчингүй болсон тул шинэ холбоостойг явуулна
-  const link = who === 'customer' && c.form.ver > 1 ? [c.form.ver] : [];
-  return { to, addr: mark(['addr', to]), sig: mark([who, c.startMs, c.endMs, c.doctorId, to, c.inv.meet, ...link]) };
+  const to = want ? guestOf(want, who) : '';
+  return to && c.inv.meet && synced(c, want) ? { to, addr: mark(['addr', to]), sig: inviteSig(c, who, to) } : null;
 }
 /**
  * Одоо явсан байх ёстой мэдэгдэл / сануулга; хэрэггүй бол null. `sig` нь захидалд бичигдэх бүх зүйлээс хамаарна: цаг шилжвэл шинэ өдрийнх нь
@@ -310,19 +359,37 @@ export const letterState = (l, nowMs) => (l.state !== 'sending' || l.leaseUntil 
 /** Очсон эсэх нь тодорхойгүй, шалгагч удахгүй өөрөө давтах гэж байна (хэрэгтэй хэвээр бол) */
 export const willRepeat = (l, nowMs) => letterState(l, nowMs) === 'unsure' && l.again < MAX_REPEATS;
 const repeats = (l, want, nowMs) => l.sig === want.sig && willRepeat(l, nowMs);
-/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай (`l`) харьцуулна; өөр хаяг, нэг хаягтай өөр эмч = шинэ хүн */
+/**
+ * Захидлын хувилбар (notice-mail.js; invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай (`l`) харьцуулна. Өөр хаяг, нэг хаягтай өөр эмч,
+ * «болохгүй» гэж хэлүүлсэн хүн = шинэ урилга
+ */
 function letterKind(c, who, want, l) {
+  if (want.end) return { kind: want.end };
   const newDoctor = l.doc !== c.doctorId;
-  if (!l.sig || l.to !== want.addr || (who === 'doctor' && newDoctor)) return { kind: 'new' };
+  if (!l.sig || l.gone || l.to !== want.addr || (who === 'doctor' && newDoctor)) return { kind: 'new' };
   if (l.start !== c.startMs) return { kind: 'moved', was: l.start, newDoctor };
   return { kind: newDoctor ? 'doctor' : 'updated' };
 }
 
-/** Мэдэгдэл дахин дахин татгалзсан, эсвэл очсон эсэх нь тодорхойгүй */
+/** Очсон эсэх нь тодорхойгүй ҮЛДСЭН (автомат давталт нь ч) */
+const inDoubt = (l, want, nowMs) => l.sig === want.sig && letterState(l, nowMs) === 'unsure' && !repeats(l, want, nowMs);
+/**
+ * Дахин дахин татгалзсан, ЯВААГҮЙ хэвээр: шалгагч оролдсоор байна. Дараагийн оролдлогын үед ч унтрахгүй (тэмдэг нь анивчвал ажилтанд нэг зүйлийн
+ * тухай олон захидал очно). Аль хэдийн очсоныг админ дахин илгээхэд татгалзсан нь, эцсийн оролдлого нь тодорхойгүй үлдсэн нь энд орохгүй
+ */
+const refusedOften = (l, want, nowMs) => l.fail.sig === want.sig && l.fail.tries > 1
+  && (l.sig !== want.sig || !(reached(l) || letterState(l, nowMs) === 'sent' || inDoubt(l, want, nowMs)));
+const stuck = (l, want, nowMs) => refusedOften(l, want, nowMs) || inDoubt(l, want, nowMs);
 function noteStuck(c, settings, what, nowMs) {
   const note = wantedNote(c, settings, what, nowMs);
-  const l = c[NOTES[what]];
-  return Boolean(note) && ((l.fail.sig === note.sig && l.fail.tries > 1) || (l.sig === note.sig && letterState(l, nowMs) === 'unsure' && !repeats(l, note, nowMs)));
+  return Boolean(note) && stuck(c[NOTES[what]], note, nowMs);
+}
+/** Цуцлагдсаныг нь мэдээгүй үлдсэн хүн: захидал нь гацсан, эсвэл явуулах хаяг нь алга болсон (эмчийнхийг тохиргооноос хассан) */
+function uninformed(c, settings, who, nowMs) {
+  if (ending(c, who, nowMs) !== 'cancelled') return false;
+  const l = c[PEOPLE[who]];
+  const want = wantedEnd(c, settings, who, nowMs);
+  return want ? stuck(l, want, nowMs) : !l.gone && who !== 'former';
 }
 /** Мэдэгдлийн байдал админд */
 export function noteView(c, settings, what, nowMs) {
@@ -343,14 +410,14 @@ export function canAsk(c, doc, nowMs) {
 
 /**
  * Захидалтай холбоотой ДАРААГИЙН ажил: `letter` (`who`, `want`, хувилбар нь) — явуулна · wait — өөр ажил явуулж байна / дараа дахин
- * оролдоно (`at`) · none. Нэг хүний захидал бүтэлгүйтсэн нь нөгөөгийнхийг саатуулахгүй. Урилгын захидал мэдэгдэл, сануулгаас түрүүлнэ.
+ * оролдоно (`at`) · none. Нэг хүний захидал бүтэлгүйтсэн нь нөгөөгийнхийг саатуулахгүй. Урилга, цуцлалт сануулгаас түрүүлнэ.
  */
 export function planLetter(c, settings, nowMs) {
   let at = 0;
   const wait = (t) => { at = at ? Math.min(at, t) : t; };
   for (const who of Object.keys(SLOTS)) {
-    const invite = Object.hasOwn(LETTERS, who);
-    const want = (invite ? wantedLetter : wantedNote)(c, settings, who, nowMs);
+    const note = Object.hasOwn(NOTES, who);
+    const want = (note ? wantedNote : wantedLetter)(c, settings, who, nowMs);
     const l = c[SLOTS[who]];
     // Давтах уу: түрээс нь дуусаагүй байхад ч «давтана» гэж товлоно
     const again = Boolean(want) && repeats({ ...l, leaseUntil: 0 }, want, nowMs);
@@ -360,7 +427,7 @@ export function planLetter(c, settings, nowMs) {
     else if (l.sig === want.sig && !again) continue;
     else if (l.fail.sig === want.sig && l.fail.next > nowMs) wait(l.fail.next);
     // Давталт нь анхныхтайгаа ижил хувилбар: түүнээс ӨМНӨХ захидалтай харьцуулна
-    else return { op: 'letter', who, want, ...(invite ? letterKind(c, who, want, again ? l.back : l) : {}) };
+    else return { op: 'letter', who, want, ...(note ? {} : letterKind(c, who, want, again ? l.back : l)) };
   }
   return at ? { op: 'wait', at } : { op: 'none' };
 }
@@ -371,8 +438,8 @@ export function claimLetter(l, c, want, nowMs) {
   // Тодорхойгүй үлдсэн ЯГ энэ захидлыг давтаж байна (автоматаар эсвэл админ): түүнээс өмнөхийг нь хэвээр санана
   const again = l.sig === want.sig && was === 'unsure';
   return {
-    state: 'sending', sig: want.sig, start: c.startMs, doc: c.doctorId, to: want.addr, at: nowMs, leaseUntil: nowMs + LEASE_MS, again: again ? l.again + 1 : 0,
-    back: again ? l.back : { ...readLast(l), state: was }, fail: l.fail,
+    state: 'sending', sig: want.sig, start: want.start ?? c.startMs, doc: want.doc ?? c.doctorId, to: want.addr, gone: Boolean(want.end), at: nowMs,
+    leaseUntil: nowMs + LEASE_MS, again: again ? l.again + 1 : 0, back: again ? l.back : { ...readLast(l), state: was }, fail: l.fail,
   };
 }
 /** Google хүлээж авсан */
@@ -394,17 +461,36 @@ export function letterRefused(l, err, connection, nowMs) {
   const before = l.again ? { ...readLast(l), state: 'unsure', back: l.back, again: l.again - 1 } : l.back;
   return readLetter({ ...before, fail: { sig: l.sig, at: nowMs, tries, err, next: nowMs + retryDelay(tries, connection) } });
 }
-/** Админд: `failed` / `waiting` = одоогийн мэдээлэлтэй захидал хараахан яваагүй (өмнөх нь очсон байж болно), эсвэл автоматаар давтагдах гэж байна */
+/** Илгээж байсан захидал одоо аль талбарт байна: тэр хооронд эмч нь солигдсон байж болно (`passOn`); '' = хамаагүй болсон */
+export const slotOf = (c, who, sig) => [SLOTS[who], ...Object.values(PEOPLE)].find((key) => c[key].state === 'sending' && c[key].sig === sig) ?? '';
+/** Үйлчлүүлэгч одоогийн хаягтаа урилгатай (цаг, эмч нь хуучин байж болно) */
+const knows = ({ letterCustomer: l, email }) => Boolean(l.sig) && !l.gone && l.to === mark(['addr', email]);
+/**
+ * Нэг хүний захидал админд. `gone` = урилга биш, «цуцлагдсан / шилжсэн» мэдэгдлийнх нь байдал. `failed`, `waiting` = одоогийн мэдээлэлтэй
+ * захидал хараахан яваагүй (өмнөх нь очсон байж болно), эсвэл автоматаар давтагдах гэж байна.
+ */
 export function letterView(c, settings, who, nowMs) {
-  const l = c[LETTERS[who]];
-  const invite = wantedInvite(c, settings, nowMs);
-  // Хаяггүй эмч рүү солигдсон, эсвэл хаягийг нь хассан: ӨМНӨХ эмчийн захидал энэ үзлэгт хамаагүй (тэмдэг нь гацахгүй)
-  if (who === 'doctor' && invite && invite.guests.length < 2) return { state: 'none', at: 0, err: '' };
+  const l = c[PEOPLE[who]];
   const want = wantedLetter(c, settings, who, nowMs);
+  const gone = want ? Boolean(want.end) : l.gone;
   const again = Boolean(want) && repeats(l, want, nowMs);
-  if (!want || (l.sig === want.sig && !again)) return { state: letterState(l, nowMs), at: l.at, err: '' };
-  if (l.fail.sig === want.sig) return { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries };
-  return { state: 'waiting', at: again ? l.at : 0, err: '' };
+  if (want && l.fail.sig === want.sig && (again || l.sig !== want.sig)) return { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries, gone };
+  if (want && (again || l.sig !== want.sig)) return { state: 'waiting', at: again ? l.at : 0, err: '', gone };
+  const none = { state: 'none', at: 0, err: '', gone: false };
+  // UB Beauty захиалгыг түр олохгүй байхад (`missing`) юу ч явдаггүй ч засагдсан хаягт «илгээсэн» гэж хэлэхгүй
+  const invite = want || who === 'former' ? null : wantedInvite({ ...c, missing: false }, settings, nowMs);
+  const to = invite ? guestOf(invite, who) : '';
+  // Хаяггүй эмчид юу ч явахгүй; өмнөх эмчид хэлэх зүйлгүй
+  if (invite ? !to : who === 'former' && !gone) return none;
+  // Тэмдэглэл, Meet холбоос нь хараахан бэлэн биш (устсан бол шинэ холбоостой болно): хуучин мэдээлэлтэй захидлыг «илгээсэн» гэхгүй
+  if (invite && !(c.inv.sig && l.sig === inviteSig(c, who, to))) return { ...none, state: 'waiting' };
+  return { state: letterState(l, nowMs), at: l.at, err: '', gone };
+}
+/** Үйлчлүүлэгчийн захидал админы жагсаалтад: none · sending · sent · unsure · failed; `end_`-тэй нь урилга биш, цуцлагдсаныг хэлэх захидал */
+export function inviteState(c, settings, nowMs) {
+  const { state, gone } = letterView(c, settings, 'customer', nowMs);
+  if (gone) return `end_${state === 'waiting' ? 'sending' : state}`;
+  return state !== 'waiting' ? state : c.inv.state === 'failed' ? 'failed' : 'sending';
 }
 
 /**
@@ -495,32 +581,32 @@ export function flagsOf(c, settings, nowMs) {
     if (onHold(c)) f.push('on_hold');
     else if (c.ub.pay !== 'paid') f.push('unpaid');
     const want = wantedInvite(c, settings, nowMs);
-    const current = want && c.inv.state === 'sent' && c.inv.sig === want.sig;
-    // Дахин дахин бүтэлгүйтсэн, эсвэл баталгаажаад 20 минут болоход нэг ч урилга яваагүй. `sig` = зочдод ӨМНӨХ урилга нь байгаа
-    if (want && !current && (c.inv.state === 'failed' || c.inv.tries > 1 || (!c.inv.sentAt && nowMs - c.bookedAt > 20 * MIN))) {
-      if (c.inv.sig) f.push('update_failed');
-      else f.push('invite_failed');
-    }
+    const ready = Boolean(want) && synced(c, want);
+    const { inv, letterCustomer: l } = c;
+    // Урилга нь замдаа: тэмдэглэлийг нь бичиж байна, Meet холбоосыг нь хүлээж байна (`no_meet`), захидлыг нь оролдсон (`letter_failed`)
+    const going = Boolean(l.sig || l.fail.sig) || (inv.state === 'sending' && inv.leaseUntil > nowMs) || (ready && !inv.meet);
+    const idle = !going && nowMs - Math.max(c.bookedAt, inv.sentAt) > 20 * MIN;
+    // Тэмдэглэл нь дахин дахин бүтэлгүйтсэн (захидал түүнийг хүлээдэг), эсвэл баталгаажаад 20 минут болоход урилга хөдлөөгүй
+    if (want && (idle || (!ready && (inv.state === 'failed' || inv.tries > 1)))) f.push(knows(c) ? 'update_failed' : 'invite_failed');
     if (!doctorEmail(settings, c.doctorId)) f.push('doctor_email');
-    if (current && !c.inv.meet && nowMs - c.inv.sentAt > 10 * MIN) f.push('no_meet');
-    if (current && settings.openMeet && c.inv.access !== 'open' && c.inv.accessErr) f.push('meet_closed');
-    // Урилгын захидал, хоёр хүнийхний аль нэг нь (календарийн урилга нь очсон тул яаралтай биш): дахин дахин татгалзсан / очсон эсэх тодорхойгүй
-    const letters = Object.keys(LETTERS).map((who) => letterView(c, settings, who, nowMs));
-    if (letters.some((l) => l.state === 'failed' && l.tries > 1)) f.push('letter_failed');
-    if (letters.some((l) => l.state === 'unsure')) f.push('letter_unsure');
+    if (ready && !inv.meet && nowMs - inv.sentAt > 10 * MIN) f.push('no_meet');
+    if (ready && settings.openMeet && inv.access !== 'open' && inv.accessErr) f.push('meet_closed');
+    // Хэн нэгэнд нь захидал очоогүй / очсон эсэх нь тодорхойгүй: өөр замаар мэдэгдэл очдоггүй тул ажилтан утсаар хэлнэ
+    const letters = Object.keys(PEOPLE).map((who) => ({ l: c[PEOPLE[who]], want: wantedLetter(c, settings, who, nowMs) })).filter((x) => x.want);
+    if (letters.some((x) => refusedOften(x.l, x.want, nowMs))) f.push('letter_failed');
+    if (letters.some((x) => inDoubt(x.l, x.want, nowMs))) f.push('letter_unsure');
     if (settings.forms && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
   }
   // Төлсөн атлаа нэг ч урилга очоогүй, эсвэл цаг нь шилжсэнийг хэлж амжаагүй (Google тасарсан) байхад ТЭР цаг нь өнгөрсөн: хэн нэгэн залгаж,
   // цаг эсвэл буцаалтыг шийдэх хүртэл мартагдах ёсгүй. Үзлэгийн дараа UB Beauty-д цагийг нь зассан нь үүнд хамаарахгүй
-  const untold = c.movedAt > 0 && c.movedAt < c.endMs && !(c.inv.state === 'sent' && c.inv.at === c.startMs) && c.letterCustomer.start !== c.startMs;
-  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && (!c.inv.sig || untold) && c.ub.pay === 'paid') f.push('never_invited');
+  const untold = c.movedAt > 0 && c.movedAt < c.endMs && c.letterCustomer.start !== c.startMs;
+  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && (!knows(c) || untold) && c.ub.pay === 'paid') f.push('never_invited');
   if (c.state === 'booked' && !c.doneAt) {
     if (c.form.urgent) f.push('urgent');
     if (noteStuck(c, settings, 'form', nowMs)) f.push('note_failed');
   }
   if (noteStuck(c, settings, 'photos', nowMs)) f.push('ask_failed');
-  // Зочдод урилга очсон (`sig`) эсвэл очсон байж болзошгүй (`sending`) бол л: огт яваагүй урилгыг «цуцалж чадсангүй» гэхгүй
-  if (ahead && c.state === 'cancelled' && (c.inv.sig || c.inv.state === 'sending') && c.inv.state !== 'cancelled' && c.inv.tries > 1) f.push('cancel_failed');
+  if (Object.keys(PEOPLE).some((who) => uninformed(c, settings, who, nowMs))) f.push('cancel_failed');
   if (c.left && nowMs - c.left > HOUR) f.push('wipe_late');
   return f;
 }
@@ -529,7 +615,8 @@ export function flagsOf(c, settings, nowMs) {
  * Цэсийн тоо, «Шийдэх» жагсаалт, ажилтанд очих захидал (alerts.js) бүгд үүгээр. admin/consult-lib.js URGENT-тэй ижил (тест тулгана).
  */
 export const URGENT = Object.freeze([
-  'refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent',
+  'refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'letter_failed', 'letter_unsure', 'no_meet', 'doctor_email',
+  'on_hold', 'urgent',
 ]);
 /** Ажилтан хараахан «Шийдсэн» гэж тэмдэглээгүй улаан тэмдгүүд */
 export const alertsOf = (c, settings, nowMs) => (c.sample ? [] : flagsOf(c, settings, nowMs).filter((f) => URGENT.includes(f) && !c.ack.includes(f)));
@@ -547,12 +634,16 @@ export function alertFields(c, settings, nowMs) {
 }
 
 /**
- * Зочдод ЯГ одоогийн цаг, эмч, хаягтай урилга очсон уу (үзлэг өнгөрсөн бол илгээсэн нь л хангалттай). UB Beauty захиалгыг түр
+ * Үйлчлүүлэгчид ЯГ одоогийн цаг, эмч, хаягтай урилга очсон уу (үзлэг өнгөрсөн бол илгээсэн нь л хангалттай). UB Beauty захиалгыг түр
  * олохгүй байх (`missing`) нь үүнийг өөрчлөхгүй: тэр үед урилгыг шинэчилдэггүй тул зассан хаягт «илгээлээ» гэж хэлж болохгүй.
  */
 export function inviteCurrent(c, settings, nowMs) {
-  const want = wantedInvite({ ...c, missing: false }, settings, nowMs);
-  return want ? c.inv.state === 'sent' && c.inv.sig === want.sig : Boolean(c.inv.sig);
+  const l = c.letterCustomer;
+  if (!wantedInvite({ ...c, missing: false }, settings, nowMs)) return knows(c);
+  // Цуцлагдаад сэргэсэн: захидал нь очсон ч тэмдэглэл, Meet өрөө нь устсан байж болно
+  if (!c.inv.sig) return false;
+  // Хариу нь ирээгүй захидлыг автоматаар давтаж дуустал «илгээж байна»; админ дахин илгээж байгаа бол өмнөх нь очсон хэвээр
+  return l.sig === inviteSig(c, 'customer', c.email) && (reached(l) || (letterState(l, nowMs) !== 'sending' && !willRepeat(l, nowMs)));
 }
 
 /**
@@ -565,15 +656,18 @@ export function resendPlan(c, settings, nowMs) {
   const want = wantedInvite({ ...c, missing: false, allow: true }, settings, nowMs);
   const guests = Object.keys(LETTERS).slice(0, want ? want.guests.length : 1);
   if (!want || !c.inv.meet) return { who: guests, again: false };
-  // Календарийн урилга хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн)
-  const synced = { ...c, missing: false, inv: { ...c.inv, state: 'sent', sig: want.sig } };
-  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView(synced, settings, who, nowMs).state));
+  // Тэмдэглэл нь хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн)
+  const then = { ...c, missing: false, inv: { ...c.inv, state: 'sent', sig: want.sig } };
+  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView(then, settings, who, nowMs).state));
   return missing.length ? { who: missing, again: false } : { who: ['customer'], again: true };
 }
 
 /** Үйлчлүүлэгчийн хөтөчид: зөвхөн өөрийнх нь мэдэх зүйл, и-мэйлийг далдалж */
 export function publicView(c, settings, nowMs) {
   const current = inviteCurrent(c, settings, nowMs);
+  const want = wantedInvite({ ...c, missing: false }, settings, nowMs);
+  // Өрөөний холбоос захидлаас түрүүлж харагдана; хаягаа зассанаас хойш шинэ өрөө үүсэх хүртэл хуучныг нь өгөхгүй
+  const meet = current || !want || synced(c, want) ? c.inv.meet : '';
   return {
     state: c.state,
     refund: c.refund,
@@ -583,12 +677,13 @@ export function publicView(c, settings, nowMs) {
     email: maskEmail(c.email),
     fixesLeft: canFix(c, nowMs) ? Math.max(0, MAX_EMAIL_FIXES - c.fixes) : 0,
     // Алдааг үйлчлүүлэгчид харуулахгүй («илгээж байна» хэвээр) — дэлгэрэнгүйг админ харна. held = төлбөргүй баталгаажсан, ажилтан шалгана
-    invite: c.state === 'booked' ? { state: current ? 'sent' : onHold(c) ? 'held' : 'sending', meet: c.inv.meet } : { state: c.inv.state === 'cancelled' ? 'cancelled' : 'none', meet: '' },
+    invite: c.state === 'booked' ? { state: current ? 'sent' : onHold(c) ? 'held' : 'sending', meet } : { state: 'none', meet: '' },
     // open = бөглөх холбоосыг нь public-api.js нэмнэ
     form: !settings.forms ? '' : c.form.state === 'sent' ? 'sent' : formOpen(c, nowMs) ? 'open' : '',
   };
 }
-/** Үзлэгийн бичлэгийг бүхэлд нь устгаж болох уу: ирээдүйн үзлэг, цуцалсан нь зочдод хараахан мэдэгдээгүй бол үгүй */
-export const canRemove = (c, nowMs) => c.sample || c.endMs <= nowMs || (c.state === 'cancelled' && (c.inv.gen === 0 || c.inv.state === 'cancelled'));
+/** Үзлэгийн бичлэгийг бүхэлд нь устгаж болох уу: өнгөрсөн, цуцлагдсан нь. Хүлээж байгаа хүнд нь болохоо больсныг хараахан хэлээгүй бол үгүй */
+export const canRemove = (c, nowMs) => c.sample
+  || ((c.endMs <= nowMs || c.state === 'cancelled') && !Object.keys(PEOPLE).some((who) => ending(c, who, nowMs) && !c[PEOPLE[who]].gone));
 /** И-мэйлийг засаж болох үе: төлбөр хүлээж буй эсвэл баталгаажсан, үзлэг ДУУСААГҮЙ («урилга ирсэнгүй» гэж цаг нь болоход залгадаг) */
 export const canFix = (c, nowMs) => (c.state === 'awaiting' || c.state === 'booked') && c.endMs > nowMs;

@@ -1,5 +1,5 @@
 /**
- * «Онлайн үзлэг» — захидлын НИЙТЛЭГ хэсгүүд (цэвэр функц): өнгө, фонт, лого, толгой, хөл, товч, хүснэгтийн мөр. Урилгын захидал
+ * «Онлайн үзлэг» — захидлын НИЙТЛЭГ хэсгүүд (цэвэр функц): өнгө, фонт, лого, толгой, хөл, товч, хүснэгтийн мөр. Урилга
  * (invite-mail.js) ба богино мэдэгдэл, сануулга (notice-mail.js) ижил харагдана. Загварын дүрэм = invite-mail.js-ийн толгойд.
  */
 import { MAIL_LOGO } from './mail-logo.js';
@@ -31,7 +31,7 @@ export const h2 = (s) => `<h2 class="h2" style="margin:0 0 12px;font-size:21px;l
 export const row = (inner, { bg = C.card, pad, style = '', cls = '' }) => `<tr><td class="px${cls}" bgcolor="${bg}" style="background:${bg};padding:${pad};word-break:break-word;${style}">${inner}</td></tr>`;
 export const button = (href, label, { bg, fg, line = '' }) => {
   const pad = line ? 14 : 16;
-  return `<table ${TABLE}><tr><td align="center" bgcolor="${bg}" style="border-radius:10px;background:${bg};${line ? `border:2px solid ${line};` : ''}mso-padding-alt:${pad}px 12px"><a href="${esc(href)}" target="_blank" style="display:block;padding:${pad}px 12px;font-family:${FONT};font-size:17px;line-height:1.3;font-weight:700;color:${fg};text-decoration:none;border-radius:10px">${esc(label)}&nbsp; →</a></td></tr></table>`;
+  return `<table ${TABLE}><tr><td align="center" bgcolor="${bg}" style="border-radius:10px;background:${bg};${line ? `border:2px solid ${line};` : ''}mso-padding-alt:${pad}px 12px"><a href="${esc(href)}"${href.startsWith('https:') ? ' target="_blank"' : ''} style="display:block;padding:${pad}px 12px;font-family:${FONT};font-size:17px;line-height:1.3;font-weight:700;color:${fg};text-decoration:none;border-radius:10px">${esc(label)}&nbsp; →</a></td></tr></table>`;
 };
 /** Хоёр хэсэг: утсанд дээр доороо, өргөн захидалд зэрэгцэнэ (STYLE). Хоорондын зай эхнийх нь доор: зэрэгцсэн эсэхийг хоёр дахь нь мэдэхгүй */
 export const pair = (a, b, gap) => `<div class="l" style="padding:0 0 ${gap}">${a}</div><div class="r">${b}</div>`;
@@ -69,10 +69,13 @@ export const headRow = (title, marked) => row(`<table ${TABLE}><tr><td style="pa
 export const footRow = (text) => row(`<table ${TABLE}><tr><td style="padding:12px 0;font-size:14px;line-height:20px;font-weight:700;color:${C.text}">${esc(CONSULT_SENDER_NAME)}</td><td align="right" style="font-size:14px;line-height:20px;font-weight:700"><a href="https://${CLINIC_SITE}/" target="_blank" style="display:inline-block;padding:12px 0 12px 10px;white-space:nowrap;color:${C.brand};text-decoration:none">${CLINIC_SITE}</a></td></tr></table>
 <p style="margin:0;font-size:13px;line-height:1.5;color:${C.muted}">${prose(text)}</p>`, { pad: '12px 22px 22px', style: `border-radius:0 0 14px 14px;border-top:1px solid ${C.line};` });
 
-/** Үзлэгийн цаг том тоогоор. @param {{ label: string, time: string, day: string, weekday: string, range: [string, string] }} m */
+/**
+ * Үзлэгийн цаг том тоогоор. `off` = болохоо больсон үзлэгийн цаг: бүдэг, дундуураа зураастай, хэзээ дуусахгүй нь.
+ * @param {{ label: string, time: string, day: string, weekday: string, range: [string, string], off?: boolean }} m
+ */
 export const timeBlock = (m) => `<p style="margin:0 0 5px;font-size:12px;line-height:1.4;font-weight:700;letter-spacing:1.2px;color:${C.deep}">${m.label}</p>
-<div style="font-size:0;line-height:0"><div class="time" style="display:inline-block;vertical-align:middle;margin:0 18px 4px 0;font-size:56px;line-height:1.05;font-weight:700;letter-spacing:-2px;white-space:nowrap;color:${C.brand}">${m.time}</div><div class="day" style="display:inline-block;vertical-align:middle;margin:0 0 4px;font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:${C.ink}">${whole(m.day)}<br>${whole(m.weekday)}</div></div>
-<p style="margin:6px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${whole(m.range[0])} (${whole(m.range[1])}), Улаанбаатарын&nbsp;цагаар</p>`;
+<div style="font-size:0;line-height:0"><div class="time" style="display:inline-block;vertical-align:middle;margin:0 18px 4px 0;font-size:56px;line-height:1.05;font-weight:700;letter-spacing:-2px;white-space:nowrap;color:${m.off ? C.muted : C.brand}">${m.off ? `<s style="text-decoration:line-through">${m.time}</s>` : m.time}</div><div class="day" style="display:inline-block;vertical-align:middle;margin:0 0 4px;font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:${C.ink}">${whole(m.day)}<br>${whole(m.weekday)}</div></div>
+<p style="margin:6px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${m.off ? '' : `${whole(m.range[0])} (${whole(m.range[1])}), `}Улаанбаатарын&nbsp;цагаар</p>`;
 
 /** Бүтэн захидал: `pre` = жагсаалтад гарах мөр, `rows` = картын мөрүүд */
 export const frame = (subject, pre, rows) => `<!DOCTYPE html>

@@ -1,9 +1,11 @@
 /**
- * «Онлайн үзлэг» — богино захидлууд (цэвэр функц; хэзээ, хэнд явахыг flow.js wantedNote шийднэ, загвар = mail-parts.js):
- *   · form   — ЭМЧИД: асуумж ирлээ / нэмэлт зураг ирлээ
- *   · photos — үйлчлүүлэгчид: эмч зураг дахин авахыг хүссэн
- *   · day    — үйлчлүүлэгчид: өмнөх өдрийн сануулга (асуумжаа бөглөөгүй, эсвэл эмч зураг дахин хүссэн бол түүнийг мөн)
- *   · soon   — үйлчлүүлэгчид: үзлэг эхлэхээс 3 цагийн өмнө, асуумжаа бөглөөгүй бол
+ * «Онлайн үзлэг» — богино захидлууд (цэвэр функц; хэзээ, хэнд явахыг flow.js wantedLetter, wantedNote шийднэ, загвар = mail-parts.js):
+ *   · form      — ЭМЧИД: асуумж ирлээ / нэмэлт зураг ирлээ
+ *   · photos    — үйлчлүүлэгчид: эмч зураг дахин авахыг хүссэн
+ *   · day       — үйлчлүүлэгчид: өмнөх өдрийн сануулга (асуумжаа бөглөөгүй, эсвэл эмч зураг дахин хүссэн бол түүнийг мөн)
+ *   · soon      — үйлчлүүлэгчид: үзлэг эхлэхээс 3 цагийн өмнө, асуумжаа бөглөөгүй бол
+ *   · cancelled — урилга авсан ХОЁУЛАНД (`to`): үзлэг цуцлагдсан. Буцаалтыг амлахгүй: төлбөрийн тухай ресепшн ярина
+ *   · passed    — ӨМНӨХ эмчид: үзлэг өөр эмчид шилжсэн
  *
  * Хариулт, зураг, эмчийн бичсэн тайлбар, үйлчлүүлэгчийн нэр (эмчийн захидалд) ОРОХГҮЙ: захидал хувийн шууданд үүрд үлддэг. Тэр бүгд
  * нэвтрэлт, хувийн холбоосын ард — захидалд зөвхөн түүнийг нээх товч байна. Ганц үл хамаарах зүйл: яаралтай шинж тэмдэглэсэн бол
@@ -13,19 +15,21 @@ import { button, C, esc, footRow, frame, headRow, letter, link, markRow, p, pair
 import { CLINIC_PHONE, CLINIC_SITE, CONSULT_SENDER_NAME, oneLine, whenLabels } from './texts.js';
 
 /**
- * @param {{ kind: 'form'|'photos'|'day'|'soon', firstName?: string, doctorName?: string, startMs: number, endMs: number, nowMs: number, meet?: string,
- *   link?: string, retake?: boolean, more?: boolean, urgent?: boolean, test?: boolean }} v
+ * @param {{ kind: 'form'|'photos'|'day'|'soon'|'cancelled'|'passed', to?: 'customer'|'doctor', firstName?: string, doctorName?: string, startMs: number,
+ *   endMs?: number, nowMs: number, meet?: string, link?: string, retake?: boolean, more?: boolean, urgent?: boolean, test?: boolean }} v
+ *   to, startMs = «cancelled», «passed»: хэнд, түүний урилгад байсан цаг (дуусах цаг хэрэггүй)
  *   link = эмчид: үзлэгийн хуудас; үйлчлүүлэгчид: асуумжийн хувийн холбоос ('' = бөглөсөн, хаагдсан)
  *   retake = асуумжаа илгээсэн, эмч зургийг нь дахин хүссэн · more = нэмэлт зураг (асуумж өөрөө өмнө нь ирсэн)
  */
 function content(v) {
-  const w = whenLabels(v.startMs, v.endMs);
+  const off = v.kind === 'cancelled' || v.kind === 'passed';
+  const w = whenLabels(v.startMs, off ? v.startMs + 1 : v.endMs);
   const [, mm, dd] = w.date.split('-').map(Number);
   const day = `${mm}-р сарын ${dd}`;
   const near = whenLabels(v.nowMs, v.nowMs + 1).date === w.date ? 'өнөөдөр' : 'маргааш';
   const doctorName = oneLine(v.doctorName, 80);
   const first = oneLine(v.firstName, 60);
-  const doctor = v.kind === 'form';
+  const doctor = v.kind === 'form' || v.kind === 'passed' || v.to === 'doctor';
   const again = (text) => ({ title: 'Зураг нэмж илгээх', text, button: 'Зураг оруулах', link: link(v.link) });
   const fill = !v.link ? null : v.retake ? again('Эмчийн тайлбарыг энэ товчоор орж уншаарай. Өмнөх хариултаа дахин бичих шаардлагагүй.')
     : { title: 'Үзлэгийн өмнөх асуумж', text: 'Арьсныхаа тод зургийг хамт оруулна уу. 5–10 минут болно.', button: 'Асуумж бөглөх', link: link(v.link) };
@@ -55,17 +59,28 @@ function content(v) {
       lead: [`Таны онлайн үзлэг ${near} ${w.from} цагт эхэлнэ.`, 'Эмч урьдчилан танилцахын тулд асуумжаа одоо бөглөж, зургаа оруулна уу.'],
       main: fill, second: join,
     }),
+    cancelled: () => ({
+      title: 'Онлайн үзлэг цуцлагдлаа',
+      ...(doctor ? { lead: ['Энэ цагийн онлайн үзлэг цуцлагдсан.', 'Та орох шаардлагагүй.'], main: null } : {
+        lead: ['Энэ цагийн онлайн үзлэг тань цуцлагдсан.', 'Өмнө илгээсэн урилга хүчингүй болсон.'],
+        main: { title: 'Шинэ цаг, төлбөр', text: 'Шинэ цаг товлох, төлбөрийн талаар асуух бол доорх дугаарт залгаарай.', button: `${CLINIC_PHONE} руу залгах`, link: TEL, plain: CLINIC_PHONE },
+      }),
+      label: 'ЦУЦЛАГДСАН ЦАГ',
+    }),
+    passed: () => ({
+      title: 'Үзлэг өөр эмчид шилжлээ', lead: ['Энэ цагийн онлайн үзлэгийг өөр эмч хийхээр болсон.', 'Та орох шаардлагагүй.'], main: null, label: 'ӨМНӨ ТОВЛОСОН ЦАГ',
+    }),
   }[v.kind]();
 
   return {
-    foot: 'Энэ захидал зөвхөн танд зориулагдсан. Холбоосыг бусдад бүү дамжуулаарай.', alert: '', second: null, ...by,
+    foot: `Энэ захидал зөвхөн танд зориулагдсан.${off ? '' : ' Холбоосыг бусдад бүү дамжуулаарай.'}`, alert: '', second: null, label: 'ҮЗЛЭГИЙН ЦАГ', ...by, off,
     mark: v.test ? 'ЖИШЭЭ ЗАХИДАЛ. Жинхэнэ үзлэг биш, нэр, цаг нь жишээ.' : '',
     subject: `${v.test ? 'ЖИШЭЭ: ' : ''}${by.alert ? 'Анхаар. ' : ''}${by.title}: ${day}, ${w.from}`,
-    pre: `${w.weekday} гараг, ${w.from}–${w.to}. ${by.lead.at(-1)}`,
+    pre: `${w.weekday} гараг, ${w.from}${off ? '' : `–${w.to}`}. ${by.lead.at(-1)}`,
     hello: `Сайн байна уу${doctor ? (doctorName ? `, ${doctorName} эмч ээ` : '') : first ? `, ${first}` : ''}?`,
-    label: 'ҮЗЛЭГИЙН ЦАГ', time: w.from, day, weekday: `${w.weekday} гараг`, range: [`${w.from}–${w.to}`, `${Math.round((v.endMs - v.startMs) / 60_000)} минут`],
+    time: w.from, day, weekday: `${w.weekday} гараг`, range: off ? null : [`${w.from}–${w.to}`, `${Math.round((v.endMs - v.startMs) / 60_000)} минут`],
     who: doctor || !doctorName ? '' : `Эмч ${doctorName}`,
-    help: doctor ? '' : `Асуух зүйл байвал ${CLINIC_PHONE}`,
+    help: doctor || off ? '' : `Асуух зүйл байвал ${CLINIC_PHONE}`,
   };
 }
 
@@ -73,8 +88,8 @@ const toText = (m) => [
   ...(m.mark ? [m.mark, ''] : []),
   m.title, '',
   m.hello, ...(m.alert ? [m.alert] : []), m.lead.join(' '), '',
-  `Үзлэгийн цаг: ${m.day}, ${m.weekday}, ${m.range[0]} (${m.range[1]}, Улаанбаатарын цагаар)`, ...(m.who ? [m.who] : []), '',
-  ...[m.main, m.second].filter(Boolean).flatMap((b) => [b.title, b.text, b.link, '']),
+  `${m.label[0]}${m.label.slice(1).toLowerCase()}: ${m.day}, ${m.weekday}, ${m.off ? `${m.time} (` : `${m.range[0]} (${m.range[1]}, `}Улаанбаатарын цагаар)`, ...(m.who ? [m.who] : []), '',
+  ...[m.main, m.second].filter(Boolean).flatMap((b) => [b.title, b.text, b.plain ?? b.link, '']),
   ...(m.help ? [m.help, ''] : []),
   `${CONSULT_SENDER_NAME} · ${CLINIC_SITE}`,
   m.foot,
@@ -85,9 +100,9 @@ function toHtml(m) {
   const when = row(pair(`<p class="hello" style="margin:0 0 3px;font-size:16px;line-height:1.55;font-weight:700;color:${C.ink}">${prose(m.hello)}</p>
 ${alert}<p style="margin:0;font-size:16px;line-height:1.55;color:${C.text}">${m.lead.map(prose).join('<br>')}</p>`,
   `${timeBlock(m)}${m.who ? `<p style="margin:2px 0 0;font-size:16px;line-height:1.5;font-weight:700;color:${C.ink}">${esc(m.who)}</p>` : ''}`, '20px'), { pad: '18px 22px 24px', cls: ' air' });
-  const main = row(pair(`<p style="margin:0 0 4px;font-size:21px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:#ffffff">${prose(m.main.title)}</p>
+  const main = m.main ? row(pair(`<p style="margin:0 0 4px;font-size:21px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:#ffffff">${prose(m.main.title)}</p>
 <p style="margin:0;font-size:16px;line-height:1.5;color:${C.onBrand}">${prose(m.main.text)}</p>`,
-  button(m.main.link, m.main.button, { bg: '#ffffff', fg: C.deep }), '16px'), { bg: C.brand, pad: '24px 22px 26px', cls: ' air' });
+  button(m.main.link, m.main.button, { bg: '#ffffff', fg: C.deep }), '16px'), { bg: C.brand, pad: '24px 22px 26px', cls: ' air' }) : '';
   const second = m.second ? row(pair(`<h2 class="h2" style="margin:0 0 4px;font-size:21px;line-height:1.3;font-weight:700;letter-spacing:-.2px;color:${C.ink}">${prose(m.second.title)}</h2>${p(m.second.text, 'margin:0;')}`,
     button(m.second.link, m.second.button, { bg: C.card, fg: C.brand, line: C.brand }), '16px'), { pad: '26px 22px 24px', cls: ' air' }) : '';
   const help = m.help ? row(`<p style="margin:0;font-size:15px;line-height:1.5;color:${C.text}">${prose(m.help).replace(whole(CLINIC_PHONE), `<a href="${TEL}" class="tap" style="display:inline-block;padding:10px 0;white-space:nowrap;color:${C.brand};font-weight:700;text-decoration:underline">${CLINIC_PHONE}</a>`)}</p>`,

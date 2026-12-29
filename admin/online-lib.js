@@ -2,7 +2,7 @@
    SKIN AID — эмчийн «Онлайн үзлэг» хуудас (online.js): цэвэр хэсэг. DOM, сүлжээгүй — tools/test/consult-doctor-page.test.mjs шууд ачаална.
    Өгөгдөл = api/_lib/consult/doctor-api.js-ийн хариу.
    ========================================================================== */
-import { dayMark, errMsg, maybeSent } from './consult-lib.js?v=716f18a8';
+import { dayMark, errMsg, maybeSent } from './consult-lib.js?v=721340e3';
 
 const own = (map, key) => (typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : '');
 

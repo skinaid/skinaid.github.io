@@ -35,11 +35,13 @@ test('үйлчлүүлэгчийн урилга: гарчиг, мэндчилг�
   assert.equal(flat(d.querySelector('h1').textContent), 'Онлайн үзлэгийн урилга');
   for (const text of ['Сайн байна уу, Сараа?', 'Төлбөр тань баталгаажлаа. Таныг онлайн үзлэгт урьж байна.', 'ТОВЛОСОН ЦАГ 14:00 1-р сарын 12 Мягмар гараг 14:00–14:20 (20 минут), Улаанбаатарын цагаар',
     'Эмч Б.Зохиомол', 'Google Meet-ээр нэгдэх', 'Холбоос: meet.google.com/abc-defg-hij', 'Хэрхэн орох вэ?', NOTICE_RESCHEDULE, NOTICE_REFUND, '103 руу залгана уу', 'яаралтай тусламж биш',
-    'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.', 'бусдад бүү дамжуулаарай', 'Гэрэлтэй, нам гүм, бусад хүн саад болохгүй өрөө сонгоорой.']) assert.ok(body.includes(text), text);
+    'бусдад бүү дамжуулаарай', 'Гэрэлтэй, нам гүм, бусад хүн саад болохгүй өрөө сонгоорой.']) assert.ok(body.includes(text), text);
   // Холбоос: Meet (товч, бичвэр), утас, сайт — өөр юу ч биш
   assert.deepEqual([...new Set(links)].sort(), ['https://meet.google.com/abc-defg-hij', 'https://www.skinaid.mn/', 'tel:+97676000505']);
   assert.equal(links.filter((x) => x === MEET).length, 2);
   assert.ok(!/асуумж|ТУРШИЛТ|undefined|null|NaN/i.test(m.subject + m.text + m.html), 'асуумж хараахан байхгүй: амлахгүй');
+  // Хүнд очих урилга энэ ганц: Google-ээс өөр захидал, календарийн урилга ирнэ гэж хэн хэзээ ч амлахгүй
+  for (const to of ['customer', 'doctor']) for (const kind of MAIL_KINDS) { const x = inviteMail({ ...V, to, kind, was: START - 60 * MIN }); assert.ok(!/calendar|календар|тусдаа/i.test(x.text + x.html), `${to} ${kind}`); }
   // Төлбөр нь тодорхойгүй (ресепшн гараар баталгаажуулсан) бол «төлбөр баталгаажлаа» гэхгүй
   assert.ok(!/[Тт]өлбөр тань/.test(customer({ paid: false }).text) && customer({ paid: false }).text.includes('Цаг тань баталгаажлаа.'));
 });
@@ -87,9 +89,8 @@ test('өөрчлөлтийн хувилбарууд: юу өөрчлөгдсөн
   assert.ok(customer({ kind: 'doctor', doctorName: '' }).text.includes('Таны онлайн үзлэгийг өөр эмч хийнэ.'));
   assert.equal(customer({ kind: 'updated' }).subject, 'Шинэчилсэн урилга: 1-р сарын 12, 14:00');
   assert.ok(customer({ kind: 'updated' }).text.includes('Өмнөх захидлын оронд энэ урилгыг ашиглана уу.'));
-  // Дахин илгээсэн: календарийн урилга энэ удаа дагалдахгүй — «тусдаа очно» гэж амлахгүй
-  const again = customer({ kind: 'again' }).text;
-  assert.ok(again.includes('Урилгыг танд дахин илгээж байна.') && again.includes('Google Calendar-ийн урилгыг өмнө нь илгээсэн') && !again.includes('тусдаа очно'));
+  const again = customer({ kind: 'again' });
+  assert.ok(again.subject === customer().subject && again.text.includes('Урилгыг танд дахин илгээж байна.'));
   for (const kind of ['constructor', '__proto__', '', undefined]) assert.equal(customer({ kind }).subject, customer().subject, String(kind));
   // Утасны жагсаалтад ~36 тэмдэгт харагдана: өөрчлөгдсөн цаг нь гарчиг, эхний мөрийн аль алинд нь тасрахгүй (хамгийн урт огноо, гараг)
   const startMs = Date.parse('2026-12-31T14:00:00+08:00');

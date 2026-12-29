@@ -434,11 +434,12 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   assert.ok(p.$('.ub__qr-img'));
   assert.deepEqual(p.scrolls.at(-1), ['ub-done', 'start'], 'утсан дээр нөхцөл, дүн, тоолуур дээшээ нуугдахгүй');
   assert.equal(p.saved().consult.email, 'bold@example.com');
-  assert.equal(e.g.invitations.length, 0);
+  assert.equal(e.g.changes.length, 0);
   e.fub.pay(bid(1));
   await p.poll();
   assert.match(p.done(), /Төлбөр төлөгдөж, таны онлайн үзлэг 1-р сарын 10 \(Ням\) 13:00-д баталгаажлаа\./);
-  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ\. sales\.skinaid@gmail\.com хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга\. Холбоос нь ижил\. Олдохгүй бол Spam/);
+  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ\. sales\.skinaid@gmail\.com хаягаас ирнэ\. Олдохгүй бол Spam/);
+  assert.deepEqual(e.g.mails.map((m) => m.to), [GUEST.email, DOC1_MAIL], 'хүн бүрд ганц захидал');
   assert.ok(!/Хаяг: Тэнгис|Таныг хүлээж байна/.test(p.done()), 'эмнэлгийн байрны хаяг онлайн үзлэгт хэрэггүй');
   const a = p.$('#ub-done a[target="_blank"]');
   assert.match(a.href, /^https:\/\/meet\.google\.com\//);
@@ -446,14 +447,14 @@ test('бүтэн урсгал: холбоос → товч → овог, и-мэ
   assert.equal(a.textContent, 'Google Meet-ээр нэгдэх', 'урилгын товчтой ижил нэр');
   assert.match(p.done(), /5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу\. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай\./);
   assert.ok(!/асуумж/i.test(p.done()));
-  assert.deepEqual(e.g.invitations.map((x) => x.to), [[GUEST.email, DOC1_MAIL]]);
+  assert.deepEqual(e.g.changes.map((x) => x.to), [[GUEST.email, DOC1_MAIL]]);
   assert.deepEqual(p.waits(), [], 'урилга, холбоос бэлэн — дахин асуухгүй');
   // Хуудас дахин ачаалсан ч (энэ таб) байдал, холбоос харагдана; туршилтын түлхүүргүй болсон ч
   const again = await page(t, e, { storage: { 'skinaid:ub-pay': JSON.stringify(p.saved()) } });
   assert.match(again.done(), /онлайн үзлэг 1-р сарын 10 \(Ням\) 13:00-д баталгаажлаа.*илгээлээ/);
   assert.equal(again.loads, 1);
   assert.deepEqual(again.consultCalls.map((c) => c.action), ['status']);
-  assert.equal(e.g.invitations.length, 1);
+  assert.equal(e.g.changes.length, 1);
   await again.click('[data-ub-new]');
   assert.equal(again.w.sessionStorage.length, 0);
   assert.equal(again.$('#ubForm').classList.contains('is-sent'), false);
@@ -998,7 +999,7 @@ test('урилга саатсан: «илгээж байна» → 2 минут�
   await e.sweep();
   e.clock.t += 5 * MIN;
   await e.sweep();
-  assert.equal(e.g.invitations.length, 1);
+  assert.equal(e.g.changes.length, 1);
   await p.wait(20000);
   assert.match(p.done(), /хаяг руу илгээлээ/);
   assert.deepEqual(p.waits(), []);
@@ -1016,6 +1017,27 @@ test('урилга саатсан: «илгээж байна» → 2 минут�
   await flush();
   assert.ok(q.consultCalls.length > n);
   assert.match(q.done(), /илгээлээ/);
+});
+
+test('Meet холбоос захидлаас түрүүлж бэлэн болсон: «илгээлээ» гэж яарахгүй, орох товч нь аль хэдийн байна; захидал явмагц мөр нь өөрөө солигдоно', async (t) => {
+  const e = await consultEnv();
+  const p = await booked(t, e);
+  // Google захидлыг түр татгалзана (календарь нь ажиллаж байна)
+  e.g.failNext.push(...Array.from({ length: 2 }, () => ({ match: (u) => u.includes('gmail'), status: 429, body: {} })));
+  e.fub.pay(bid(1));
+  await p.poll();
+  assert.match(p.done(), /урилгыг bold@example\.com хаяг руу илгээж байна/);
+  assert.ok(!/илгээлээ/.test(p.done()));
+  const join = () => p.$('#ub-done a[href^="https://meet.google.com/"]');
+  assert.equal(join().textContent, 'Google Meet-ээр нэгдэх');
+  assert.equal(e.g.mails.length, 0);
+  const { href } = join();
+  await e.pass(15 * MIN);
+  assert.deepEqual(e.g.mails.map((m) => m.to).sort(), [GUEST.email, DOC1_MAIL].sort());
+  await p.wait(p.waits()[0]);
+  assert.match(p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ/);
+  assert.equal(join().href, href, 'захидалд нь байгаатай ижил холбоос');
+  assert.ok(e.g.mailParts(e.g.mails.find((m) => m.to === GUEST.email).mime)['text/plain'].includes(href));
 });
 
 test('«И-мэйл засах»: төлөхөөс өмнө ч, дараа ч; Enter = хадгалах (дахин захиалга үүсэхгүй); 3 удаагийн хязгаар; буруу хаяг, сүлжээний алдаа', async (t) => {
@@ -1036,7 +1058,7 @@ test('«И-мэйл засах»: төлөхөөс өмнө ч, дараа ч; E
   assert.equal(p.d.activeElement, p.$('[data-cs-edit]'));
   e.fub.pay(bid(1));
   await p.poll();
-  assert.deepEqual(e.g.invitations.map((x) => x.to), [['shine@example.org', DOC1_MAIL]]);
+  assert.deepEqual(e.g.changes.map((x) => x.to), [['shine@example.org', DOC1_MAIL]]);
   // Урилга явсны дараа зассан
   await p.click('[data-cs-edit]');
   p.$('#cs-email').value = 'zuv@gmail.con';
@@ -1045,7 +1067,7 @@ test('«И-мэйл засах»: төлөхөөс өмнө ч, дараа ч; E
   p.$('#cs-email').value = 'zuv@gmail.com';
   await p.click('[data-cs-save]');
   assert.match(p.done(), /Урилгыг zuv@gmail\.com хаяг руу илгээлээ/);
-  assert.deepEqual(e.g.invitations.slice(1).map((x) => [x.kind, x.to]), [['cancel', ['shine@example.org']], ['invite', ['zuv@gmail.com']]]);
+  assert.deepEqual(e.g.changes.slice(1).map((x) => [x.kind, x.to]), [['cancel', ['shine@example.org']], ['invite', ['zuv@gmail.com']]]);
   await p.click('[data-cs-edit]');
   p.$('#cs-email').value = 'gurav@example.org';
   p.consultFail = () => new TypeError('offline');
@@ -1081,7 +1103,7 @@ test('хаягаа бичиж БАЙХАД төлбөр орсон, урилга
   assert.match(p.done(), /Урилгыг shine@example\.org хаяг руу илгээлээ/);
   assert.equal(p.$('#cs-email'), null);
   assert.equal(p.d.activeElement, p.$('[data-cs-edit]'));
-  assert.deepEqual(e.g.invitations.map((x) => [x.kind, x.to[0]]), [['invite', GUEST.email], ['cancel', GUEST.email], ['invite', 'shine@example.org']]);
+  assert.deepEqual(e.g.changes.map((x) => [x.kind, x.to[0]]), [['invite', GUEST.email], ['cancel', GUEST.email], ['invite', 'shine@example.org']]);
   // Хадгалж байх агшинд төлбөр орж дэлгэц солигдсон: шинэ дэлгэц дээр ч «Хадгалж байна…», дараа нь шинэ хаяг
   const f = await consultEnv();
   const q = await booked(t, f);
@@ -1483,7 +1505,7 @@ test('баталгаажсан дэлгэцтэй таб руу хожим бу�
   assert.match(b.p.done(), when(was + DAY + HOUR));
   assert.match(b.p.done(), /Урилгыг bold@example\.com хаяг руу илгээлээ/);
   assert.equal(b.p.saved().until, was + DAY + HOUR + 20 * MIN);
-  assert.equal(b.e.g.invitations.at(-1).kind, 'update');
+  assert.equal(b.e.g.changes.at(-1).kind, 'update');
   // Цуцалсан
   const c = await opened();
   c.e.clock.t += 5 * HOUR;

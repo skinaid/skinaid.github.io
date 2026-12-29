@@ -7,7 +7,7 @@
 import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { api } from './consult-api.js?v=ee2d04c4';
 import { refocus } from './consult-tools.js?v=fee8ad50';
-import { errMsg, letterErrMsg } from './consult-lib.js?v=716f18a8';
+import { errMsg, letterErrMsg } from './consult-lib.js?v=721340e3';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),
@@ -17,7 +17,7 @@ const el = {
 
 let data = null;           // серверийн хариу
 let shown = 'customer';    // сонгосон захидал
-/** Google Calendar-ийн урилгатай хамт явдаг захидлууд (сануулга, мэдэгдэлд календарийн бичвэр хамаагүй) */
+/** Урилгууд: үзлэг нь календарьт бичигддэг (сануулга, мэдэгдэлд календарийн бичвэр хамаагүй) */
 const INVITES = ['customer', 'doctor', 'moved'];
 let gen = 0;               // хуучин / гарсны дараах хариуг хаяна
 let outs = 0;              // гарсан тоо: илгээлтийн хожуу хариуг дараагийн хүнд харуулахгүй
