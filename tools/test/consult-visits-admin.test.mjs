@@ -28,17 +28,17 @@ test('settings-get: тохиргоо + UB Beauty-ийн эмч нар + турш
   await e.sweep();
   const r = (await act(e, { action: 'settings-get' })).body;
   assert.deepEqual(r.settings, { mode: 'test', minNoticeH: 3, openMeet: false, alertEmail: '', notices: { refund: NOTICE_REFUND, reschedule: NOTICE_RESCHEDULE }, updatedAt: 0, by: '' });
-  assert.deepEqual(r.doctors, [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false }, { ...DOC2, email: '', ok: false, gone: false }]);
+  assert.deepEqual(r.doctors, [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false, mailedAt: 0 }, { ...DOC2, email: '', ok: false, gone: false, mailedAt: 0 }]);
   assert.equal(r.testLink, `https://www.skinaid.mn/#onlain-uzleg=${e.key}`);
   assert.ok(!r.testLink.includes(TOKEN_KEY));
   assert.deepEqual([r.ready, r.doctorsError, r.sweep, r.stuck], [{ ub: true, cron: true, forms: false }, '', { at: T0, failed: 0 }, 0]);
   assert.deepEqual(r.limits, { minNoticeH: 72, notice: { min: 20, max: 400 } });
   // Эмч UB Beauty-ийн жагсаалтаас гарсан: хаяг нь харагдсаар
   e.fub.state.doctors = [DOC2];
-  assert.deepEqual((await act(e, { action: 'settings-get' })).body.doctors, [{ ...DOC2, email: '', ok: false, gone: false }, { ...DOC1, email: DOC1_MAIL, ok: true, gone: true }]);
+  assert.deepEqual((await act(e, { action: 'settings-get' })).body.doctors, [{ ...DOC2, email: '', ok: false, gone: false, mailedAt: 0 }, { ...DOC1, email: DOC1_MAIL, ok: true, gone: true, mailedAt: 0 }]);
   e.fub.state.fail = { status: 500, body: '{}' };
   const down = (await act(e, { action: 'settings-get' })).body;
-  assert.deepEqual([down.doctorsError, down.doctors], ['ub', [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false }]]);
+  assert.deepEqual([down.doctorsError, down.doctors], ['ub', [{ ...DOC1, email: DOC1_MAIL, ok: true, gone: false, mailedAt: 0 }]]);
 });
 
 test('settings-save «Нээлттэй»: бүх холболт, эмч бүрийн хаяг бэлэн үед л; дутууг нэрлэнэ, юу ч хадгалахгүй; нээлттэй үед бичвэр засахад саадгүй', async () => {

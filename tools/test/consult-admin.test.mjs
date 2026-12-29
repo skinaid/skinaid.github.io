@@ -39,7 +39,7 @@ const MONGOLIAN = /[А-Яа-яӨөҮүЁё]{3,}/;
 
 test('алдааны код бүрт монгол тайлбар: серверийн гаргаж болох БҮХ код (admin-api.js, visits-admin.js) + хөтчийн өөрийн кодууд', () => {
   const server = [...new Set([...API.matchAll(/\bfail\(\d{3}, '([a-z_]+)'/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(server, ['auth_unavailable', 'bad_emails', 'bad_json', 'bad_request', 'content_type', 'forbidden', 'google_error', 'google_unreachable', 'not_configured', 'not_connected', 'not_found', 'origin', 'reconnect', 'server_error', 'store_error', 'too_large', 'too_many', 'unauthorized']);
+  assert.deepEqual(server, ['auth_unavailable', 'bad_emails', 'bad_json', 'bad_request', 'content_type', 'doctor_changed', 'forbidden', 'google_error', 'google_unreachable', 'not_configured', 'not_connected', 'not_found', 'origin', 'reconnect', 'server_error', 'store_error', 'too_large', 'too_many', 'unauthorized']);
   // Хөтөч өөрөө зөв хүсэлт бүрдүүлдэг тул эдгээр нь хэрэглэгчид гарахгүй (гарвал ерөнхий «серверийн алдаа»)
   const internal = ['bad_json', 'bad_request', 'content_type', 'origin', 'too_large'];
   for (const code of server) {

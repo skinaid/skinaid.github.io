@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Montserrat:wght@600;700;800&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/style.css?v=9b06cd5c">
-  <link rel="stylesheet" href="/admin/admin.css?v=3a88be9d">
+  <link rel="stylesheet" href="/admin/admin.css?v=c5d4ee36">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/img/favicon-48.png?v=044af2e2">
 </head>
 <body class="is-admin">
@@ -208,7 +208,7 @@
               </div>
             </fieldset>
             <h3 class="cs-sub">Эмч нарын и-мэйл</h3>
-            <p class="hint">Урилга, цагийн өөрчлөлт, цуцлалт, асуумж ирсэн мэдэгдэл энэ хаягт очно. Эмч Google Meet болон <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> энэ хаягаараа нэвтэрдэг тул утсан дээрээ ашигладаг Google хаягийг нь бичнэ үү. Хадгалсны дараа эмч эмчийн хуудсанд нэг удаа нэвтэрч хаягаа баталгаажуулна.</p>
+            <p class="hint">Урилга, цагийн өөрчлөлт, цуцлалт, асуумж ирсэн мэдэгдэл энэ хаягт очно. Эмч Google Meet болон <a href="/admin/online" target="_blank" rel="noopener">эмчийн хуудсанд</a> энэ хаягаараа нэвтэрдэг тул утсан дээрээ ашигладаг Google хаягийг нь бичнэ үү. Хадгалсны дараа «Нэвтрэх захидал илгээх» дарна: эмч захидлын товчоор орж, нэг удаа нэвтэрч хаягаа баталгаажуулна.</p>
             <div class="form__grid cs-block" id="csDoctors"></div>
             <p class="hint is-err" id="csDoctorsNote" hidden></p>
             <h3 class="cs-sub">Ажилтанд очих мэдэгдэл</h3>
@@ -322,7 +322,7 @@
 
         <details class="panel" id="csPreview">
           <summary>5. Захидлын загвар</summary>
-          <p class="hint">Системээс очих захидлууд яг ийм харагдана. Нэр, цаг, холбоос нь жишээ, товч нь энд дарагдахгүй. Эндээс юу ч илгээгдэхгүй.</p>
+          <p class="hint">Системээс очих захидлууд яг ийм харагдана. Нэр, цаг, холбоос нь жишээ, товч нь энд дарагдахгүй. «Өөртөө илгээж үзэх» нь зөвхөн таны нэвтэрсэн хаяг руу явуулна.</p>
           <div class="cs-letter__bar">
             <div class="chips cs-when" role="group" aria-label="Аль захидал">
               <button class="chip is-active" type="button" data-cs-mail="customer" aria-pressed="true">Урилга: үйлчлүүлэгчид</button>
@@ -332,6 +332,7 @@
               <button class="chip" type="button" data-cs-mail="soon" aria-pressed="false" hidden>Асуумж бөглөх сануулга</button>
               <button class="chip" type="button" data-cs-mail="photos" aria-pressed="false" hidden>Зураг дахин хүсэхэд</button>
               <button class="chip" type="button" data-cs-mail="form" aria-pressed="false" hidden>Эмчид: асуумж ирсэн</button>
+              <button class="chip" type="button" data-cs-mail="signin" aria-pressed="false">Эмчид: анх нэвтрэх</button>
             </div>
             <div class="ce__devices" role="group" aria-label="Дэлгэцийн хэмжээ">
               <button type="button" class="ce__device" data-cs-device="phone" aria-pressed="true">Утас</button>
@@ -342,6 +343,7 @@
           <p class="hint" id="csPreviewMsg" role="status"></p>
           <div id="csPreviewBody" hidden>
             <p class="cs-letter__subject">Гарчиг: <strong id="csPreviewSubject"></strong></p>
+            <div class="cs-copy cs-letter__send"><button class="btn btn--outline btn--sm" type="button" id="csPreviewSend">Өөртөө илгээж үзэх</button> <span class="status" id="csPreviewSent" role="status"></span></div>
             <iframe class="cs-letter is-phone" id="csPreviewMail" title="Захидлын загвар" sandbox="allow-same-origin" tabindex="-1"></iframe>
             <details class="note cs-note" id="csPreviewCalendar">
               <summary>Google Calendar-ийн урилгад орох бичвэр</summary>
@@ -853,6 +855,6 @@
   <script src="/admin/pages-status.js?v=486b1bce"></script>
   <script src="/assets/js/home-render.js?v=a84824d3"></script>
   <script src="/admin/home-data.js?v=4355df68"></script>
-  <script type="module" src="/admin/admin.js?v=7e35a677"></script>
+  <script type="module" src="/admin/admin.js?v=0735bbfc"></script>
 </body>
 </html>

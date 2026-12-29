@@ -14,7 +14,7 @@ import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './con
 import {
   ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText,
   openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=7a25b740';
+} from './consult-lib.js?v=716f18a8';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 

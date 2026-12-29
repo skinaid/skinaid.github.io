@@ -82,7 +82,7 @@ async function admin(t, e, { rows = 2, hash = '#/consult' } = {}) {
   Object.defineProperty(d, 'visibilityState', { configurable: true, get: () => shown });
   const handler = createConsultAdminHandler({
     google: e.google, calendar: e.calendar, mailer: e.mailer, fs: e.fs, meet: e.meet, visits: e.admin, now: e.now, log: () => {},
-    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true, photos: e.photos.configured() }), formsReady: () => e.photos.configured(), sweepInfo: () => e.store.sweepInfo(),
+    settings: () => e.store.settings(true), status: () => ({ clientId: true, clientSecret: true, tokenKey: true, serverAuth: true, photos: e.photos.configured() }), formsReady: () => e.photos.configured(), sweepInfo: () => e.store.sweepInfo(), doctorMailed: (id, email) => e.store.doctorMailed(id, email),
     verifyIdToken: async () => ({ email: ADMIN, uid: 'u1' }),
   });
   w.fetch = async (url, init) => {
@@ -437,6 +437,98 @@ test('эмчийн хаяг: баталгаажсан эсэх нь талбар
   assert.match(p.text('#csSetErr'), /Энэ хаягийг өөр эмчид бичсэн байна/);
   assert.deepEqual([p.$(field(DOC2)).getAttribute('aria-invalid'), p.$(field(DOC1)).getAttribute('aria-invalid')], ['true', null]);
   assert.equal((await e.store.settings(true)).doctors.find((d) => d.id === DOC2.id).email, DOC2_MAIL);
+});
+
+test('эмчид нэвтрэх захидал: товч нь зөвхөн хадгалсан, баталгаажаагүй хаягт; хаягийг нэрлэж асуугаад илгээнэ; хадгалаагүй засвар хэвээр; хэзээ илгээснийг хэлнэ', async (t) => {
+  const e = await world({ photos: true, seen: [DOC1_MAIL] });
+  const p = await admin(t, e);
+  const field = (doc) => `#cs-doc-${doc.id}`;
+  const button = (doc) => `${field(doc)}-signin`;
+  const label = (doc) => (p.$(button(doc)).hidden ? '' : p.text(button(doc)));
+  const before = e.g.mails.length;
+  const got = () => e.g.mails.slice(before).map((m) => m.to);
+  assert.deepEqual([label(DOC1), label(DOC2), p.$(button(DOC2)).getAttribute('aria-label')], ['', 'Нэвтрэх захидал илгээх', `${DOC2.name}: Нэвтрэх захидал илгээх`]);
+  // Хадгалаагүй, буруу бичсэн байж болзошгүй, хоосон хаягт товч алга; буцааж бичихэд гарч ирнэ
+  for (const v of ['shine.emch@example.org', 'emch@gmail.con', '']) { p.type(field(DOC2), v); assert.equal(label(DOC2), '', v); }
+  p.type(field(DOC2), ` ${DOC2_MAIL.toUpperCase()} `);
+  assert.equal(label(DOC2), 'Нэвтрэх захидал илгээх');
+  e.setSettings({ doctors: [{ ...DOC1, email: DOC1_MAIL }, { ...DOC2, email: 'emch@gmail.con' }] });
+  const typo = await admin(t, e);
+  assert.deepEqual([typo.text(`${field(DOC2)}-state`), typo.$(button(DOC2)).hidden], ['emch@gmail.com биш үү? Хаягийг дахин шалгана уу.', true]);
+  e.setSettings({});
+  // Болих → юу ч явахгүй
+  await p.click(button(DOC2));
+  assert.deepEqual([p.dialog(), p.text('#dlgBody').includes(`${DOC2_MAIL} хаяг руу`)], [`${DOC2.name} эмчид захидал илгээх үү?`, true]);
+  for (const where of ['#csPreview summary', '[data-cs-mail="signin"]']) assert.ok(p.text('#dlgBody').includes(`«${p.text(where)}»`), 'загварыг хаанаас үзэхийг хуудсан дээрх нэрээр нь');
+  await p.answer('cancel');
+  assert.deepEqual([p.count('signin-mail'), got()], [0, []]);
+  // Илгээх зуур маягт түгжээтэй, хоёр дахь даралт хүлээж авахгүй; бичээд хадгалаагүй бусад засвар үлдэнэ
+  p.type('#cs-notice-h', '5');
+  const wait = gate();
+  p.hold = (b) => { if (b.action !== 'signin-mail') return null; if (p.$('#csSetBody').inert) p.$(button(DOC2)).blur(); return wait.wait; };   // хөтөч түгжигдсэн хэсгээс фокусыг авдаг
+  await p.click(button(DOC2));
+  await p.answer('ok');
+  assert.deepEqual([p.$('#csSetBody').inert, p.$('#csSetSave').disabled, p.said()], [true, true, 'Захидал илгээж байна…']);
+  p.$(button(DOC2)).click();
+  await flush();
+  assert.equal(p.dialog(), '');
+  p.hold = null;
+  wait.open();
+  await flush();
+  assert.deepEqual([got(), p.calls.filter((c) => c.action === 'signin-mail')], [[DOC2_MAIL], [{ action: 'signin-mail', id: DOC2.id, email: DOC2_MAIL }]]);
+  assert.deepEqual([p.said(), p.$('#csSetBody').inert, p.$('#cs-notice-h').value, p.focus()], [`${DOC2.name}: захидлыг ${DOC2_MAIL} хаяг руу илгээлээ`, false, '5', button(DOC2).slice(1)]);
+  assert.ok(p.$('[data-nav="consult"]').classList.contains('has-dirty'), 'хадгалаагүй засвар хэвээр');
+  assert.deepEqual([label(DOC2), /^Захидал илгээсэн: \d{4}-\d{2}-\d{2} \d{2}:\d{2}\. Эмчийг хүлээж байна: /.test(p.text(`${field(DOC2)}-state`))], ['Захидлыг дахин илгээх', true]);
+  // Хуудсыг дахин нээхэд ч мэдэгдэнэ; эмч нэвтэрсний дараа товч алга
+  const again = await admin(t, e);
+  assert.match(again.text(`${field(DOC2)}-state`), /^Захидал илгээсэн: /);
+  await e.see(DOC2_MAIL, 'list');
+  const done = await admin(t, e);
+  assert.deepEqual([done.text(`${field(DOC2)}-state`), done.$(button(DOC2)).hidden], ['✓ Баталгаажсан', true]);
+  // Хуучирсан хуудас: эмч аль хэдийн нэвтэрсэн → илгээхгүй, шалтгааныг хэлнэ
+  await again.click(button(DOC2));
+  await again.answer('ok');
+  assert.match(again.said(), /^Захидал илгээгээгүй: .*«Дахин ачаалах» дарж шалгана уу\.$/);
+  assert.equal(got().length, 1);
+});
+
+test('эмчид нэвтрэх захидал: хариу ирээгүй бол «илгээгдсэн эсэх тодорхойгүй» гэнэ; асууж байхад, илгээж байхад гарсан бол дараагийн хүнд юу ч харагдахгүй', async (t) => {
+  const e = await world({ seen: [] });
+  const p = await admin(t, e);
+  const button = `#cs-doc-${DOC1.id}-signin`;
+  p.hold = (b) => (b.action === 'signin-mail' ? new TypeError('offline') : null);
+  await p.click(button);
+  await p.answer('ok');
+  assert.match(p.said(), /Захидал илгээгдсэн эсэх тодорхойгүй\. Эмчээс асуугаад, ирээгүй бол дахин илгээнэ үү\.$/);
+  assert.deepEqual([p.$('#csSetBody').inert, p.focus(), p.text(button)], [false, button.slice(1), 'Нэвтрэх захидал илгээх']);
+  // Google холбогдоогүй бол шалтгааныг нь
+  p.hold = null;
+  e.g.failNext.push({ match: (u) => u.includes('oauth2.googleapis.com/token'), status: 400, body: { error: 'invalid_grant' } });
+  await p.click(button);
+  await p.answer('ok');
+  assert.ok(!/тодорхойгүй/.test(p.said()) && /[Хх]олбо/.test(p.said()), p.said());
+  // Асууж байх хооронд маягт дахин уншигдсан (хаяг нь өөрчлөгдсөн байж болно), эсвэл гарсан: илгээхгүй
+  const n = p.count('signin-mail');
+  await e.connect();
+  await p.click('#csReload');
+  await p.click(button);
+  p.$('#csSetRetry').click();
+  await flush();
+  await p.answer('ok');
+  assert.deepEqual([p.count('signin-mail'), p.dialog()], [n, '']);
+  await p.click(button);
+  await p.signOut();
+  assert.deepEqual([p.count('signin-mail'), p.$(button)], [n, null]);
+  await p.signIn();
+  const wait = gate();
+  p.hold = (b) => (b.action === 'signin-mail' ? wait.wait : null);
+  await p.click(button);
+  await p.answer('ok');
+  await p.signOut();
+  const said = p.said();
+  wait.open();
+  await flush();
+  assert.deepEqual([p.said(), p.$('#csDoctors').textContent], [said, '']);
 });
 
 test('ажлаас гарсан эмч: эрх нь хэвээр байгааг хэлнэ, «Хаягийг хасах» дарж хадгалахад жагсаалтаас ч арилна', async (t) => {
@@ -1038,15 +1130,55 @@ test('«Захидлын загвар»: асуумж ажиллахгүй бо�
   const chips = (p) => p.$$('[data-cs-mail]').filter((b) => !b.hidden).map((b) => b.dataset.csMail);
   const off = await admin(t, await world());
   await open(off);
-  assert.deepEqual(chips(off), ['customer', 'doctor', 'moved', 'day']);
+  assert.deepEqual(chips(off), ['customer', 'doctor', 'moved', 'day', 'signin']);
   const p = await admin(t, await world({ photos: true }));
   await open(p);
-  assert.deepEqual(chips(p), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form']);
-  for (const [key, subject, calendar] of [['day', /^Онлайн үзлэг маргааш: /, false], ['soon', /^Асуумжаа бөглөнө үү: /, false], ['photos', /^Зургаа дахин авч илгээнэ үү: /, false], ['form', /^Анхаар\. Асуумж ирлээ: /, false], ['doctor', /^Онлайн үзлэг товлогдлоо: /, true]]) {
+  assert.deepEqual(chips(p), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form', 'signin']);
+  for (const [key, subject, calendar] of [['day', /^Онлайн үзлэг маргааш: /, false], ['soon', /^Асуумжаа бөглөнө үү: /, false], ['photos', /^Зургаа дахин авч илгээнэ үү: /, false], ['form', /^Анхаар\. Асуумж ирлээ: /, false], ['signin', /эмчийн хуудсандаа нэвтэрнэ үү$/, false], ['doctor', /^Онлайн үзлэг товлогдлоо: /, true]]) {
     await p.click(`[data-cs-mail="${key}"]`);
     assert.match(p.text('#csPreviewSubject'), subject);
     assert.equal(!p.$('#csPreviewCalendar').hidden, calendar, key);
   }
+});
+
+test('«Захидлын загвар» → «Өөртөө илгээж үзэх»: харж буй загвар нэвтэрсэн хүний өөрийнх нь хаягт; үр дүн нь загвараа нэрлэнэ; гарсны дараа бичигдэхгүй', async (t) => {
+  const open = async (p) => { const box = p.$('#csPreview'); const fired = new Promise((r) => box.addEventListener('toggle', r, { once: true })); box.open = true; await fired; await flush(); };
+  const e = await world({ photos: true });
+  const p = await admin(t, e);
+  await open(p);
+  const sent = () => [p.text('#csPreviewSent'), ['ok', 'err'].find((k) => p.$('#csPreviewSent').classList.contains(`is-${k}`)) ?? ''];
+  const last = () => { const m = e.g.mails.at(-1); return [m.to, e.g.mailParts(m.mime).subject]; };
+  const before = e.g.mails.length;
+  await p.click('[data-cs-mail="signin"]');
+  await p.click('#csPreviewSend');
+  assert.deepEqual([sent(), last(), p.focus()], [[`«Эмчид: анх нэвтрэх» загварыг ${ADMIN} хаяг руу илгээлээ.`, 'ok'], [ADMIN, p.text('#csPreviewSubject')], 'csPreviewSend']);
+  // Өөр загвар сонгоход хуучин үр дүн арилна; ижлийг нь дахин дарахад үлдэнэ
+  await p.click('[data-cs-mail="signin"]');
+  assert.equal(sent()[1], 'ok');
+  await p.click('[data-cs-mail="day"]');
+  assert.deepEqual(sent(), ['', '']);
+  // Хүлээж байх зуур өөр загвар руу шилжсэн: товч түгжээтэй, үр дүн нь ИЛГЭЭСЭН загвараа нэрлэнэ
+  const wait = gate();
+  p.hold = (b) => (b.action === 'preview-send' ? wait.wait : null);
+  await p.click('#csPreviewSend');
+  await p.click('[data-cs-mail="form"]');
+  assert.deepEqual([sent(), p.$('#csPreviewSend').disabled], [['Илгээж байна…', ''], true]);
+  wait.open();
+  await flush();
+  assert.deepEqual([sent(), p.$('#csPreviewSend').disabled], [[`«Өмнөх өдрийн сануулга» загварыг ${ADMIN} хаяг руу илгээлээ.`, 'ok'], false]);
+  assert.match(last()[1], /^ЖИШЭЭ: Онлайн үзлэг маргааш: /);
+  assert.equal(e.g.mails.length, before + 2);
+  // Алдаа: тодорхойг нь тодорхой, тодорхойгүйг нь тодорхойгүй гэж хэлнэ
+  p.hold = (b) => (b.action === 'preview-send' ? new TypeError('offline') : null);
+  await p.click('#csPreviewSend');
+  assert.match(sent().join('|'), /Захидал илгээгдсэн эсэх тодорхойгүй\. Шуудангаа шалгаад, ирээгүй бол дахин дарна уу\.\|err$/);
+  const late = gate();
+  p.hold = (b) => (b.action === 'preview-send' ? late.wait : null);
+  await p.click('#csPreviewSend');
+  await p.signOut();
+  late.open();
+  await flush();
+  assert.deepEqual([sent(), p.$('#csPreviewSend').disabled, p.$('#csPreviewBody').hidden], [['', ''], false, true]);
 });
 
 test('«Захидлын загвар»: нээхэд л уншина; гурван захидал, календарийн бичвэр; хадгалсан мэдэгдэл шууд орно; уншигдахгүй бол хэлж дахин оролдуулна; гарахад цэвэр', async (t) => {

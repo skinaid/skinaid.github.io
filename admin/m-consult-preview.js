@@ -1,17 +1,18 @@
 /* ==========================================================================
    SKIN AID admin — Онлайн үзлэг → «Захидлын загвар»: үйлчлүүлэгч, эмчид очих урилга, сануулга, мэдэгдлийг ИЛГЭЭЛГҮЙ харуулна. Захидлыг
    сервер жинхэнэ кодоороо, жишээ нэр, цагтай үүсгэдэг (api/_lib/consult/admin-api.js → preview) — энд загварын хуулбар байхгүй.
-   Захидал нь скриптгүй, тусгаарласан хайрцагт (iframe sandbox) зурагдана.
+   Захидал нь скриптгүй, тусгаарласан хайрцагт (iframe sandbox) зурагдана. «Өөртөө илгээж үзэх» (preview-send) харж буй загварыг зөвхөн
+   нэвтэрсэн админы өөрийнх нь хаяг руу явуулна (хаягийг сервер нэвтрэлтээс авдаг).
    ========================================================================== */
-import { $, $$, session } from './core.js?v=2c361933';
+import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { api } from './consult-api.js?v=ee2d04c4';
 import { refocus } from './consult-tools.js?v=fee8ad50';
-import { errMsg } from './consult-lib.js?v=7a25b740';
+import { errMsg, letterErrMsg } from './consult-lib.js?v=716f18a8';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),
   subject: $('#csPreviewSubject'), frame: $('#csPreviewMail'), calendar: $('#csPreviewCalendar'), title: $('#csPreviewTitle'), text: $('#csPreviewText'),
-  mails: $$('[data-cs-mail]'), devices: $$('[data-cs-device]'),
+  mails: $$('[data-cs-mail]'), devices: $$('[data-cs-device]'), send: $('#csPreviewSend'), sent: $('#csPreviewSent'),
 };
 
 let data = null;           // серверийн хариу
@@ -19,6 +20,7 @@ let shown = 'customer';    // сонгосон захидал
 /** Google Calendar-ийн урилгатай хамт явдаг захидлууд (сануулга, мэдэгдэлд календарийн бичвэр хамаагүй) */
 const INVITES = ['customer', 'doctor', 'moved'];
 let gen = 0;               // хуучин / гарсны дараах хариуг хаяна
+let outs = 0;              // гарсан тоо: илгээлтийн хожуу хариуг дараагийн хүнд харуулахгүй
 
 const press = (buttons, on) => { for (const b of buttons) { b.classList.toggle('is-active', on(b)); b.setAttribute('aria-pressed', String(on(b))); } };
 function paint() {
@@ -54,7 +56,9 @@ export async function load() {
   paint();
 }
 export function teardown() {
-  gen += 1;
+  gen += 1; outs += 1;
+  el.send.disabled = false;
+  setStatus(el.sent, '', '');
   data = null; shown = 'customer';
   el.box.open = false;
   el.load.hidden = true;
@@ -68,7 +72,26 @@ el.frame.addEventListener('load', fit);
 // Өргөн нь өөрчлөгдөхөд (цонх, цэс, «Компьютер») захидал дахин эвхэгддэг
 if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fit)).observe(el.frame);
 
-for (const b of el.mails) b.addEventListener('click', () => { shown = b.dataset.csMail; paint(); });
+for (const b of el.mails) b.addEventListener('click', () => {
+  if (shown !== b.dataset.csMail && !el.send.disabled) setStatus(el.sent, '', '');   // өмнөх загварын үр дүн
+  shown = b.dataset.csMail;
+  paint();
+});
+/** Хариу хүлээх зуур өөр загвар сонгож болох тул үр дүн нь илгээсэн загвараа нэрлэнэ */
+el.send.addEventListener('click', async () => {
+  if (!session.user || !data) return;
+  const mine = outs;
+  const key = shown;
+  const name = el.mails.find((b) => b.dataset.csMail === key).textContent;
+  el.send.disabled = true;
+  setStatus(el.sent, 'Илгээж байна…', '');
+  let done;
+  try { done = [`«${name}» загварыг ${(await api('preview-send', { key })).to} хаяг руу илгээлээ.`, 'ok']; } catch (e) { done = [letterErrMsg(e, 'Шуудангаа шалгаад, ирээгүй бол дахин дарна уу.'), 'err']; }
+  if (mine !== outs) return;
+  el.send.disabled = false;
+  setStatus(el.sent, ...done);
+  refocus(el.send);
+});
 for (const b of el.devices) b.addEventListener('click', () => { press(el.devices, (x) => x === b); el.frame.classList.toggle('is-phone', b.dataset.csDevice === 'phone'); });
 el.box.addEventListener('toggle', load);
 window.addEventListener('consult-settings', load);

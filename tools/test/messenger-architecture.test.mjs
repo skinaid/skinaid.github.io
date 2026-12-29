@@ -61,6 +61,7 @@ const CONSULT_LIMIT = 'api/_lib/consult/limit.js';
 const CONSULT_UNLINKED = 'api/_lib/consult/unlinked.js';
 const CONSULT_ALERTS = 'api/_lib/consult/alerts.js';
 const CONSULT_STAFF = 'api/_lib/consult/staff-mail.js';
+const CONSULT_SIGNIN = 'api/_lib/consult/signin-mail.js';
 const CONSULT_LOGO = 'api/_lib/consult/mail-logo.js';
 const CONSULT_MEET = 'api/_lib/consult/meet.js';
 const CONSULT_PUBLIC = 'api/_lib/consult/public-api.js';
@@ -428,7 +429,7 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
     CONSULT_ADMIN_API, CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_CALLBACK, CONSULT_HTTP, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_TEXTS, CONSULT_WIRING,
     CONSULT_FLOW, CONSULT_LETTER, CONSULT_LOGO, CONSULT_MEET, CONSULT_PUBLIC, CONSULT_RUNNER, CONSULT_SETTINGS, CONSULT_STORE, CONSULT_SWEEP, CONSULT_TOKENS,
     CONSULT_UB, CONSULT_VISITS, CONSULT_FORMS, CONSULT_FORM_API, CONSULT_DOCTOR_API, CONSULT_REPLY, CONSULT_JPEG, CONSULT_PHOTOS, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_LIMIT,
-    CONSULT_UNLINKED, CONSULT_ALERTS, CONSULT_STAFF,
+    CONSULT_UNLINKED, CONSULT_ALERTS, CONSULT_STAFF, CONSULT_SIGNIN,
   ].sort());
   const entries = [CONSULT_ADMIN, CONSULT_GOOGLE, CONSULT_SITE, CONSULT_FORM, CONSULT_DOCTOR, CONSULT_CRON];
   const all = [...consult, ...entries];
@@ -440,13 +441,13 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   assert.deepEqual(localImports(CONSULT_LOGO), []);
   for (const f of [CONSULT_REPLY, CONSULT_JPEG, CONSULT_LIMIT]) assert.deepEqual(localImports(f), [], f);
   assert.deepEqual(localImports(CONSULT_PARTS).sort(), [CONSULT_LOGO, CONSULT_TEXTS].sort());
-  for (const f of [CONSULT_LETTER, CONSULT_NOTICE, CONSULT_STAFF]) assert.deepEqual(localImports(f).sort(), [CONSULT_PARTS, CONSULT_TEXTS].sort(), f);
+  for (const f of [CONSULT_LETTER, CONSULT_NOTICE, CONSULT_STAFF, CONSULT_SIGNIN]) assert.deepEqual(localImports(f).sort(), [CONSULT_PARTS, CONSULT_TEXTS].sort(), f);
   assert.deepEqual(localImports(CONSULT_CALENDAR).sort(), [CONSULT_HTTP, CONSULT_TEXTS].sort());
   assert.deepEqual(localImports(CONSULT_MAILER).sort(), [CONSULT_HTTP, CONSULT_TEXTS, CONSULT_RULES].sort());
   assert.deepEqual(localImports(CONSULT_MEET), [CONSULT_HTTP]);
   assert.deepEqual(localImports(CONSULT_OAUTH).sort(), ['api/_lib/firestore.js', CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_TEXTS].sort());
   assert.deepEqual(localImports(CONSULT_CALLBACK), [CONSULT_OAUTH]);
-  assert.deepEqual(localImports(CONSULT_ADMIN_API).sort(), ['api/_lib/admin-auth.js', 'api/_lib/firestore.js', CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_LETTER, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_SETTINGS, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_VISITS].sort());
+  assert.deepEqual(localImports(CONSULT_ADMIN_API).sort(), ['api/_lib/admin-auth.js', 'api/_lib/firestore.js', CONSULT_CALENDAR, CONSULT_CRYPTO, CONSULT_HTTP, CONSULT_LETTER, CONSULT_NOTICE, CONSULT_PARTS, CONSULT_OAUTH, CONSULT_MAILER, CONSULT_SETTINGS, CONSULT_SIGNIN, CONSULT_TEXTS, CONSULT_TOKENS, CONSULT_VISITS].sort());
   // Захиалгын хэсэг. Дүрэм (flow, settings, tokens, texts) = цэвэр: сан, сүлжээнд хүрэхгүй; санд ЗӨВХӨН store.js; UB Beauty-д ЗӨВХӨН
   // ub-consult.js; гүйцэтгэгч (runner) бүгдийг deps-ээр авна — сан, UB Beauty, Google-ийн холболтыг өөрөө импортлохгүй
   assert.deepEqual(localImports(CONSULT_SETTINGS).sort(), ['api/_lib/admin-auth.js', CONSULT_RULES, CONSULT_CRYPTO, CONSULT_TEXTS].sort());
@@ -560,7 +561,7 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
     '`[consult] шалгагч: нэг үзлэг амжилтгүй (${kindOf(e)})`', '`[consult] шалгагч: алдаа (${kindOf(e)})`', '`[consult] шалгагч: ${name} амжилтгүй (${kindOf(e)})`',
     "`[consult] ажилтны захидал амжилтгүй (${e instanceof GoogleError ? googleCode(e) : 'internal'})`",
     '`[consult] admin: Google-ийн алдаа (${googleCode(e)})`', '`[consult] admin: дотоод алдаа (${name})`', '`[consult] admin: нэвтрэлт татгалзсан (${code})`',
-    '`[consult] admin: төлөв уншигдсангүй (${kind})`', '`[consult] admin: хадгалалтын алдаа (${kind})`',
+    '`[consult] admin: төлөв уншигдсангүй (${storeCode(e)})`', '`[consult] admin: хадгалалтын алдаа (${storeCode(e)})`', '`[consult] admin: захидлын тэмдэг бичигдсэнгүй (${storeCode(e)})`',
     '`[consult] google: зөвшөөрөл олгогдсонгүй (${why})`', '`[consult] google: холболт татгалзсан (${code})`',
   ].sort());
   assert.equal(LOGGERS.reduce((n, f) => n + (src[f].match(/\blog\(/g) || []).length, 0), logs.length, 'log() бүр тогтмол загвартай');
@@ -577,9 +578,12 @@ test('архитектур (онлайн үзлэг): Google-ийн хаягуу
   // Туршилтын илгээлт: бүртгэсний ДАРАА л илгээнэ; цуцлах / шалгах нь зөвхөн бүртгэлд байгаа id-аар
   assert.ok(ah(/await reserve\(\{ id,/) < ah(/await calendar\.insert\(event, \{ startedAt \}\)/));
   assert.ok(ah(/await calendar\.insert\(event, \{ startedAt \}\)/) < ah(/tryLetters\(guests, /), 'загвартай урилга календарийнх явсны ДАРАА');
-  assert.equal((h.match(/mailer\.send\(/g) || []).length, 1);
+  assert.equal((h.match(/mailer\.send\(/g) || []).length, 2);
+  // Ганц захидал: мөн бүртгэсний ДАРАА; хүлээн авагч нь нэвтэрсэн админ өөрөө, эсвэл ХАДГАЛСАН эмчийн хаяг — хүсэлтээс хаяг авахгүй
+  assert.match(h, /if \(!\(await reserve\(\)\)\) return fail\(429, 'too_many'\);\s*await mailer\.send\(\{ \.\.\.mail, to \}\);/);
+  assert.deepEqual([...h.matchAll(/await sendOne\(.*, ([\w.]+)\)/g)].map((m) => m[1]).sort(), ['admin.email', 'd.email']);
   // Бүртгэхээс ӨМНӨ: цагийн хязгаар → холболт ЯГ ОДОО ажиллаж байгаа эсэх (шинэ token) — ажиллахгүй холболт суудал, мөр зарцуулахгүй
-  assert.equal((h.match(/const stop = await sendGate\(\);\s*if \(stop\) return stop;\s*if \(!\(await reserve\(/g) || []).length, 1);
+  assert.equal((h.match(/const stop = await sendGate\(\);\s*if \(stop\) return stop;\s*if \(!\(await reserve\(/g) || []).length, 2);
   assert.match(h, /async function sendGate\(\) \{\s*if \(\(await loadTests\(\)\)\.sends\.length >= MAX_TESTS_PER_HOUR\) return fail\(429, 'too_many'\);\s*await google\.getAccessToken\(\{ fresh: true \}\);/);
   assert.equal((h.match(/calendar\.(?:cancel|read)\(/g) || []).length, 2);
   assert.match(h, /const \{ row, res \} = await ownTest\(body\);\s*if \(res\) return res;\s*const r = await calendar\.read\(row\.id\);/);

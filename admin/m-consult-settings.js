@@ -1,6 +1,7 @@
 /* ==========================================================================
    SKIN AID admin — Онлайн үзлэг → «Тохиргоо»: горим, эмч нарын и-мэйл, мэдэгдэл авах хаяг, 2 мэдэгдэл, хэдэн цагийн өмнө, Meet-ийн
-   нэвтрэх дүрэм. Эмчийн хаяг эмч өөрөө эмчийн хуудсанд нэг удаа нэвтэрсний дараа л хүчинтэй: байдлыг нь талбар бүрийн доор хэлнэ.
+   нэвтрэх дүрэм. Эмчийн хаяг эмч өөрөө эмчийн хуудсанд нэг удаа нэвтэрсний дараа л хүчинтэй: байдлыг нь талбар бүрийн доор хэлж, нэвтрэх
+   товчтой захидлыг ХАДГАЛСАН хаяг руу нь илгээнэ (`signin-mail`).
    Серверээр уншиж, хадгална (consult-api.js; api/_lib/consult/settings.js утга бүрийг дахин шалгана). `stamp` = уншсан хувилбар:
    энэ хооронд өөр хүн өөрчилсөн бол сервер хадгалахгүй («conflict») — хэн нэгний засварыг чимээгүй дарахгүй.
    ========================================================================== */
@@ -8,7 +9,9 @@ import { $, $$, fmtDate, session, setStatus } from './core.js?v=2c361933';
 import { attachCounters, captureFocus, clearErrors, clearFieldError, dialog, refreshCounters, refreshDirty, registerForm, showErrors } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, row, when } from './consult-tools.js?v=fee8ad50';
-import { doctorsNote, doctorState, errMsg, MODE_NOW, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField } from './consult-lib.js?v=7a25b740';
+import {
+  doctorsNote, doctorState, errMsg, letterErrMsg, MODE_NOW, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField, signinDialog, signinLabel,
+} from './consult-lib.js?v=716f18a8';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
 const form = $('#csSettingsForm');
@@ -55,14 +58,17 @@ function doctorField(d) {
   const state = row('p', 'hint cs-doc');
   state.id = `${id}-state`;
   input.setAttribute('aria-describedby', state.id);
-  box.append(label, input, state);
+  const button = row('button', 'btn btn--outline btn--sm cs-drop');
+  button.type = 'button';
   if (d.gone) {
-    const drop = row('button', 'btn btn--outline btn--sm cs-drop', 'Хаягийг хасах');
-    drop.type = 'button';
-    drop.dataset.drop = id;
-    drop.setAttribute('aria-label', `${d.name || 'Эмч'}: хаягийг хасах`);
-    box.append(drop);
+    button.textContent = 'Хаягийг хасах';
+    button.dataset.drop = id;
+    button.setAttribute('aria-label', `${d.name || 'Эмч'}: хаягийг хасах`);
+  } else {                                 // нэр, харагдах эсэх нь paintDoctor-т
+    button.id = `${id}-signin`;
+    button.dataset.signin = d.id;
   }
+  box.append(label, input, state, button);
   return box;
 }
 /** Эмч бүр маягт дээрх хаягтайгаа. ok = эмч өөрөө нэвтэрч баталгаажуулсан хаяг нь хэвээрээ */
@@ -72,7 +78,7 @@ const doctorsNow = (v) => (server.doctors || []).map((d) => {
 });
 function paintDoctor(d, was) {
   const hint = emailHint(d.email);
-  const [text, kind] = hint ? [`${hint} биш үү? Хаягийг дахин шалгана уу.`, 'wait'] : doctorState(was, d.email);
+  const [text, kind] = hint ? [`${hint} биш үү? Хаягийг дахин шалгана уу.`, 'wait'] : doctorState(was, d.email, when);
   const state = document.getElementById(`cs-doc-${d.id}-state`);
   if (!state) return;
   state.textContent = text;
@@ -80,6 +86,12 @@ function paintDoctor(d, was) {
   state.dataset.state = kind;
   const drop = $('[data-drop]', state.parentElement);
   if (drop) drop.hidden = !d.email;
+  const send = $('[data-signin]', state.parentElement);
+  if (!send) return;
+  const label = hint ? '' : signinLabel(was, d.email);
+  send.hidden = !label;
+  send.textContent = label;
+  send.setAttribute('aria-label', `${d.name || 'Эмч'}: ${label}`);
 }
 /** Хадгалахгүй, зөвхөн харуулах хэсгүүд (маягтын бичиж буй утгаас хамаарна) */
 function paintNotes() {
@@ -203,6 +215,28 @@ async function save() {
   }
 }
 
+/** Эмчид нэвтрэх захидал: асууж байж, ХАДГАЛСАН хаяг руу нь. Маягтын хадгалаагүй өөрчлөлт хэвээр үлдэнэ */
+async function sendSignin(id) {
+  const d = server && server.doctors.find((x) => x.id === id);
+  if (!d || saving) return;
+  const mine = gen;
+  if (!(await dialog(signinDialog(d))) || mine !== gen || saving) return;
+  const restore = captureFocus(form);
+  saving = true;
+  lock(true);
+  say('Захидал илгээж байна…');
+  try {
+    const j = await api('signin-mail', { id, email: d.email });
+    if (mine !== gen) return;
+    d.mailedAt = j.at;
+    say(`${d.name || 'Эмч'}: захидлыг ${d.email} хаяг руу илгээлээ`);
+  } catch (e) {
+    if (mine === gen) say(letterErrMsg(e, 'Эмчээс асуугаад, ирээгүй бол дахин илгээнэ үү.'), { error: true });
+  } finally {
+    if (mine === gen) { saving = false; lock(false); paintNotes(); restore(); }
+  }
+}
+
 attachCounters(form);
 lock(true);
 form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
@@ -210,6 +244,8 @@ form.addEventListener('input', (e) => { clearFieldError(e.target); paintNotes();
 form.addEventListener('change', () => { paintNotes(); refreshDirty(); });
 // Онлайн үзлэг авахаа больсон эмчийн хаяг: хоослоход хангалттай (хадгалахад эрх нь хаагдана)
 el.doctors.addEventListener('click', (e) => {
+  const send = e.target.closest('[data-signin]');
+  if (send) { sendSignin(send.dataset.signin); return; }
   const b = e.target.closest('[data-drop]');
   if (!b) return;
   const input = document.getElementById(b.dataset.drop);

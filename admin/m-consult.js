@@ -13,10 +13,10 @@ import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } fr
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
-} from './consult-lib.js?v=7a25b740';
-import * as preview from './m-consult-preview.js?v=e393d94a';
-import * as settings from './m-consult-settings.js?v=8e809e9c';
-import * as visits from './m-consult-visits.js?v=f45eeca8';
+} from './consult-lib.js?v=716f18a8';
+import * as preview from './m-consult-preview.js?v=5cfea725';
+import * as settings from './m-consult-settings.js?v=1a0b88c7';
+import * as visits from './m-consult-visits.js?v=1cad0b1d';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
