@@ -1,5 +1,6 @@
 import { createGcpAuth } from './_lib/gcp-auth.js';
 import { createFirestore } from './_lib/firestore.js';
+import { createContentImages } from './_lib/content-images.js';
 
 const auth = createGcpAuth();
 const db = createFirestore({ projectId: auth.projectId, getAccessToken: auth.getAccessToken });
@@ -18,7 +19,10 @@ export function decodeImage(data) {
   return { bytes, mime: webp ? 'image/webp' : 'image/jpeg' };
 }
 
-export default async function handler(req, res) {
+/** Vercel-ийн тавьдаг хаяг (хөтчөөс ирсэн ижил толгойг дарж бичдэг). Байхгүй бол бүгд нэг хязгаарт */
+const addressOf = (req) => String(req.headers?.['x-real-ip'] || req.headers?.['x-forwarded-for'] || '').split(',')[0].trim().slice(0, 64) || '-';
+
+export const createHandler = (images) => async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD');
     return res.status(405).end();
@@ -26,16 +30,23 @@ export default async function handler(req, res) {
   const id = req.query.id;
   if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return res.status(404).end();
   try {
-    const record = await db.get('content_images/' + id);
-    const image = decodeImage(record?.data?.data);
+    const { image, retryAfter } = await images.find(id, addressOf(req));
+    if (retryAfter) {   // зохиомол хаягийн үерийн дундуур энэ id-г одоо шалгах боломжгүй — хариуг хаана ч хадгалахгүй
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).end();
+    }
     if (!image) return res.status(404).end();
     res.setHeader('Content-Type', image.mime);
     res.setHeader('Content-Length', image.bytes.length);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // max-age = хөтөч, s-maxage = CDN: Vercel функцийн хариуг s-maxage-гүйгээр CDN-д хадгалдаггүй
+    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).end(req.method === 'HEAD' ? undefined : image.bytes);
   } catch {
     res.setHeader('Cache-Control', 'no-store');
     return res.status(503).end();
   }
-}
+};
+
+export default createHandler(createContentImages({ db, decode: decodeImage }));
