@@ -19,7 +19,7 @@
 import { deleteWrite, setWrite, transforms } from '../firestore.js';
 import { readConsult } from './flow.js';
 import { readFormDoc } from './forms.js';
-import { readSettings } from './settings.js';
+import { account, readSettings } from './settings.js';
 import { isBookingId } from './ub-consult.js';
 
 export const SETTINGS_DOC = 'consult_settings/main';
@@ -49,13 +49,14 @@ export function createConsultStore(deps) {
   const { fs } = deps;
   const now = deps.now ?? Date.now;
   let cached = null;   // { at, settings }
-  /** Тохиргоо, баталгаажсан хаягууд (`seen`) хамт. stamp = тохиргооны хувилбар ('' = хараахан хадгалаагүй) */
+  /** Тохиргоо, баталгаажсан хаягууд (`seen`), эмчид илгээсэн нэвтрэх захидлууд (`mailed`) хамт. stamp = тохиргооны хувилбар ('' = хараахан хадгалаагүй) */
   async function load() {
     const docs = await fs.batchGet([SETTINGS_DOC, DOCTORS_DOC]);
     const main = docs.get(SETTINGS_DOC);
     const known = docs.get(DOCTORS_DOC);
     const seen = known ? known.data.seen : [];
-    return { settings: readSettings(main && main.data, seen), seen, stamp: main ? main.updateTime : '' };
+    const mailed = (known && Array.isArray(known.data.mailed) ? known.data.mailed : []).filter((m) => m && Number.isSafeInteger(m.at));
+    return { settings: readSettings(main && main.data, seen), seen, mailed, stamp: main ? main.updateTime : '' };
   }
 
   return {
@@ -72,6 +73,11 @@ export function createConsultStore(deps) {
     async confirmDoctor(account) {
       await fs.commit([setWrite(DOCTORS_DOC, { v: 1 }, { mask: ['v'], transforms: [transforms.appendMissing('seen', [account])] })]);
       cached = null;
+    },
+    /** Эмчид нэвтрэх захидал илгээснийг тэмдэглэнэ: эмч бүрд сүүлийнх нь (админд харуулах л; зэрэг илгээсэн хоёрын нэгнийх алдагдаж болно) */
+    async doctorMailed(id, email) {
+      const { mailed } = await load();
+      await fs.commit([setWrite(DOCTORS_DOC, { v: 1, mailed: [...mailed.filter((m) => m.id !== id), { id, to: account(email), at: now() }] }, { mask: ['v', 'mailed'] })]);
     },
     /** Уншсан хувилбар хэвээр бол л хадгална (өөр админ энэ хооронд өөрчилсөн бол isPrecondition алдаа) */
     async saveSettings(data, stamp) {

@@ -1397,6 +1397,7 @@ html.navsheet-open { overflow: hidden; }
 .cs-letter__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 12px 0; }
 .cs-letter__subject { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .cs-letter__subject strong { color: var(--purple-900); }
+.cs-letter__send { margin: 0 0 14px; }
 /* Захидлын өөрийнх нь дэвсгэр өнгө; товч, холбоос нь дарагдахгүй, гүйлгэлт хуудсаараа явна */
 .cs-letter { display: block; width: 100%; max-width: 1114px; margin: 0 auto; border: 1px solid var(--line); border-radius: 14px; background: #efebf4; pointer-events: none; }
 .cs-letter.is-phone { max-width: 392px; }

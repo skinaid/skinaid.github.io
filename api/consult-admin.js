@@ -14,7 +14,7 @@ const visits = createVisitsAdmin({
 });
 const handler = createConsultAdminHandler({
   google: rt.google, calendar: rt.calendar, meet: rt.meet, mailer: rt.mailer, fs: rt.fs, visits, status: () => consultStatus(), formsReady: rt.formsReady,
-  settings: () => rt.store.settings(true), sweepInfo: () => rt.store.sweepInfo(),
+  settings: () => rt.store.settings(true), sweepInfo: () => rt.store.sweepInfo(), doctorMailed: (id, email) => rt.store.doctorMailed(id, email),
 });
 
 export function POST(request) {

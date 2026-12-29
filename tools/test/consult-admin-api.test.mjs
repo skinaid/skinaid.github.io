@@ -6,6 +6,7 @@
 // Google = хуурамч (_fake-google.mjs), Firestore = хуурамч REST, token = тест RSA түлхүүр. Сүлжээгүй. Бүх нэр, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { ADMIN_EMAILS, createTokenVerifier } from '../../api/_lib/admin-auth.js';
 import { ADMIN_ORIGIN } from '../../api/_lib/admin-api.js';
@@ -21,6 +22,7 @@ import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { createMailer, GMAIL_SEND_URL } from '../../api/_lib/consult/mailer.js';
 import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
 import { FAULT_MS, readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
+import { signinMail } from '../../api/_lib/consult/signin-mail.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, inviteDescription, inviteTitle } from '../../api/_lib/consult/texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from '../../api/_lib/consult/tokens.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -236,20 +238,31 @@ test('state: «Нээлттэй» атлаа сайт захиалга авах�
   assert.deepEqual((await bare.post({ action: 'state' })).json.stopped, ['google', 'forms']);
 });
 
+test('entry (api/consult-admin.js) handler-ийн хэрэглэдэг холболт бүрийг өгдөг: дутуу бол захидал явсны ДАРАА л алдаа болж мэдэгдэнэ', () => {
+  const code = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const api = code('api/_lib/consult/admin-api.js');
+  const optional = [...api.matchAll(/\bdeps\.(\w+) \?\?/g)].map((m) => m[1]);
+  const need = new Set([...api.match(/const \{ ([\w, ]+) \} = deps;/)[1].split(', '), ...[...api.matchAll(/\bdeps\.(\w+)/g)].map((m) => m[1])]);
+  for (const x of optional) need.delete(x);
+  assert.ok(['google', 'mailer', 'settings', 'doctorMailed', 'sweepInfo', 'formsReady', 'status'].every((x) => need.has(x)), [...need].join());
+  const given = code('api/consult-admin.js').split('createConsultAdminHandler({')[1].split('\n});')[0];
+  for (const x of need) assert.match(given, new RegExp(`(?:^|[\\s,])${x}(?::|,)`), x);
+});
+
 test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн урилга, сануулга + календарийн бичвэр — жинхэнэ захидлын кодоор, хадгалсан мэдэгдэлтэй; юу ч илгээхгүй, бичихгүй', async () => {
   const e = env({ configured: false });                             // Google холбоогүй ч харуулна
   e.saved.notices = { refund: 'Буцаалтын ӨӨРЧИЛСӨН нөхцөл энд байна.', reschedule: 'Шилжүүлэх ӨӨРЧИЛСӨН нөхцөл энд байна.' };
   const r = await e.post({ action: 'preview' });
   assert.equal(r.status, 200);
   assert.deepEqual(Object.keys(r.json).sort(), ['calendar', 'mails', 'ok']);
-  assert.deepEqual(r.json.mails.map((m) => m.key), ['customer', 'doctor', 'moved', 'day'], 'зургийн сан холбоогүй бол асуумжийн захидлууд алга');
+  assert.deepEqual(r.json.mails.map((m) => m.key), ['customer', 'doctor', 'moved', 'day', 'signin'], 'зургийн сан холбоогүй бол асуумжийн захидлууд алга');
   const slot = sampleSlot(T0);
   assert.deepEqual(slot, { startMs: Date.parse('2026-12-27T06:00:00Z'), endMs: Date.parse('2026-12-27T06:20:00Z') }, 'маргааш 14:00');
   assert.equal(sampleSlot(Date.parse('2026-12-26T16:30:00Z')).startMs, Date.parse('2026-12-28T06:00:00Z'), 'Улаанбаатарт 27-ны 00:30 → маргааш = 28');
   const v = { ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices: e.saved.notices };
   const real = [
     inviteMail({ ...v, to: 'customer' }), inviteMail({ ...v, to: 'doctor' }), inviteMail({ ...v, to: 'customer', kind: 'moved', was: slot.startMs - 24 * HOUR }),
-    noticeMail({ ...v, kind: 'day', link: '', nowMs: slot.startMs - 24 * HOUR }),
+    noticeMail({ ...v, kind: 'day', link: '', nowMs: slot.startMs - 24 * HOUR }), signinMail({ link: DOCTOR_PAGE, open: false }),
   ];
   for (const [i, m] of r.json.mails.entries()) {
     assert.equal(m.subject, real[i].subject);
@@ -262,7 +275,7 @@ test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн у�
   assert.equal(e.ffs.calls.length + e.g.calls.length, 0);
   // Асуумж ажиллаж байгаа үед: урилгад «Асуумж бөглөх» товч, дээр нь дөрвөн богино захидал. Холбоос = түлхүүргүй жишээ хаяг
   const all = (await env({ forms: true }).post({ action: 'preview' })).json.mails;
-  assert.deepEqual(all.map((m) => m.key), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form']);
+  assert.deepEqual(all.map((m) => m.key), ['customer', 'doctor', 'moved', 'day', 'soon', 'photos', 'form', 'signin']);
   const has = (key, link) => all.find((m) => m.key === key).html.includes(`href="${link}"`);
   for (const key of ['customer', 'moved', 'day', 'soon', 'photos']) assert.ok(has(key, FORM_PAGE), key);
   assert.ok(has('form', DOCTOR_PAGE) && !has('form', FORM_PAGE));

@@ -12,7 +12,10 @@
  *   · state             — Vercel-ийн тохиргоо (boolean), илгээх хаяг, Google-д бүртгэх буцах хаяг, холболтын төлөв, сүүлийн
  *                         туршилтууд; `stopped` = нээлттэй атлаа сайт захиалга авахаа түр зогсоосон шалтгаан (settings.js blockers);
  *                         `google.fault` = зөвшөөрөл хэвээр ч Google token өгөхгүй байгаагийн код. Юу ч бичихгүй.
- *   · preview           — урилгын загвар: жинхэнэ захидлуудтай ИЖИЛ кодоор, жишээ нэр, цагтай, одоо хадгалсан мэдэгдлүүдтэй. Илгээхгүй.
+ *   · preview           — захидлын загвар: жинхэнэ захидлуудтай ИЖИЛ кодоор, жишээ нэр, цагтай, одоо хадгалсан мэдэгдлүүдтэй. Илгээхгүй.
+ *   · preview-send      — `{ key }`: тэр загварыг ЗӨВХӨН нэвтэрсэн админы өөрийнх нь хаяг руу, «ТУРШИЛТ» / «ЖИШЭЭ» тэмдэгтэй → `to`.
+ *   · signin-mail       — `{ id, email }`: эмчид хуудсандаа анх нэвтрэх захидал (signin-mail.js) → `at`. ЗӨВХӨН хадгалсан, хараахан
+ *                         баталгаажаагүй хаяг руу; `email` = админы харж байсан нь: энэ хооронд өөрчлөгдсөн бол `doctor_changed`.
  *   · google-start      — зөвшөөрлийн урсгалыг эхлүүлнэ: `{ url }` + хөтчид богино хугацааны cookie (google-oauth.js).
  *                         `meet: true` — «холбоостой хүн шууд орно» боломжид хэрэгтэй нэмэлт зөвшөөрлийг мөн хүснэ.
  *   · google-disconnect — Google талд зөвшөөрлийг цуцалж, хадгалсан token-ийг устгана.
@@ -28,8 +31,8 @@
  *                         «sending» мөр календарьт алга ч илгээснээс хойш CHECK_GRACE_MS өнгөрөөгүй бол дүгнэхгүй: `early: true`.
  *   · test-cancel       — ЗӨВХӨН энэ бүртгэлд байгаа туршилтын урилгыг цуцална (өөр календарийн тэмдэглэлд хүрэхгүй). Google-д
  *                         ийм тэмдэглэл алга (404) бол «цуцалсан» гэж ТЭМДЭГЛЭХГҮЙ — test-check-тэй ижил дүгнэлт (`test`, `early`).
- * Туршилтын илгээлт цагт MAX_TESTS_PER_HOUR-аас хэтрэхгүй: хулгайлсан admin token-оор эмнэлгийн хаягаас олон хүн рүү захидал
- * цацахаас сэргийлнэ. Бүртгэл = TESTS_DOC (зөвхөн серверийн баримт; ХҮЛЭЭН АВАГЧИЙН ХАЯГИЙГ ХАДГАЛАХГҮЙ —
+ * Туршилтын урилга, preview-send, signin-mail НИЙЛЭЭД цагт MAX_TESTS_PER_HOUR-аас хэтрэхгүй: хулгайлсан admin token-оор эмнэлгийн
+ * хаягаас олон хүн рүү захидал цацахаас сэргийлнэ. Бүртгэл = TESTS_DOC (зөвхөн серверийн баримт; ХҮЛЭЭН АВАГЧИЙН ХАЯГИЙГ ХАДГАЛАХГҮЙ —
  * тоо, цаг, тэмдэглэлийн id, Meet холбоос л). Илгээхээс ӨМНӨ бүртгэнэ (уншсан хувилбар хэвээр бол л).
  */
 import { AuthError, createTokenVerifier } from '../admin-auth.js';
@@ -43,6 +46,7 @@ import { previewHtml } from './mail-parts.js';
 import { cleanEmail } from './mailer.js';
 import { noticeMail } from './notice-mail.js';
 import { blockers, sweepHealth } from './settings.js';
+import { signinMail } from './signin-mail.js';
 import { CONSULT_MINUTES, inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from './tokens.js';
 import { VISIT_ACTIONS } from './visits-admin.js';
@@ -81,6 +85,8 @@ const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj)
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra },
 });
 const fail = (status, error, more = {}) => json({ ok: false, error, ...more }, status);
+/** Логт бичих код: сангийн алдааных, эсвэл 'error' */
+const storeCode = (e) => (e && e.name === 'FirestoreError' ? `firestore_${e.status || e.httpStatus}` : 'error');
 
 /** Туршилтын урилгын цаг: одоогоос ≥ 30 минутын дараах хагас цагийн зааг, CONSULT_MINUTES үргэлжилнэ */
 export function testSlot(nowMs) {
@@ -134,7 +140,8 @@ export function readTests(data, nowMs) {
  *   mailer: { send(m: object): Promise<any> },
  *   fs: { get(path: string): Promise<any>, commit(writes: object[]): Promise<any> },
  *   status: () => Record<string, boolean>, formsReady: () => boolean, sweepInfo: () => Promise<{ at?: number }>,
- *   settings: () => Promise<{ mode: string, notices: { refund: string, reschedule: string } }>,
+ *   settings: () => Promise<{ mode: string, notices: { refund: string, reschedule: string }, doctors: { id: string, email: string, ok: boolean }[] }>,
+ *   doctorMailed: (id: string, email: string) => Promise<void>,
  *   verifyIdToken?: (token: unknown) => Promise<{ email: string, uid: string }>, log?: (m: string) => void, origin?: string,
  *   now?: () => number, newId?: () => string, cookieName?: string,
  * }} deps
@@ -160,8 +167,7 @@ export function createConsultAdminHandler(deps) {
       return fail(502, 'google_error', { reason: e.reason, status: e.status });
     }
     if (e && e.name === 'FirestoreError') {
-      const kind = `firestore_${e.status || e.httpStatus}`;
-      log(`[consult] admin: хадгалалтын алдаа (${kind})`);
+      log(`[consult] admin: хадгалалтын алдаа (${storeCode(e)})`);
       return fail(502, 'store_error');
     }
     const name = String((e && e.name) || 'Error').replace(/[^\w]/g, '').slice(0, 40);
@@ -180,7 +186,7 @@ export function createConsultAdminHandler(deps) {
    * Илгээлтийг ӨМНӨ нь бүртгэнэ (цагийн хязгаар). Зэрэг хүсэлттэй зөрвөл НЭГ удаа дахин уншиж оролдоно. Бичилт хийгдсэн ч
    * хариу нь алдагдвал (хадгалалтын алдаа) нэг суудал зарцуулагдаж, «sending» мөр үлдэнэ — юу ч илгээгдээгүй; мөрийг
    * «Дахин шалгах» 2 минутын дараа «илгээгдээгүй» болгоно (аюулгүй тал, засахгүй).
-   * @param {object} event бүртгэх туршилтын урилга
+   * @param {object} [event] бүртгэх туршилтын урилга (энгийн захидалд алга: цаг нь л тоологдоно)
    * @returns {Promise<boolean>} false = цагийн хязгаар хүрсэн
    */
   async function reserve(event) {
@@ -188,7 +194,7 @@ export function createConsultAdminHandler(deps) {
       const t = await loadTests();
       if (t.sends.length >= MAX_TESTS_PER_HOUR) return false;
       try {
-        await saveTests(t.doc, [...t.sends, now()], [...t.events, event]);
+        await saveTests(t.doc, [...t.sends, now()], event ? [...t.events, event] : t.events);
         return true;
       } catch (e) {
         if (!(e && e.isPrecondition) || attempt >= 1) throw e;
@@ -266,29 +272,59 @@ export function createConsultAdminHandler(deps) {
       out.tests = { left: Math.max(0, MAX_TESTS_PER_HOUR - t.sends.length), recent: [...t.events].reverse() };
       if (settings.mode === 'on') out.stopped = blockers({ google: connection, forms: deps.formsReady(), ...health }, now());
     } catch (e) {
-      const kind = e && e.name === 'FirestoreError' ? `firestore_${e.status || e.httpStatus}` : 'error';
-      log(`[consult] admin: төлөв уншигдсангүй (${kind})`);
+      log(`[consult] admin: төлөв уншигдсангүй (${storeCode(e)})`);
       out.google = null;
       out.tests = null;
     }
     return json(out);
   }
 
-  async function preview() {
-    const { notices } = await deps.settings();
+  /** Захидал бүрийн загвар `[{ key, mail }]`, жинхэнэ кодоор. @param {boolean} [test] «ТУРШИЛТ» / «ЖИШЭЭ» тэмдэгтэй (шууданд жинхэнэ урилгатай андуурахгүй) */
+  function samples({ notices, mode }, test = false) {
     const slot = sampleSlot(now());
     const forms = deps.formsReady();
-    const shown = (key, m) => ({ key, subject: m.subject, html: previewHtml(m) });
-    const mail = (key, v) => shown(key, inviteMail({ ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices, form: forms ? FORM_PAGE : '', ...v }));
-    const note = (kind, v = {}) => shown(kind, noticeMail({ ...SAMPLE, ...slot, kind, meet: SAMPLE_MEET, link: forms ? FORM_PAGE : '', nowMs: slot.startMs - DAY_MS, ...v }));
+    const invite = (key, v) => ({ key, mail: inviteMail({ ...SAMPLE, ...slot, meet: SAMPLE_MEET, notices, form: forms ? FORM_PAGE : '', test, ...v }) });
+    const note = (key, v = {}) => ({ key, mail: noticeMail({ ...SAMPLE, ...slot, kind: key, meet: SAMPLE_MEET, link: forms ? FORM_PAGE : '', nowMs: slot.startMs - DAY_MS, test, ...v }) });
+    return [
+      invite('customer', { to: 'customer' }), invite('doctor', { to: 'doctor' }), invite('moved', { to: 'customer', kind: 'moved', was: slot.startMs - DAY_MS }), note('day'),
+      ...(forms ? [note('soon', { nowMs: slot.startMs - 3 * HOUR_MS }), note('photos'), note('form', { link: DOCTOR_PAGE, urgent: true })] : []),
+      { key: 'signin', mail: signinMail({ link: DOCTOR_PAGE, open: mode === 'on' }) },
+    ];
+  }
+
+  async function preview() {
+    const settings = await deps.settings();
     return json({
       ok: true,
-      calendar: { title: inviteTitle(), description: inviteDescription({ customerName: SAMPLE_CUSTOMER, doctorName: SAMPLE.doctorName, notices, ...slot }) },
-      mails: [
-        mail('customer', { to: 'customer' }), mail('doctor', { to: 'doctor' }), mail('moved', { to: 'customer', kind: 'moved', was: slot.startMs - DAY_MS }), note('day'),
-        ...(forms ? [note('soon', { nowMs: slot.startMs - 3 * HOUR_MS }), note('photos'), note('form', { link: DOCTOR_PAGE, urgent: true })] : []),
-      ],
+      calendar: { title: inviteTitle(), description: inviteDescription({ customerName: SAMPLE_CUSTOMER, doctorName: SAMPLE.doctorName, notices: settings.notices, ...sampleSlot(now()) }) },
+      mails: samples(settings).map(({ key, mail }) => ({ key, subject: mail.subject, html: previewHtml(mail) })),
     });
+  }
+
+  /** Нэг захидал, туршилтын урилгатай нэг хязгаарт. @returns {Promise<Response|null>} null = илгээсэн */
+  async function sendOne(mail, to) {
+    const stop = await sendGate();
+    if (stop) return stop;
+    if (!(await reserve())) return fail(429, 'too_many');
+    await mailer.send({ ...mail, to });
+    return null;
+  }
+
+  async function previewSend(body, admin) {
+    const sample = samples(await deps.settings(), true).find((x) => x.key === body.key);
+    if (!sample) return fail(400, 'bad_request');
+    return (await sendOne(sample.mail, admin.email)) ?? json({ ok: true, to: admin.email });
+  }
+
+  async function signinSend(body) {
+    const { doctors, mode } = await deps.settings();
+    const d = doctors.find((x) => x.id === body.id);
+    if (!d || !d.email || d.ok || d.email !== body.email) return fail(409, 'doctor_changed');
+    const stop = await sendOne(signinMail({ link: DOCTOR_PAGE, open: mode === 'on' }), d.email);
+    if (stop) return stop;
+    // Захидал аль хэдийн явсан: хэзээ илгээснийг тэмдэглэж чадаагүй нь алдаа биш
+    await deps.doctorMailed(d.id, d.email).catch((e) => log(`[consult] admin: захидлын тэмдэг бичигдсэнгүй (${storeCode(e)})`));
+    return json({ ok: true, at: now() });
   }
 
   async function googleStart(body, admin) {
@@ -421,6 +457,10 @@ export function createConsultAdminHandler(deps) {
           return await state();
         case 'preview':
           return await preview();
+        case 'preview-send':
+          return await previewSend(body, admin);
+        case 'signin-mail':
+          return await signinSend(body);
         case 'google-start':
           return await googleStart(body, admin);
         case 'google-disconnect': {

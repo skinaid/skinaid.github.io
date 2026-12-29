@@ -1,8 +1,8 @@
 /**
  * Admin «Онлайн үзлэг» → «Захиалгууд», «Тохиргоо» (admin-api.js хамгаалалт, нэвтрэлтийг шалгасны ДАРАА дуудна; HTTP-гүй:
  * `{ status, body }` буцаана). Үйлдлүүд:
- *   · settings-get   — тохиргоо, хувилбар (`stamp`), UB Beauty дахь эмч нар, туршилтын холбоос, автомат шалгагчийн сүүлийн ажиллагаа,
- *                      арилгаж чадаагүй үлдэгдлийн тоо (`stuck`).
+ *   · settings-get   — тохиргоо, хувилбар (`stamp`), UB Beauty дахь эмч нар (`mailedAt` = энэ хаяг руу нэвтрэх захидал илгээсэн цаг),
+ *                      туршилтын холбоос, автомат шалгагчийн сүүлийн ажиллагаа, арилгаж чадаагүй үлдэгдлийн тоо (`stuck`).
  *   · settings-save  — `{ settings, stamp }`: уншсан хувилбар хэвээр бол л хадгална, үгүй бол `conflict`. «Нээлттэй» болгоход холболт, эмчийн
  *                      хаягийг ТЭР ДОР НЬ шалгана: дутуу бол юу ч хадгалахгүй, `not_open` + `missing` (settings.js openingGaps).
  *   · alerts         — `{ count, stopped }` (цэсний тоо): шийдэх зүйлтэй үзлэг, бүртгэлгүй орсон захиалга. `stopped` = нээлттэй атлаа сайт захиалга
@@ -107,7 +107,7 @@ export function createVisitsAdmin(deps) {
   const found = (r) => (!r ? no('not_found') : r.error ? no(r.error) : null);
 
   async function settingsGet() {
-    const [{ settings, stamp }, sweep, list, stuck] = await Promise.all([
+    const [{ settings, mailed, stamp }, sweep, list, stuck] = await Promise.all([
       store.settingsDoc(), store.sweepInfo(), ub.configured() ? ub.doctors(CONSULT_SERVICE_ID) : { error: 'key' }, store.stuck(STUCK_MS, STUCK_LIMIT),
     ]);
     // UB Beauty-ийн жагсаалт + хаяг хадгалсан боловч жагсаалтад байхгүй болсон эмч (`gone`) — хаяг нь чимээгүй алга болохгүй
@@ -115,7 +115,7 @@ export function createVisitsAdmin(deps) {
     const doctors = [
       ...live.map((d) => ({ ...d, ...savedDoctor(settings, d.id), gone: false })),
       ...settings.doctors.filter((d) => !live.some((x) => x.id === d.id)).map((d) => ({ ...d, gone: !list.error })),
-    ];
+    ].map((d) => ({ ...d, mailedAt: mailed.find((m) => m.id === d.id && m.to === account(d.email))?.at ?? 0 }));
     return ok({
       settings: { mode: settings.mode, minNoticeH: settings.minNoticeH, openMeet: settings.openMeet, alertEmail: settings.alertEmail, notices: settings.notices, updatedAt: settings.updatedAt, by: settings.by },
       stamp, doctors, doctorsError: list.error || '', testLink: tokenKey ? `${TEST_LINK}${testKey(tokenKey)}` : '',
