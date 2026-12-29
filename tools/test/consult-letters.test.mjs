@@ -6,7 +6,9 @@
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimLetter, flagsOf, inviteState, LEASE_MS, LETTERS, letterState, letterView, planLetter, readConsult, resendPlan, wantedLetter, willRepeat } from '../../api/_lib/consult/flow.js';
+import {
+  canRemove, claimLetter, decide, flagsOf, inviteState, LEASE_MS, LETTERS, letterState, letterView, planLetter, publicView, readConsult, resendPlan, URGENT, wantedLetter, willRepeat,
+} from '../../api/_lib/consult/flow.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0 } from './_consult-env.mjs';
 import { SCOPES } from './_fake-google.mjs';
@@ -380,10 +382,82 @@ test('цуцлах ажил дундуураа тасраад, ЯГ хуучин
   const settings = await e.store.settings(true);
   for (const who of Object.keys(LETTERS)) assert.equal(letterView(c, settings, who, e.clock.t).state, 'waiting', who);
   assert.equal(inviteState(c, settings, e.clock.t), 'sending');
+  assert.deepEqual(await named(e), ['customer', 'doctor'], 'шинэ холбоостой урилга хоёуланд нь очно');
   await e.pass(20 * MIN);
   const now = (await e.status(ID, token)).visit.invite;
   assert.deepEqual([now.state, now.meet === meet, letters(e, 2), await flags(e)], ['sent', false, [[GUEST.email, 'Шинэчилсэн урилга'], [DOC1_MAIL, 'Шинэчилсэн урилга']], []]);
   assert.ok(last(e)['text/plain'].includes(now.meet) && !last(e)['text/plain'].includes(meet));
+});
+
+test('өмнөх эмчид «шилжлээ» гэж хэлж чадахгүй байгаа: админд улаан, цуцлагдвал «мэдэгдээгүй», тэр болтол устгаж болохгүй; буцаж ирвэл, цаг нь өнгөрвөл хэлэх зүйлгүй', async () => {
+  const read = async (e) => [readConsult(ID, e.doc(ID)), await e.store.settings(true)];
+  const removable = async (e) => canRemove((await read(e))[0], e.clock.t);
+  const former = async (e) => letterView(...await read(e), 'former', e.clock.t).state;
+  const mine = (e, to = DOC1_MAIL) => letters(e, 2).filter((m) => m[0] === to);
+  /** Эмч солигдсон, өмнөх эмчийн (`also` өгвөл шинэ эмчийнх ч) захидлыг Google татгалзсан хэвээр */
+  const stuck = async (also = []) => {
+    const e = await consultEnv();
+    await booked(e);
+    for (const to of [DOC1_MAIL, ...also]) for (let i = 0; i < 99; i += 1) failMail(e, refused, to);
+    e.fub.set(ID, { doctor: DOC2 });
+    await e.pass(30 * MIN);
+    return e;
+  };
+  const open = (e) => { e.g.failNext.length = 0; return e.pass(HOUR, 15 * MIN); };
+
+  const a = await stuck();
+  assert.deepEqual([await flags(a), await former(a), mine(a)], [['letter_failed'], 'failed', []]);
+  a.fub.set(ID, { status: 'cancelled' });
+  await a.pass(30 * MIN);
+  assert.deepEqual([await flags(a), await removable(a), mine(a, DOC2_MAIL).at(-1)], [['paid_cancelled', 'cancel_failed'], false, [DOC2_MAIL, OFF]]);
+  await open(a);
+  assert.deepEqual([mine(a), await flags(a), await removable(a)], [[[DOC1_MAIL, OFF]], ['paid_cancelled'], true], 'нэг л удаа, эцсийн байдлаар нь');
+
+  // Шинэ эмч нь ч урилгаа аваагүй байхад үзлэг нь буцаж ирсэн: хэн ч юу ч андуураагүй
+  const b = await stuck([DOC2_MAIL]);
+  b.fub.set(ID, { doctor: DOC1 });
+  await b.pass(30 * MIN);
+  await open(b);
+  assert.deepEqual([mine(b), mine(b, DOC2_MAIL), await flags(b), await former(b), b.doc(ID).letterFormer.sig], [[], [], [], 'none', '']);
+  b.fub.set(ID, { status: 'cancelled' });
+  await b.pass(30 * MIN);
+  assert.deepEqual([mine(b), await removable(b)], [[[DOC1_MAIL, OFF]], true]);
+
+  // Хэлж амжаагүй байтал тэр цаг нь өнгөрсөн: «илгээсэн» ч, «яваагүй» ч гэж харуулахгүй
+  const c = await stuck();
+  c.clock.t = c.doc(ID).endMs + MIN;
+  assert.deepEqual([await former(c), await flags(c), await removable(c)], ['none', [], true]);
+
+  // UB Beauty захиалгыг түр олохгүй байна: хэн хийх нь тодорхойгүй тул түүнд юу ч бичихгүй
+  const d = await stuck();
+  const row = d.fub.rows.get(ID);
+  d.fub.rows.delete(ID);
+  await d.pass(15 * MIN);
+  await open(d);
+  assert.deepEqual([mine(d), await flags(d)], [[], ['missing']]);
+  d.fub.rows.set(ID, row);
+  await d.pass(HOUR, 15 * MIN);
+  assert.deepEqual([mine(d), await flags(d)], [[[DOC1_MAIL, PASSED]], []]);
+});
+
+test('эмч хоёр удаа солигдсон: юу ч мэдээгүй үлдсэн эхний эмч нь «цуцлагдсан»-ыг нь мэдсэн байж болох хоёр дахиасаа түрүүлнэ', async () => {
+  const e = await consultEnv();
+  await booked(e);
+  for (let i = 0; i < 99; i += 1) failMail(e, refused, DOC1_MAIL);
+  e.fub.set(ID, { doctor: DOC2 });
+  await e.pass(15 * MIN);
+  failMail(e, lost(), DOC2_MAIL);
+  e.fub.set(ID, { status: 'cancelled' });
+  e.clock.t += 15 * MIN;
+  await e.runner.advance(ID, { force: true });
+  assert.deepEqual([e.doc(ID).letterDoctor.state, e.doc(ID).letterDoctor.gone, e.doc(ID).letterFormer.doc], ['unsure', true, DOC1.id]);
+  e.fub.set(ID, { status: 'confirmed', doctor: { id: 'c1f7b6a0-0000-4000-8000-000000000003', name: 'Зохиомол эмч Гурав' } });
+  e.clock.t += 10_000;
+  await e.runner.advance(ID, { force: true });
+  assert.equal(e.doc(ID).letterFormer.doc, DOC1.id);
+  e.g.failNext.length = 0;
+  await e.pass(HOUR, 15 * MIN);
+  assert.deepEqual([letters(e, 2).filter((m) => m[0] === DOC1_MAIL), await flags(e)], [[[DOC1_MAIL, PASSED]], ['doctor_email']]);
 });
 
 test('захидал илгээж БАЙХ агшинд эмч солигдсон: үр дүн нь хүнээ дагаж өмнөх эмчийн талбарт бичигдэнэ — тэр эмч урилгаа, дараа нь «шилжлээ» гэдгийг авна', async () => {
@@ -533,6 +607,61 @@ test('очсон захидлыг админ дахин илгээхэд Google 
   }
   await e.pass(5 * HOUR, 15 * MIN);
   assert.deepEqual([letters(e), e.g.failNext.length, await flags(e)], [FIRST, 0, []]);
+});
+
+test('очсон урилгыг админ дахин илгээж БАЙХ агшин: сайт «илгээлээ» хэвээр; өмнөх оролдлогууд нь татгалзагдсан ч админд улаан тэмдэг анивчихгүй', async () => {
+  const e = await consultEnv();
+  await booked(e);
+  const during = [];
+  e.hooks.beforeGoogle = async (u) => {
+    if (isMail(u)) during.push([await flags(e), publicView(readConsult(ID, e.doc(ID)), await e.store.settings(true), e.clock.t).invite.state, e.doc(ID).letterCustomer.state]);
+  };
+  for (let i = 0; i < 4; i += 1) {
+    failMail(e, refused, GUEST.email);
+    e.clock.t += HOUR;
+    await assert.rejects(() => e.runner.resend(ID, { to: ['customer'] }));
+  }
+  assert.deepEqual(during, Array.from({ length: 4 }, () => [[], 'sent', 'sending']));
+});
+
+test('тэмдэглэл нь бичигдэхгүй байна: урилга авсан хүнд «шинэчлэгдээгүй», зассан хаягт нь юу ч очоогүй бол «урилга очоогүй»; баталгаажаад огт хөдлөөгүй бол 20 минутаас', async () => {
+  const moved = await consultEnv();
+  await booked(moved);
+  const { startMs, endMs } = moved.doc(ID);
+  moved.g.revokeAll(SENDER);
+  moved.fub.set(ID, { startMs: startMs + DAY, endMs: endMs + DAY });
+  await moved.pass(30 * MIN);
+  assert.deepEqual(await flags(moved), ['update_failed']);
+
+  const e = await consultEnv();
+  await booked(e);
+  const c = readConsult(ID, e.doc(ID));
+  e.g.revokeAll(SENDER);
+  await e.runner.fixEmail(ID, NEW_MAIL, { admin: true });
+  await e.pass(30 * MIN);
+  assert.deepEqual(await flags(e), ['invite_failed'], 'хуучин хаягт очсон нь шинэ хаягийн хүнд хамаагүй');
+  e.clock.t = endMs + MIN;
+  assert.deepEqual(await flags(e), ['never_invited'], 'төлсөн хүн урилга аваагүй байхад цаг нь өнгөрсөн');
+
+  // Шалгагч зогссон, эсвэл алгассан: Google руу нэг ч удаа хандаагүй
+  const empty = readConsult(ID, {});
+  const idle = { ...c, inv: empty.inv, letterCustomer: empty.letterCustomer, letterDoctor: empty.letterDoctor };
+  const S = await e.store.settings(true);
+  assert.deepEqual([20 * MIN, 20 * MIN + 1].map((ms) => flagsOf(idle, S, idle.bookedAt + ms)), [[], ['invite_failed']]);
+});
+
+test('цаг / эмч өөрчлөгдөхөд ажилтны «Шийдсэн», «мэдэгдсэн» тэмдэглэгээ урилга, захидалтай холбоотой бүхэнд шинээр эхэлнэ; бусад нь хэвээр', async () => {
+  const e = await consultEnv();
+  await booked(e);
+  const c = { ...readConsult(ID, e.doc(ID)), ack: [...URGENT], told: [...URGENT] };
+  const ub = { found: true, status: 'confirmed', pay: 'paid', startMs: c.startMs, endMs: c.endMs, doctorId: c.doctorId, doctorName: c.doctorName };
+  const kept = ['refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'never_invited', 'no_meet', 'on_hold', 'urgent'];
+  const same = decide(c, ub, e.clock.t);
+  assert.deepEqual([same.ack, same.told], [[...URGENT], [...URGENT]]);
+  for (const over of [{ startMs: c.startMs + DAY, endMs: c.endMs + DAY }, { doctorId: DOC2.id, doctorName: DOC2.name }]) {
+    const next = decide(c, { ...ub, ...over }, e.clock.t);
+    assert.deepEqual([next.ack, next.told], [kept, kept], JSON.stringify(over));
+  }
 });
 
 test('очсон захидлыг админ дахин илгээж байх зуур функц унтарсан: өмнөх нь очсон хэвээр тул өөрөө ДАХИН илгээхгүй, тэмдэггүй', async () => {

@@ -298,9 +298,13 @@ test('бичээд хадгалаагүй и-мэйлийг чимээгүй х�
   await p.act('email');
   p.type('#cs-visit-email', 'shine@example.org');
   await p.submit('.cs-edit');
+  assert.deepEqual([p.dialog(), [...p.$('#dlgBody').children].map((x) => p.text(x))], ['И-мэйл хаягийг солих уу?', [
+    'Урилга shine@example.org хаяг руу очно.', `Хуучин хаяг (${GUEST.email}) дахь урилга хүчингүй болно, тийшээ мэдэгдэл очихгүй.`,
+  ]]);
+  const sent = e.g.mails.length;
   await p.answer('ok');
   assert.deepEqual(p.note(), ['И-мэйлийг солилоо. Урилгыг shine@example.org хаяг руу илгээлээ.', 'ok']);
-  assert.deepEqual([p.fact('И-мэйл'), p.focus()], ['shine@example.org', 'email']);
+  assert.deepEqual([p.fact('И-мэйл'), p.focus(), e.g.mails.slice(sent).map((m) => m.to)], ['shine@example.org', 'email', ['shine@example.org']]);
 });
 
 test('гарахад нээлттэй цонх хаагдаж, үйлчлүүлэгчийн нэр, хаяг, утас хуудсанд үлдэхгүй; дараа нь юу ч илгээгдэхгүй; дахин нэвтрэхэд хэвийн', async (t) => {
@@ -971,6 +975,22 @@ test('Google Meet холбоос хараахан үүсээгүй: урилга
   await e.pass(5 * MIN);
   await p.act('check');
   assert.deepEqual([p.letters(), e.g.mails.length], [['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн'], 2]);
+});
+
+test('«Туршилтын урилга»: хаяг бүрд нэг захидал; цуцлахад хэнд ч юу ч очихгүй, тэгж ч хэлнэ', async (t) => {
+  const e = await world();
+  const p = await admin(t, e);
+  const before = e.g.mails.length;
+  p.type('#cs-mail1', 'neg@example.com');
+  p.type('#cs-mail2', 'khoyor@example.org');
+  await p.submit('#csInviteForm');
+  assert.equal(p.text('#csInviteStatus'), 'Туршилтын урилга илгээгдлээ. Шуудангаа (Spam хавтсыг ч) шалгана уу.');
+  assert.deepEqual(e.g.mails.slice(before).map((m) => m.to).sort(), ['khoyor@example.org', 'neg@example.com']);
+  const live = e.live().length;
+  await p.click('#csTests [data-cancel]');
+  assert.deepEqual([p.dialog(), p.text('#dlgBody')], ['Туршилтын урилгыг цуцлах уу?', 'Google Calendar дахь тэмдэглэл устана. Урилга авсан хаягууд руу захидал очихгүй.']);
+  await p.answer('ok');
+  assert.deepEqual([e.live().length, e.g.mails.length], [live - 1, before + 2]);
 });
 
 test('«Туршилтын асуумж»: зургийн сангүй бол товч нь идэвхгүй, шалтгаантай; үүсгэхэд холбоос гарч, жагсаалтад орно; захиалга, урилгын мөр, товчгүй; захидал явахгүй; устгахад холбоос нь ч арилна', async (t) => {

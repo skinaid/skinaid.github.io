@@ -656,9 +656,8 @@ export function resendPlan(c, settings, nowMs) {
   const want = wantedInvite({ ...c, missing: false, allow: true }, settings, nowMs);
   const guests = Object.keys(LETTERS).slice(0, want ? want.guests.length : 1);
   if (!want || !c.inv.meet) return { who: guests, again: false };
-  // Тэмдэглэл нь хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн)
-  const then = { ...c, missing: false, inv: { ...c.inv, state: 'sent', sig: want.sig } };
-  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView(then, settings, who, nowMs).state));
+  // Тэмдэглэл нь хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн): letterView хүн бүрээр тулгана
+  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView({ ...c, missing: false }, settings, who, nowMs).state));
   return missing.length ? { who: missing, again: false } : { who: ['customer'], again: true };
 }
 

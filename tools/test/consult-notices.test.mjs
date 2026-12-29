@@ -342,6 +342,38 @@ function read(m) {
   return { d, body: flat(d.body.textContent), links: [...d.querySelectorAll('a')].map((a) => a.getAttribute('href')) };
 }
 
+test('цуцлагдсан, өөр эмчид шилжсэн захидал: бичвэр нь ЯГ энэ; цаг нь дарж зурсан, дуусах цаг, Meet холбоос, асуумжгүй; эмчид очихдоо төлбөр, утасны дугааргүй', () => {
+  const foot = ['', 'SkinAid арьсны эмнэлэг · www.skinaid.mn', 'Энэ захидал зөвхөн танд зориулагдсан.'];
+  const off = 'Цуцлагдсан цаг: 1-р сарын 12, Мягмар гараг, 14:00 (Улаанбаатарын цагаар)';
+  const OFF = 'Онлайн үзлэг цуцлагдлаа';
+  const PASSED = 'Үзлэг өөр эмчид шилжлээ';
+  for (const [over, title, text, tel] of [
+    [{ kind: 'cancelled', to: 'customer' }, OFF, [
+      'Сайн байна уу, Сараа?', 'Энэ цагийн онлайн үзлэг тань цуцлагдсан. Өмнө илгээсэн урилга хүчингүй болсон.', '', off, 'Эмч Б.Зохиомол', '',
+      'Шинэ цаг, төлбөр', 'Шинэ цаг товлох, төлбөрийн талаар асуух бол доорх дугаарт залгаарай.', '7600-0505',
+    ], ['tel:+97676000505']],
+    [{ kind: 'cancelled', to: 'doctor' }, OFF, ['Сайн байна уу, Б.Зохиомол эмч ээ?', 'Энэ цагийн онлайн үзлэг цуцлагдсан. Та орох шаардлагагүй.', '', off], []],
+    // Өмнөх эмчийн нэр хадгалагдаагүй: нэргүй мэндчилнэ
+    [{ kind: 'passed', to: 'doctor', doctorName: '' }, PASSED, [
+      'Сайн байна уу?', 'Энэ цагийн онлайн үзлэгийг өөр эмч хийхээр болсон. Та орох шаардлагагүй.', '',
+      'Өмнө товлосон цаг: 1-р сарын 12, Мягмар гараг, 14:00 (Улаанбаатарын цагаар)',
+    ], []],
+  ]) {
+    const name = `${over.kind}, ${over.to}`;
+    const m = noticeMail({ ...V, endMs: 0, ...over });
+    assert.deepEqual([m.subject, m.text.split('\n')], [`${title}: 1-р сарын 12, 14:00`, [title, '', ...text, ...foot]], name);
+    const { d, body, links } = read(m);
+    assert.deepEqual(links, [...tel, 'https://www.skinaid.mn/'], name);
+    // Утасны холбоос шинэ цонх нээхгүй (Safari-д хоосон таб үлддэг); сайтынх нээнэ
+    assert.deepEqual([...d.querySelectorAll('a')].map((a) => a.getAttribute('target')), [...tel.map(() => null), '_blank'], name);
+    const cut = d.querySelector('.time s');
+    assert.deepEqual([cut?.textContent.trim(), /line-through/.test(cut?.getAttribute('style'))], ['14:00', true], name);
+    for (const t of [title, ...text.filter((x) => x && !x.includes(': ') && x !== '7600-0505')]) assert.ok(body.includes(t), `${name}: ${t}`);
+    assert.ok(!/14:20|минут|NaN|undefined|Холбоосыг бусдад/.test(body + m.text) && !(m.html + m.text).includes('meet.google.com') && !(m.html + m.text).includes('asuumj'), name);
+    if (over.to === 'doctor') assert.ok(!/төлбөр|7600|Сараа/iu.test(body + m.text), name);
+  }
+});
+
 test('бичвэр: хувилбар бүрийн гарчиг, товч; HTML ба энгийн текст ижил мэдээлэлтэй; нэрээр HTML, мөр тарихгүй; гадны эх сурвалж алга', () => {
   const kinds = {
     form: [{ kind: 'form', link: `${DOCTOR_PAGE}#${ID}` }, 'Асуумж ирлээ: 1-р сарын 12, 14:00', ['Сайн байна уу, Б.Зохиомол эмч ээ?', 'Хариулт, зургийг нээх'], [`${DOCTOR_PAGE}#${ID}`]],
