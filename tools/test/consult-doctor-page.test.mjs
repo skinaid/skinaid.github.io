@@ -282,6 +282,14 @@ test('үзлэг: хэн орох, анхаарах хариулт, бүх ха�
   const meet = p.$('#olActs a');
   assert.deepEqual([meet.href, meet.target, meet.rel, meet.textContent], [e.doc(ID).inv.meet, '_blank', 'noopener noreferrer', 'Google Meet нээх']);
   assert.deepEqual([p.text('#olMarksH'), p.$('#olMarks').classList.contains('box--red')], ['Яаралтай шинж тэмдэглэсэн', true]);
+  assert.ok(p.on('#olCall'));
+  assert.match(p.text('#olCall'), /үзлэгийн цагийг хүлээлгүй үйлчлүүлэгч рүү залгаарай\. Дугаар нь ресепшнд бий: 7600-0505$/);
+  assert.equal(p.text('#olTags'), 'Яаралтай шинжХүүхэдАсуумж ирсэн · 3 зураг');
+  assert.equal(p.on('#olNote'), false);
+  // PDF-ийн нэр: үзлэгт орсон хүн
+  p.click('#olPrint');
+  await p.until(() => p.printed);
+  assert.equal(p.printed, 'Онлайн үзлэг Бат Сараа 2027-01-12');
   assert.deepEqual(p.$$('#olMarkList strong').map((n) => n.textContent), ['Уруул, нүүр, хэл, хоолой хавагнах эсвэл амьсгалахад хэцүү', 'Тийм', 'Пенициллин']);
   // Хариулт: анхны асуултын бичвэрээр; олон сонголт тус тусдаа мөр; зөвшөөрөл хамгийн сүүлд
   const answer = (q) => { const dt = p.$$('.qa dt').find((n) => n.textContent === q); return dt && [...(dt.nextSibling.querySelector('ul')?.children ?? [dt.nextSibling])].map((n) => n.textContent); };
@@ -303,7 +311,7 @@ test('үзлэг: хэн орох, анхаарах хариулт, бүх ха�
   // Энгийн асуумж: улаангүй; яаралтай шинжгүй
   p.click(`a.card[href="#${ID2}"]`);
   await p.opened();
-  assert.deepEqual([p.text('#olPatient'), p.on('#olMarks')], ['34 настай, эрэгтэй', false]);
+  assert.deepEqual([p.text('#olPatient'), p.on('#olMarks'), p.on('#olCall'), p.text('#olTags')], ['34 настай, эрэгтэй', false, false, 'Асуумж ирсэн · 3 зураг']);
   // Админ: нээсэн хүмүүс, шинээсээ
   e.clock.t += MIN;
   const a = await page(t, e, { as: ADMIN, hash: `#${ID}` });
@@ -345,6 +353,27 @@ test('асуумж ирээгүй, зураггүй, цуцлагдсан үзл
   assert.deepEqual([p.text('#olNote'), p.on('#olActs a')], ['Энэ үзлэг цуцлагдсан.', false]);
   p.w.location.hash = '#junk';
   await p.listed();
+});
+
+test('яаралтай шинжтэй үзлэгийг хийсэн бол «залгаарай» гэхгүй; өөр насанд хүрсэн хүн орох бол тэмдэгтэй; и-мэйл засагдахаас өмнөх холбоосоор ирсэн асуумжид сануулга', async (t) => {
+  const e = await env([ID, { answers: { ...URGENT, who: 'other', whoName: 'Дорж Сараа' } }], [ID2, { answers: ANSWERS, booking: { startMs: T0 + 3 * DAY, endMs: T0 + 3 * DAY + 20 * MIN } }]);
+  await e.runner.fixEmail(ID2, 'zassan@example.org', { admin: true });
+  const p = await page(t, e);
+  await p.listed();
+  assert.deepEqual(p.$$('#olAhead a.card .tags').map((n) => n.textContent), ['Яаралтай шинжӨөр хүн орноАсуумж ирсэн · 3 зураг', 'Асуумж ирсэн · 3 зураг']);
+  p.click(`a.card[href="#${ID2}"]`);
+  await p.opened();
+  assert.ok(p.on('#olNote'));
+  assert.match(p.text('#olNote'), /и-мэйл хаяг засагдахаас өмнөх холбоосоор ирсэн: өөр хүн бөглөсөн байж болзошгүй/);
+  p.click('#olBack');
+  await p.listed();
+  e.clock.t = T0 + 2 * DAY;
+  p.click(`a.card[href="#${ID}"]`);
+  await p.opened();
+  assert.deepEqual([p.on('#olCall'), p.on('#olNote')], [true, false]);
+  p.click('#olDone');
+  await p.until(() => p.text('#olStatus') === 'Үзлэг хийсэн гэж тэмдэглэлээ.');
+  assert.deepEqual([p.on('#olMarks'), p.on('#olCall')], [true, false]);
 });
 
 test('нээлттэй байх хооронд хариулт нь устсан, захиалга нь цуцлагдсан: дэлгэц, санах ойд үлдэхгүй; хийсэн үзлэгийнх үлдэж, шалтгаан нь бичигдэнэ', async (t) => {
@@ -482,12 +511,17 @@ test('зураг дахин хүсэх: захидал нь явсан эсэх�
   const submit = () => p.$('#olAskForm').dispatchEvent(new p.w.Event('submit', { bubbles: true, cancelable: true }));
   e.clock.t += MIN;
   const toGuest = (url, init) => url.includes('gmail') && Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8').includes('To: <bold@example.com>');
-  e.g.failNext.push({ match: toGuest, throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  for (let i = 0; i < 2; i += 1) e.g.failNext.push({ match: toGuest, throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
   p.click('#olAskOpen');
   assert.match(p.text('#olAsk'), /Үйлчлүүлэгчид захидал очно\. Тайлбар нь захидалд биш, асуумжийн хуудсанд нь харагдана\. Нууц эрхтэн орчмын зургийг онлайнаар хүсэхгүй\./);
   submit();
   await p.until(() => p.on('#olAsked'));
   assert.equal(p.text('#olStatus'), 'Хүсэлтийг хадгаллаа. Захидлынх нь байдлыг зургийн дээр харна уу.');
+  assert.match(p.text('#olAsked'), /Үйлчлүүлэгч хараахан илгээгээгүй\. Захидал нь явж байна\.$/);
+  assert.equal(p.on('#olAskOpen'), false, 'хариу ирээгүй захидлыг шалгагч ганц удаа өөрөө давтана');
+  await e.pass(10 * MIN);
+  p.click('#olReload');
+  await p.until(() => /тодорхойгүй/.test(p.text('#olAsked')));
   assert.match(p.text('#olAsked'), /Үйлчлүүлэгч хараахан илгээгээгүй\. Захидал нь очсон эсэх тодорхойгүй: дахин хүсэж болно\.$/);
   assert.equal(p.on('#olAskOpen'), true);
   // Google татгалзсан: захидал нь дараагийн шалгалтаар явна

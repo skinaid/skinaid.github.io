@@ -4,6 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FORM_VERSION } from '../../assets/js/consult-form-schema.js';
+import { KEEP_CLOSED_MS } from '../../api/_lib/consult/flow.js';
+import { STATUS_FRESH_MS } from '../../api/_lib/consult/public-api.js';
 import { MAX_SAMPLES } from '../../api/_lib/consult/visits-admin.js';
 import { FORM_PAGE, readFormToken } from '../../api/_lib/consult/tokens.js';
 import { ANSWERS, bid, consultEnv, DAY, DOC1_MAIL, GUEST, HOUR, MIN, photoOf, SENDER, T0, TOKEN_KEY } from './_consult-env.mjs';
@@ -40,6 +42,7 @@ test('баталгаажсан дэлгэц: төлөгдмөгц хувийн �
   assert.equal((await e.ask('open', ID, {}, { token: rest.slice(ID.length + 1) })).json.form.state, 'open');
   assert.deepEqual((await e.post({ action: 'status', id: ID, token: 'x' })).json, { ok: false, error: 'bad_token' });
   await fill(e);
+  e.clock.t += STATUS_FRESH_MS;
   r = (await e.status(ID, token)).visit;
   assert.deepEqual([r.form, r.formUrl], ['sent', '']);
   const off = await booked({ photos: false });
@@ -170,6 +173,7 @@ test('зургийн сан унасан: хариулт, жагсаалт тэ�
   await e.pass(3 * DAY, HOUR);
   e.photos.state.fail = new Error('visits/нууц');
   assert.deepEqual((await act(e, 'visit-erase', { id: ID, how: 'all' })).body, { ok: true, how: 'all', left: ['photos'] });
+  assert.deepEqual([...await e.store.known([ID, bid(9)])], [ID], 'устгасан үзлэгийг «бүртгэлгүй» гэж дахин гаргахгүй');
   bare(e);
   await e.pass(3 * HOUR, 5 * MIN);
   assert.deepEqual([e.photos.files.size, (await act(e, 'settings-get')).body.stuck], [2, 1]);
@@ -365,6 +369,29 @@ test('устгахын яг өмнө үзлэг өөрчлөгдсөн (цаг �
   assert.deepEqual(whole(c), kept);
 });
 
+test('ресепшн огноог андуурч өнгөрсөн жил рүү зөөсөн: бүртгэл, хариулт, зураг тэр дороо УСТАХГҮЙ; засмагц хэвэндээ орно, засаагүй бол 90 хоногийн дараа устна', async () => {
+  const e = await booked();
+  await fill(e);
+  const { startMs, endMs } = e.fub.rows.get(ID);
+  const there = () => [e.doc(ID).state, e.doc(ID).form.state, e.formDoc(ID).photos.length, e.photos.of(ID).length];
+  const wrong = { startMs: startMs - 370 * DAY, endMs: endMs - 370 * DAY };
+  e.fub.set(ID, wrong);
+  await e.pass(HOUR);
+  assert.deepEqual([there(), e.live().length], [['booked', 'sent', 2, 2], 0], 'зочдын календарьт байсан цаг нь цуцлагдана');
+  e.fub.set(ID, { startMs, endMs });
+  await e.pass(HOUR);
+  assert.deepEqual([there(), e.live().map((x) => Date.parse(x.start.dateTime))], [['booked', 'sent', 2, 2], [startMs]]);
+  e.fub.set(ID, wrong);
+  await e.pass(HOUR);
+  const { movedAt } = e.doc(ID);
+  e.clock.t = movedAt + KEEP_CLOSED_MS - MIN;
+  await e.sweep();
+  assert.deepEqual(there(), ['booked', 'sent', 2, 2]);
+  e.clock.t += 2 * MIN;
+  await e.sweep();
+  assert.deepEqual(await vanished(e), [null, null, 0, 0]);
+});
+
 test('төлөөгүй бүртгэлийг устгахад гурван баримт нь хамт алга болно', async () => {
   const e = await consultEnv({ photos: true });
   await e.register(ID);
@@ -380,7 +407,7 @@ test('жагсаалт, дэлгэрэнгүй: асуумжийн байдал 
   await fill(e);
   await e.pass(5 * MIN);
   const list = (await act(e, 'visits', { when: 'ahead' })).body.visits;
-  assert.deepEqual([list[0].forms, list[0].form, list[0].doneAt, list[0].sample], [true, { at: e.doc(ID).form.at, photos: 2, urgent: false, asked: false }, 0, false]);
+  assert.deepEqual([list[0].forms, list[0].form, list[0].doneAt, list[0].sample], [true, { at: e.doc(ID).form.at, photos: 2, urgent: false, asked: false, oldLink: false }, 0, false]);
   const { visit } = (await act(e, 'visit', { id: ID })).body;
   assert.deepEqual([visit.notes.form.state, visit.notes.photos.state, visit.notes.day.state, visit.notes.soon.state], ['sent', 'none', 'none', 'none']);
   for (const s of ['тууралт', e.photos.of(ID)[0], e.formDoc(ID).photos[0].id, 'answers', 'rows']) assert.ok(!JSON.stringify(visit).includes(s), s);

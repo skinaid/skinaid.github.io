@@ -50,6 +50,9 @@ export function readForm(v) {
     state: d.state === 'draft' || d.state === 'sent' ? d.state : '',   // '' = эхлээгүй · draft = зураг орсон, илгээгээгүй · sent = илгээсэн
     at: num(d.at),              // асуумжийг илгээсэн
     urgent: d.urgent === true,
+    via: num(d.via),            // ямар хувилбарын холбоосоор илгээсэн: `ver`-ээс бага бол и-мэйлийг нь засахаас ӨМНӨХ хаягт очсон холбоосоор
+    other: d.other === true,    // үзлэгт цаг захиалсан хүн өөрөө биш,
+    child: d.child === true,    //   18 нас хүрээгүй хүн орно
     photos: num(d.photos),      // илгээсэн зургийн тоо
     round: num(d.round),        // сүүлчийн илгээлтийн дугаар
     roundAt: num(d.roundAt),    //   ба цаг

@@ -539,6 +539,7 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
   font: inherit; font-size: 15px; padding: 13px 16px; border-radius: 14px; border: 1.5px solid var(--purple-400); background: #fff; color: var(--ink);
   transition: border-color .2s, box-shadow .2s; width: 100%;
 }
+@media (pointer: coarse) { .field input, .field select, .field textarea { font-size: 16px; } }   /* 16-аас бага бол iPhone талбарт хүрэхэд хуудсыг томруулна */
 .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--purple); box-shadow: 0 0 0 4px rgba(101, 65, 134, .12); }
 .field textarea { min-height: 110px; resize: vertical; }
 .form__foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 6px; }
@@ -895,6 +896,8 @@ article.post:not(.post--link):hover .post__media img { transform: none; }
 .form__alert { margin: 12px 0 4px; }
 .form__retry { display: inline; padding: 0; color: var(--purple); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .ub.is-sent .ub__body { display: none; }
+.ub.is-sent .form__ok { animation-name: ubShow; }   /* байрлал нь хөдлөхгүй: booking.js reveal гүйлгэх газраа буруу тооцохгүй */
+@keyframes ubShow { from { opacity: 0; } }
 .ub__receipt { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 14px 0; padding: 14px 16px; border-radius: 14px; background: #fff; border: 1px solid var(--purple-200); font-size: 14.5px; }
 .ub__receipt dt { color: var(--muted); font-weight: 600; }
 .ub__receipt dd { margin: 0; font-weight: 700; color: var(--purple-900); }
@@ -926,6 +929,7 @@ body:has(.ub__pay) :is(.mobile-bar, .totop) { display: none; }
 .ub__terms { display: grid; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--gold-100); border: 1px solid var(--gold); color: var(--purple-950); font-size: 14.5px; line-height: 1.5; }
 .ub__terms .ub__hint { color: var(--ink-2); }
 .ub__terms ul, .ub__notices { display: grid; gap: 6px; margin: 0; padding-left: 20px; list-style: disc; font-size: 14.5px; line-height: 1.5; }
+.ub__nowrap { white-space: nowrap; }
 .ub__check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 700; cursor: pointer; }
 .ub__check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--purple); }
 /* Урт и-мэйл хаяг утасны дэлгэцийг тэлэхгүй: багана нарийсаж, хаяг мөр дундаа тасарна */
@@ -946,6 +950,8 @@ body:has(.ub__pay) :is(.mobile-bar, .totop) { display: none; }
   .ub__receipt { grid-template-columns: 1fr; gap: 2px; }
   .ub__receipt dd { margin-bottom: 6px; }
 }
+/* Хамгийн нарийн утас (280px): «Төлбөр төлж захиалах» хуудсыг тэлэхгүй */
+@media (max-width: 340px) { .ub .form__foot .btn { max-width: 100%; padding-inline: 20px; white-space: normal; line-height: 1.25; } }
 
 /* Нүүрний hero товч: admin-аас урт текст (≤30 тэмдэгт) өгөхөд утсан дээр хальж тасрахгүй */
 @media (max-width: 640px) { .hero__actions .btn { white-space: normal; text-align: center; } }

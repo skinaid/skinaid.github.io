@@ -519,6 +519,31 @@ test('анхааруулга: төрүүлсэн сонголтынхоо яг �
   assert.deepEqual(before('acneSevere'), [['no', 'alert', 'acne']]);
 });
 
+test('мэнгээр хандсан хүн «Цус гарна», «Тархаж байна» гэвэл тэр дор нь анхааруулна; хуудсанд нэг л удаа; зовиураа өөрчилбөл арилна', async (t) => {
+  const p = await page(t, await booked());
+  p.tick('terms'); p.tick('consent'); p.next();
+  await p.h1('Үзлэгт орох хүн');
+  p.tick('who', 'self'); p.write('age', '30'); p.tick('sex', 'male'); p.next();
+  await p.h1('Юу зовоож байна вэ?');
+  const boxes = () => p.$$('.qs .alerts').map((x) => [x.closest('[data-q]').dataset.q, x.previousElementSibling.querySelector('input').value, x.dataset.key]);
+  p.tick('signs', 'none'); p.tick('symptoms', 'bleed'); p.tick('trend', 'worse');
+  assert.deepEqual(boxes(), [], 'зовиур нь мэнгэ биш');
+  // Дээрх асуултын хариултаа өөрчлөхөд доорх асуултад гарсан анхааруулга руу хуудас үсрэхгүй: хариулж байсан газраа үлдэнэ
+  p.scrolled = null;
+  p.tick('complaint', 'mole');
+  assert.deepEqual([boxes(), p.scrolled], [[['symptoms', 'bleed', 'mole']], null]);
+  assert.match(p.text('.qs .alerts'), /эмнэлэгт биечлэн үзүүлэх нь зүйтэй.*7600-0505/);
+  p.tick('symptoms', 'bleed'); p.tick('symptoms', 'itch');
+  assert.deepEqual([boxes(), p.scrolled], [[['trend', 'worse', 'mole']], null]);
+  p.tick('trend', 'worse'); p.tick('trend', 'same'); p.tick('symptoms', 'bleed');
+  assert.equal(p.scrolled, p.$('[data-q=symptoms] .alerts'), 'хариулсан асуултад нь гарсан бол харагдуулна');
+  p.tick('symptoms', 'bleed'); p.tick('trend', 'worse');
+  p.tick('signs', 'mole');
+  assert.deepEqual(boxes(), [['signs', 'mole', 'mole']]);
+  p.tick('signs', 'none'); p.tick('complaint', 'pigment');
+  assert.deepEqual(boxes(), []);
+});
+
 test('хоёр товшилт: шинэ дэлгэцийн яг тэнд байгаа зүйлийг дарахгүй; гар, дэлгэц уншигчийн даралт хэвээр', async (t) => {
   const p = await page(t, await booked());
   let now = 0;
@@ -709,6 +734,16 @@ test('нэмэлт зураг: илгээсний дараа нэг мөрөнд
   p.pick(['ccc.jpg', 'dddd.jpg']);
   await p.in(2);
   assert.equal(p.text('.more .btn--main'), '2 зургийг эмчид илгээх');
+  assert.equal(p.text('.photos[data-kind=skin] .ph__note'), '2 зураг орсон. Одоо эмчид илгээнэ үү.');
+  // «Илгээх» нь сая оруулсан зургийн яг доор; шошгоны зураг нэмбэл түүний доор
+  const order = () => p.$$('.more .photos, .more .send').map((n) => n.dataset.kind ?? 'send').join(' ');
+  assert.equal(order(), 'skin send label');
+  p.pick('shoshgo.jpg', 'label');
+  await p.in(1, 'label');
+  assert.equal(order(), 'skin label send');
+  p.$('.photos[data-kind=label] .ph__acts .mini:last-child').click();
+  await p.until(() => !p.$('.photos[data-kind=label] .ph__i'));
+  assert.equal(order(), 'skin send label');
   // Илгээлгүй дахин ачаалсан: илгээгээгүй зураг нь нээлттэй харагдана
   const back = await p.again();
   assert.deepEqual([back.$('.more').open, back.$$('.ph__i--ok').length], [true, 2]);

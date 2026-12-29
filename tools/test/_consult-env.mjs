@@ -5,6 +5,7 @@ import './_no-network.mjs';
 import { randomBytes } from 'node:crypto';
 import { ADMIN_EMAILS, AuthError } from '../../api/_lib/admin-auth.js';
 import { createFirestore, encodeFields } from '../../api/_lib/firestore.js';
+import { createStaffAlerts } from '../../api/_lib/consult/alerts.js';
 import { createCalendar } from '../../api/_lib/consult/calendar.js';
 import { createDoctorHandler } from '../../api/_lib/consult/doctor-api.js';
 import { createFormHandler } from '../../api/_lib/consult/form-api.js';
@@ -14,11 +15,12 @@ import { createMeet } from '../../api/_lib/consult/meet.js';
 import { createConsultPublicHandler } from '../../api/_lib/consult/public-api.js';
 import { createRunner } from '../../api/_lib/consult/runner.js';
 import { noticeRev, readSettings } from '../../api/_lib/consult/settings.js';
-import { createConsultStore, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
+import { createConsultStore, DOCTORS_DOC, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { createConsultCron } from '../../api/_lib/consult/sweep.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME } from '../../api/_lib/consult/texts.js';
 import { formToken, formUrl, testKey } from '../../api/_lib/consult/tokens.js';
 import { createUbConsult } from '../../api/_lib/consult/ub-consult.js';
+import { createUnlinked } from '../../api/_lib/consult/unlinked.js';
 import { createVisitsAdmin } from '../../api/_lib/consult/visits-admin.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -45,27 +47,31 @@ export const SENDER = CONSULT_SENDER_EMAIL;
 /** UUID хэлбэрийн дугаар: bid(1), bid(2) … */
 export const bid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-/** Хуурамч UB Beauty: GET /bookings/{id}, GET /doctors. `fail` тавибал дараагийн хүсэлт бүр түүгээр хариулна. */
+/**
+ * Хуурамч UB Beauty: GET /bookings/{id}, GET /doctors. `fail` тавибал дараагийн хүсэлт бүр түүгээр хариулна. `calls` = захиалгын уншилт,
+ * `probes` = эмч нарын жагсаалт (шалгагч ажиллагаа бүрдээ нэг асуудаг). Өөр эмнэлгийн түлхүүрийг дуурайхад: `rows`, `state.doctors` хоосон.
+ */
 export function createFakeUb({ now }) {
   const rows = new Map();
   const calls = [];
+  const probes = [];
   const state = { fail: null, doctors: [DOC1, DOC2] };
   const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
   return {
-    rows, calls, state,
+    rows, calls, probes, state,
     /** Үйлчлүүлэгчийн хөтөч UB Beauty-д захиалга үүсгэснийг дуурайна (төлбөр хүлээж буй) */
-    book(id, { startMs = now() + 2 * DAY, minutes = 20, doctor = DOC1, phone = GUEST.phone, service = CONSULT_SERVICE_ID, status = 'pending_payment', pay = 'pending' } = {}) {
-      rows.set(id, { id, startMs, endMs: startMs + minutes * MIN, doctor, phone, service, status, pay });
+    book(id, { startMs = now() + 2 * DAY, minutes = 20, doctor = DOC1, phone = GUEST.phone, name = 'Б.Болд', service = CONSULT_SERVICE_ID, status = 'pending_payment', pay = 'pending' } = {}) {
+      rows.set(id, { id, startMs, endMs: startMs + minutes * MIN, doctor, phone, name, service, status, pay });
       return id;
     },
     set(id, patch) { Object.assign(rows.get(id), patch); },
     pay(id) { this.set(id, { status: 'confirmed', pay: 'paid' }); },
     async fetchImpl(url, init) {
       const u = new URL(String(url));
-      calls.push({ url: String(url), method: init.method });
+      const path = u.pathname.replace('/api/v1/web', '');
+      (path === '/doctors' ? probes : calls).push({ url: String(url), method: init.method });
       if (init.headers['X-Api-Key'] !== UB_KEY) return reply(401, { error: { code: 'INVALID_KEY' } });
       if (state.fail) { const f = state.fail; if (f instanceof Error) throw f; return reply(f.status, f.body); }
-      const path = u.pathname.replace('/api/v1/web', '');
       if (path === '/doctors') return reply(200, { doctors: state.doctors.map((d) => ({ ...d, title: 'Эмч', photo_url: null, staff_role: 'doctor' })), doctor_required: true, service_id: u.searchParams.get('service_id') });
       const r = rows.get(path.replace('/bookings/', ''));
       if (!r) return reply(404, { error: { code: 'NOT_FOUND', message: 'Захиалга олдсонгүй' } });
@@ -74,7 +80,7 @@ export function createFakeUb({ now }) {
           id: r.id, status: r.status, start: new Date(r.startMs).toISOString(), end: new Date(r.endMs).toISOString(), label: 'x', date: 'x',
           service: { id: r.service, name: 'Онлайн үзлэг', duration_min: 20, price: 30000, price_hidden: false }, doctor: r.doctor, created: 'x', sms_sent: false,
           payment: r.pay ? { provider: 'qpay', status: r.pay, amount: 30000, hold_expires_at: null, qr_text: 'QR', qr_image: null, short_url: null, deeplinks: [] } : null,
-          customer: { name: 'Б.Болд', phone: r.phone },
+          customer: { name: r.name, phone: r.phone },
         },
       });
     },
@@ -114,7 +120,7 @@ export function createFakePhotos({ on = true } = {}) {
 }
 
 /**
- * @param {{ settings?: object, connected?: boolean, scopes?: string[], t?: number, photos?: boolean,
+ * @param {{ settings?: object, seen?: string[], connected?: boolean, scopes?: string[], t?: number, photos?: boolean,
  *   wrap?: { fs?: (f: Function) => Function, google?: (f: Function) => Function, ub?: (f: Function) => Function } }} [o]
  *   wrap = гадны хүсэлт бүрийг ороох (саатал дуурайхад — consult-chaos.test.mjs)
  *   photos = зургийн сан холбогдсон (асуумж ажиллана). Анхдагч: холбогдоогүй — асуумжийн тухай юу ч гарахгүй
@@ -150,13 +156,15 @@ export async function consultEnv(o = {}) {
     const store = createConsultStore({ fs, now });
     const runner = createRunner({ store, ub, calendar, meet, mailer, photos, formUrl: (c) => formUrl(TOKEN_KEY, c.id, c.form.ver), now, log });
     const formsReady = () => photos.configured();
+    const unlinked = createUnlinked({ store, ub, now });
+    const alerts = createStaffAlerts({ store, unlinked, google, mailer, formsReady, now, log });
     return {
-      google, calendar, mailer, meet, ub, store, runner,
+      google, calendar, mailer, meet, ub, store, runner, unlinked, alerts,
       form: createFormHandler({ store, photos, tokenKey: TOKEN_KEY, ready: formsReady, now, log }),
       doctor: createDoctorHandler({ store, runner, photos, ready: formsReady, verifyIdToken: signIn(store), now, log }),
-      site: createConsultPublicHandler({ store, runner, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
-      cron: createConsultCron({ store, runner, google, secret: CRON_SECRET, ready: () => true, now, log }),
-      admin: createVisitsAdmin({ store, runner, ub, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
+      site: createConsultPublicHandler({ store, runner, google, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
+      cron: createConsultCron({ store, runner, google, ub, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run }, now, log }),
+      admin: createVisitsAdmin({ store, runner, unlinked, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
     };
   };
   const e = { clock, now, ffs, fs, g, fub, photos, logs, hooks, instance, ...instance() };
@@ -167,6 +175,9 @@ export async function consultEnv(o = {}) {
   };
   e.setSettings = (v) => ffs.seed(SETTINGS_DOC, { v: 1, mode: 'test', minNoticeH: 3, openMeet: false, doctors: [{ ...DOC1, email: DOC1_MAIL }, { ...DOC2, email: DOC2_MAIL }], ...v }, encodeFields);
   e.setSettings(o.settings ?? {});
+  /** Эмчийн хуудсанд нэвтэрч баталгаажсан хаягууд (settings.js `ok`) */
+  e.setSeen = (seen) => ffs.seed(DOCTORS_DOC, { v: 1, seen }, encodeFields);
+  e.setSeen(o.seen ?? [DOC1_MAIL, DOC2_MAIL]);
   if (o.connected !== false) await e.connect();
   g.calls.length = 0;
   ffs.calls.length = 0;
@@ -174,8 +185,9 @@ export async function consultEnv(o = {}) {
   e.rev = noticeRev(readSettings(o.settings ?? {}).notices);
   e.key = testKey(TOKEN_KEY);
   /** Сайтын хүсэлт (хөтчийн оронд) */
-  e.post = async (body, { origin = 'https://www.skinaid.mn', contentType = 'application/json', raw, handler = e.site } = {}) => {
+  e.post = async (body, { origin = 'https://www.skinaid.mn', contentType = 'application/json', raw, ip, handler = e.site } = {}) => {
     const headers = {};
+    if (ip) headers['x-real-ip'] = ip;
     if (origin !== null) headers.Origin = origin;
     if (contentType !== null) headers['Content-Type'] = contentType;
     const res = await handler(new Request('https://www.skinaid.mn/api/consult', { method: 'POST', headers, body: raw ?? JSON.stringify(body) }));
@@ -187,6 +199,12 @@ export async function consultEnv(o = {}) {
     const r = await e.post({ action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, ...over });
     if (!r.json.ok) throw new Error(`register: ${JSON.stringify(r.json)}`);
     return r.json.token;
+  };
+  /** Бүртгүүлээгүй захиалга: UB Beauty-д орж төлөгдсөн, сайтын хуулбар нь л үлдсэн (unlinked.js) */
+  e.stray = (id, booking = {}, { service = 'Онлайн үзлэг', at = clock.t, source = 'ub' } = {}) => {
+    e.fub.book(id, { status: 'confirmed', pay: 'paid', ...booking });
+    ffs.seed(`bookings/ub_${id}`, { source, status: 'new', ubId: id, service, date: '2027-01-12', time: '10:00', doctor: DOC1.name, createdAt: new Date(at) }, encodeFields);
+    return id;
   };
   e.status = async (id, token, o2) => (await e.post({ action: 'status', id, token }, o2)).json;
   e.sweep = async (cron = e.cron) => { const res = await cron(new Request('https://www.skinaid.mn/api/cron/consult', { headers: { Authorization: `Bearer ${CRON_SECRET}` } })); return { status: res.status, json: await res.json() }; };

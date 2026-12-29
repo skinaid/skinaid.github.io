@@ -1,10 +1,11 @@
 // «Онлайн үзлэг» — загвартай урилга ХЭЗЭЭ, ХЭНД, ХЭДЭН УДАА очих вэ (flow.js planLetter, runner.js post / record / resend): төлбөр
 // баталгаажмагц үйлчлүүлэгч, эмч хоёрт нэг нэг; цаг, эмч, хаяг өөрчлөгдвөл зөвхөн хамаатай хүнд; Google татгалзвал дахин оролдоно, хариу
-// ирээгүй эсвэл 5xx бол (явсан байж болно) ДАХИН явуулахгүй; нэгнийх нь саатал нөгөөг, календарийн урилгыг зогсоохгүй. Захидлын бичвэр = consult-invite-mail.test.mjs.
+// ирээгүй эсвэл 5xx бол (явсан байж болно) түрээс дуусмагц ГАНЦ удаа давтана (урилгагүй үлдэхээс давхар захидал дээр), тэр нь ч тодорхойгүй бол
+// админд; нэгнийх нь саатал нөгөөг, календарийн урилгыг зогсоохгүй. Захидлын бичвэр = consult-invite-mail.test.mjs.
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flagsOf, LEASE_MS, letterView, readConsult, resendPlan } from '../../api/_lib/consult/flow.js';
+import { claimLetter, flagsOf, LEASE_MS, LETTERS, letterState, letterView, planLetter, readConsult, resendPlan, wantedLetter, willRepeat } from '../../api/_lib/consult/flow.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0 } from './_consult-env.mjs';
 import { SCOPES } from './_fake-google.mjs';
@@ -42,7 +43,7 @@ async function booked(e, id = ID, over = {}, booking = {}) {
   return token;
 }
 const FIRST = [[GUEST.email, 'Онлайн үзлэгийн урилга'], [DOC1_MAIL, 'Онлайн үзлэг товлогдлоо']];
-/** Үзлэгээс 24 цагийн өмнөх сануулга: үйлчлүүлэгчид нэг удаа (consult-notices.test.mjs) */
+/** Үзлэгээс 26 цагийн өмнөх сануулга: үйлчлүүлэгчид нэг удаа (consult-notices.test.mjs) */
 const DAY_BEFORE = [GUEST.email, 'Онлайн үзлэг маргааш'];
 
 test('төлбөр баталгаажмагц: календарийн урилгатай хамт үйлчлүүлэгч, эмч хоёрт НЭГ НЭГ захидал — ижил Meet холбоос, sales хаягаас; дараа нь давтагдахгүй', async () => {
@@ -68,7 +69,7 @@ test('төлбөр баталгаажмагц: календарийн урилг
   assert.ok(!forGuest.includes(DOC1_MAIL));
   // Хөтөч дахин дахин асуухад, шалгагч хоногоор ажиллахад дахин явахгүй
   for (let i = 0; i < 5; i += 1) { e.clock.t += 5_000; await e.status(ID, token); }
-  await e.pass(DAY - 30 * MIN, 15 * MIN);
+  await e.pass(DAY - 3 * HOUR, 15 * MIN);
   assert.equal(attempts(e), 2);
   // Санд эмчийн хаяг, захидлын бичвэр хадгалагдахгүй; логт хаяг алга
   assert.ok(!JSON.stringify(e.doc(ID)).includes(DOC1_MAIL));
@@ -201,16 +202,26 @@ test('цаг шилжсэнийг мэдэгдэх захидал татгалз
   assert.ok(last(e)['text/plain'].includes('Өмнөх цаг (хүчингүй): 1-р сарын 12, Мягмар 10:00'));
 });
 
-test('хариу ирээгүй (очсон байж болно): АВТОМАТААР дахин явуулахгүй, админд тэмдэглэнэ; админ дахин илгээхэд тэмдэг арилна; цаг шилжвэл шинэ захидал хэвийн', async () => {
+test('хариу ирээгүй (очсон байж болно): түрээс дуусмагц ганц удаа өөрөө давтана; тэр нь ч тодорхойгүй бол зогсоод админд тэмдэглэнэ; админ дахин илгээхэд тэмдэг арилна; цаг шилжвэл шинэ захидал хэвийн', async () => {
+  const one = await consultEnv();
+  failMail(one, lost(), GUEST.email);
+  await booked(one);
+  assert.deepEqual([letters(one), await flags(one)], [[FIRST[1]], []], 'эмчийнх тэр дороо явсан; админд хараахан тэмдэггүй');
+  one.clock.t += LEASE_MS - 1_000;
+  await one.runner.advance(ID, { force: true });
+  assert.equal(one.g.mails.length, 1, 'хожуу явж болох хугацаанд давтахгүй');
+  await one.pass(5 * MIN);
+  assert.deepEqual([letters(one), one.doc(ID).letterCustomer.state, await flags(one)], [[FIRST[1], FIRST[0]], 'sent', []]);
+  assert.ok(!last(one)['text/plain'].includes('дахин илгээж байна'), 'эхнийх нь очоогүй байж болно: анхны урилгатай яг ижил');
+
   const e = await consultEnv();
-  failMail(e, lost(), GUEST.email);
+  for (let i = 0; i < 2; i += 1) failMail(e, lost(), GUEST.email);
   await booked(e);
-  assert.deepEqual(letters(e), [FIRST[1]], 'эмчийнх тэр дороо явсан');
   let r = await e.runner.resend(ID);
   assert.deepEqual([r.how, r.who, e.g.mails.length], ['none', [], 1], 'хожуу явж болох хугацаанд админ ч давхар илгээхгүй');
-  await e.pass(DAY - 30 * MIN, 15 * MIN);
-  assert.equal(e.g.mails.length, 1, 'үйлчлүүлэгчийнх давтагдаагүй');
-  assert.equal(attempts(e), 2);
+  await e.pass(DAY - 3 * HOUR, 15 * MIN);
+  assert.equal(e.g.mails.length, 1, 'үйлчлүүлэгчийнх гурав дахь удаа явсангүй');
+  assert.equal(attempts(e), 3);
   assert.deepEqual([e.doc(ID).letterCustomer.state, await flags(e)], ['unsure', ['letter_unsure']]);
   r = await e.runner.resend(ID);
   assert.equal(r.how, 'mail');
@@ -218,7 +229,7 @@ test('хариу ирээгүй (очсон байж болно): АВТОМАТ
   assert.ok(last(e)['text/plain'].includes('Урилгыг танд дахин илгээж байна.'));
 
   const m = await consultEnv();
-  failMail(m, lost(), GUEST.email);
+  for (let i = 0; i < 2; i += 1) failMail(m, lost(), GUEST.email);
   await booked(m);
   await m.pass(10 * MIN);
   const { startMs } = m.fub.rows.get(ID);
@@ -228,22 +239,52 @@ test('хариу ирээгүй (очсон байж болно): АВТОМАТ
   assert.deepEqual(await flags(m), []);
 });
 
-test('5xx = явсан байж болно (Gmail илгээчихээд алдаа хариулж болно): автоматаар дахин явуулахгүй, түрээс үлдэнэ — хуучин цагтай нь шинээс хойно очихгүй', async () => {
+test('тодорхойгүй захидлын ДАВТАЛТ татгалзагдсан: анхных нь «тодорхойгүй» хэвээр, дахин оролдоно; Google ээлжлэн алдаа өгсөн ч очсон байж болох захидал ХОЁРООС хэтрэхгүй', async () => {
+  const e = await consultEnv();
+  for (const how of [lost(), refused]) failMail(e, how, GUEST.email);
+  await booked(e);
+  await e.pass(5 * MIN);
+  const { letterCustomer: l } = e.doc(ID);
+  assert.deepEqual([l.state, l.again, l.fail.tries, letters(e)], ['unsure', 0, 1, [FIRST[1]]]);
+  await e.pass(10 * MIN);
+  assert.deepEqual([letters(e), e.doc(ID).letterCustomer.state, await flags(e)], [[FIRST[1], FIRST[0]], 'sent', []]);
+  const m = await consultEnv();
+  for (const how of [lost(), refused, lost(), refused]) failMail(m, how, GUEST.email);
+  await booked(m);
+  await m.pass(DAY - 3 * HOUR, 15 * MIN);
+  assert.deepEqual([letters(m), attempts(m), m.g.failNext.length, await flags(m)], [[FIRST[1]], 4, 1, ['letter_unsure']], 'хоёр дахь тодорхойгүйгээс хойш өөрөө илгээхгүй');
+});
+
+test('очсон захидлыг админ дахин илгээж байх зуур функц унтарсан: өмнөх нь очсон хэвээр тул өөрөө ДАХИН илгээхгүй, тэмдэггүй', async () => {
+  const e = await consultEnv();
+  await booked(e);
+  const S = await e.store.settings(true);
+  const c = readConsult(ID, e.doc(ID));
+  const claimed = claimLetter(c.letterCustomer, c, wantedLetter(c, S, 'customer', e.now()), e.now());
+  const later = e.now() + LEASE_MS + 1;
+  assert.deepEqual([letterState(claimed, e.now()), letterState(claimed, later), willRepeat(claimed, later), planLetter({ ...c, letterCustomer: claimed }, S, later).op], ['sending', 'sent', false, 'none']);
+  assert.deepEqual(flagsOf({ ...c, letterCustomer: claimed }, S, later), []);
+  // Анхных нь тодорхойгүй байсан бол давтана
+  const first = claimLetter(readConsult(ID, {}).letterCustomer, c, wantedLetter(c, S, 'customer', e.now()), e.now());
+  assert.deepEqual([letterState(first, later), willRepeat(first, later), planLetter({ ...c, letterCustomer: first }, S, later).op], ['unsure', true, 'letter']);
+});
+
+test('5xx = явсан байж болно (Gmail илгээчихээд алдаа хариулж болно): ганц удаа давтана, түрээс үлдэнэ — хуучин цагтай нь шинээс хойно очихгүй', async () => {
   for (const status of [500, 502, 503]) {
     const e = await consultEnv();
     ranBut5xx(e, status, GUEST.email);
     await booked(e);
     await e.pass(DAY, 15 * MIN);
-    assert.deepEqual(letters(e), [...FIRST, DAY_BEFORE], 'хүн бүрд нэг урилга; сануулга нь тусдаа захидал');
-    assert.deepEqual([e.doc(ID).letterCustomer.state, await flags(e)], ['unsure', ['letter_unsure']]);
+    assert.deepEqual(letters(e), [...FIRST, FIRST[0], DAY_BEFORE], 'эхнийх нь үнэндээ очсон байсан: хоёр ижил урилга, түүнээс олон биш');
+    assert.deepEqual([e.doc(ID).letterCustomer.state, await flags(e)], ['sent', []]);
   }
-  // Хоёулаа 5xx, тасралтгүй: 25 цагт хүн бүрд НЭГ оролдлого
+  // Хоёулаа 5xx, тасралтгүй: 25 цагт захидал бүрийг ХОЁР удаа
   const all = await consultEnv();
   const real = all.g.fetchImpl;
   all.g.fetchImpl = async (url, init) => { const res = await real(url, init); return isMail(String(url)) ? new Response('{}', { status: 503 }) : res; };
   await booked(all);
   await all.pass(25 * HOUR, 15 * MIN);
-  assert.deepEqual(letters(all), [...FIRST, DAY_BEFORE]);
+  assert.deepEqual([letters(all), await flags(all)], [[...FIRST, ...FIRST, DAY_BEFORE, DAY_BEFORE], ['letter_unsure']]);
   // 5xx-ийн дараа шууд цаг шилжсэн: түрээс дуустал шинэ захидал хүлээнэ
   const m = await consultEnv();
   ranBut5xx(m, 503, GUEST.email);
@@ -282,7 +323,7 @@ test('захидлын хүсэлт ГАРАХААС ӨМНӨХ саатал (Go
 
 test('эмчийн захидал: очсон эсэх тодорхойгүй / дахин дахин татгалзагдсан бол мөн тэмдэгтэй; «Дахин илгээх» дутуу байгаа хүнд л явуулна', async () => {
   const e = await consultEnv();
-  failMail(e, lost(), DOC1_MAIL);
+  for (let i = 0; i < 2; i += 1) failMail(e, lost(), DOC1_MAIL);
   await booked(e);
   await e.pass(10 * MIN);
   assert.deepEqual([letters(e), await flags(e)], [[FIRST[0]], ['letter_unsure']]);
@@ -307,7 +348,7 @@ test('эмчийн захидал: очсон эсэх тодорхойгүй / 
 
   // Хоёулаа тодорхойгүй: нэг даралтаар хоёуланд нь
   const b = await consultEnv();
-  for (const to of [GUEST.email, DOC1_MAIL]) failMail(b, lost(), to);
+  for (const to of [GUEST.email, DOC1_MAIL, GUEST.email, DOC1_MAIL]) failMail(b, lost(), to);
   await booked(b);
   await b.pass(10 * MIN);
   assert.equal(b.g.mails.length, 0);
@@ -317,13 +358,22 @@ test('эмчийн захидал: очсон эсэх тодорхойгүй / 
 
 test('«Дахин илгээх» × захидлын төлөв × Gmail-ийн хариу: цонхонд нэрлэсэн хүнээс өөр хэнд ч очихгүй, нэг даралтаар бүгдэд нь, `who` = үнэхээр авсан хүмүүс', async () => {
   const TO = { customer: GUEST.email, doctor: DOC1_MAIL };
-  const STATES = ['sent', 'failed', 'unsure'];
+  // waiting = хариу ирээгүй, шалгагч өөрөө давтах гэж байна; unsure = давталт нь ч тодорхойгүй
+  const STATES = ['sent', 'failed', 'waiting', 'unsure'];
   for (const customer of STATES) for (const doctor of STATES) for (const refuse of [[], ['customer'], ['doctor'], ['customer', 'doctor']]) {
     const name = `${customer} / ${doctor} / татгалзах: ${refuse}`;
     const e = await consultEnv();
-    for (const [who, state] of Object.entries({ customer, doctor })) if (state !== 'sent') failMail(e, state === 'failed' ? refused : lost(), TO[who]);
+    const now = { customer, doctor };
+    for (const [who, state] of Object.entries(now)) if (state !== 'sent') failMail(e, state === 'failed' ? refused : lost(), TO[who]);
     await booked(e);
     e.clock.t += LEASE_MS + MIN;
+    // Давталт нь ч тодорхойгүй: зөвхөн тэр хүнийхийг нэг алхам урагшлуулна (нөгөөгийнх нь товлосон цаг болоогүй)
+    if (Object.values(now).includes('unsure')) {
+      const doc = readConsult(ID, e.doc(ID));
+      const again = {};
+      for (const [who, state] of Object.entries(now)) if (state === 'unsure') again[LETTERS[who]] = { ...doc[LETTERS[who]], again: 1 };
+      await e.store.putResult(ID, again);
+    }
     const settings = await e.store.settings(true);
     assert.deepEqual(Object.keys(TO).map((who) => letterView(readConsult(ID, e.doc(ID)), settings, who, e.clock.t).state), [customer, doctor], name);
     const to = await named(e);
@@ -399,8 +449,9 @@ test('«Дахин илгээх», хаяг өөрчлөгдсөн: мэдээл
 
   for (const how of ['өөр эмч', 'хаяг хассан']) {
     const d = await consultEnv({ settings: { doctors: [{ ...DOC1, email: DOC1_MAIL }] } });
-    failMail(d, lost(), DOC1_MAIL);
+    for (let i = 0; i < 2; i += 1) failMail(d, lost(), DOC1_MAIL);
     await booked(d);
+    await d.pass(5 * MIN);
     assert.deepEqual(await flags(d), ['letter_unsure'], how);
     if (how === 'өөр эмч') d.fub.set(ID, { doctor: DOC2 });
     else d.setSettings({ doctors: [] });
@@ -454,7 +505,7 @@ test('тодорхойгүй захидлын ДАРАА шууд цаг шил�
   assert.deepEqual(letters(e).filter(([to]) => to === GUEST.email), [[GUEST.email, 'Цаг өөрчлөгдлөө']]);
 });
 
-test('функц захидал илгээж БАЙХДАА унтарсан: дахин явуулахгүй, админд «тодорхойгүй»; эмчийнх үргэлжилнэ', async () => {
+test('функц захидал илгээж БАЙХДАА унтарсан: түрээс дуусмагц өөр ажил ганц удаа давтана, хүн урилгагүй үлдэхгүй', async () => {
   const e = await consultEnv();
   await e.register(ID);
   e.fub.pay(ID);
@@ -470,13 +521,22 @@ test('функц захидал илгээж БАЙХДАА унтарсан: д
   assert.equal(attempts(e), 0);
   e.clock.t += LEASE_MS + 1_000;
   await e.sweep(other.cron);
-  assert.deepEqual(letters(e), [FIRST[1]]);
-  assert.deepEqual(await flags(e), ['letter_unsure']);
-  await e.pass(DAY - HOUR, 15 * MIN);
-  assert.equal(attempts(e), 1);
-  // Урилга нь очоогүй байж болзошгүй хүнд маргаашийн сануулга (Meet холбоостой нь) бүр ч хэрэгтэй: тэр хэвээрээ явна
-  await e.pass(HOUR, 15 * MIN);
-  assert.deepEqual(letters(e), [FIRST[1], DAY_BEFORE]);
+  assert.deepEqual([letters(e), await flags(e)], [FIRST, []]);
+  await e.pass(DAY - 3 * HOUR, 15 * MIN);
+  assert.equal(attempts(e), 2);
+  // Давтаж байхдаа мөн унтарсан: дахин явуулахгүй, админд. Урилга нь очоогүй байж болзошгүй хүнд маргаашийн сануулга (Meet холбоостой) явна
+  const w = await consultEnv();
+  await w.register(ID);
+  w.fub.pay(ID);
+  for (let i = 0; i < 2; i += 1) {
+    w.clock.t += 5 * MIN;
+    const hung = new Promise((r) => { w.hooks.beforeGoogle = (url) => { if (!isMail(url)) return undefined; w.hooks.beforeGoogle = null; r(); return new Promise(() => {}); }; });
+    await Promise.race([w.sweep(w.instance().cron), hung]);
+  }
+  await w.pass(DAY - 3 * HOUR, 15 * MIN);
+  assert.deepEqual([letters(w), await flags(w)], [[FIRST[1]], ['letter_unsure']]);
+  await w.pass(3 * HOUR, 15 * MIN);
+  assert.deepEqual(letters(w), [FIRST[1], DAY_BEFORE]);
 });
 
 test('зэрэг ирсэн ажлууд (хөтөч × 3, шалгагч × 2, админ, өөр instance) → хүн бүрд яг нэг захидал', async () => {
@@ -540,7 +600,7 @@ test('Gmail гацсан (хариугүй 12 с): үйлчлүүлэгчийн 
   assert.deepEqual([seen.visit.invite.state, Boolean(seen.visit.invite.meet)], ['sent', true], 'Meet холбоос эхний хариунд');
   e.hooks.beforeGoogle = null;
   await e.pass(20 * MIN);
-  assert.deepEqual(letters(e), [FIRST[1]], 'үлдсэн нь дараагийн шалгалтад явна; тодорхойгүй нь давтагдахгүй');
+  assert.deepEqual(letters(e), FIRST, 'хариу ирээгүй, хугацаандаа багтаагүй нь дараагийн шалгалтад');
 
   const slow = await consultEnv();
   await booked(slow);
@@ -629,6 +689,6 @@ test('хуучин баримт (энэ боломжоос өмнө урилга
 test('гэмтсэн захидлын талбар аюулгүй уншигдана', () => {
   const none = { state: 'none', sig: '', start: 0, doc: '', to: '', at: 0 };
   for (const junk of [undefined, null, 'x', 7, [], {}, { state: 'weird', sig: 5, back: 'x', fail: [] }]) {
-    assert.deepEqual(readConsult(ID, { letterCustomer: junk }).letterCustomer, { ...none, leaseUntil: 0, back: none, fail: { sig: '', at: 0, tries: 0, err: '', next: 0 } });
+    assert.deepEqual(readConsult(ID, { letterCustomer: junk }).letterCustomer, { ...none, leaseUntil: 0, again: 0, back: none, fail: { sig: '', at: 0, tries: 0, err: '', next: 0 } });
   }
 });

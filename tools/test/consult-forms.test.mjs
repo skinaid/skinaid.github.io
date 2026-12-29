@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 import { FORM_VERSION, PHOTO, PRIVACY, TEXT_MAX, QUESTIONS } from '../../assets/js/consult-form-schema.js';
 import { encodeFields } from '../../api/_lib/firestore.js';
 import { ASK_AGAIN_MS, canAsk, KEEP_CLOSED_MS, KEEP_UNPAID_MS, KEEP_UNSURE_MS, KEEP_VISIT_MS, readConsult } from '../../api/_lib/consult/flow.js';
-import { createFormHandler, FORM_MAX_BODY } from '../../api/_lib/consult/form-api.js';
+import { createFormHandler, FORM_DAY_MAX, FORM_MAX_BODY } from '../../api/_lib/consult/form-api.js';
 import {
   ASK_LATE_MS, canFinish, eraseAt, erased, fileName, formOpen, held, hushed, keeps, KEEP_CANCELLED_MS, KEEP_DRAFT_MS, MAX_DROPPED, MAX_PHOTOS, MAX_ROUNDS, MAX_UPLOADS, onlySpare, OPEN_AFTER_MS,
   OPEN_ASKED_MS, readForm, readFormDoc, room,
@@ -74,6 +74,28 @@ test('бүтэн зам: нээх → хоёр зураг → илгээх; ха
   }
   assert.equal(e.formDoc(ID).answers.story, ANSWERS.story, 'хоёр дахь илгээлт эхнийхийг дарахгүй');
   assert.deepEqual(e.logs, []);
+});
+
+test('өдрийн хязгаар: нэг холбоосоор өдөрт FORM_DAY_MAX хүсэлт — өдөржин асууж сангийн үнэгүй уншилтыг дуусгахгүй; хуучин холбоостой хүн шинэ холбоосын эзнийг хаахгүй; маргааш нь сэргэнэ', async () => {
+  const e = await booked();
+  const refused = async () => { const n = e.ffs.calls.length; const all = [brief(await e.ask('open', ID)), brief(await submit(e)), brief(await e.upload(ID, photoOf()))]; return [all, e.ffs.calls.length - n]; };
+  let ok = 0;
+  while (ok <= FORM_DAY_MAX && (await e.ask('open', ID)).status === 200) ok += 1;
+  assert.equal(ok, FORM_DAY_MAX);
+  assert.deepEqual(await refused(), [[[429, 'busy'], [429, 'busy'], [429, 'busy']], 0]);
+  // Буруу түлхүүр тоологдохгүй: холбоосгүй хүн бусдыг хааж чадахгүй
+  await e.register(bid(2), { email: 'hoyor@example.com' });
+  e.fub.pay(bid(2));
+  await e.pass(5 * MIN);
+  for (let i = 0; i < FORM_DAY_MAX + 5; i += 1) assert.equal((await e.ask('open', bid(2), {}, { token: 'x' })).status, 403);
+  assert.equal((await e.ask('open', bid(2))).status, 200);
+  // Хаягаа зассан хүн шинэ холбоосоор орно
+  assert.equal((await e.post({ action: 'fix-email', id: ID, token: e.token, email: 'shine@example.com' })).json.ok, true);
+  const { ver } = e.doc(ID).form;
+  assert.deepEqual([ver, (await e.ask('open', ID, {}, { token: e.link(ID, ver) })).status], [2, 200]);
+  e.clock.t += DAY;
+  assert.deepEqual(brief(await e.ask('open', ID)), [403, 'old_link'], 'хуучин холбоос');
+  assert.equal((await e.ask('open', ID, {}, { token: e.link(ID, ver) })).status, 200);
 });
 
 test('эрх: зөвхөн энэ үзлэгийн асуумжийн түлхүүр; өөр үзлэг, захиалгын түлхүүр, хуучин хувилбар, гадны сайт, буруу төрөл — сан руу хүрэхээс ӨМНӨ татгалзана', async () => {
@@ -400,7 +422,8 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   const e = await consultEnv({ photos: true });
   await e.register(ID);
   const untouched = e.doc(ID).form;
-  assert.deepEqual([(await e.ask('open', ID)).json.form.state, (await e.ask('open', ID)).json.form.why], ['closed', 'unpaid']);
+  const first = (await e.ask('open', ID)).json;
+  assert.deepEqual([first.form.state, first.form.why, first.draft], ['closed', 'unpaid', '']);
   assert.deepEqual(brief(await e.upload(ID, photoOf())), [409, 'closed']);
   assert.deepEqual(e.doc(ID).form, untouched, 'хаалттай үед юу ч бичихгүй');
   e.fub.pay(ID);
@@ -408,10 +431,12 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   await twoPhotos(e);
   const { endMs } = e.fub.rows.get(ID);
   e.clock.t = endMs + OPEN_AFTER_MS;
-  assert.equal((await e.ask('open', ID)).json.form.open, true);
+  const open = (await e.ask('open', ID)).json;
+  assert.deepEqual([open.form.open, open.draft], [true, draftKey(TOKEN_KEY, ID)]);
   e.clock.t += 1;
-  const late = (await e.ask('open', ID)).json.form;
+  const { form: late, draft } = (await e.ask('open', ID)).json;
   assert.deepEqual([late.state, late.why, late.photos, late.room], ['closed', 'over', [], { skin: 0, label: 0 }]);
+  assert.equal(draft, '', 'төхөөрөмж дээр үлдсэн ноорог цаашид тайлагдахгүй (нууцлалын бодлого)');
   for (const r of [await submit(e), await e.upload(ID, photoOf()), await e.ask('add', ID)]) assert.deepEqual(brief(r), [409, 'closed']);
   const sent = { state: 'booked', endMs, form: readForm({ state: 'sent', roundAt: 5, ask: endMs + 10 * DAY }) };
   assert.deepEqual([formOpen(sent, endMs + 10 * DAY + OPEN_ASKED_MS), formOpen(sent, endMs + 10 * DAY + OPEN_ASKED_MS + 1)], [true, false]);
@@ -419,8 +444,8 @@ test('хэзээ нээлттэй: төлөгдсөнөөс үзлэгийн д�
   await twoPhotos(c);
   c.fub.set(ID, { status: 'cancelled' });
   await c.pass(20 * MIN);
-  const gone = (await c.ask('open', ID)).json.form;
-  assert.deepEqual([gone.state, gone.why, gone.photos], ['closed', 'cancelled', []]);
+  const gone = (await c.ask('open', ID)).json;
+  assert.deepEqual([gone.form.state, gone.form.why, gone.form.photos, gone.draft], ['closed', 'cancelled', [], '']);
 });
 
 test('дүрэм (цэвэр): өрөө, эмчийн хүсэлт, «Үзлэг хийсэн», устгах цаг', () => {
@@ -441,11 +466,12 @@ test('дүрэм (цэвэр): өрөө, эмчийн хүсэлт, «Үзлэг
   assert.deepEqual([['private'], ['private', 'arm'], ['arm'], []].map((where) => ask(doc(2, 1, 2, { answers: { where } }))), [false, true, true, true], 'асуудал нь зөвхөн нууц эрхтэн орчимд бол хэзээ ч хүсэхгүй');
   assert.deepEqual([ask(doc(2), {}), ask(doc(2), { ...sent, round: MAX_ROUNDS }), ask(doc(2), sent, { state: 'cancelled', doneAt: 5 })], [false, false, false]);
   assert.deepEqual([0, 1].map((ms) => ask(doc(2), sent, {}, T0 + 20 * MIN + ASK_LATE_MS + ms)), [true, false]);
-  // Хариу хүлээж байгаа бол хүсэхгүй; өдрийн дараа, эсвэл захидал нь очсон эсэх тодорхойгүй бол болно
+  // Хариу хүлээж байгаа бол хүсэхгүй; өдрийн дараа, эсвэл захидал нь (автомат давталтын дараа ч) очсон эсэх тодорхойгүй бол болно
   const open = { ...sent, ask: T0 - HOUR };
   const note = (state, more = {}) => ({ notePhotos: { state, at: T0 - HOUR, ...more } });
-  assert.deepEqual([ask(doc(2), { ...sent, ask: sent.roundAt - 1 }), ask(doc(2), open), ask(doc(2), open, note('sent')), ask(doc(2), open, note('unsure')), ask(doc(2), open, note('sending', { leaseUntil: T0 - 1 })), ask(doc(2), open, note('sending', { leaseUntil: T0 + 1 }))], [true, false, false, true, true, false]);
-  assert.equal(ask(doc(2), open, note('unsure', { at: T0 - 2 * HOUR })), false, 'өмнөх хүсэлтийн захидал');
+  assert.deepEqual([ask(doc(2), { ...sent, ask: sent.roundAt - 1 }), ask(doc(2), open), ask(doc(2), open, note('sent')), ask(doc(2), open, note('unsure', { again: 1 })), ask(doc(2), open, note('sending', { again: 1, leaseUntil: T0 - 1 })), ask(doc(2), open, note('sending', { again: 1, leaseUntil: T0 + 1 }))], [true, false, false, true, true, false]);
+  assert.deepEqual([ask(doc(2), open, note('unsure')), ask(doc(2), open, note('sending', { leaseUntil: T0 - 1 }))], [false, false], 'удахгүй өөрөө давтагдах захидал');
+  assert.equal(ask(doc(2), open, note('unsure', { again: 1, at: T0 - 2 * HOUR })), false, 'өмнөх хүсэлтийн захидал');
   assert.deepEqual([-1, 0].map((ms) => ask(doc(2), open, note('sent'), open.ask + ASK_AGAIN_MS + ms)), [false, true]);
   assert.deepEqual([canFinish(c(), T0 - 30 * MIN), canFinish(c(), T0 - 30 * MIN - 1), canFinish(c({}, { state: 'cancelled' }), T0)], [true, false, false]);
   // Хэзээ устгах
@@ -646,6 +672,7 @@ test('нууцлалын бодлого, асуумжийн зөвшөөрөл: 
     [KEEP_UNSURE_MS, 3, /тодорхойгүй бол товлосон цагаас хойш 3 хоног хүртэл/],
     [KEEP_CANCELLED_MS, 7, /Цуцлагдсан үзлэгийн хариулт, зураг 7 хоног/],
     [KEEP_CLOSED_MS, 90, /бүртгэл нь 90 хоногийн дараа/],
+    [KEEP_CLOSED_MS, 90, /хугацаа нь дууссаны дараа төлсөн бол буцаалтыг шийдвэрлэхийн тулд 90 хоног хүртэл/],
     [KEEP_DRAFT_MS, 3, /илгээгээгүй зураг үзлэгээс хойш 3 хоног/],
     [OPEN_ASKED_MS, 7, /дахин хүссэн бол хүсэлтээс хойш 7 хоног/],
   ]) {
@@ -653,6 +680,7 @@ test('нууцлалын бодлого, асуумжийн зөвшөөрөл: 
     assert.match(keep, words);
   }
   assert.match(PRIVACY.lines.find(([k]) => k === 'Хадгалах хугацаа')[1], /үзлэгээс хойш 12 сар/);
+  assert.match(keep, /эмчийн шуудан, календарьт үлдэнэ: автоматаар устдаггүй/);
   assert.match(say('Хаана'), /Японд/);
   assert.match(PRIVACY.lines.find(([k]) => k === 'Хаана хадгалах вэ')[1], /Япон/);
   assert.ok(read('online-uzleg/asuumj/index.html').includes('href="/privacy#online-uzleg"'));

@@ -142,7 +142,9 @@ export function createFakeFirestore({ projectId = 'skinaid-mn' } = {}) {
       });
     }
     rows = rows.slice(0, sq.limit ?? rows.length);
-    return reply(200, rows.length ? rows.map(({ n, d }) => ({ document: out(n, d), readTime: tick() })) : [{ readTime: tick() }]);
+    const pick = sq.select && sq.select.fields.map((f) => unquote(f.fieldPath));
+    const only = (d) => (pick ? { ...d, fields: Object.fromEntries(Object.entries(d.fields).filter(([k]) => pick.includes(k))) } : d);
+    return reply(200, rows.length ? rows.map(({ n, d }) => ({ document: out(n, only(d)), readTime: tick() })) : [{ readTime: tick() }]);
   }
 
   async function fetchImpl(url, init = {}) {

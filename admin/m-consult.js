@@ -1,5 +1,6 @@
 /* ==========================================================================
-   SKIN AID admin — Модуль: Онлайн үзлэг. Энэ файл: Google-ийн холболт, туршилтын урилга, туршилтын асуумж, модулийн ачаалалт.
+   SKIN AID admin — Модуль: Онлайн үзлэг. Энэ файл: шийдэх зүйлийн тоо, Google-ийн холболт, туршилтын урилга, туршилтын асуумж, модулийн
+   ачаалалт.
    Захиалгууд = m-consult-visits.js, тохиргоо = m-consult-settings.js, захидлын загвар = m-consult-preview.js, серверийн дуудлага =
    consult-api.js, consult-tools.js. Асуумжийн хариулт, зураг энд гарахгүй — эмчийн хуудсанд (online.js).
    Firestore-д хөтчөөс ХҮРЭХГҮЙ (үйлчлүүлэгчийн мэдээлэл, холболтын эрх зөвхөн серверийн баримтад).
@@ -12,15 +13,17 @@ import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } fr
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
-} from './consult-lib.js?v=5a605f77';
-import * as preview from './m-consult-preview.js?v=dab8a87c';
-import * as settings from './m-consult-settings.js?v=6f3b30a1';
-import * as visits from './m-consult-visits.js?v=bdce4f7a';
+} from './consult-lib.js?v=7a25b740';
+import * as preview from './m-consult-preview.js?v=e393d94a';
+import * as settings from './m-consult-settings.js?v=8e809e9c';
+import * as visits from './m-consult-visits.js?v=f45eeca8';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
 /** Google руу шилжилт энэ хугацаанд эхлээгүй бол (хөтөч зогсоосон г.м.) түгжээг тайлна */
 const NAV_WAIT_MS = 15_000;
+/** Шийдэх зүйлийн тоог дахин унших давтамж (шалгагч мөн 5 минут тутам ажилладаг) */
+const SUM_EVERY_MS = 5 * 60_000;
 
 const el = {
   load: $('#csLoad'), loadMsg: $('#csLoadMsg'), bar: $('#csBar'), config: $('#csConfig'), redirect: $('#csRedirect'),
@@ -29,6 +32,7 @@ const el = {
   mail1: $('#cs-mail1'), mail2: $('#cs-mail2'), tests: $('#csTests'), testsMeta: $('#csTestsMeta'), inviteHint: $('#csInviteHint'),
   connectHint: $('#csConnectHint'), testsH: $('#csTestsH'), openTest: $('#cs-open'), meetConnect: $('#csMeetConnect'), reload: $('#csReload'),
   sampleNew: $('#csSampleNew'), sampleStatus: $('#csSampleStatus'), sampleHint: $('#csSampleHint'), sampleOut: $('#csSampleOut'),
+  view: $('#view-consult'), count: $('#csCount'), settle: $('[data-cs-when="alert"]'),
 };
 
 let data = null;      // сүүлд уншсан төлөв (action: state)
@@ -39,6 +43,8 @@ let returned = '';    // Google-ээс буцаж ирсэн код (?google=…
 let started = false;  // энэ нэвтрэлтэд цэс рүү орсон (захиалга, тохиргоог анх ороход л уншина)
 let leaving = 0;      // Google руу шилжих оролдлогын дугаар (хуучин оролдлогын цаг хэмжигч шинэ үйлдлийг тайлахгүй)
 let sample = null;    // дөнгөж үүсгэсэн туршилтын асуумж: { id, formUrl, … }
+let sumAt = 0;        // шийдэх зүйлийн тоог сүүлд уншсан цаг
+let sumGen = 0;       // тооны хуучин хариуг хаяна
 
 /* ---------- Зурах ---------- */
 const connected = () => gates(data).canSend;
@@ -49,6 +55,15 @@ function paintBar() {
   el.bar.hidden = !text;
   el.bar.classList.toggle('is-on', on);
   el.bar.classList.toggle('is-off', !on);
+  el.bar.classList.toggle('is-err', Boolean(data && data.stopped && data.stopped.length));
+}
+/** Шийдэх зүйлийн тоо: цэс, «Шийдэх» таб */
+function paintSum(count) {
+  const n = Number.isSafeInteger(count) && count > 0 ? count : 0;
+  $('[data-n]', el.count).textContent = String(n);
+  el.count.classList.toggle('is-on', n > 0);
+  el.settle.textContent = n ? `Шийдэх (${n})` : 'Шийдэх';
+  el.settle.classList.toggle('has-n', n > 0);
 }
 function paintConfig() {
   // Төлөв уншаагүй үед мөр зурахгүй («дутуу» гэж таахгүй); хаягуудын анхны утга index.html-д бий
@@ -152,6 +167,28 @@ export async function load() {
     el.load.hidden = false;
   }
 }
+/**
+ * Сервер тоог, сайт захиалга авахаа түр зогсоосон эсэхийг хамт өгдөг. Зогссон шалтгаан өөрчлөгдсөн бол дэлгэц дээрх холболтын төлөв
+ * хуучирсан — дээд мөр «шалтгаан нь тэнд бий» гэдэг тул түүнийг мөн уншина
+ */
+function takeSum(j) {
+  sumGen += 1;
+  sumAt = Date.now();
+  paintSum(j.count);
+  if (!data || !Array.isArray(j.stopped)) return;
+  const changed = String(j.stopped) !== String(data.stopped || []);
+  data.stopped = j.stopped;
+  paintBar();
+  if (changed) load();
+}
+/** Чимээгүй: уншигдахгүй бол өмнөх тоо хэвээр, дараагийн удаад дахин үзнэ */
+async function readSum() {
+  if (!session.user) return;
+  const mine = ++sumGen;
+  try { const j = await api('alerts'); if (mine === sumGen) takeSum(j); } catch (_) { /* дараагийн удаа */ }
+}
+/** admin.js: нэвтэрмэгц — энэ цэс рүү ороогүй байсан ч тоо харагдана (орсон бол жагсаалт нь тоотойгоо ирнэ) */
+export function start() { if (!started) readSum(); }
 /** Google-ээс буцаж ирсэн эсэх: `?google=<код>` → тайлбар; хаягийг цэвэрлэнэ (дахин ачаалахад давтагдахгүй) */
 function takeGoogleResult() {
   let code = '';
@@ -187,6 +224,8 @@ export function teardown() {
   gen += 1;
   leaving += 1;
   data = null; loaded = false; busy = false; returned = ''; started = false; sample = null;
+  sumGen += 1; sumAt = 0;
+  paintSum(0);
   for (const input of [el.mail1, el.mail2]) { input.value = ''; input.removeAttribute('aria-invalid'); }
   for (const s of [el.googleStatus, el.inviteStatus, el.sampleStatus, el.info]) setStatus(s, '', '');
   el.load.hidden = true;
@@ -268,6 +307,7 @@ el.disconnect.addEventListener('click', async () => {
   if (!(await dialog({ title: 'Google холболтыг салгах уу?', body: 'Салгасны дараа урилга, захидал илгээгдэхгүй — дахин холбох хүртэл. Google талд өгсөн зөвшөөрөл мөн цуцлагдана.', confirm: 'Салгах', cancel: 'Болих', danger: true }))) return;
   run(el.googleStatus, 'Салгаж байна…', async () => {
     const j = await api('google-disconnect');
+    readSum();
     return j.revoked || !j.removed ? 'Google холболтыг салгалаа.' : 'Холболтыг салгалаа. Google талд зөвшөөрөл үлдсэн байж болзошгүй — Google бүртгэлийн «Security → Third-party access»-ээс шалгана уу.';
   }, el.connect);
 });
@@ -315,6 +355,15 @@ el.sampleNew.addEventListener('click', () => run(el.sampleStatus, 'Үүсгэж 
 el.sampleOut.addEventListener('click', async (e) => {
   if (!e.target.closest('[data-copy]') || !sample) return;
   if (await copyText(sample.formUrl)) say('Холбоосыг хууллаа'); else say('Хуулж чадсангүй.', { error: true });
+});
+window.addEventListener('consult-sum', (e) => takeSum(e.detail));       // жагсаалттай хамт ирсэн тоо
+for (const name of ['consult-recount', 'consult-settings']) window.addEventListener(name, readSum);
+/** Харагдаж байгаа табд л уншина */
+const watching = () => Boolean(session.user) && document.visibilityState === 'visible';
+setInterval(() => { if (watching()) readSum(); }, SUM_EVERY_MS);
+document.addEventListener('visibilitychange', () => {
+  if (!watching() || (!el.view.hidden && visits.refresh())) return;
+  if (Date.now() - sumAt > SUM_EVERY_MS) readSum();
 });
 window.addEventListener('consult-erased', (e) => { if (sample && sample.id === e.detail) { sample = null; setStatus(el.sampleStatus, '', ''); paintSample(); } });
 $('#csCopy').addEventListener('click', async () => {

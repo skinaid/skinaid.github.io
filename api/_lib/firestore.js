@@ -233,14 +233,16 @@ export function createFirestore(opts) {
 
     /**
      * Нэг collection-ий query. where = [[field, op, value]...] (op: == < <= > >= in), orderBy = [[field, 'asc'|'desc']].
-     * parent = дэд collection-ий эх баримт (жишээ: 'messenger_threads/abc').
+     * parent = дэд collection-ий эх баримт (жишээ: 'messenger_threads/abc'). select = зөвхөн эдгээр талбарыг уншина (бусад нь — жишээ нь хувийн
+     * мэдээлэл — сангаас огт гарахгүй).
      */
-    async query({ collection, parent = '', where = [], orderBy = [], limit = 50 }) {
+    async query({ collection, parent = '', where = [], orderBy = [], limit = 50, select = null }) {
       const filters = where.map(([field, op, value]) => {
         if (!OPS[op]) throw new TypeError(`Firestore: дэмжихгүй оператор ${op}`);
         return { fieldFilter: { field: { fieldPath: fieldPath(field) }, op: OPS[op], value: encodeValue(value) } };
       });
       const sq = { from: [{ collectionId: collection }], limit };
+      if (select) sq.select = { fields: select.map((f) => ({ fieldPath: fieldPath(f) })) };
       if (filters.length === 1) sq.where = filters[0];
       else if (filters.length > 1) sq.where = { compositeFilter: { op: 'AND', filters } };
       if (orderBy.length) sq.orderBy = orderBy.map(([field, dir]) => ({ field: { fieldPath: fieldPath(field) }, direction: dir === 'desc' ? 'DESCENDING' : 'ASCENDING' }));

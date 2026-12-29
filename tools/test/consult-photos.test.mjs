@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { consultPhotoConfig, consultStatus } from '../../api/_lib/config.js';
-import { cleanJpeg } from '../../api/_lib/consult/jpeg.js';
+import { cleanJpeg, MAX_SCANS } from '../../api/_lib/consult/jpeg.js';
 import { createPhotoStore, PhotoStoreError } from '../../api/_lib/consult/photo-store.js';
 import { bid, jpegPart, photoOf } from './_consult-env.mjs';
 
@@ -56,6 +56,10 @@ test('jpeg: олон давхаргат (progressive), дахин эхлэх ц�
   const scan = Buffer.concat([jpegPart(0xc4, Buffer.alloc(20, 2)), jpegPart(0xda, [1, 1, 0, 1, 63, 0]), Buffer.from([1, 2, 0xff, 0xd0, 3, 4, 0xff, 0, 5])]);
   const many = Buffer.concat([one.subarray(0, end), scan, scan, one.subarray(end)]);
   assert.ok(cleanJpeg(many).bytes.equals(many));
+  // Олон мянган давхаргатай жижиг файл эмчийн хөтчийг гацаана: авахгүй
+  const layers = (n) => Buffer.concat([one.subarray(0, end), ...Array.from({ length: n - 1 }, () => scan), one.subarray(end)]);
+  assert.equal(cleanJpeg(layers(MAX_SCANS)).width, 1200);
+  assert.equal(cleanJpeg(layers(MAX_SCANS + 1)), null);
   const padded = Buffer.concat([one.subarray(0, 2), Buffer.from([0xff, 0xff, 0xff]), one.subarray(2)]);
   assert.ok(cleanJpeg(padded).bytes.equals(one), 'дүүргэгч хаягдана');
   const dir = new URL('assets/img/photos/', ROOT);

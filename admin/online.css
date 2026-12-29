@@ -121,6 +121,8 @@ summary::after { content: ''; flex: none; width: 9px; height: 9px; margin: -5px 
 .box h3 { margin: 16px 0 8px; }
 .marks { display: grid; gap: 9px; }
 .marks small { display: block; font-size: 14px; line-height: 1.4; color: var(--text); }
+.marks__call { margin-top: 12px; font-size: 15px; line-height: 1.45; color: var(--ink); }
+.marks__call a { white-space: nowrap; font-weight: 700; color: var(--red); }
 .note { margin: 6px 0 12px; padding: 10px 14px; border-radius: 10px; background: #ede5f5; font-size: 15px; color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 10px; margin-top: 8px; }
 .shot { display: block; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #efe9f5; font-size: 14px; line-height: 1.4; color: var(--text); cursor: zoom-in; }

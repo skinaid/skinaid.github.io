@@ -19,8 +19,10 @@
  *     түр саатал бүх үйлчлүүлэгчид «цуцлагдлаа» гэсэн захидал явуулах шалтгаан болох ёсгүй.
  *   · Урилга хэрэгтэй эсэхийг `sig` (цаг, эмч, хоёр хаяг) шийднэ: бичвэрийн загвар өөрчлөгдсөнөөс болж хуучин урилгууд дахин
  *     илгээгдэхгүй; цаг, эмч, хаяг өөрчлөгдвөл л шинэчилнэ. Захидал ч ижил (хүлээн авагч тус бүрийн `sig`).
- *   · Google захидлын давхардлыг таньдаггүй: очсон эсэх нь тодорхойгүй (`unsure`) захидлыг автоматаар ДАХИН явуулахгүй, админд
- *     тэмдэглэнэ — календарийн урилга нь аль хэдийн очсон, админ «Дахин илгээх» дарж болно. Тодорхой татгалзсаныг л дахин оролдоно.
+ *   · Google захидлын давхардлыг таньдаггүй: очсон эсэх нь тодорхойгүй (`unsure`) захидлыг түрээс нь дуусмагц ГАНЦ удаа давтана (`again`) —
+ *     хоёр ижил захидал огт захидалгүй үлдэхээс дээр. Тэр нь ч тодорхойгүй бол админд тэмдэглэнэ. Тодорхой татгалзсаныг дахин оролдоно.
+ *   · Анхны урилга ТӨЛБӨР ОРСНЫ дараа л явна (`onHold`): UB Beauty төлбөргүйгээр баталгаажуулсан бол ажилтан зөвшөөрөх хүртэл хүлээнэ — эс бөгөөс
+ *     хэн ч эмнэлгийн нэрээр дурын хаяг руу үнэгүй захидал илгээлгэх байсан.
  */
 import { cleanEmail, isConsultService, maskEmail } from '../../../assets/js/consult-rules.js';
 import { sha256hex } from './crypto.js';
@@ -48,14 +50,18 @@ export const MAX_EMAIL_FIXES = 3;
 export const WATCH_AFTER_MS = 30 * DAY;
 /** Төлсөн эсэх нь ТОДОРХОЙГҮЙ хэвээр үлдсэн бүртгэлийг үзлэгийн өдрөөс хойш хадгалах хугацаа */
 export const KEEP_UNSURE_MS = 3 * DAY;
-/** Meet холбоос хүлээх / нээлттэй болгохыг оролдох дээд тоо */
+/** Meet холбоос хүлээх / нээлттэй болгохыг оролдох дээд тоо; холбоосыг Google-ээс ШИНЭЭР хүсэх дээд тоо */
 export const MAX_CHECKS = 8;
+export const MAX_MEET_ASKS = 2;
+/** Очсон эсэх нь тодорхойгүй захидлыг автоматаар давтах дээд тоо */
+const MAX_REPEATS = 1;
 
 const STATES = ['awaiting', 'booked', 'lapsed', 'cancelled'];
 const INVITE = ['none', 'sending', 'sent', 'failed', 'cancelled'];
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+const codes = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^[a-z_]{1,30}$/.test(x)).slice(0, 40) : []);
 
 /** Хүлээн авагч → баримтын талбар. Дараалал = илгээх дараалал */
 export const LETTERS = Object.freeze({ customer: 'letterCustomer', doctor: 'letterDoctor' });
@@ -66,17 +72,18 @@ export const LETTERS = Object.freeze({ customer: 'letterCustomer', doctor: 'lett
 export const NOTES = Object.freeze({ form: 'noteForm', photos: 'notePhotos', day: 'noteDay', soon: 'noteSoon' });
 export const SLOTS = Object.freeze({ ...LETTERS, ...NOTES });
 /** Сануулга: үзлэгээс `from` өмнө явна, `until`-аас хойш оройтсонд тооцно; `calm` — урилга нь түүнээс доод тал нь ийм эрт очсон бол л */
-const REMIND = Object.freeze({ day: { from: DAY, until: 6 * HOUR, calm: 6 * HOUR }, soon: { from: 3 * HOUR, until: HOUR, calm: HOUR } });
+// `day` нь 26 цаг: «1 өдрийн өмнө мэдэгдэнэ» гэсэн хугацаа дуусахаас өмнө, 07:00–17:00-ийн хооронд очно
+const REMIND = Object.freeze({ day: { from: 26 * HOUR, until: 6 * HOUR, calm: 6 * HOUR }, soon: { from: 3 * HOUR, until: HOUR, calm: HOUR } });
 /** Үзлэгийн ДАРАА ирсэн зургийг эмчид мэдэгдэх боломжгүй байсан бол (хаяг нь дутуу) энэ хугацаанаас хойш оройтсонд тооцно */
 const NOTE_LATE_MS = 7 * DAY;
 /** Эмчийн зураг хүссэнд хариу ирээгүй бол ийм хугацааны дараа дахин хүсэж болно */
 export const ASK_AGAIN_MS = DAY;
-/** Асуумжаа бөглөөгүйг үзлэгээс ийм хугацааны өмнөөс админд тэмдэглэнэ */
-const FORM_LATE_MS = 12 * HOUR;
+/** Асуумжаа бөглөөгүйг үзлэгээс ийм хугацааны өмнөөс админд тэмдэглэнэ: өглөөний үзлэгийнх өмнөх өдрийн ажлын цагт багтана */
+const FORM_LATE_MS = 18 * HOUR;
 const LETTER = ['none', 'sending', 'sent', 'unsure'];
 
 export const NO_INVITE = Object.freeze({
-  state: 'none', gen: 0, sig: '', at: 0, meet: '', sentAt: 0, tries: 0, err: '', nextTry: 0, leaseUntil: 0, checks: 0, access: '', accessErr: '',
+  state: 'none', gen: 0, sig: '', at: 0, meet: '', sentAt: 0, madeAt: 0, tries: 0, err: '', nextTry: 0, leaseUntil: 0, checks: 0, asks: 0, access: '', accessErr: '',
 });
 
 function readInvite(v) {
@@ -88,11 +95,13 @@ function readInvite(v) {
     at: num(d.at),                   // тэр урилгын эхлэх цаг (илгээж буй үед: очсон байж болох хамгийн хожуу нь)
     meet: str(d.meet, 120),
     sentAt: num(d.sentAt),
+    madeAt: num(d.madeAt),           // тэмдэглэл (Meet өрөө) үүссэн цаг: `renewAt`-аас өмнөх өрөөг дахин хэрэглэхгүй
     tries: num(d.tries),
     err: str(d.err, 80),
     nextTry: num(d.nextTry),
     leaseUntil: num(d.leaseUntil),
     checks: num(d.checks),
+    asks: num(d.asks),               // Meet холбоос үүсээгүй тул Google-ээс дахин хүссэн тоо
     access: d.access === 'open' ? 'open' : '',
     accessErr: str(d.accessErr, 80),
   };
@@ -116,7 +125,8 @@ function readLetter(v) {
   return {
     ...readLast(d),
     leaseUntil: num(d.leaseUntil),
-    back: readLast(d.back),          // «sending» үед: үүнээс ӨМНӨХ захидал — Google татгалзвал түүн рүү буцна
+    again: num(d.again),             // очсон эсэх нь тодорхойгүй тул энэ захидлыг хэд давтсан
+    back: readLast(d.back),          // «sending», «unsure» үед: үүнээс ӨМНӨХ захидал — Google татгалзвал түүн рүү буцна
     fail: { sig: str(f.sig, 64), at: num(f.at), tries: num(f.tries), err: str(f.err, 80), next: num(f.next) },   // татгалзсан оролдлого
   };
 }
@@ -151,8 +161,17 @@ export function readConsult(id, data) {
     inv: readInvite(d.inv),
     ...Object.fromEntries(Object.values(SLOTS).map((key) => [key, readLetter(d[key])])),
     form: readForm(d.form),
+    allow: d.allow === true,         // төлбөргүй баталгаажсан захиалгад урилга явуулахыг ажилтан зөвшөөрсөн
+    renewAt: num(d.renewAt),         // буруу хаягт очсон Meet өрөө нээлттэй байсан: энэ цагаас хойш шинэ өрөө хэрэгтэй
+    movedAt: num(d.movedAt),         // UB Beauty-д цаг нь сүүлд өөрчлөгдсөнийг мэдсэн
     doneAt: num(d.doneAt),           // эмч «Үзлэг хийсэн» гэж тэмдэглэсэн
+    alert: num(d.alert),             // ажилтны шийдэх зүйлийн тоо (`alertsOf`) — жагсаалт, цэсийн тоо үүгээр шүүнэ
+    news: num(d.news),               //   …үүнээс и-мэйлээр хараахан мэдэгдээгүй нь (alerts.js)
+    ack: codes(d.ack),               //   ажилтан «Шийдсэн» гэж тэмдэглэсэн
+    told: codes(d.told),             //   и-мэйлээр мэдэгдсэн
+    fails: num(d.fails),             // шалгалт нь дараалан алдаатай дууссан тоо (store.js park)
     left: num(d.left),               // цэвэрлэгээ эхэлсэн цаг: зургийн санд хуучин файл үлдсэн байж болзошгүй (0 = дууссан)
+    leftTry: num(d.leftTry),         //   …сүүлд оролдсон цаг
     createdAt: num(d.createdAt),
     bookedAt: num(d.bookedAt),
     cancelledAt: num(d.cancelledAt),
@@ -161,12 +180,32 @@ export function readConsult(id, data) {
   };
 }
 
+/**
+ * Цаг, эмч, хаяг дахин өөрчлөгдвөл өмнөх өөрчлөлт дээр «Шийдсэн», «мэдэгдсэн» гэж тэмдэглэсэн нь шинэд хамаарахгүй: ажилтан «6-нд орно» гэж
+ * утсаар хэлснээс хойш 4-нд зөөсөн бол дахин хэлэх ёстой.
+ */
+const PER_CHANGE = ['invite_failed', 'update_failed', 'cancel_failed', 'doctor_email'];
+export function unsettle(c) {
+  const keep = (list) => list.filter((f) => !PER_CHANGE.includes(f));
+  return { ack: keep(c.ack), told: keep(c.told) };
+}
+
+/**
+ * Бүртгэлгүй захиалга (unlinked.js): үзлэггүй болсон ч мөнгө нь эмнэлэгт байгаа шалтгаан — цаг нь чөлөөлөгдсөний ДАРАА төлсөн (`refund`),
+ * төлсний дараа цуцалсан (`paid_cancelled`); '' = үгүй. @param {{ status: string, pay: string }} ub
+ */
+export const OWED = ['refund', 'paid_cancelled'];
+export const owed = (ub) => (ub.pay === 'refund_required' ? 'refund' : ub.status === 'cancelled' && ub.pay === 'paid' ? 'paid_cancelled' : '');
+
 /** UB Beauty-ийн уншилтаар төлөвийг шинэчилнэ (`c`-г өөрчлөхгүй, шинэ объект буцаана) */
 export function decide(c, ub, nowMs) {
   if (ub.error) return { ...c, ub: { ...c.ub, err: ub.error, since: (c.ub.err && c.ub.since) || nowMs } };
   if (!ub.found) return { ...c, missing: true, ub: { ...c.ub, at: nowMs, err: '', since: 0 } };
+  const moved = c.startMs > 0 && ub.startMs !== c.startMs;
   const out = {
-    ...c, missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
+    ...c, ...(moved || (c.doctorId && ub.doctorId !== c.doctorId) ? unsettle(c) : {}),
+    missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
+    movedAt: moved ? nowMs : c.movedAt,
     // «Хийсэн» гэж тэмдэглэснээс хойш шинэ цаг руу зөөсөн: тэр үзлэг хараахан болоогүй
     doneAt: ub.startMs - DONE_EARLY_MS > c.doneAt ? 0 : c.doneAt,
     ub: { status: ub.status, pay: ub.pay, at: nowMs, err: '', since: 0 },
@@ -184,9 +223,12 @@ export function decide(c, ub, nowMs) {
   return was ? { ...out, state: c.state, why: c.why } : { ...out, state: 'awaiting', why: '' };
 }
 
+/** Анхны урилга төлбөр хүлээж байна уу: баталгаажсан ч төлөгдөөгүй, ажилтан зөвшөөрөөгүй. Нэгэнт урилга явсан үзлэгт хамаарахгүй */
+export const onHold = (c) => c.state === 'booked' && !c.sample && c.inv.gen === 0 && c.ub.pay !== 'paid' && !c.allow;
+
 /** Зочдод очсон байх ёстой урилга; хэрэггүй бол null */
 export function wantedInvite(c, settings, nowMs) {
-  if (c.state !== 'booked' || c.missing || !c.email || c.endMs <= nowMs || c.endMs <= c.startMs) return null;
+  if (c.state !== 'booked' || c.missing || !c.email || c.endMs <= nowMs || c.endMs <= c.startMs || onHold(c)) return null;
   const doctor = doctorEmail(settings, c.doctorId);
   const sig = sha256hex(JSON.stringify(['consult-invite.v1', c.startMs, c.endMs, c.doctorId, c.email, doctor])).slice(0, 24);
   return { sig, guests: doctor && doctor !== c.email ? [c.email, doctor] : [c.email], doctor };
@@ -260,12 +302,16 @@ export function wantedNote(c, settings, what, nowMs) {
   const l = c.letterCustomer;
   return invite && l.sig === invite.sig && letterState(l, nowMs) !== 'sending' && l.at <= due - calm ? note(c.startMs, f.ver) : null;
 }
+/** Яг энэ захидал өмнө нь ТОДОРХОЙ очсон байсан уу (админ дахин илгээсэн) */
+const reached = (l) => l.back.state === 'sent' && l.back.sig === l.sig;
 /** Сүүлчийн захидлын төлөв. Түрээс нь дууссан «sending» = ажил дундаа тасарсан: захидал явсан байж болно */
-export const letterState = (l, nowMs) => (l.state === 'sending' && l.leaseUntil <= nowMs ? 'unsure' : l.state);
+export const letterState = (l, nowMs) => (l.state !== 'sending' || l.leaseUntil > nowMs ? l.state : reached(l) ? 'sent' : 'unsure');
 
-/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай харьцуулна; өөр хаяг, нэг хаягтай өөр эмч = шинэ хүн */
-function letterKind(c, who, want) {
-  const l = c[LETTERS[who]];
+/** Очсон эсэх нь тодорхойгүй, шалгагч удахгүй өөрөө давтах гэж байна (хэрэгтэй хэвээр бол) */
+export const willRepeat = (l, nowMs) => letterState(l, nowMs) === 'unsure' && l.again < MAX_REPEATS;
+const repeats = (l, want, nowMs) => l.sig === want.sig && willRepeat(l, nowMs);
+/** Захидлын хувилбар (invite-mail.js MAIL_KINDS): тэр хүний ӨМНӨ авсан захидалтай (`l`) харьцуулна; өөр хаяг, нэг хаягтай өөр эмч = шинэ хүн */
+function letterKind(c, who, want, l) {
   const newDoctor = l.doc !== c.doctorId;
   if (!l.sig || l.to !== want.addr || (who === 'doctor' && newDoctor)) return { kind: 'new' };
   if (l.start !== c.startMs) return { kind: 'moved', was: l.start, newDoctor };
@@ -276,7 +322,13 @@ function letterKind(c, who, want) {
 function noteStuck(c, settings, what, nowMs) {
   const note = wantedNote(c, settings, what, nowMs);
   const l = c[NOTES[what]];
-  return Boolean(note) && ((l.fail.sig === note.sig && l.fail.tries > 1) || (l.sig === note.sig && letterState(l, nowMs) === 'unsure'));
+  return Boolean(note) && ((l.fail.sig === note.sig && l.fail.tries > 1) || (l.sig === note.sig && letterState(l, nowMs) === 'unsure' && !repeats(l, note, nowMs)));
+}
+/** Мэдэгдлийн байдал админд */
+export function noteView(c, settings, what, nowMs) {
+  const note = wantedNote(c, settings, what, nowMs);
+  const l = c[NOTES[what]];
+  return { state: note && repeats(l, note, nowMs) ? 'sending' : letterState(l, nowMs), at: l.at };
 }
 /**
  * Эмч зураг дахин авахыг хүсэж болох уу. Арьсны зураггүй асуумж, эсвэл асуудал нь ЗӨВХӨН нууц эрхтэн орчимд бол хэзээ ч хүсэхгүй (`takesSkin`).
@@ -285,7 +337,7 @@ function noteStuck(c, settings, what, nowMs) {
 export function canAsk(c, doc, nowMs) {
   const f = c.form;
   if (c.state !== 'booked' || f.state !== 'sent' || f.round >= MAX_ROUNDS || nowMs > c.endMs + ASK_LATE_MS || !takesSkin(doc)) return false;
-  const unsure = c.notePhotos.at >= f.ask && letterState(c.notePhotos, nowMs) === 'unsure';
+  const unsure = c.notePhotos.at >= f.ask && letterState(c.notePhotos, nowMs) === 'unsure' && !willRepeat(c.notePhotos, nowMs);
   return !asked(f) || nowMs - f.ask >= ASK_AGAIN_MS || unsure;
 }
 
@@ -300,21 +352,29 @@ export function planLetter(c, settings, nowMs) {
     const invite = Object.hasOwn(LETTERS, who);
     const want = (invite ? wantedLetter : wantedNote)(c, settings, who, nowMs);
     const l = c[SLOTS[who]];
-    if (!want || (l.sig === want.sig && l.state !== 'sending')) continue;                    // хэрэггүй / энэ захидал аль хэдийн явсан
+    // Давтах уу: түрээс нь дуусаагүй байхад ч «давтана» гэж товлоно
+    const again = Boolean(want) && repeats({ ...l, leaseUntil: 0 }, want, nowMs);
+    if (!want || (l.sig === want.sig && l.state !== 'sending' && !again)) continue;           // хэрэггүй / энэ захидал аль хэдийн явсан
     // Түрээс: өөр ажил илгээж байна; эсвэл өмнөх захидал Google талд ХОЖУУ явж болно — шинэ нь түүнээс түрүүлж очихгүй
     if (l.leaseUntil > nowMs) wait(l.leaseUntil);
-    else if (l.sig === want.sig) continue;
+    else if (l.sig === want.sig && !again) continue;
     else if (l.fail.sig === want.sig && l.fail.next > nowMs) wait(l.fail.next);
-    else return { op: 'letter', who, want, ...(invite ? letterKind(c, who, want) : {}) };
+    // Давталт нь анхныхтайгаа ижил хувилбар: түүнээс ӨМНӨХ захидалтай харьцуулна
+    else return { op: 'letter', who, want, ...(invite ? letterKind(c, who, want, again ? l.back : l) : {}) };
   }
   return at ? { op: 'wait', at } : { op: 'none' };
 }
 
-/** Илгээхийн ӨМНӨХ тэмдэг. Энэ мөчөөс захидал «очсон байж болох»-д тооцогдоно: ажил дундаа тасарвал дахин явуулахгүй */
-export const claimLetter = (l, c, want, nowMs) => ({
-  state: 'sending', sig: want.sig, start: c.startMs, doc: c.doctorId, to: want.addr, at: nowMs, leaseUntil: nowMs + LEASE_MS,
-  back: { ...readLast(l), state: l.state === 'sending' ? 'unsure' : l.state }, fail: l.fail,
-});
+/** Илгээхийн ӨМНӨХ тэмдэг. Энэ мөчөөс захидал «очсон байж болох»-д тооцогдоно: ажил дундаа тасарвал ганц л удаа давтана */
+export function claimLetter(l, c, want, nowMs) {
+  const was = letterState({ ...l, leaseUntil: 0 }, nowMs);
+  // Тодорхойгүй үлдсэн ЯГ энэ захидлыг давтаж байна (автоматаар эсвэл админ): түүнээс өмнөхийг нь хэвээр санана
+  const again = l.sig === want.sig && was === 'unsure';
+  return {
+    state: 'sending', sig: want.sig, start: c.startMs, doc: c.doctorId, to: want.addr, at: nowMs, leaseUntil: nowMs + LEASE_MS, again: again ? l.again + 1 : 0,
+    back: again ? l.back : { ...readLast(l), state: was }, fail: l.fail,
+  };
+}
 /** Google хүлээж авсан */
 export const letterSent = (l, nowMs) => readLetter({ ...readLast(l), state: 'sent', at: nowMs });
 /**
@@ -322,21 +382,29 @@ export const letterSent = (l, nowMs) => readLetter({ ...readLast(l), state: 'sen
  * хэвээр. Түрээс аль ч тохиолдолд үлдэнэ: захидал Google талд хожуу явж болох тул энэ хооронд цаг шилжвэл шинэ захидал түүнээс хойно
  * очих ёстой.
  */
-export const letterUnsure = (l) => readLetter({ ...(l.back.state === 'sent' && l.back.sig === l.sig ? l.back : { ...readLast(l), state: 'unsure' }), leaseUntil: l.leaseUntil });
-/** Яваагүй нь тодорхой (google-http.js notSent): өмнөх захидал хүчинтэй хэвээр, завсарлаад дахин оролдоно */
+export const letterUnsure = (l) => readLetter({
+  ...(reached(l) ? l.back : { ...readLast(l), state: 'unsure', back: l.back, again: l.again }), leaseUntil: l.leaseUntil,
+});
+/**
+ * Яваагүй нь тодорхой (google-http.js notSent): өмнөх захидал хүчинтэй хэвээр, завсарлаад дахин оролдоно. Давталт нь татгалзагдсан бол анхных нь
+ * «тодорхойгүй» хэвээр: тоог нь тэглэвэл Google ээлжлэн алдаа өгөхөд ижил захидал олон удаа очих байсан.
+ */
 export function letterRefused(l, err, connection, nowMs) {
   const tries = (l.fail.sig === l.sig ? l.fail.tries : 0) + 1;
-  return readLetter({ ...l.back, fail: { sig: l.sig, at: nowMs, tries, err, next: nowMs + retryDelay(tries, connection) } });
+  const before = l.again ? { ...readLast(l), state: 'unsure', back: l.back, again: l.again - 1 } : l.back;
+  return readLetter({ ...before, fail: { sig: l.sig, at: nowMs, tries, err, next: nowMs + retryDelay(tries, connection) } });
 }
-/** Админд: `failed` / `waiting` = одоогийн мэдээлэлтэй захидал хараахан яваагүй (өмнөх нь очсон байж болно) */
+/** Админд: `failed` / `waiting` = одоогийн мэдээлэлтэй захидал хараахан яваагүй (өмнөх нь очсон байж болно), эсвэл автоматаар давтагдах гэж байна */
 export function letterView(c, settings, who, nowMs) {
   const l = c[LETTERS[who]];
   const invite = wantedInvite(c, settings, nowMs);
   // Хаяггүй эмч рүү солигдсон, эсвэл хаягийг нь хассан: ӨМНӨХ эмчийн захидал энэ үзлэгт хамаагүй (тэмдэг нь гацахгүй)
   if (who === 'doctor' && invite && invite.guests.length < 2) return { state: 'none', at: 0, err: '' };
   const want = wantedLetter(c, settings, who, nowMs);
-  if (!want || l.sig === want.sig) return { state: letterState(l, nowMs), at: l.at, err: '' };
-  return l.fail.sig === want.sig ? { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries } : { state: 'waiting', at: 0, err: '' };
+  const again = Boolean(want) && repeats(l, want, nowMs);
+  if (!want || (l.sig === want.sig && !again)) return { state: letterState(l, nowMs), at: l.at, err: '' };
+  if (l.fail.sig === want.sig) return { state: 'failed', at: l.fail.at, err: l.fail.err, tries: l.fail.tries };
+  return { state: 'waiting', at: again ? l.at : 0, err: '' };
 }
 
 /**
@@ -361,38 +429,44 @@ export function retryDelay(tries, connection) {
 
 /**
  * Хэзээ устгах вэ. «Төлөөгүй бол 24 цаг» = UB Beauty цуцлагдсан гэж ХЭЛСЭН захиалгад л. Хариу нь тодорхойгүй хэвээр (`awaiting`:
- * UB Beauty уншигдахгүй, олдохгүй, эмнэлгийн баталгаа хүлээж буй) бол төлсөн хүн байж болно — үзлэгийн өдрийг өнгөртөл хадгална.
+ * UB Beauty уншигдахгүй, олдохгүй, эмнэлгийн баталгаа хүлээж буй) бол төлсөн хүн байж болно — үзлэгийн өдрийг өнгөртөл хадгална; төлсөн
+ * нь мэдэгдэж байвал маргаан шийдэх хугацаагаар.
  */
 export function purgeAt(c, nowMs) {
   if (c.sample) return c.createdAt + KEEP_SAMPLE_MS;
-  if (held(c)) return Math.max(c.endMs + KEEP_VISIT_MS, c.cancelledAt + KEEP_CLOSED_MS);
-  if (c.state === 'cancelled') return Math.max(c.cancelledAt || nowMs, c.endMs) + KEEP_CLOSED_MS;
-  if (c.state === 'awaiting') return Math.max(c.createdAt + KEEP_UNPAID_MS, c.endMs + KEEP_UNSURE_MS);
+  // `movedAt`: ресепшн огноог андуурч (жишээ нь өнгөрсөн жил рүү) бичсэн бол тэр дороо устахгүй — засах хугацаа үлдэнэ
+  if (held(c)) return Math.max(c.endMs + KEEP_VISIT_MS, c.cancelledAt + KEEP_CLOSED_MS, c.movedAt + KEEP_CLOSED_MS);
+  if (c.state === 'cancelled') return (c.cancelledAt || nowMs) + KEEP_CLOSED_MS;
+  if (c.state === 'awaiting') return Math.max(c.createdAt + KEEP_UNPAID_MS, c.endMs + (c.ub.pay === 'paid' ? KEEP_CLOSED_MS : KEEP_UNSURE_MS));
   return c.createdAt + (c.refund ? KEEP_CLOSED_MS : KEEP_UNPAID_MS);
 }
 
-/** Дуусаагүй цэвэрлэгээг (`left` = эхэлсэн цаг) дахин оролдох цаг */
-export const cleanAt = (left, nowMs) => (nowMs - left < SETTLE_MS ? left + SETTLE_MS : nowMs + (nowMs - left < DAY ? HOUR : DAY));
+/** Дуусаагүй цэвэрлэгээг (`left` = эхэлсэн, `tried` = сүүлд оролдсон цаг) дахин оролдох цаг: цаг тутам, өдрөөс хойш өдөр тутам */
+export const cleanAt = (left, tried) => (tried - left < SETTLE_MS ? left + SETTLE_MS : tried + (tried - left < DAY ? HOUR : DAY));
+/** Үзлэгийг өөр шалтгаанаар олон шалгадаг ч цэвэрлэгээг ээлжид нь л оролдоно: зургийн сан удаан тасарсан ч шалгагчийн хугацааг эзлэхгүй */
+export const cleanDue = (c, nowMs) => c.left > 0 && cleanAt(c.left, c.leftTry) <= nowMs;
 
 /** Vercel cron товлосон минутынхаа дотор хэдэн ч секундэд эхэлж болно: завсрыг ингэж богиносгохгүй бол «15 минут» нь ээлж алгасаад 20 болно */
 const TICK_SLACK_MS = MIN;
 /** Дараагийн шалгалтын цаг ба устгах цаг (автомат шалгагч 5 минут тутам `nextAt` болсныг авна) */
 export function schedule(c, nowMs) {
   const purge = purgeAt(c, nowMs);
-  const again = c.left ? cleanAt(c.left, nowMs) : Infinity;
+  const again = c.left ? cleanAt(c.left, c.leftTry) : Infinity;
   if (c.sample) return { nextAt: Math.min(purge, again), purgeAt: purge };
   // Хариулт, зургийг үзлэгээс нь өмнө устгах бол тэр цаг; хугацаа нь болсон ч хийгээгүй бол (UB Beauty уншигдсангүй) цагийн дараа дахин
   const wipe = eraseAt(c);
   const end = Math.min(purge, again, wipe ? Math.max(wipe, nowMs + HOUR) : Infinity);
   if (isOver(c, nowMs)) return { nextAt: end, purgeAt: purge };                             // дараагийн ажил = устгах өдөр
   const ahead = c.startMs - nowMs;
-  const past = nowMs - c.endMs;                                                             // ≥ 0 = үзлэгийн цаг өнгөрсөн
+  // ≥ 0 = үзлэгийн цаг өнгөрсөн; өнгөрсөн цаг руу ДӨНГӨЖ зөөгдсөн бол тэр үеэс нь (андуурсныг ресепшн удалгүй засна)
+  const past = nowMs - (c.endMs <= nowMs ? Math.max(c.endMs, c.movedAt) : c.endMs);
   let every;
   if (c.ub.err) every = c.state === 'awaiting' ? 5 * MIN : 15 * MIN;                       // UB Beauty уншигдсангүй
   else if (c.state === 'awaiting') every = c.missing || nowMs - c.createdAt > HOUR ? 30 * MIN : 5 * MIN;
-  else if (c.state === 'lapsed') every = c.refund ? 6 * HOUR : HOUR;                       // хожуу төлбөр орж ирсэн эсэх
-  // Ирээгүй хүнийг ихэвчлэн ТЭР ӨДРИЙН өөр цаг руу зөөнө; хэд хоногийн дараа зөөх, буцаалт тэмдэглэх нь ховор
-  else if (past >= 3 * DAY) every = DAY;
+  // Хожуу төлбөр орж ирсэн эсэх: дөнгөж дууссан бол банкны гүйлгээ замдаа байж болно
+  else if (c.state === 'lapsed') every = c.refund ? 6 * HOUR : nowMs - c.createdAt < 45 * MIN ? 5 * MIN : HOUR;
+  // Ирээгүй хүнийг ихэвчлэн ТЭР ӨДРИЙН өөр цаг руу, хааяа хэд хоногийн дараа зөөнө («хийсэн» гэж тэмдэглээгүй үзлэг); буцаалт тэмдэглэх нь ховор
+  else if (past >= 3 * DAY) every = c.state === 'booked' && !c.doneAt ? 3 * HOUR : DAY;
   else if (past >= 0) every = c.state === 'cancelled' ? 6 * HOUR : past < 12 * HOUR ? 15 * MIN : 2 * HOUR;
   // Андуурч цуцалсан / үйлчилгээг нь сольсныг ресепшн удалгүй сэргээж болно → шинэ урилга
   else if (c.state === 'cancelled') every = ahead <= 2 * DAY || nowMs - c.cancelledAt < 2 * HOUR ? 15 * MIN : 2 * HOUR;
@@ -401,7 +475,7 @@ export function schedule(c, nowMs) {
   return { nextAt: Math.min(end, nowMs + every - TICK_SLACK_MS), purgeAt: purge };
 }
 /** Дууссан: UB Beauty-ээс дахин уншихгүй (админ «Одоо шалгах» дарвал уншина) */
-export const isOver = (c, nowMs) => (c.state === 'booked' || c.state === 'cancelled') && c.endMs + WATCH_AFTER_MS <= nowMs;
+export const isOver = (c, nowMs) => (c.state === 'booked' || c.state === 'cancelled') && Math.max(c.endMs, c.movedAt) + WATCH_AFTER_MS <= nowMs;
 
 /** Админд тэмдэглэх зүйлс (тогтмол код — admin/consult-lib.js FLAGS) */
 export function flagsOf(c, settings, nowMs) {
@@ -412,10 +486,14 @@ export function flagsOf(c, settings, nowMs) {
   if (c.missing) f.push('missing');
   // Түр тасалдлыг тэмдэглэхгүй: түлхүүр / суваг хаагдсан, эсвэл цагаас удаан уншигдахгүй байгаа (энд харагдаж буй цаг, төлбөр хуучирсан)
   if (!isOver(c, nowMs) && (c.ub.err === 'key' || c.ub.err === 'paused' || (c.ub.err && nowMs - c.ub.since > HOUR))) f.push('ub_error');
-  if (c.state === 'awaiting' && nowMs - c.createdAt > HOUR) f.push('stuck');
+  // Төлсөн ч UB Beauty-д баталгаажаагүй (эмнэлэг гараар баталгаажуулах горим г.м.): цаг нь өнгөрсөн ч мартагдах ёсгүй
+  const paidWaits = c.state === 'awaiting' && c.ub.pay === 'paid' && nowMs - c.createdAt > 20 * MIN;
+  if (paidWaits) f.push('paid_waiting');
+  else if (c.state === 'awaiting' && nowMs - c.createdAt > HOUR) f.push('stuck');
   if (ahead && c.state === 'booked' && !c.sample) {
-    // UB Beauty төлбөргүйгээр баталгаажуулсан (ресепшн гараар, эсвэл урьдчилсан төлбөргүй горим): урилга явна, гэхдээ ажилтан мэдэх ёстой
-    if (c.ub.pay !== 'paid') f.push('unpaid');
+    // UB Beauty төлбөргүйгээр баталгаажуулсан (ресепшн гараар, эсвэл урьдчилсан төлбөргүй горим): урилга ажилтны зөвшөөрлийг хүлээнэ
+    if (onHold(c)) f.push('on_hold');
+    else if (c.ub.pay !== 'paid') f.push('unpaid');
     const want = wantedInvite(c, settings, nowMs);
     const current = want && c.inv.state === 'sent' && c.inv.sig === want.sig;
     // Дахин дахин бүтэлгүйтсэн, эсвэл баталгаажаад 20 минут болоход нэг ч урилга яваагүй. `sig` = зочдод ӨМНӨХ урилга нь байгаа
@@ -423,7 +501,7 @@ export function flagsOf(c, settings, nowMs) {
       if (c.inv.sig) f.push('update_failed');
       else f.push('invite_failed');
     }
-    if (want && !want.doctor) f.push('doctor_email');
+    if (!doctorEmail(settings, c.doctorId)) f.push('doctor_email');
     if (current && !c.inv.meet && nowMs - c.inv.sentAt > 10 * MIN) f.push('no_meet');
     if (current && settings.openMeet && c.inv.access !== 'open' && c.inv.accessErr) f.push('meet_closed');
     // Урилгын захидал, хоёр хүнийхний аль нэг нь (календарийн урилга нь очсон тул яаралтай биш): дахин дахин татгалзсан / очсон эсэх тодорхойгүй
@@ -432,6 +510,10 @@ export function flagsOf(c, settings, nowMs) {
     if (letters.some((l) => l.state === 'unsure')) f.push('letter_unsure');
     if (settings.forms && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
   }
+  // Төлсөн атлаа нэг ч урилга очоогүй, эсвэл цаг нь шилжсэнийг хэлж амжаагүй (Google тасарсан) байхад ТЭР цаг нь өнгөрсөн: хэн нэгэн залгаж,
+  // цаг эсвэл буцаалтыг шийдэх хүртэл мартагдах ёсгүй. Үзлэгийн дараа UB Beauty-д цагийг нь зассан нь үүнд хамаарахгүй
+  const untold = c.movedAt > 0 && c.movedAt < c.endMs && !(c.inv.state === 'sent' && c.inv.at === c.startMs) && c.letterCustomer.start !== c.startMs;
+  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && (!c.inv.sig || untold) && c.ub.pay === 'paid') f.push('never_invited');
   if (c.state === 'booked' && !c.doneAt) {
     if (c.form.urgent) f.push('urgent');
     if (noteStuck(c, settings, 'form', nowMs)) f.push('note_failed');
@@ -441,6 +523,27 @@ export function flagsOf(c, settings, nowMs) {
   if (ahead && c.state === 'cancelled' && (c.inv.sig || c.inv.state === 'sending') && c.inv.state !== 'cancelled' && c.inv.tries > 1) f.push('cancel_failed');
   if (c.left && nowMs - c.left > HOUR) f.push('wipe_late');
   return f;
+}
+/**
+ * Ажилтан ЗААВАЛ мэдэх (улаан) тэмдгүүд: үйлчлүүлэгч мөнгөө төлсөн атлаа үзлэггүй / буцаалтгүй үлдэх, эсвэл яаралтай шинжтэй байж болзошгүй.
+ * Цэсийн тоо, «Шийдэх» жагсаалт, ажилтанд очих захидал (alerts.js) бүгд үүгээр. admin/consult-lib.js URGENT-тэй ижил (тест тулгана).
+ */
+export const URGENT = Object.freeze([
+  'refund', 'paid_cancelled', 'paid_waiting', 'missing', 'ub_error', 'invite_failed', 'never_invited', 'update_failed', 'cancel_failed', 'no_meet', 'doctor_email', 'on_hold', 'urgent',
+]);
+/** Ажилтан хараахан «Шийдсэн» гэж тэмдэглээгүй улаан тэмдгүүд */
+export const alertsOf = (c, settings, nowMs) => (c.sample ? [] : flagsOf(c, settings, nowMs).filter((f) => URGENT.includes(f) && !c.ack.includes(f)));
+/** Унаж, сэргэдэг гэмтэл: нэг үзлэгийн тухай НЭГ л удаа бичнэ, тасалдах бүрт биш. Дахин гарсныг цэсийн тоо, өглөөний захидал хэлнэ */
+const ONCE = ['ub_error', 'missing'];
+/**
+ * Тэмдгүүдтэй холбоотой талбарууд: арилсан тэмдгийн «Шийдсэн», «мэдэгдсэн» бүртгэл арилна — дахин гарвал шинээр мэдэгдэнэ.
+ * @returns {{ alert: number, news: number, ack: string[], told: string[] }}
+ */
+export function alertFields(c, settings, nowMs) {
+  const now = flagsOf(c, settings, nowMs);
+  const live = (list) => list.filter((f) => now.includes(f));
+  const open = alertsOf(c, settings, nowMs);
+  return { alert: open.length, news: open.filter((f) => !c.told.includes(f)).length, ack: live(c.ack), told: c.told.filter((f) => now.includes(f) || ONCE.includes(f)) };
 }
 
 /**
@@ -459,7 +562,7 @@ export function inviteCurrent(c, settings, nowMs) {
  * @returns {{ who: ('customer'|'doctor')[], again: boolean }}
  */
 export function resendPlan(c, settings, nowMs) {
-  const want = wantedInvite({ ...c, missing: false }, settings, nowMs);
+  const want = wantedInvite({ ...c, missing: false, allow: true }, settings, nowMs);
   const guests = Object.keys(LETTERS).slice(0, want ? want.guests.length : 1);
   if (!want || !c.inv.meet) return { who: guests, again: false };
   // Календарийн урилга хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн)
@@ -479,13 +582,13 @@ export function publicView(c, settings, nowMs) {
     doctor: c.doctorName,
     email: maskEmail(c.email),
     fixesLeft: canFix(c, nowMs) ? Math.max(0, MAX_EMAIL_FIXES - c.fixes) : 0,
-    // Алдааг үйлчлүүлэгчид харуулахгүй («илгээж байна» хэвээр) — дэлгэрэнгүйг админ харна
-    invite: c.state === 'booked' ? { state: current ? 'sent' : 'sending', meet: c.inv.meet } : { state: c.inv.state === 'cancelled' ? 'cancelled' : 'none', meet: '' },
+    // Алдааг үйлчлүүлэгчид харуулахгүй («илгээж байна» хэвээр) — дэлгэрэнгүйг админ харна. held = төлбөргүй баталгаажсан, ажилтан шалгана
+    invite: c.state === 'booked' ? { state: current ? 'sent' : onHold(c) ? 'held' : 'sending', meet: c.inv.meet } : { state: c.inv.state === 'cancelled' ? 'cancelled' : 'none', meet: '' },
     // open = бөглөх холбоосыг нь public-api.js нэмнэ
     form: !settings.forms ? '' : c.form.state === 'sent' ? 'sent' : formOpen(c, nowMs) ? 'open' : '',
   };
 }
 /** Үзлэгийн бичлэгийг бүхэлд нь устгаж болох уу: ирээдүйн үзлэг, цуцалсан нь зочдод хараахан мэдэгдээгүй бол үгүй */
 export const canRemove = (c, nowMs) => c.sample || c.endMs <= nowMs || (c.state === 'cancelled' && (c.inv.gen === 0 || c.inv.state === 'cancelled'));
-/** Үйлчлүүлэгч и-мэйлээ засаж болох үе: төлбөр хүлээж буй эсвэл баталгаажсан, үзлэг эхлээгүй */
-export const canFix = (c, nowMs) => (c.state === 'awaiting' || c.state === 'booked') && c.startMs > nowMs;
+/** И-мэйлийг засаж болох үе: төлбөр хүлээж буй эсвэл баталгаажсан, үзлэг ДУУСААГҮЙ («урилга ирсэнгүй» гэж цаг нь болоход залгадаг) */
+export const canFix = (c, nowMs) => (c.state === 'awaiting' || c.state === 'booked') && c.endMs > nowMs;

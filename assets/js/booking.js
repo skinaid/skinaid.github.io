@@ -17,8 +17,8 @@
      шалгана; confirmed болмогц «баталгаажлаа». Хуудас дахин ачаалагдвал sessionStorage-оос үргэлжилнэ.
    - Захиалга үүсмэгц admin «Захиалга»-д харагдах нэр-утасгүй хуулбарыг Firestore-д үлдээнэ (recordCopy → backend.js);
      амжилтгүй бол чимээгүй — захиалгын урсгалд нөлөөлөхгүй.
-   - «Онлайн үзлэг» (и-мэйл, нөхцөлийн чагт, Google Meet урилга) = booking-consult.js: одоогоор ЗӨВХӨН туршилтын холбоостой
-     зочинд ачаалагдана; бусад зочин, бусад үйлчилгээний урсгал өөрчлөгдөхгүй (`consult` = null).
+   - «Онлайн үзлэг» (и-мэйл, нөхцөлийн чагт, Google Meet урилга) = booking-consult.js: ЗӨВХӨН туршилтын холбоостой, эсвэл
+     эмнэлэг бүх зочинд нээсэн үед (GET /api/consult) ачаалагдана. Бусад үед, бусад үйлчилгээний урсгал өөрчлөгдөхгүй (`consult` = null).
    Локал хөгжүүлэлт: README → «Онлайн цаг захиалга» (tools/ub-mock-server.mjs).
    ========================================================================== */
 import { API_BASE, PUBLISHABLE_KEY } from './ubbeauty-config.js?v=8eb0f74a';
@@ -42,6 +42,7 @@ function setup(form) {
   const PAY_POLL_MS = 4000;        // GET /bookings/{id} — зөвхөн DB (QPay руу хандахгүй)
   const PAY_CHECK_MS = 30000;      // POST …/payment/check — QPay-ээс бодит шалгалт (захиалга бүрт ≤ 6/мин)
   const PAY_KEY = 'skinaid:ub-pay';
+  const DONE_KEEP_MS = 15 * 60000; // баталгаажсан дэлгэцийг дахин ачаалахад харуулах хугацаа (онлайн үзлэгт: үзлэг дуустал)
 
   let apiBase = API_BASE;
   let apiKey = String(PUBLISHABLE_KEY || '').trim();
@@ -59,13 +60,12 @@ function setup(form) {
     apiKey = '';
   }
 
-  /* ---------- «Онлайн үзлэг»-ийн туршилтын холбоос ---------- */
-  // /#onlain-uzleg=<түлхүүр> (admin → Онлайн үзлэг → Тохиргоо): түлхүүр энэ табад л хадгалагдаж, хаягийн мөрөөс арилна
+  /* ---------- «Онлайн үзлэг» ---------- */
+  // Туршилтын холбоос /#onlain-uzleg=<түлхүүр> (admin → Онлайн үзлэг → Тохиргоо): түлхүүр энэ табад л хадгалагдаж, хаягийн мөрөөс арилна
   const CONSULT_SID = '5f509da3-4d3e-4c5d-adb5-9346156a5756';   // consult-rules.js CONSULT_SERVICE_ID-тай ижил (тест тулгана)
   const CONSULT_KEY = 'skinaid:consult-key';
   const CONSULT_HASH = /^#onlain-uzleg=([\w.-]{1,200})$/;
-  const CONSULT_CLOSED = 'Онлайн үзлэгийн захиалга түр ажиллахгүй байна. Хуудсаа дахин ачаалах эсвэл утсаар холбогдоно уу.';
-  const CONSULT_WAIT_MS = 10000;                               // удааширвал бусад үйлчилгээний маягтыг барихгүй
+  const CONSULT_WAIT_MS = 10000;
   const consultLink = CONSULT_HASH.exec(location.hash);
   let consultKey = consultLink ? consultLink[1] : '';
   try {
@@ -77,9 +77,17 @@ function setup(form) {
     }
   } catch (_) { /* хаалттай — холбоосоор орсон энэ удаад л ажиллана */ }
   let consult = null;                                          // booking-consult.js createConsult() — эрхтэй зочинд л
+  let consultOff = false;                                      // «Туршилт» горим: ердийн зочинд онлайн үзлэг хуучин журмаараа
+  let consultShut = false;                                     // эмнэлэг онлайн үзлэгийг одоогоор сайтаас зарахгүй байна
+  let consultJob = null;                                       // явж буй ачаалалт
+  let consultWait = false;                                     // сонгосон ч нээгдээгүй: бэлэн болмогц өөрөө нээгдэнэ (consultReady)
   const online = () => (consult && consult.on() ? consult : null);
-  /** Эрхтэй зочинд модуль / тохиргоо ачаалагдаагүй бол ЗӨВХӨН онлайн үзлэгийг хаана: урилгагүй төлбөр авахгүй */
-  const consultClosed = (id) => Boolean(consultKey) && String(id).toLowerCase() === CONSULT_SID && !(consult && consult.ready());
+  const isConsult = (id) => String(id).toLowerCase() === CONSULT_SID;
+  /** Нээлттэй эсэх нь тодорхойгүй, модуль / тохиргоо ачаалагдаагүй бол ЗӨВХӨН онлайн үзлэгийг хаана: урилгагүй төлбөр авахгүй */
+  const consultClosed = (id) => !consultOff && isConsult(id) && !(consult && consult.ready());
+  const closedText = () => (consultShut || (consult && consult.shut())
+    ? 'Онлайн үзлэгийг одоогоор сайтаас захиалах боломжгүй байна. Утсаар эсвэл Messenger-ээр холбогдоно уу.'
+    : 'Онлайн үзлэгийн захиалга түр ажиллахгүй байна. Хуудсаа дахин ачаалах эсвэл утсаар холбогдоно уу.');
 
   /* ---------- Туслах ---------- */
   const $ = (id) => document.getElementById(id);
@@ -88,6 +96,7 @@ function setup(form) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Огноо = Улаанбаатарын 'YYYY-MM-DD'. Монгол 2017 оноос хойш зуны цаг хэрэглэдэггүй (UTC+8 тогтмол).
+  const HOUR = 3600000;
   const DAY = 86400000;
   const ubToday = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const dayNum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / DAY;
@@ -173,6 +182,7 @@ function setup(form) {
     week: '', avail: null, date: '', slot: null,   // avail: Map<date, slot[]>; slot: { start, end, label, docs[] }
     seq: 0, pending: null, busy: false, ready: false,
     pay: null,                         // { id, until, poll, check, name, phone, booking } — төлбөр хүлээж буй захиалга
+    left: null,                        // «Болих» дарж орхисон, цаг нь хараахан чөлөөлөгдөөгүй төлбөр: «Өмнөх цагаа төлөх»-өд үргэлжилнэ
     dupOk: '',                         // давхар захиалгын анхааруулгад «Тийм, дахин захиалах» дарсан `${serviceId}|${phone}`
     // Messenger-ийн «сул өдөр → сайт» холбоос (applyLink) — ЗӨВХӨН ?ub_service=&day= -тэй ирсэн зочинд (ердийн зочинд үргэлж хоосон):
     handoff: null,                     // { sid, day } — тэр өдрийн сул цагийг ДАХИН татаж шалгах хүртэл (loadWeek → linkResult)
@@ -376,9 +386,12 @@ function setup(form) {
     booted = true;
     if (!apiKey) { fallback('nokey'); return; }
     announce('Онлайн захиалгыг ачаалж байна…');
+    // Онлайн үзлэг хажуугаар ачаална: удаашрал нь бусад үйлчилгээний маягтыг барихгүй. Үргэлжлүүлэх онлайн үзлэгтэй бол л хүлээнэ
+    const pay = readPay();
+    const visit = loadConsult();
     let c, sv, dc;
     try {
-      [c, sv, dc] = await Promise.all([api('/clinic'), api('/services'), api('/doctors'), loadConsult()]);
+      [c, sv, dc] = await Promise.all([api('/clinic'), api('/services'), api('/doctors'), pay && pay.consult ? visit : null]);
     } catch (e) {
       fallback(e.code === 'CHANNEL_PAUSED' || e.code === 'CLINIC_UNAVAILABLE' ? 'paused' : 'down');
       return;
@@ -403,9 +416,9 @@ function setup(form) {
     S.ready = true;
     syncSubmit();
     announce('');
-    if (consult) consult.mount(S.services);
+    mountConsult();
     if (consultLink) $('contact').scrollIntoView();
-    if (prepayMode() && (await resumePayment())) return;
+    if (await resumePayment()) return;
     if (link) { applyLink(link); return; }
     // Эмчилгээний хуудасны «Цаг захиалах» (/?svc=<slug>) → тэр хуудасны үйлчилгээ (build: SKINAID_PAGES.ub, main.js: data-svc)
     const pre = ((window.SKINAID_PAGES || {}).ub || {})[form.dataset.svc || ''];
@@ -413,29 +426,86 @@ function setup(form) {
     else if (pre && S.services.some((s) => s.id === pre)) { el.service.value = pre; onService(); }
   }
 
-  // Эрхтэй зочинд л: модулийг ачаалж, серверийн тохиргоог уншина (алдаа шидэхгүй — consultClosed хаана). Хугацаанаас хожуу
-  // бэлэн болбол үйлчилгээг дахин сонгоход ажиллана
-  async function loadConsult() {
-    const pay = readPay();
-    if (!consultKey && !(pay && pay.consult)) return;
-    const work = async () => {
-      const { createConsult } = await import('./booking-consult.js?v=7b3042e7');
-      if (!consult) {                                          // «дахин ачаалах» дарсан бол хоёр дахь хувь үүсгэхгүй (товч хоёр удаа ажиллана)
-        consult = createConsult({
-          form, el, key: consultKey, esc, tel: TEL, phone: PHONE_TXT, sync: syncSubmit, reveal: () => reveal(true),
-          pick: (id) => { el.service.value = id; onService(); },
-          remember: () => { const p = readPay(); if (p) savePay({ ...p, consult: consult.saved() }); },
-        });
-      }
-      if (consultKey && !consult.ready() && (await consult.open()) === 'closed') {
-        consultKey = '';                                       // хүчингүй холбоос → ердийн зочин
-        sessionStorage.removeItem(CONSULT_KEY);
-      }
+  const mountConsult = () => { if (consult) consult.mount(S.services); };
+  /** Хожуу бэлэн болсон: хайрцаг нь гарч, онлайн үзлэгийг сонгоод хүлээж байсан бол өөрөө нээгдэнэ */
+  function consultReady() {
+    mountConsult();
+    if (consultWait && !S.busy && !consultClosed(S.serviceId)) onService({ refresh: true, auto: true, tried: true });
+  }
+  /** Бүх зочинд нээлттэй юу (api/consult.js GET, CDN 1 минут хадгална; `fresh` = хадгалсныг алгасна). Мэдэгдэхгүй бол null */
+  async function askConsult(fresh) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CONSULT_WAIT_MS);
+    try {
+      const res = await fetch(`/api/consult${fresh ? `?t=${Date.now()}` : ''}`, { credentials: 'omit', signal: ctrl.signal });
+      const c = await res.json();
+      return c && c.ok === true && typeof c.open === 'boolean' ? c : null;
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // Туршилтын холбоостой, бүх зочинд нээлттэй, эсвэл үргэлжлүүлэх онлайн үзлэгтэй үед модулийг ачаална. Алдаа шидэхгүй — consultClosed
+  // хаана; хугацаанаас хожуу бэлэн болбол consultReady
+  function loadConsult(known) {
+    const load = async () => {
+      const { createConsult } = await import('./booking-consult.js?v=9facb19a');
+      if (consult) return;                                     // «дахин ачаалах» дарсан: хоёр дахь хувь үүсгэвэл товч хоёр удаа ажиллана
+      consult = createConsult({
+        form, el, key: consultKey, esc, tel: TEL, phone: PHONE_TXT, sync: syncSubmit, reveal: () => reveal(true),
+        pick: (id) => { el.service.value = id; onService(); },
+        recheck: recheckShown,
+        remember: () => { const p = readPay(); if (p) savePay({ ...p, consult: consult.saved() }); },
+        started: () => Boolean(S.serviceId) || form.contains(document.activeElement),
+      });
     };
-    await new Promise((done) => {
+    const work = async () => {
+      const pay = readPay();
+      if (consultKey) {
+        await load();
+        if (consult.ready() || (await consult.open()) !== 'closed') return;
+        consultKey = '';                                       // хүчингүй холбоос → ердийн зочин
+        try { sessionStorage.removeItem(CONSULT_KEY); } catch (_) { /* хаалттай */ }
+      }
+      const site = known || await askConsult();
+      consultOff = Boolean(site) && !site.open && !site.closed;
+      consultShut = Boolean(site && site.closed);
+      if (!(site && site.open) && !(pay && pay.consult)) return;
+      await load();
+      if (site && site.open) consult.use(site);
+    };
+    if (!consultJob) consultJob = work().catch(() => { /* сүлжээ, хуучин хөтөч */ }).then(() => { consultJob = null; if (S.ready) consultReady(); });
+    return new Promise((done) => {
       const limit = setTimeout(done, CONSULT_WAIT_MS);
-      work().catch(() => { /* сүлжээ, хуучин хөтөч */ }).then(() => { clearTimeout(limit); done(); });
+      consultJob.then(() => { clearTimeout(limit); done(); });
     });
+  }
+  /**
+   * Хуучин журмаар илгээхийн өмнө: хуудас нээлттэй байх хооронд эмнэлэг онлайн үзлэгийг бүх зочинд нээсэн бол и-мэйлгүй захиалга
+   * төлөгдөөд урилгагүй үлдэнэ. Хариу хүлээж байхад маягт нээлттэй: энэ хооронд өөрчилсөн бол ИЛГЭЭХГҮЙ — дахин дарж байж л захиална.
+   * @returns {Promise<boolean>} хуучнаар үргэлжлүүлж болох эсэх
+   */
+  async function oldWay() {
+    const typed = () => JSON.stringify([S.serviceId, S.slot, el.lastName.value, el.name.value, el.phone.value, el.note.value]);
+    const changed = 'Мэдээлэл тань өөрчлөгдсөн тул илгээгээгүй байна. Шалгаад дахин илгээнэ үү.';
+    const was = typed();
+    setBusy(true);
+    const site = await askConsult(true);
+    setBusy(false);
+    if (site && !site.open && !site.closed) {
+      if (typed() === was) return true;
+      showAlert(changed);
+      return false;
+    }
+    consultOff = false;
+    consultShut = Boolean(site && site.closed);
+    if (site && site.open) { await loadConsult(site); mountConsult(); }
+    if (!isConsult(S.serviceId)) { showAlert(changed); return false; }   // өөр үйлчилгээ сонгосон: сонгосон цагийг нь хөндөхгүй
+    await onService({ refresh: true, tried: true });
+    showAlert(consultClosed(S.serviceId) ? esc(closedText()) + contactsHtml()
+      : '<strong>Онлайн үзлэгийн маягт шинэчлэгдлээ.</strong> И-мэйл хаягаа нэмж бичээд, цагаа дахин сонгоно уу.');
+    return false;
   }
 
   function renderServices() {
@@ -788,13 +858,26 @@ function setup(form) {
       S.date = '';
     }
     const s = svc();
+    consultWait = false;
     if (consult) consult.select(s);
     el.info.textContent = s && prepayMode() ? prepayText(s) : '';
     const listed = S.staffFor;   // өмнөх жагсаалт аль үйлчилгээнийх байсан (refresh-ийн мэдэгдэлд)
     S.avail = null; S.slot = null; S.staffFor = '';
     const seq = ++S.seq;   // хурдан өөр үйлчилгээ сонговол хуучин хариу дарахгүй (loadWeek-тэй нэг тоолуур)
     if (!s) { S.doctors = []; renderDoctors(); renderCalendar(); renderSlots(); renderSummary(); announce(''); return; }
-    if (consultClosed(s.id)) { S.doctors = []; renderDoctors(); renderSummary(); noProvider(CONSULT_CLOSED); return; }
+    if (consultClosed(s.id)) {
+      S.doctors = []; renderDoctors(); renderSummary();
+      consultWait = true;
+      if (opts.tried || (consult && consult.shut())) { noProvider(closedText()); return; }
+      // Ачаалж дуусаагүй, эсвэл сүлжээ тасарсан байсан: нэг удаа дахин оролдоно
+      renderCalendar();
+      el.slots.innerHTML = '<p class="ub__hint ub__loading" role="status">Онлайн үзлэгийн захиалгыг ачаалж байна…</p>';
+      await loadConsult();
+      if (seq !== S.seq) return;
+      mountConsult();
+      await onService({ refresh: true, auto: true, tried: true });
+      return;
+    }
     if (S.doctorRequired) {
       // Үйлчлүүлэгчийн ӨӨРӨӨ сонгосон хүнийг л дараагийн үйлчилгээнд авч явна (автомат сонголтыг биш)
       const prev = S.doctor;
@@ -814,6 +897,7 @@ function setup(form) {
         }
         if (seq !== S.seq) return;
       }
+      if (online()) staff = staff.filter((d) => online().doctorOk(d.id));   // урилга авах боломжтой эмч л
       S.doctors = staff;
       S.doctor = keepChoice(chosen, staff);   // шинэ үйлчилгээг бас хийдэг бол сонголт хэвээр, эс бөгөөс «Аль нь ч болно»
       S.picked = Boolean(chosen) && sameId(chosen, S.doctor);
@@ -855,9 +939,13 @@ function setup(form) {
     if (e.target.closest('[data-ub-retry-submit]')) { el.submit.click(); return; }
     const dupGo = e.target.closest('[data-ub-dup-go]');
     if (dupGo) { S.dupOk = dupGo.dataset.ubDupGo || ''; el.submit.click(); return; }
-    if (e.target.closest('[data-ub-dup-keep]')) {
+    const keep = e.target.closest('[data-ub-dup-keep]');
+    if (keep) {
       S.dupOk = '';
-      showAlert('Өмнөх цаг тань хэвээр байна. Цагаа өөрчлөх бол утсаар эсвэл Messenger-ээр холбогдоно уу.' + contactsHtml());
+      if (keep.dataset.ubDupKeep === 'pay') { payLeft(); return; }
+      showAlert((keep.dataset.ubDupKeep === 'unpaid'
+        ? 'Өмнөх цагийн тань төлбөр хараахан төлөгдөөгүй байна: төлөгдөхгүй бол тэр цаг 15 минутын дотор чөлөөлөгдөнө. Захиалгаа эхлүүлсэн цонхноосоо төлөх эсвэл утсаар холбогдоно уу.'
+        : 'Өмнөх цаг тань хэвээр байна. Цагаа өөрчлөх бол утсаар эсвэл Messenger-ээр холбогдоно уу.') + contactsHtml());
       return;
     }
     if (e.target.closest('[data-ub-request]')) { fallback('failed'); return; }
@@ -940,6 +1028,7 @@ function setup(form) {
     if (el.hp.value) { showDone({ status: 'pending_confirmation', date: S.date, label: S.slot.label, service: svc() }, name, phone); return; }
 
     if (consulting && !(consulting.agreed() && consulting.confirmEmail())) return;
+    if (!consulting && isConsult(S.serviceId) && !(await oldWay())) return;
     const person = consulting ? consulting.person() : null;    // хариу хүлээж байхад талбарыг өөрчилсөн ч илгээснээрээ бүртгэнэ
 
     const dupKey = `${S.serviceId}|${phone}`;
@@ -965,18 +1054,31 @@ function setup(form) {
       S.dupOk = '';
       if (!data.booking || typeof data.booking !== 'object') throw new ApiError('INTERNAL', 200);
       recordCopy(data.booking);
-      // Онлайн үзлэг манай серверт бүртгэгдээгүй бол QR харуулахгүй (төлсөн атлаа урилгагүй үлдэнэ)
-      const registered = consulting ? await consulting.register(data.booking, { phone, ...person }) : 'ok';
-      if (registered === 'gone') { showExpired(false); reveal(true); }
-      else if (registered !== 'ok') startOver();
-      else if (data.booking.status === 'pending_payment' && data.booking.payment) showPayment(data.booking, name, phone);
-      else showDone(data.booking, name, phone);
+      await proceed(data.booking, name, phone, consulting ? { person, ...consulting.seen() } : null);
     } catch (err) {
       submitError(err instanceof ApiError ? err : new ApiError('INTERNAL', 0));
     } finally {
       setBusy(false);
     }
   });
+
+  const holdEnd = (b) => Date.parse(b.payment && b.payment.hold_expires_at) || (Date.now() + 15 * 60000);
+  /**
+   * Захиалга үүссэний дараа: төлбөр эсвэл баталгаажсан дэлгэц.
+   * @param visit онлайн үзлэгт { person, rev, notices } — ЭХЛЭЭД манай серверт бүртгэнэ, бүртгэгдээгүй бол QR харуулахгүй (төлсөн атлаа
+   *   урилгагүй үлдэнэ). Бүртгэж амжаагүй байхад хуудас дахин ачаалагдвал resumePayment эндээс үргэлжлүүлнэ: эс бөгөөс сонгосон
+   *   цаг нь 15 минут өөрөөс нь хаагдана.
+   */
+  async function proceed(b, name, phone, visit) {
+    // Хариу нь алдагдсан захиалгыг 15 минутаас хойш дахин илгээсэн: ижил түлхүүрт АНХНЫ, аль хэдийн цуцлагдсан захиалга нь буцаж ирнэ
+    if (b.status === 'cancelled') { showExpired(ended(b)); reveal(true); return; }
+    if (visit) savePay({ id: b.id, until: holdEnd(b), name, phone, consult: visit });
+    const registered = visit ? await consult.register(b, { phone, ...visit.person }, visit) : 'ok';
+    if (registered === 'gone') { showExpired('unpaid'); reveal(true); }
+    else if (registered !== 'ok') startOver();
+    else if (b.status === 'pending_payment' && b.payment) showPayment(b, name, phone);
+    else showDone(b, name, phone);
+  }
 
   function submitError(err) {
     const code = err.code;
@@ -1019,9 +1121,12 @@ function setup(form) {
         ? d.message
         : 'Та энэ үйлчилгээнд ирээдүйд цаг авсан байна. Дахин захиалбал хоёр дахь цаг үүснэ.';
       const key = `${S.serviceId}|${normPhone(el.phone.value)}`;
-      showAlert(`<strong>Танд энэ үйлчилгээний цаг аль хэдийн бий.</strong> ${esc(text)}
+      const dup = d.duplicate && typeof d.duplicate === 'object' ? d.duplicate : {};
+      const unpaid = dup.status === 'pending_payment';
+      const left = unpaid && S.left && S.left.until > Date.now() && S.left.key === key && S.left.at === `${dup.date} ${dup.label}`;
+      showAlert(`<strong>${unpaid ? 'Танд энэ үйлчилгээний төлбөр нь төлөгдөөгүй цаг бий.' : 'Танд энэ үйлчилгээний цаг аль хэдийн бий.'}</strong> ${esc(text)}
         <div class="form__channels">
-          <button type="button" class="btn btn--outline btn--sm" data-ub-dup-keep>Өмнөх цагаа хадгалах</button>
+          <button type="button" class="btn btn--outline btn--sm" data-ub-dup-keep="${left ? 'pay' : unpaid ? 'unpaid' : ''}">${left ? 'Өмнөх цагаа төлөх' : 'Өмнөх цагаа хадгалах'}</button>
           <button type="button" class="btn btn--primary btn--sm" data-ub-dup-go="${esc(key)}">Тийм, дахин захиалах</button>
         </div>`);
       return;
@@ -1061,35 +1166,48 @@ function setup(form) {
     const service = (b.service && b.service.name) || (svc() && svc().name) || '';
     const doctor = (b.doctor && b.doctor.name) || '';
     const role = personWords(b.doctor && staffById(b.doctor.id)).noun;   // «Эмч» / «Гоо засалч» / «Мэргэжилтэн»
+    const zone = consult && consult.owns(b.id) ? ' <span class="ub__opt">(Улаанбаатарын цагаар)</span>' : '';   // гадаадаас ч захиалж болно
     return { when, html: `<dl class="ub__receipt">
-        <dt>Огноо, цаг</dt><dd>${when}</dd>
+        <dt>Огноо, цаг</dt><dd>${when}${zone}</dd>
         ${service ? `<dt>Үйлчилгээ</dt><dd>${esc(service)}</dd>` : ''}
         ${doctor ? `<dt>${esc(role)}</dt><dd>${esc(doctor)}</dd>` : ''}
         ${name ? `<dt>Нэр, утас</dt><dd>${esc(name)}, ${esc(phone)}</dd>` : ''}
       </dl>` };
   }
 
-  /** `top`: самбарын дээд талаас нь (онлайн үзлэг — утасны дэлгэцэд багтахгүй тул нөхцөл, дүн, тоолуур дээшээ нуугдах байсан) */
+  /** `top`: самбарын дээд талаас нь (дэлгэцэд багтахгүй бол үргэлж: дүн, тоолуур дээшээ нуугдах байсан) */
   function reveal(top) {
     form.classList.add('is-sent');
     el.done.tabIndex = -1;
     el.done.focus({ preventScroll: true });
-    (top ? el.done : form).scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: top ? 'start' : 'center' });
+    const fromTop = top || el.done.offsetHeight > window.innerHeight * 0.7;   // утсан дээр төлбөрийн самбар дундаасаа нээгдэхгүй
+    (fromTop ? el.done : form).scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: fromTop ? 'start' : 'center' });
   }
 
-  function showDone(b, name, phone) {
+  const serviceOf = (b) => (b.service && b.service.id) || '';
+  const stateOf = (b) => [b.status, Date.parse(b.start), (b.doctor && b.doctor.id) || '', serviceOf(b)].join(' ');
+  let shown = null;            // дэлгэцэд байгаа баталгаажсан онлайн үзлэг: { id, name, phone, free, state, at (сүүлд дахин уншсан мөч) }
+  /** `again` = цаг, эмч нь өөрчлөгдсөн: шинэ урилгыг эхнээс нь хүлээнэ */
+  function showDone(b, name, phone, again) {
+    const kept = readPay();
     stopPayment();
     const pending = b.status === 'pending_confirmation';
     const paid = Boolean(b.payment && b.payment.status === 'paid');
     const { when, html } = receiptHtml(b, name, phone);
-    if (consult && consult.owns(b.id)) {
+    // Ресепшн энэ хооронд биечилсэн үйлчилгээ болгосон бол доорх ердийн дэлгэц (хаягтай)
+    if (consult && consult.owns(b.id) && (!serviceOf(b) || isConsult(serviceOf(b)))) {
       // Урилгын байдал, Meet холбоос: хуудас дахин ачаалагдсан ч үзлэг дуустал энэ табад харагдана
       el.done.innerHTML = consult.doneHtml(b, when, html);
       reveal(true);
-      savePay({ id: b.id, until: Date.parse(b.end) || Date.now() + DAY, name, phone, consult: consult.saved() });
-      consult.watch();
+      savePay({ id: b.id, until: Date.parse(b.end) || Date.now() + DAY, name, phone, consult: consult.saved(), done: true, free: !paid });
+      shown = { id: b.id, name, phone, free: !paid, state: stateOf(b), at: 0 };
+      consult.watch(again);
       return;
     }
+    shown = null;
+    // Утас табыг хааж, дахин ачаалбал «баталгаажлаа» алга болж хоосон маягт гарах байсан: анх харуулснаас хойш 15 минут дахин харуулна
+    if (paid && b.id) savePay({ id: b.id, until: kept && kept.id === b.id && kept.done ? kept.until : Date.now() + DONE_KEEP_MS, name, phone, done: true });
+    else forgetPay();
     el.done.innerHTML = `<strong>${pending ? 'Хүсэлтийг хүлээн авлаа.' : paid ? `Төлбөр төлөгдөж, таны цаг ${when}-д баталгаажлаа.` : `Таны цаг ${when}-д баталгаажлаа.`}</strong>
       ${html}
       <p>${pending
@@ -1104,10 +1222,12 @@ function setup(form) {
   }
 
   /* ---------- Төлбөр (prepay): QR, банкны апп, тоолуур, төлөв шалгах ---------- */
-  // Дахин ачаалахад үргэлжлүүлэх захиалга (энэ таб): { id, until, name, phone, consult? }
+  // Дахин ачаалахад үргэлжлүүлэх захиалга (энэ таб): { id, until, name, phone, consult?, done?, free? }. done = баталгаажсан: дахин харуулна
   function readPay() { try { return JSON.parse(sessionStorage.getItem(PAY_KEY) || 'null'); } catch (_) { return null; } }
   function savePay(v) { try { sessionStorage.setItem(PAY_KEY, JSON.stringify(v)); } catch (_) { /* хаалттай */ } }
   function forgetPay() { try { sessionStorage.removeItem(PAY_KEY); } catch (_) { /* хаалттай */ } }
+  /** Дахин ачаалахад үргэлжлүүлэх үү: төлбөр хүлээж байсан бол хугацаанаас нь хойш хоног; баталгаажсан бол `until` хүртэл (онлайн үзлэг дуустал) */
+  const payAlive = (v) => v.until > Date.now() - (v.done ? 60000 : DAY);
   function stopPayment() {
     if (!S.pay) return;
     clearInterval(S.pay.poll); clearInterval(S.pay.check); clearInterval(S.pay.tick);
@@ -1120,7 +1240,7 @@ function setup(form) {
   function showPayment(b, name, phone) {
     stopPayment();
     const pay = b.payment;
-    const until = Date.parse(pay.hold_expires_at) || (Date.now() + 15 * 60000);
+    const until = holdEnd(b);
     const visit = consult && consult.owns(b.id) ? consult : null;
     S.pay = { id: b.id, until, name, phone, booking: b, poll: 0, check: 0, tick: 0, busy: false };
     savePay({ id: b.id, until, name, phone, ...(visit ? { consult: visit.saved() } : {}) });
@@ -1175,15 +1295,27 @@ function setup(form) {
 
   function applyPayState(b) {
     if (!S.pay || !b || b.id !== S.pay.id) return;
+    const why = ended(b);
+    if (why) { showExpired(why); return; }
+    if (b.status !== 'confirmed' && !(b.payment && b.payment.status === 'paid')) return;
+    const { name, phone } = S.pay;
+    showDone(settle(b), name, phone);
+  }
+  /**
+   * Баталгаажсан захиалгын хариунд төлбөрийн мэдээлэл ирээгүй бол төлсөнд тооцно: энэ дэлгэцэд төлбөрөөр дамжиж ирдэг. `free` = төлбөргүй
+   * ирсэн (эмнэлэг цагийг гараар баталгаажуулдаг горим): «Төлбөр төлөгдөж» гэж хэлэхгүй
+   */
+  const settle = (b, free) => (free ? b : { ...b, payment: { status: 'paid', ...(b.payment || {}) } });
+  /**
+   * Захиалга хүчингүй болсон шалтгаан ('' = хүчинтэй): late = цаг нь чөлөөлөгдсөний ДАРАА төлсөн · off = төлсөн, баталгаажсан захиалгыг
+   * эмнэлэг цуцалсан · unpaid = хугацаандаа төлөөгүй. `sure` = баталгаажсаныг нь энэ таб урьд нь харуулсан
+   */
+  function ended(b, sure) {
     const ps = b.payment && b.payment.status;
-    if (b.status === 'confirmed' || ps === 'paid') {
-      const { name, phone } = S.pay;
-      showDone({ ...b, payment: { ...(b.payment || {}), status: 'paid' } }, name, phone);
-      return;
-    }
-    if (b.status === 'cancelled' || ps === 'expired' || ps === 'cancelled' || ps === 'refund_required') {
-      showExpired(ps === 'refund_required');
-    }
+    if (b.status === 'confirmed') return '';
+    if (ps === 'refund_required') return sure ? 'off' : 'late';
+    if (b.status === 'cancelled') return sure || ps === 'paid' || ps === 'refunded' ? 'off' : 'unpaid';
+    return ps === 'expired' || ps === 'cancelled' ? 'unpaid' : '';
   }
   async function pollPayment() {
     if (!S.pay || S.pay.busy) return;
@@ -1192,7 +1324,7 @@ function setup(form) {
       const data = await api(`/bookings/${encodeURIComponent(S.pay.id)}`, { timeout: 10000 });
       applyPayState(data.booking);
     } catch (e) {
-      if (e.code === 'NOT_FOUND') showExpired(false);
+      if (e.code === 'NOT_FOUND') showExpired('unpaid');
       // Сүлжээ/түр алдаа — дараагийн давталт
     } finally {
       if (S.pay) S.pay.busy = false;
@@ -1211,61 +1343,132 @@ function setup(form) {
       if (S.pay && manual && st) st.textContent = 'Төлбөр хараахан бүртгэгдээгүй байна. Төлсөн бол хэдэн секундийн дараа дахин шалгана уу.';
     } catch (e) {
       if (S.pay) S.pay.busy = false;
-      if (e.code === 'NOT_FOUND') { showExpired(false); return; }
+      if (e.code === 'NOT_FOUND') { showExpired('unpaid'); return; }
       if (manual && st) st.textContent = e.code === 'RATE_LIMITED' ? 'Хэт олон шалгалт — хэдэн секунд хүлээгээд дахин дарна уу.' : 'Шалгаж чадсангүй. Интернэт холболтоо шалгаад дахин оролдоно уу.';
     } finally {
       if (manual && btn) { btn.disabled = false; btn.textContent = 'Төлбөр шалгах'; }
     }
   }
-  function showExpired(refund) {
+  const CALL = `<a href="${TEL}">${PHONE_TXT}</a>`;
+  const ENDED = {
+    late: ['Захиалга цуцлагдсаны дараа төлбөр орсон байна.', `Буцаан олголтын талаар ${CALL} утсаар холбогдоно уу.`],
+    off: ['Энэ захиалга цуцлагдсан байна.', `Цаг, төлбөрийнхөө талаар ${CALL} утсаар холбогдоно уу.`],
+    unpaid: ['Төлбөрийн хугацаа дууслаа — цаг чөлөөлөгдлөө.', `Төлбөр 15 минутын дотор бүртгэгдээгүй тул захиалга цуцлагдлаа. <strong>Төлсөн бол дахин бүү төлөөрэй</strong>, ${CALL} дугаарт залгана уу. Төлөөгүй бол цагаа дахин сонгоно уу.`],
+  };
+  /** @param {'late'|'off'|'unpaid'} why */
+  function showExpired(why) {
     stopPayment();
-    el.done.innerHTML = `<strong>${refund ? 'Захиалга цуцлагдсаны дараа төлбөр орсон байна.' : 'Төлбөрийн хугацаа дууслаа — цаг чөлөөлөгдлөө.'}</strong>
-      <p>${refund ? `Буцаан олголтын талаар <a href="${TEL}">${PHONE_TXT}</a> утсаар холбогдоно уу.` : 'Төлбөр 15 минутын дотор бүртгэгдээгүй тул захиалга цуцлагдлаа. Дахин цаг сонгоод захиална уу.'}</p>
-      <div class="form__channels">
+    forgetPay();
+    shown = null;
+    el.done.innerHTML = `<strong>${ENDED[why][0]}</strong>
+      <p class="ub__next">${ENDED[why][1]}</p>
+      <div class="form__channels ub__next">
         <button class="btn btn--primary btn--sm" type="button" data-ub-new>Дахин захиалах</button>
         <a class="btn btn--outline btn--sm" href="${TEL}">${PHONE_TXT} залгах</a>
       </div>`;
     form.classList.add('is-sent');
   }
+  /** Хадгалсан захиалгыг үргэлжлүүлж чадсангүй. Маягтын доод талын мэдэгдэл утсан дээр харагдахгүй тул самбарт; `top` = дээр нь аваачна */
+  function showStop(title, text, reopen, top) {
+    el.done.innerHTML = `<strong>${title}</strong>
+      <p class="ub__next">${text}</p>
+      <div class="form__channels ub__next">
+        ${reopen ? '<button type="button" class="btn btn--primary btn--sm" data-ub-reopen>Дахин ачаалах</button>' : ''}
+        <a class="btn btn--outline btn--sm" href="${TEL}">${PHONE_TXT} залгах</a>
+        <a class="btn btn--outline btn--sm" href="${MESSENGER}" target="_blank" rel="noopener">Messenger</a>
+        <button class="btn btn--ghost btn--sm" type="button" data-ub-new>Шинэ захиалга</button>
+      </div>`;
+    if (top) reveal(true); else form.classList.add('is-sent');
+    return true;
+  }
+  /**
+   * Баталгаажсан онлайн үзлэгийн дэлгэц нээлттэй байх хооронд эмнэлэг цагийг нь зөөсөн, эмчийг нь сольсон, цуцалсан: манай сервер өөр
+   * зүйл хэлмэгц (booking-consult.js watch) UB Beauty-ээс дахин уншиж зурна. Минутад нэгээс олонгүй
+   */
+  async function recheckShown() {
+    if (!shown || Date.now() - shown.at < 60000) return;
+    const was = shown;
+    was.at = Date.now();
+    try {
+      const { booking: b } = await api(`/bookings/${encodeURIComponent(was.id)}`, { timeout: 10000 });
+      if (shown !== was || !b || stateOf(b) === was.state) return;
+      const why = ended(b, true);
+      if (why) { showExpired(why); reveal(true); } else showDone(settle(b, was.free), was.name, was.phone, true);
+    } catch (_) { /* уншигдсангүй: дэлгэц хэвээр, дараагийн асуултаар */ }
+  }
   // Хуудас дахин ачаалагдсан (эсвэл утсан дээр банкны аппаас буцаж ирсэн) — төлбөр хүлээж буй захиалгаа үргэлжлүүлнэ
   async function resumePayment() {
     const saved = readPay();
     if (!saved || typeof saved.id !== 'string') return false;
-    if (!(saved.until > Date.now() - 60000)) { forgetPay(); return false; }
-    // Онлайн үзлэг: модуль ачаалагдаагүй, захиалга уншигдаагүй бол МАРТАХГҮЙ (урилгын байдал, Meet холбоос эндээс л харагдана)
-    const later = () => {
-      showAlert('<strong>Таны онлайн үзлэгийн захиалгыг ачаалж чадсангүй.</strong> Захиалга тань хэвээр байгаа. Интернэт холболтоо шалгаад <button type="button" class="form__retry" data-ub-reopen>хуудсаа дахин ачаална уу</button>.');
-      return true;
-    };
+    // Хугацаа нь дууссан ч нэг удаа уншина: сүүлийн минутад, эсвэл хожуу төлсөн байж болно
+    if (!payAlive(saved)) { forgetPay(); return false; }
+    // Эмчилгээний хуудас, Messenger-ийн холбоосоор өөр үйлчилгээнд цаг авахаар ирсэн: баталгаажсан нь саад болохгүй (мартахгүй)
+    const fresh = Boolean(link || form.dataset.svc);
+    if (saved.done && fresh) return false;
+    const live = saved.done || saved.until > Date.now();
+    // Хугацаа нь саяхан дууссан: банкны аппад хожуу төлсөн байж болох тул хэлнэ. Удсан бол хуучин захиалгын тухай ярихгүй
+    const recent = live || (saved.until > Date.now() - HOUR && !fresh);
+    // Модуль ачаалагдаагүй, захиалга уншигдаагүй бол МАРТАХГҮЙ: төлбөрийн QR, урилгын байдал, Meet холбоос эндээс л харагдана
+    const later = () => recent && showStop('Таны захиалгыг ачаалж чадсангүй.', `<strong>Төлбөрөө төлсөн бол дахин бүү төлөөрэй.</strong> Интернэт холболтоо шалгаад «Дахин ачаалах» дарна уу. Болохгүй бол ${CALL} дугаарт залгана уу.`, true, live);
     if (saved.consult && !consult) return later();
-    if (saved.consult) consult.resume(saved.id, saved.consult);
+    const unfinished = Boolean(saved.consult && saved.consult.person);   // үүссэн атлаа манай серверт бүртгэж амжаагүй онлайн үзлэг
+    if (unfinished && !consult.ready()) {
+      if (!consultOff && !consultShut) return later();                   // тохиргоо ачаалагдсангүй
+      forgetPay();                                                       // энэ хооронд горимыг сольсон
+      if (!recent) return false;
+      return consultShut ? showStop(esc(closedText()), 'Сонгосон цаг тань бүртгэгдээгүй, төлбөр төлөгдөөгүй.', false, live)
+        : showStop('Сонгосон цаг тань бүртгэгдсэнгүй.', `Төлбөр төлөгдөөгүй. Цагаа дахин сонгох эсвэл ${CALL} дугаарт залгана уу.`, false, live);
+    }
+    if (saved.consult && !unfinished) consult.resume(saved.id, saved.consult);
     const visit = Boolean(consult) && consult.owns(saved.id);
     try {
       const data = await api(`/bookings/${encodeURIComponent(saved.id)}`, { timeout: 10000 });
       const b = data.booking;
       if (!b) return false;
+      const why = ended(b, saved.done);
+      if (unfinished && !why) {
+        el.done.innerHTML = '<p class="ub__hint ub__loading" role="status">Захиалгыг тань үргэлжлүүлж байна…</p>';
+        reveal(true);
+        await proceed(b, saved.name || '', saved.phone || '', saved.consult);
+        return true;
+      }
       if (b.status === 'pending_payment' && b.payment && b.payment.status === 'pending') { showPayment(b, saved.name || '', saved.phone || ''); return true; }
-      if (b.status === 'confirmed') { showDone({ ...b, payment: { status: 'paid' } }, saved.name || '', saved.phone || ''); return true; }
-      if (visit && b.payment && b.payment.status === 'refund_required') { showExpired(true); reveal(true); return true; }
+      if (!why && (b.status !== 'pending_payment' || (b.payment && b.payment.status === 'paid'))) { showDone(settle(b, saved.free), saved.name || '', saved.phone || ''); return true; }
+      if (why === 'late' || why === 'off') { showExpired(why); reveal(true); return true; }
+      if (recent) { showExpired('unpaid'); return true; }
     } catch (e) {
-      if (visit && e.code !== 'NOT_FOUND') { consult.leave(); return later(); }
-      /* харагдахгүй — шинэ захиалга */
+      if (e.code !== 'NOT_FOUND') { if (visit) consult.leave(); return later(); }
     }
     if (visit) consult.leave();
     forgetPay();
     return false;
   }
 
+  /** «Болих» дарж орхисон төлбөр рүү буцна */
+  async function payLeft() {
+    clearAlert();
+    savePay(S.left);
+    S.left = null;
+    if (!(await resumePayment())) showAlert('Өмнөх цагийн хугацаа дууссан байна. Цагаа дахин сонгоно уу.');
+    else if (!S.pay && form.classList.contains('is-sent')) reveal(true);
+  }
+
   function startOver() {
+    shown = null;
+    if (S.pay && S.pay.until > Date.now()) {
+      const b = S.pay.booking;
+      S.left = { ...readPay(), key: `${(b.service && b.service.id) || S.serviceId}|${S.pay.phone}`, at: `${b.date} ${b.label}` };
+    }
     stopPayment();
-    if (consult) { consult.leave(); forgetPay(); }
+    forgetPay();
+    if (consult) consult.leave();
     form.classList.remove('is-sent');
     el.done.innerHTML = '';
     el.note.value = '';
     el.hp.value = '';
     clearAlert();
     el.service.focus({ preventScroll: true });
-    if (consultClosed(S.serviceId)) onService({ refresh: true });   // энэ хооронд онлайн үзлэгийг хаасан
+    if (online() || consultClosed(S.serviceId)) onService({ refresh: true, tried: true });   // энэ хооронд эмч нар нь өөрчлөгдсөн, эсвэл онлайн үзлэгийг хаасан
     else if (S.serviceId) loadWeek(false, true);   // сая авсан цаг сул цагаас хасагдана
   }
 
@@ -1287,6 +1490,9 @@ function setup(form) {
   }
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a[href="#contact"]')) start(); });
   if (location.hash === '#contact') start();
+  // Төлж байсан захиалга: хөтөч гүйлгээг маягтаас доош сэргээдэг (iPhone) — хэсэг рүү гүйлгэхийг хүлээвэл төлбөрийн самбар гарахгүй
+  const paying = readPay();
+  if (paying && !paying.done && payAlive(paying)) start();
   // Аль хэдийн нээлттэй сайт дээр туршилтын холбоосыг наасан: хөтөч хуудсыг дахин ачаалдаггүй тул өөрсдөө ачаална
   window.addEventListener('hashchange', () => { if (CONSULT_HASH.test(location.hash)) location.reload(); });
   window.setInterval(refreshOpenCalendar, AVAIL_REFRESH_MS);

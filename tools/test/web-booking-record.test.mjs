@@ -143,7 +143,8 @@ test('booking.js: хуулбарыг захиалга АМЖИЛТТАЙ бол�
   const call = at('recordCopy(data.booking);');
   assert.ok(at('const data = await postBooking(payload, S.pending.key);') < call);
   assert.ok(at("if (!data.booking || typeof data.booking !== 'object') throw new ApiError('INTERNAL', 200);") < call);
-  assert.ok(call < at('showPayment(data.booking, name, phone);'));
+  assert.ok(call < at('await proceed(data.booking, name, phone,'));
+  assert.match(src, /async function proceed\(b, name, phone, visit\) \{[\s\S]*?showPayment\(b, name, phone\);\s*else showDone\(b, name, phone\);\s*\}/);
   // Honeypot (бот) зам POST-оос ч, хуулбараас ч ӨМНӨ буцна
   const hp = at('if (el.hp.value) {');
   assert.ok(hp < at('const data = await postBooking('));

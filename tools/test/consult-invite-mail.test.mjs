@@ -35,7 +35,7 @@ test('үйлчлүүлэгчийн урилга: гарчиг, мэндчилг�
   assert.equal(flat(d.querySelector('h1').textContent), 'Онлайн үзлэгийн урилга');
   for (const text of ['Сайн байна уу, Сараа?', 'Төлбөр тань баталгаажлаа. Таныг онлайн үзлэгт урьж байна.', 'ТОВЛОСОН ЦАГ 14:00 1-р сарын 12 Мягмар гараг 14:00–14:20 (20 минут), Улаанбаатарын цагаар',
     'Эмч Б.Зохиомол', 'Google Meet-ээр нэгдэх', 'Холбоос: meet.google.com/abc-defg-hij', 'Хэрхэн орох вэ?', NOTICE_RESCHEDULE, NOTICE_REFUND, '103 руу залгана уу', 'яаралтай тусламж биш',
-    'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.', 'бусдад бүү дамжуулаарай']) assert.ok(body.includes(text), text);
+    'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.', 'бусдад бүү дамжуулаарай', 'Гэрэлтэй, нам гүм, бусад хүн саад болохгүй өрөө сонгоорой.']) assert.ok(body.includes(text), text);
   // Холбоос: Meet (товч, бичвэр), утас, сайт — өөр юу ч биш
   assert.deepEqual([...new Set(links)].sort(), ['https://meet.google.com/abc-defg-hij', 'https://www.skinaid.mn/', 'tel:+97676000505']);
   assert.equal(links.filter((x) => x === MEET).length, 2);

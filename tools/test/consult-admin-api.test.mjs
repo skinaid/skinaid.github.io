@@ -20,7 +20,7 @@ import { createGoogleConnection, GOOGLE_TOKEN_URL, OAUTH_DOC, PENDING_DOC } from
 import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
 import { createMailer, GMAIL_SEND_URL } from '../../api/_lib/consult/mailer.js';
 import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
-import { readSettings } from '../../api/_lib/consult/settings.js';
+import { FAULT_MS, readSettings, SWEEP_DEAD_MS } from '../../api/_lib/consult/settings.js';
 import { CONSULT_SENDER_EMAIL, CONSULT_SENDER_NAME, inviteDescription, inviteTitle } from '../../api/_lib/consult/texts.js';
 import { DOCTOR_PAGE, FORM_PAGE } from '../../api/_lib/consult/tokens.js';
 import { createFakeFirestore } from './_fake-firestore.mjs';
@@ -66,13 +66,14 @@ function env({ configured = true, certsFail = false, defaultId = false, forms = 
   const logs = [];
   let n = 0;
   const saved = readSettings(null);
+  const sweep = { at: clock.t };
   const handler = createConsultAdminHandler({
-    google, calendar, mailer, fs, now, log: (m) => logs.push(m), settings: async () => saved, formsReady: () => forms,
+    google, calendar, mailer, fs, now, log: (m) => logs.push(m), settings: async () => saved, formsReady: () => forms, sweepInfo: async () => sweep,
     status: () => ({ clientId: configured, clientSecret: configured, tokenKey: configured, serverAuth: true }),
     verifyIdToken: createTokenVerifier({ fetchImpl: certs({ fail: certsFail }), now }),
     ...(defaultId ? {} : { newId: () => `t${(++n).toString(16).padStart(30, '0')}` }),
   });
-  const e = { clock, now, ffs, fs, g, google, calendar, mailer, logs, handler, hooks, saved };
+  const e = { clock, now, ffs, fs, g, google, calendar, mailer, logs, handler, hooks, saved, sweep };
   e.post = (body, o) => post(e, body, o);
   return e;
 }
@@ -171,12 +172,13 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   const e = env({ configured: false });
   const r = await e.post({ action: 'state' });
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.json).sort(), ['config', 'google', 'limits', 'ok', 'redirectUri', 'sender', 'tests']);
+  assert.deepEqual(Object.keys(r.json).sort(), ['config', 'google', 'limits', 'ok', 'redirectUri', 'sender', 'stopped', 'tests']);
+  assert.deepEqual(r.json.stopped, []);
   assert.deepEqual(r.json.config, { clientId: false, clientSecret: false, tokenKey: false, serverAuth: true });
   assert.equal(r.json.sender, 'sales.skinaid@gmail.com');
   assert.equal(r.json.redirectUri, 'https://www.skinaid.mn/api/consult-google');
   assert.deepEqual(r.json.limits, { guests: MAX_TEST_GUESTS, perHour: MAX_TESTS_PER_HOUR });
-  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false });
+  assert.deepEqual(r.json.google, { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false, fault: '' });
   assert.deepEqual(r.json.tests, { left: MAX_TESTS_PER_HOUR, recent: [] });
   assert.ok(e.ffs.calls.every((c) => c.method === 'GET' || c.method === undefined), 'зөвхөн уншина');
   assert.equal(e.g.calls.length, 0);
@@ -189,7 +191,7 @@ test('state: тохиргоо (boolean л), илгээх хаяг, Google-д б�
   c.g.calls.length = 0;
   const s = (await c.post({ action: 'state' })).json;
   assert.deepEqual(s.config, { clientId: true, clientSecret: true, tokenKey: true, serverAuth: true });
-  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false });
+  assert.deepEqual(s.google, { connected: true, broken: false, brokenReason: '', email: SENDER, connectedAt: new Date(T0).toISOString(), brokenAt: null, expiresAt: null, meetScope: false, fault: '' });
   // Google ХУГАЦААТАЙ зөвшөөрөл олгосон (Google Cloud төсөл «Testing» горимд = 7 хоног) → дуусах цаг admin-д харагдана
   const t = env();
   await connect(t, { refreshExpiresIn: 604_799 });
@@ -209,6 +211,29 @@ test('state: мэдээллийн сан уншигдахгүй бол 200 — �
   assert.equal(r.json.tests, null);
   assert.equal(r.json.config.clientId, true);
   assert.deepEqual(e.logs, ['[consult] admin: төлөв уншигдсангүй (firestore_UNAVAILABLE)']);
+});
+
+test('state: «Нээлттэй» атлаа сайт захиалга авахаа түр зогсоосон шалтгаан; бусад горимд хамаагүй', async () => {
+  const e = env({ forms: true });
+  const stopped = async () => (await e.post({ action: 'state' })).json.stopped;
+  e.saved.mode = 'on';
+  assert.deepEqual(await stopped(), ['google']);
+  await connect(e);
+  assert.deepEqual(await stopped(), []);
+  e.sweep.at = e.now() - SWEEP_DEAD_MS;
+  assert.deepEqual(await stopped(), []);
+  e.sweep.at -= 1;
+  assert.deepEqual(await stopped(), ['checker']);
+  delete e.sweep.at;
+  assert.deepEqual(await stopped(), ['checker'], 'нэг ч удаа ажиллаагүй');
+  // Зөвшөөрөл хэвээр ч шалгагч token авч чадахгүй байна: шалтгааны код нь холболтын хэсэгт
+  Object.assign(e.sweep, { at: e.now(), googleAt: e.now() + 1, google: 'http_401_invalid_client', googleBad: e.now() - FAULT_MS });
+  const sick = (await e.post({ action: 'state' })).json;
+  assert.deepEqual([sick.stopped, sick.google.connected, sick.google.fault], [['google'], true, 'http_401_invalid_client']);
+  for (const mode of ['off', 'test']) { e.saved.mode = mode; assert.deepEqual(await stopped(), [], mode); }
+  const bare = env();
+  bare.saved.mode = 'on';
+  assert.deepEqual((await bare.post({ action: 'state' })).json.stopped, ['google', 'forms']);
 });
 
 test('preview: үйлчлүүлэгч, эмч, цаг өөрчлөгдсөн урилга, сануулга + календарийн бичвэр — жинхэнэ захидлын кодоор, хадгалсан мэдэгдэлтэй; юу ч илгээхгүй, бичихгүй', async () => {
@@ -807,7 +832,7 @@ test('алдаа: зөвшөөрөл цуцлагдсан → reconnect (+ ул�
   const bug = env();
   await connect(bug);
   bug.calendar.insert = async () => { throw new TypeError('secret detail zochin@example.com ya29.token'); };
-  const handler = createConsultAdminHandler({ google: bug.google, calendar: bug.calendar, mailer: bug.mailer, fs: bug.fs, now: bug.now, log: (m) => bug.logs.push(m), status: () => ({}), settings: async () => bug.saved, formsReady: () => false, verifyIdToken: async () => ({ email: ADMIN_EMAILS[0], uid: 'u' }) });
+  const handler = createConsultAdminHandler({ google: bug.google, calendar: bug.calendar, mailer: bug.mailer, fs: bug.fs, now: bug.now, log: (m) => bug.logs.push(m), status: () => ({}), settings: async () => bug.saved, formsReady: () => false, sweepInfo: async () => ({}), verifyIdToken: async () => ({ email: ADMIN_EMAILS[0], uid: 'u' }) });
   const res = await handler(new Request('https://www.skinaid.mn/api/consult-admin', { method: 'POST', headers: { Origin: ADMIN_ORIGIN, 'Content-Type': 'application/json', Authorization: 'Bearer x.y.z' }, body: JSON.stringify({ action: 'test-invite', emails: ['zochin@example.com'] }) }));
   assert.deepEqual([res.status, await res.json()], [500, { ok: false, error: 'server_error' }]);
 

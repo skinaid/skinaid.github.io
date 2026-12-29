@@ -163,6 +163,19 @@ export function createCalendar(deps) {
     },
 
     /**
+     * Meet холбоосгүй үлдсэн тэмдэглэлд холбоосыг Google-ээс ДАХИН хүснэ (зочдод шинэчилсэн урилга очно). `requestId` нь өмнөхөөс өөр байх
+     * ёстой: ижил дугаартай хүсэлтийг Google үл тооно.
+     * @returns {Promise<{ meet: { link: string, state: string } }>}
+     */
+    async askMeet(id, requestId) {
+      if (!isEventId(requestId)) throw new TypeError('consult: буруу хүсэлтийн дугаар');
+      const change = { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } };
+      const saved = (await call(`${one(id)}?conferenceDataVersion=1&sendUpdates=all`, 'PATCH', change)).json;
+      if (!saved || typeof saved !== 'object' || saved.id !== id || saved.status === 'cancelled') throw new GoogleError('bad_response');
+      return { meet: meetOf(saved) };
+    },
+
+    /**
      * Тэмдэглэл үүсгэж, зочдод урилга илгээнэ. Ижил id байвал (409) байгааг нь буцаана — `created: false`.
      * Meet холбоос «pending» бол хэдэн удаа дахин уншина (уншилт бүтэлгүйтвэл «pending» хэвээр буцна — алдаа шидэхгүй;
      * эхэлснээс INSERT_BUDGET_MS өнгөрсөн бол уншихгүй).

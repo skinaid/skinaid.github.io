@@ -3,7 +3,9 @@
  * хориотой» дүрэмд хамаарна — хөтчөөс, админы хуудаснаас ШУУД уншигдахгүй (тест: messenger-architecture.test.mjs).
  *
  *   consult_settings/main   — тохиргоо (settings.js)
+ *   consult_settings/doctors — эмчийн хуудсанд нэвтэрч БАТАЛГААЖСАН хаягууд (settings.js `ok`)
  *   consult_settings/sweep  — автомат шалгагчийн сүүлийн ажиллагаа (тоо, цаг; хувийн мэдээлэлгүй)
+ *   consult_settings/unlinked — манайд бүртгэлгүй орсон онлайн үзлэгүүд (unlinked.js; дугаар, цаг, эмч — нэр, утасгүй)
  *   consults/{захиалгын id} — үзлэг (flow.js readConsult). УТАСНЫ ДУГААР ХАДГАЛАХГҮЙ (эзэмшигчийн шийдвэр 2026-12-03, 12-26).
  *   consult_forms/{ижил id} — асуумжийн хариулт, зургийн жагсаалт (forms.js readFormDoc). Зураг өөрөө = photo-store.js
  *   consult_access_log/{ижил id} — хариулт, зургийг хэн, хэзээ нээсэн
@@ -21,12 +23,16 @@ import { readSettings } from './settings.js';
 import { isBookingId } from './ub-consult.js';
 
 export const SETTINGS_DOC = 'consult_settings/main';
+export const DOCTORS_DOC = 'consult_settings/doctors';
 export const SWEEP_DOC = 'consult_settings/sweep';
+export const UNLINKED_DOC = 'consult_settings/unlinked';
+/** Сайтын онлайн захиалгын хуулбар (assets/js/booking-record.js, firestore.rules `match /bookings`) — эндээс зөвхөн уншина (`copies`) */
+export const BOOKINGS = 'bookings';
 export const CONSULTS = 'consults';
 export const FORMS = 'consult_forms';
 export const ACCESS_LOG = 'consult_access_log';
-/** Тохиргоог нэг instance энэ хугацаанд дахин уншихгүй (хөтөч төлөвөө хэдэн секунд тутам асуудаг) */
-export const SETTINGS_CACHE_MS = 15_000;
+/** Тохиргоог нэг instance энэ хугацаанд дахин уншихгүй (хөтөч төлөвөө хэдэн секунд тутам асуудаг): өдөрт дээд тал нь 5,760 уншилт */
+export const SETTINGS_CACHE_MS = 30_000;
 
 const at = (collection) => (id) => {
   if (!isBookingId(id)) throw new TypeError('consult: буруу захиалгын id');
@@ -43,20 +49,29 @@ export function createConsultStore(deps) {
   const { fs } = deps;
   const now = deps.now ?? Date.now;
   let cached = null;   // { at, settings }
+  /** Тохиргоо, баталгаажсан хаягууд (`seen`) хамт. stamp = тохиргооны хувилбар ('' = хараахан хадгалаагүй) */
+  async function load() {
+    const docs = await fs.batchGet([SETTINGS_DOC, DOCTORS_DOC]);
+    const main = docs.get(SETTINGS_DOC);
+    const known = docs.get(DOCTORS_DOC);
+    const seen = known ? known.data.seen : [];
+    return { settings: readSettings(main && main.data, seen), seen, stamp: main ? main.updateTime : '' };
+  }
 
   return {
     /** @param {boolean} [fresh] кэшгүй @returns {Promise<ReturnType<typeof readSettings>>} */
     async settings(fresh = false) {
       if (!fresh && cached && now() - cached.at < SETTINGS_CACHE_MS && now() >= cached.at) return cached.settings;
       const at = now();
-      const doc = await fs.get(SETTINGS_DOC);
-      cached = { at, settings: readSettings(doc && doc.data) };
+      cached = { at, settings: (await load()).settings };
       return cached.settings;
     },
-    /** Админд: кэшгүй, хувилбартай нь ('' = хараахан хадгалаагүй) */
-    async settingsDoc() {
-      const doc = await fs.get(SETTINGS_DOC);
-      return { settings: readSettings(doc && doc.data), stamp: doc ? doc.updateTime : '' };
+    /** Админд: кэшгүй, хувилбартай нь */
+    settingsDoc: load,
+    /** Эмч энэ хаягаар өөрөө нэвтэрлээ: хаяг зөв нь батлагдсан. @param {string} account settings.js `account` хэлбэрээр */
+    async confirmDoctor(account) {
+      await fs.commit([setWrite(DOCTORS_DOC, { v: 1 }, { mask: ['v'], transforms: [transforms.appendMissing('seen', [account])] })]);
+      cached = null;
     },
     /** Уншсан хувилбар хэвээр бол л хадгална (өөр админ энэ хооронд өөрчилсөн бол isPrecondition алдаа) */
     async saveSettings(data, stamp) {
@@ -159,9 +174,10 @@ export function createConsultStore(deps) {
     async due(limit) {
       return (await fs.query({ collection: CONSULTS, where: [['nextAt', '<=', now()]], orderBy: [['nextAt', 'asc']], limit })).map((d) => d.id).filter(isBookingId);
     },
-    /** Дуусаагүй үзлэгүүд, ойрынхоос нь */
-    async ahead(limit) {
-      return (await fs.query({ collection: CONSULTS, where: [['endMs', '>', now()]], orderBy: [['endMs', 'asc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
+    /** Дуусаагүй үзлэгүүд, ойрынхоос нь. `until` = тэр цаг хүртэл дуусахыг л */
+    async ahead(limit, until = 0) {
+      const where = [['endMs', '>', now()], ...(until ? [['endMs', '<=', until]] : [])];
+      return (await fs.query({ collection: CONSULTS, where, orderBy: [['endMs', 'asc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
     },
     /** Өнгөрсөн үзлэгүүд, саяхнаас нь. `before` = түүнээс хойш дууссаныг алгасна (дараагийн хуудас) */
     async past(limit, before = now()) {
@@ -171,10 +187,20 @@ export function createConsultStore(deps) {
     async stuck(ms, limit) {
       return (await fs.query({ collection: CONSULTS, where: [['left', '>', 0], ['left', '<=', now() - ms]], orderBy: [['left', 'asc']], limit })).length;
     },
-    /** Дараагийн шалгалтыг урагшлуулна / хойшлуулна (бусад талбарт хүрэхгүй). Баримт устсан бол орхино. */
-    async touch(id, nextAt) {
+    /** Ажилтны шийдэх зүйлтэй үзлэгүүд, өнгөрсөн, ирэх нь хамт (`news` = и-мэйлээр хараахан мэдэгдээгүй нь). Байхгүй бол нэг уншилт */
+    async alerts(limit, field = 'alert') {
+      return (await fs.query({ collection: CONSULTS, where: [[field, '>', 0]], orderBy: [[field, 'desc']], limit })).filter((d) => isBookingId(d.id)).map(toConsult);
+    },
+    /**
+     * Шалгалт нь алдаатай дууссан үзлэгийг хойшлуулна: эхний хоёр удаа `soon`, цаашид `late`. Дараагийн амжилттай шалгалт тоог тэглэнэ
+     * (runner.js). Баримт устсан бол орхино.
+     */
+    async park(id, soon, late) {
+      const doc = await fs.get(path(id));
+      if (!doc) return;
+      const fails = (Number.isSafeInteger(doc.data.fails) ? doc.data.fails : 0) + 1;
       try {
-        await fs.commit([setWrite(path(id), { nextAt }, { mask: ['nextAt'], exists: true })]);
+        await fs.commit([setWrite(path(id), { fails, nextAt: now() + (fails <= 2 ? soon : late) }, { mask: ['fails', 'nextAt'], exists: true })]);
       } catch (e) {
         if (!(e && e.isNotFound)) throw e;
       }
@@ -184,8 +210,49 @@ export function createConsultStore(deps) {
       const doc = await fs.get(SWEEP_DOC);
       return (doc && doc.data) || {};
     },
+    /** Өглөөний захидлын өдрийг НЭГ ажил л авна (Vercel нэг товлолыг хоёр удаа илгээж болно). @returns {Promise<boolean>} энэ ажил авсан уу */
+    async takeDay(day) {
+      for (let i = 0; ; i += 1) {
+        const doc = await fs.get(SWEEP_DOC);
+        if (doc && doc.data.day === day) return false;
+        try {
+          await fs.commit([setWrite(SWEEP_DOC, { day }, { mask: ['day'], ...(doc ? { updateTime: doc.updateTime } : { exists: false }) })]);
+          return true;
+        } catch (e) {
+          if (!(e && e.isPrecondition) || i >= 3) throw e;
+        }
+      }
+    },
+    /** Өгсөн талбаруудыг л бичнэ: ажиллагаа дундаа тасарсан ч бусад нь хэвээр */
     async saveSweep(data) {
-      await fs.commit([setWrite(SWEEP_DOC, data)]);
+      await fs.commit([setWrite(SWEEP_DOC, data, { mask: Object.keys(data) })]);
+    },
+
+    /**
+     * Энэ хугацаанд сайтаар орсон онлайн захиалгын хуулбарууд, эртнээс нь (unlinked.js). `after` өөрөө орохгүй, `until` орно. Ижил цуглуулгад
+     * сайтын холбоо барих маягт (нэр, утастай) мөн байдаг: тэр талбаруудыг УНШИХГҮЙ (`select`)
+     */
+    async copies(after, until, limit) {
+      const rows = await fs.query({
+        collection: BOOKINGS, where: [['createdAt', '>', new Date(after)], ['createdAt', '<=', new Date(until)]], orderBy: [['createdAt', 'asc']], limit,
+        select: ['source', 'ubId', 'service', 'createdAt'],
+      });
+      // Сангийн цаг микросекундтэй: +1 мс — эс бөгөөс сүүлчийн баримт дараагийн удаа дахин орж ирнэ
+      return rows.map(({ data: d }) => ({ at: d.createdAt.getTime() + 1, id: d.source === 'ub' && isBookingId(d.ubId) ? d.ubId : '', service: String(d.service ?? '') }));
+    },
+    /** Эдгээр захиалгаас манайд бүртгэлтэй (устсаныг оруулаад) нь */
+    async known(ids) {
+      const docs = await fs.batchGet(ids.map(path));
+      return new Set(ids.filter((id) => docs.get(path(id))));
+    },
+    /** @returns {Promise<{ data: object, stamp: string }>} */
+    async unlinked() {
+      const doc = await fs.get(UNLINKED_DOC);
+      return { data: (doc && doc.data) || {}, stamp: doc ? doc.updateTime : '' };
+    },
+    /** Уншсан хувилбар хэвээр бол л (шалгагч, админ зэрэг өөрчлөхөд) */
+    async saveUnlinked(data, stamp) {
+      await fs.commit([setWrite(UNLINKED_DOC, data, stamp ? { updateTime: stamp } : { exists: false })]);
     },
   };
 }

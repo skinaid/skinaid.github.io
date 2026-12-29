@@ -194,7 +194,8 @@ export function createGoogleConnection(deps) {
       if (!d) return { connected: false, broken: false, brokenReason: '', email: '', connectedAt: null, brokenAt: null, expiresAt: null, meetScope: false };
       const iso = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString() : null);
       return {
-        connected: d.broken !== true,
+        // Vercel дээрх утгууд дутуу бол зөвшөөрөл нь байсан ч нэг ч урилга явахгүй
+        connected: ready() && d.broken !== true,
         broken: d.broken === true,
         brokenReason: d.broken === true && typeof d.brokenReason === 'string' ? d.brokenReason : '',
         email: typeof d.email === 'string' ? d.email : '',

@@ -7,7 +7,7 @@
    Эмнэлгийн агуулга нь ТӨСӨЛ — эмнэлгийн эмч хянаж батална. Тест: tools/test/consult-form-schema.test.mjs
    ========================================================================== */
 
-export const FORM_VERSION = '2026-12-28b';
+export const FORM_VERSION = '2026-12-28c';
 
 /** Зураг: арьсны зураг заавал (min), хэрэглэж буй бүтээгдэхүүний шошго сонголтоор. Хэмжээг хөтөч багасгаж, сервер дахин шалгана */
 export const PHOTO = Object.freeze({
@@ -60,13 +60,18 @@ export const PRIVACY = Object.freeze({
 /**
  * type: check (чагт) · one (нэгийг) · many (хэд хэдийг) · text · name · age
  * req  = заавал; when(a) = зөвхөн энэ үед гарна (a = ӨМНӨХ асуултуудын шалгагдсан хариулт); sub = өмнөх асуултынхаа үргэлжлэл
- * opts = [код, бичвэр, { alert, mark, alone }]: mark = эмчид тодруулна (асуултынх = ямар ч хариулт), alone = бусадтай хамт сонгогдохгүй («Үгүй»)
+ * opts = [код, бичвэр, { alert, mark, alone }]: mark = эмчид тодруулна (асуултынх = ямар ч хариулт), alone = бусадтай хамт сонгогдохгүй («Үгүй»);
+ *   alert = анхааруулгын код, эсвэл өмнөх хариултаас хамаарвал (a) => код | ''
  */
 const YES_NO = [['yes', 'Тийм'], ['no', 'Үгүй']];
 const MARKED = [['yes', 'Тийм', { mark: true }], ['no', 'Үгүй']];
 const HAVE = [['yes', 'Байгаа'], ['no', 'Байхгүй']];
 const UNKNOWN = ['unknown', 'Мэдэхгүй'];
 const fertile = (a) => a.sex === 'female' && a.age >= PREGNANCY_AGE[0] && a.age <= PREGNANCY_AGE[1];
+/** Жирэмсэн гэж хариулсан хүнээс жирэмслэх төлөвлөгөө, сарын тэмдгийг асуухгүй */
+const cycling = (a) => fertile(a) && a.pregnant !== 'yes';
+/** Мэнгэ, ургацгаар хандсан хүний цус гарах, тархах шинж: дээрх яаралтай шинжид «Аль нь ч үгүй» гэсэн ч анхааруулна */
+const moleSign = (a) => (a.complaint === 'mole' ? 'mole' : '');
 /** Асуудал ЗӨВХӨН нууц эрхтэн орчимд: арьсны зураг огт асуухгүй, өмнө нь оруулсан ч эмчид очихгүй (form-api.js submit) */
 export const privateOnly = (a) => Array.isArray(a.where) && a.where.length > 0 && a.where.every((x) => x === 'private');
 
@@ -92,7 +97,7 @@ export const STEPS = Object.freeze([
       { id: 'sex', type: 'one', req: true, label: 'Хүйс', opts: [['female', 'Эмэгтэй'], ['male', 'Эрэгтэй']] },
       { id: 'pregnant', type: 'one', req: true, when: fertile, label: 'Жирэмсэн үү?', opts: [...MARKED, ['unknown', 'Мэдэхгүй', { mark: true }]] },
       { id: 'nursing', type: 'one', req: true, when: fertile, label: 'Хөхүүл үү?', opts: MARKED },
-      { id: 'planning', type: 'one', when: fertile, label: 'Ойрын 6 сард жирэмслэхээр төлөвлөж байгаа юу?', opts: MARKED },
+      { id: 'planning', type: 'one', when: cycling, label: 'Ойрын 6 сард жирэмслэхээр төлөвлөж байгаа юу?', opts: MARKED },
     ],
   },
   {
@@ -122,9 +127,9 @@ export const STEPS = Object.freeze([
       { id: 'trigger', type: 'text', label: 'Юунаас болж эхэлсэн, ямар үед сэдэрдэг гэж боддог вэ?' },
       {
         id: 'symptoms', type: 'many', req: true, label: 'Одоо ямар шинж тэмдэг байна вэ?',
-        opts: [['itch', 'Загатнана'], ['pain', 'Өвдөнө'], ['burn', 'Хорсоно'], ['ooze', 'Шүүс гарна'], ['blister', 'Цэврүү'], ['flake', 'Гуужина, хуурайшина'], ['bleed', 'Цус гарна'], ['none', 'Шинж тэмдэггүй', { alone: true }]],
+        opts: [['itch', 'Загатнана'], ['pain', 'Өвдөнө'], ['burn', 'Хорсоно'], ['ooze', 'Шүүс гарна'], ['blister', 'Цэврүү'], ['flake', 'Гуужина, хуурайшина'], ['bleed', 'Цус гарна', { alert: moleSign }], ['none', 'Шинж тэмдэггүй', { alone: true }]],
       },
-      { id: 'trend', type: 'one', label: 'Сүүлийн үед хэрхэн өөрчлөгдөж байна вэ?', opts: [['worse', 'Тархаж, нэмэгдэж байна'], ['same', 'Хэвэндээ'], ['better', 'Багасаж байна']] },
+      { id: 'trend', type: 'one', label: 'Сүүлийн үед хэрхэн өөрчлөгдөж байна вэ?', opts: [['worse', 'Тархаж, нэмэгдэж байна', { alert: moleSign }], ['same', 'Хэвэндээ'], ['better', 'Багасаж байна']] },
       { id: 'impact', type: 'one', label: 'Сэтгэл санаа, өдөр тутмын амьдралд тань хэр нөлөөлж байна вэ?', opts: [['none', 'Огт үгүй'], ['little', 'Бага зэрэг'], ['quite', 'Нэлээд'], ['much', 'Маш их', { mark: true }]] },
       { id: 'question', type: 'text', label: 'Эмчээс юуг хамгийн их асуухыг хүсэж байна вэ?' },
     ],
@@ -162,8 +167,8 @@ export const STEPS = Object.freeze([
       { id: 'careMorning', type: 'text', req: true, label: 'Өглөө арьсаа хэрхэн арчилдаг вэ?', hint: 'Дарааллаар нь, бүтээгдэхүүний нэртэй. Арчилдаггүй бол «үгүй» гэж бичнэ үү.' },
       { id: 'careEvening', type: 'text', req: true, label: 'Орой арьсаа хэрхэн арчилдаг вэ?' },
       { id: 'diet', type: 'many', label: 'Эдгээрээс ихээр хэрэглэдэг зүйл байна уу?', opts: [['dairy', 'Сүү, сүүн бүтээгдэхүүн'], ['sweet', 'Чихэрлэг зүйл'], ['protein', 'Уургийн нэмэлт'], ['none', 'Аль нь ч үгүй', { alone: true }]] },
-      { id: 'cycle', type: 'one', when: fertile, label: 'Сарын тэмдэг тогтмол ирдэг үү?', opts: YES_NO },
-      { id: 'cycleAcne', type: 'one', when: fertile, label: 'Сарын тэмдгийн өмнө батга нэмэгддэг үү?', opts: [...YES_NO, UNKNOWN] },
+      { id: 'cycle', type: 'one', when: cycling, label: 'Сарын тэмдэг тогтмол ирдэг үү?', opts: YES_NO },
+      { id: 'cycleAcne', type: 'one', when: cycling, label: 'Сарын тэмдгийн өмнө батга нэмэгддэг үү?', opts: [...YES_NO, UNKNOWN] },
       { id: 'hormone', type: 'one', when: fertile, label: 'Нүүр, биеийн үс ихсэх, толгойн үс унах, жин огцом нэмэгдэх шинж байна уу?', opts: MARKED },
       { id: 'gyn', type: 'text', when: fertile, label: 'Эмэгтэйчүүдийн талаас зовиур, оношлогдсон өвчин байна уу? Эмэгтэйчүүдийн эмчид хамгийн сүүлд хэзээ үзүүлсэн бэ?' },
     ],
@@ -275,8 +280,13 @@ export function photoProblem(answers, count) {
 }
 
 const picked = (q, answers) => (q.type === 'one' || q.type === 'many' ? [].concat(answers[q.id] ?? []).map((id) => optOf(q, id)).filter(Boolean) : []);
+/** Сонголтын анхааруулгын код, үгүй бол '' */
+export function alertOf(opt, answers) {
+  const alert = opt[2] && opt[2].alert;
+  return (typeof alert === 'function' ? alert(answers) : alert) || '';
+}
 /** Нэг асуултын хариултаас гарах анхааруулга (давхардалгүй, дарааллаараа) */
-export const alertsFor = (q, answers) => [...new Set(picked(q, answers).map((o) => o[2] && o[2].alert).filter(Boolean))];
+export const alertsFor = (q, answers) => [...new Set(picked(q, answers).map((o) => alertOf(o, answers)).filter(Boolean))];
 /** Шалгагдсан хариултад байгаа яаралтай шинжүүдийн анхааруулга */
 export const urgentAlerts = (answers) => [...new Set(QUESTIONS.flatMap((q) => alertsFor(q, answers)))].filter((a) => ALERTS[a].urgent);
 export const isUrgent = (answers) => urgentAlerts(answers).length > 0;
@@ -292,8 +302,9 @@ export function rowsOf(answers) {
     rows: s.ask.filter((q) => shows(q, answers)).map((q) => {
       const v = answers[q.id];
       const opts = picked(q, answers);
+      const urgent = alertsFor(q, answers).some((key) => ALERTS[key].urgent);
       const a = v === undefined ? [] : opts.length ? opts.map((o) => o[1]) : [v === true ? 'Тийм' : String(v)];
-      return { q: q.label, a, mark: Boolean(q.mark && a.length) || opts.some((o) => o[2] && (o[2].mark || (o[2].alert && ALERTS[o[2].alert].urgent))) };
+      return { q: q.label, a, mark: Boolean(q.mark && a.length) || urgent || opts.some((o) => Boolean(o[2] && o[2].mark)) };
     }),
   })).filter((s) => s.rows.length);
 }

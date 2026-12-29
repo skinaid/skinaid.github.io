@@ -8,7 +8,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.16.0/fireba
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { firebaseConfig } from '../assets/js/firebase-config.js?v=feaeafa8';
 import { caller, copyText, meetLink, refocus, row, when } from './consult-tools.js?v=fee8ad50';
-import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=a614961d';
+import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=c1332348';
 
 /** Үүнээс хуучирсан бол хуудас руу буцаж ирэхэд өөрөө шинэчилнэ (үзлэг: Meet-ээс буцаж ирэхэд «Үзлэг хийсэн» нүд гарсан байна) */
 const LIST_STALE_MS = 60_000;
@@ -262,6 +262,7 @@ function paintVisit(error = '') {
   el.marks.hidden = !hits.length;
   el.marks.classList.toggle('box--red', v.form.urgent);
   el.marksH.textContent = v.form.urgent ? 'Яаралтай шинж тэмдэглэсэн' : 'Анхаарах хариулт';
+  el.call.hidden = !v.form.urgent || Boolean(v.doneAt);
   el.markList.replaceChildren(...hits.map((r) => { const li = row('li'); li.append(row('small', '', r.q), row('strong', '', r.a.join('; '))); return li; }));
   paintPhotos();
   el.answers.replaceChildren(...ordered(v.rows).map(stepEl));
@@ -452,6 +453,6 @@ el.print.addEventListener('click', async () => {
   status(missing ? `${missing} зураг татагдаагүй тул хэвлэсэн хуудсанд орохгүй.` : '', 'err');
   // PDF-ийн нэр = хуудасны гарчиг; хэвлэж дуусмагц үйлчлүүлэгчийн нэрийг гарчгаас авна
   window.addEventListener('afterprint', () => { document.title = TITLE; }, { once: true });
-  document.title = `Онлайн үзлэг ${visit.name} ${when(visit.startMs).slice(0, 10)}`;
+  document.title = `Онлайн үзлэг ${visit.patient?.name || visit.name} ${when(visit.startMs).slice(0, 10)}`;
   window.print();
 });

@@ -38,7 +38,7 @@ test('эмч зөвхөн өөрийнхөө үзлэгийг харна: өөр
   assert.deepEqual([r.json.who, r.json.ahead.map((v) => v.id), r.json.past], [{ email: DOC1_MAIL, admin: false }, [ID], []]);
   const { startMs, endMs } = e.fub.rows.get(ID);
   assert.deepEqual(r.json.ahead[0], {
-    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false },
+    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false, other: false, child: false, oldLink: false },
   });
   assert.deepEqual((await e.see(DOC2_MAIL, 'list')).json.ahead, [], 'төлөгдөөгүй');
   e.fub.pay(ID2);
@@ -58,6 +58,30 @@ test('эмч зөвхөн өөрийнхөө үзлэгийг харна: өөр
   e.clock.t = endMs + 10 * MIN;
   r = await e.see(ADMIN, 'list');
   assert.deepEqual(r.json.past.map((v) => v.id), [ID2]);
+});
+
+test('үзлэгт өөр хүн, хүүхэд орох; хаяг засахаас өмнөх холбоосоор ирсэн асуумж: эмч, админд нээхээс нь ӨМНӨ тэмдэгтэй, нэр нь үзлэгийн баримтад орохгүй', async () => {
+  const CHILD = { ...ANSWERS, who: 'other', whoName: 'Дорж Сараа', age: '7', guardian: 'Дорж Болд', relation: 'father', guardianOk: true };
+  const e = await consultEnv({ photos: true });
+  const token = {};
+  for (const id of [ID, ID2]) { token[id] = await e.register(id); e.fub.pay(id); }
+  await e.pass(5 * MIN);
+  const fix = (id) => e.post({ action: 'fix-email', id, token: token[id], email: 'zuv@example.org' });
+  const fill = async (id, answers, ver) => {
+    for (let i = 0; i < 2; i += 1) await e.upload(id, photoOf(), { token: e.link(id, ver) });
+    assert.equal((await e.ask('submit', id, { v: FORM_VERSION, answers }, { token: e.link(id, ver) })).json.form.state, 'sent');
+  };
+  const marks = async (id) => { const { form } = (await e.see(DOC1_MAIL, 'list')).json.ahead.find((v) => v.id === id); return [form.other, form.child, form.oldLink]; };
+  const admin = async (id) => (await e.admin.handle({ action: 'visit', id }, { email: ADMIN }, e.now())).body.visit.form.oldLink;
+  await fill(ID, CHILD, 1);
+  assert.deepEqual([await marks(ID), await admin(ID)], [[true, true, false], false]);
+  assert.ok(!JSON.stringify(e.doc(ID)).includes('Сараа') && !JSON.stringify(e.doc(ID)).includes('Дорж'));
+  await fix(ID);
+  assert.deepEqual([await marks(ID), await admin(ID)], [[true, true, true], true], 'асуумжийг хуучин хаягийн эзэн бөглөсөн байж болно');
+  // Хаягаа засаад, шинэ холбоосоор бөглөсөн; 18 хүрсэн өөр хүн
+  await fix(ID2);
+  await fill(ID2, { ...ANSWERS, who: 'other', whoName: 'Дорж Сараа' }, 2);
+  assert.deepEqual([await marks(ID2), await admin(ID2)], [[true, false, false], false]);
 });
 
 test('хариулт, зураг: бүрэн мөрүүд, зөвхөн илгээсэн зураг; үйлчлүүлэгчийн и-мэйл, утас эмчид гарахгүй; нээснийг бүртгэнэ', async () => {
@@ -186,12 +210,14 @@ test('зураг дахин хүсэх: хариу ирээгүй бол өдр�
 
   const u = await sent();
   await u.pass(5 * MIN);
-  u.g.failNext.push({ match: (x) => x.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
+  for (let i = 0; i < 2; i += 1) u.g.failNext.push({ match: (x) => x.includes('gmail'), throw: Object.assign(new Error('t'), { name: 'TimeoutError' }) });
   let v = (await u.see(DOC1_MAIL, 'ask', { id: ID, note: 'нэг' })).json.visit;
-  assert.deepEqual([v.ask.mail, v.can.ask], ['unsure', true]);
-  assert.deepEqual((await u.admin.handle({ action: 'visit', id: ID }, {}, u.clock.t)).body.visit.flags, ['urgent', 'ask_failed']);
+  const note = async () => { const { visit } = (await u.admin.handle({ action: 'visit', id: ID }, {}, u.clock.t)).body; return [visit.flags, visit.notes.photos.state]; };
+  assert.deepEqual([v.ask.mail, v.can.ask, ...(await note())], ['sending', false, ['urgent'], 'sending'], 'шалгагч ганц удаа өөрөө давтана');
   await u.pass(20 * MIN);
-  assert.equal(u.g.mails.filter((m) => u.g.mailParts(m.mime).subject.startsWith('Зургаа дахин')).length, 0, 'тодорхойгүйг өөрөө давтахгүй');
+  assert.equal(u.g.mails.filter((m) => u.g.mailParts(m.mime).subject.startsWith('Зургаа дахин')).length, 0, 'түүнээс олон давтахгүй');
+  v = (await u.see(DOC1_MAIL, 'visit', { id: ID })).json.visit;
+  assert.deepEqual([v.ask.mail, v.can.ask, ...(await note())], ['unsure', true, ['urgent', 'ask_failed'], 'unsure']);
   v = (await u.see(DOC1_MAIL, 'ask', { id: ID, note: 'хоёр' })).json.visit;
   assert.deepEqual([v.ask.mail, v.can.ask], ['sent', false]);
 
@@ -259,6 +285,11 @@ test('«Үзлэг хийсэн»: эхлэхээс 30 минутын өмнөө
   assert.equal(r.json.visit.doneAt, at);
   r = await e.see(DOC1_MAIL, 'done', { id: ID, on: false });
   assert.equal(r.json.visit.doneAt, 0);
+  // «Хийсэн» гэж тэмдэглэсний дараа UB Beauty-д өөр өдөр рүү зөөсөн: шинэ цагийн үзлэг хараахан болоогүй
+  await e.see(DOC1_MAIL, 'done', { id: ID, on: true });
+  const { startMs } = e.fub.rows.get(ID);
+  const move = async (ms) => { e.fub.set(ID, { startMs: startMs + ms, endMs: startMs + ms + 20 * MIN }); await e.pass(30 * MIN); return e.doc(ID).doneAt > 0; };
+  assert.deepEqual([await move(10 * MIN), await move(48 * HOUR)], [true, false]);
 });
 
 // ── Нэвтрэлт: жинхэнэ шалгагч (deps.verifyIdToken өгөөгүй) ───────────────────

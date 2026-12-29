@@ -5,6 +5,7 @@
  * алга болсон байдаг. Гэвч сервер хөтчид ИТГЭХГҮЙ: энд хэсэг бүрийг нь өөрөө уншиж,
  *   · жинхэнэ, бүтэн JPEG биш бол татгалзана (HTML, SVG, өөр төрлийн файл «зураг» нэрээр хадгалагдахгүй);
  *   · зургийг задлахад хэрэгтэй хэсгийг л үлдээнэ — EXIF, GPS, XMP, тайлбар, жижиг хувилбар, төгсгөлийн дараах өгөгдөл бүгд хаягдана;
+ *   · олон мянган давхаргатай «бөмбөг» файлыг авахгүй: жижиг хэмжээтэй ч эмчийн хөтчийг минутаар гацаана (MAX_SCANS);
  *   · хэмжээг нь (өргөн, өндөр) файлаас нь уншина.
  */
 
@@ -15,6 +16,8 @@ const SOS = 0xda;
 const FRAME = new Set([0xc0, 0xc1, 0xc2]);
 /** Задлахад хэрэгтэй хүснэгтүүд: DHT, DQT, DRI */
 const TABLE = new Set([0xc4, 0xdb, 0xdd]);
+/** Жинхэнэ progressive зураг 10 орчим давхаргатай */
+export const MAX_SCANS = 100;
 
 const starts = (b, at, text) => b.length >= at + text.length && b.toString('latin1', at, at + text.length) === text;
 
@@ -62,6 +65,7 @@ export function cleanJpeg(input) {
     if (marker !== SOS) continue;
     // Зургийн өгөгдөл: дараагийн жинхэнэ хэсэг хүртэл (FF00 = энгийн утга, FFD0–FFD7 = дахин эхлэх цэг)
     scans += 1;
+    if (scans > MAX_SCANS) return null;
     let j = end;
     for (;;) {
       j = b.indexOf(0xff, j);

@@ -77,7 +77,7 @@ export function inviteDescription(v) {
   return [
     ...(v.test ? [`ЭНЭ БОЛ ${TEST_MARK}ЫН УРИЛГА — жинхэнэ үзлэг биш. Урилга хэрхэн харагдахыг шалгах зорилготой.`, ''] : []),
     'SkinAid арьсны эмнэлгийн онлайн үзлэг',
-    `Үйлчлүүлэгч: ${plainName(v.customerName)}`,
+    ...(plainName(v.customerName) ? [`Үйлчлүүлэгч: ${plainName(v.customerName)}`] : []),   // бүртгэлгүй орсон захиалгад нэр нь дутуу байж болно
     ...(plainName(v.doctorName) ? [`Эмч: ${plainName(v.doctorName)}`] : []),      // UB Beauty эмчийн нэрийг нуусан байж болно
     `Хугацаа: ${w.long} (Улаанбаатарын цагаар)`,
     '',
