@@ -944,7 +944,7 @@ test('цуцлагдсан үзлэг: хэнд цуцлалтыг нь мэдэ
   assert.match(p.letters()[0], /^Үйлчлүүлэгчид: цуцлалтын мэдэгдэл T-д илгээсэн$/);
   assert.match(p.letters()[1], /^Эмчид: цуцлалтын мэдэгдэл яваагүй\. /);
   assert.ok(p.badges(1).includes('Цуцлалтыг бүгд мэдээгүй') && !p.badges(1).some((x) => ['Урилга илгээсэн', 'Цуцлалтыг мэдэгдсэн'].includes(x)), p.badges(1).join());
-  assert.match(p.text(p.row(1)), /ЦУЦЛАГДСАНЫГ МЭДЭГДЭЖ ЧАДСАНГҮЙ\. Хэнд нь очоогүйг «Урилга» мөрөөс хараад, утсаар хэлнэ үү\./);
+  assert.match(p.text(p.row(1)), /ЦУЦЛАГДСАН, ЭСВЭЛ ӨӨР ЭМЧИД ШИЛЖСЭНИЙГ МЭДЭГДЭЖ ЧАДСАНГҮЙ\. Хэнд нь очоогүйг «Урилга» мөрөөс хараад, утсаар хэлнэ үү\./);
   assert.equal(p.$('#csVisits [data-act="resend"]'), null, 'цуцлагдсан үзлэгийн урилгыг дахин илгээхгүй');
   // Сэргэмэгц өөрөө хүргэнэ, улаан мөр арилна
   e.g.failNext.length = 0;
@@ -953,6 +953,30 @@ test('цуцлагдсан үзлэг: хэнд цуцлалтыг нь мэдэ
   assert.deepEqual(p.letters(), ['Үйлчлүүлэгчид: цуцлалтын мэдэгдэл T-д илгээсэн', 'Эмчид: цуцлалтын мэдэгдэл T-д илгээсэн']);
   assert.ok(p.badges(1).includes('Цуцлалтыг мэдэгдсэн') && !/ЧАДСАНГҮЙ/.test(p.text(p.row(1))));
   assert.deepEqual(e.g.mails.map((m) => m.to), [GUEST.email, DOC1_MAIL, GUEST.email, DOC1_MAIL]);
+});
+
+test('өмнөх эмчид шилжсэнийг хэлэх хаяг алга: «Урилга» мөр хэн болох, юуг мэдээгүйг нь нэрлэнэ; «Одоо шалгах» ногоон болохгүй; «Урилга дахин илгээх» түүнийг амлахгүй', async (t) => {
+  const e = await world();
+  e.setSettings({ doctors: [{ ...DOC1, email: '' }, { ...DOC2, email: DOC2_MAIL }] });
+  e.fub.set(bid(1), { doctor: DOC2 });
+  await e.pass(20 * MIN);
+  const p = await admin(t, e);
+  await p.open(1);
+  const row = ['Үйлчлүүлэгчид: T-д илгээсэн', 'Эмчид: T-д илгээсэн', 'Өмнөх эмчид (Зохиомол эмч Нэг): урилга T-д илгээсэн. Баталгаажсан хаяггүй тул өөр эмчид шилжсэнийг МЭДЭГДЭЭГҮЙ'];
+  assert.deepEqual(p.letters(), row);
+  assert.match(p.text(p.row(1)), /ЦУЦЛАГДСАН, ЭСВЭЛ ӨӨР ЭМЧИД ШИЛЖСЭНИЙГ МЭДЭГДЭЖ ЧАДСАНГҮЙ/);
+  assert.ok(!/УРИЛГА (?:БҮРЭН ОЧООГҮЙ|ОЧСОН ЭСЭХ)/.test(p.text(p.row(1))), 'дахин илгээхийг зөвлөхгүй');
+  await p.act('check');
+  assert.deepEqual([p.note(), p.letters()], [['UB Beauty, Google-ээс шалгалаа. Мэдэгдэх хаяггүй хүн байна: «Урилга» мөрийг хараад утсаар хэлнэ үү.', 'err'], row]);
+  await p.act('resend');
+  assert.equal(p.text('#dlgBody'), 'Бат Болд: bold@example.com хаяг руу Google Meet холбоостой урилга очно.');
+  await p.answer('cancel');
+  // Хаягийг нь оруулмагц өөрөө очно
+  e.setSettings({});
+  await e.pass(20 * MIN);
+  await p.act('check');
+  assert.deepEqual([p.note(), p.letters().at(-1)], [['UB Beauty, Google-ээс шалгалаа.', 'ok'], 'Өмнөх эмчид (Зохиомол эмч Нэг): мэдэгдэл T-д илгээсэн']);
+  assert.ok(!/ЧАДСАНГҮЙ/.test(p.text(p.row(1))));
 });
 
 test('Google Meet холбоос хараахан үүсээгүй: урилга хэзээ явахыг хэлнэ; «Урилга дахин илгээх» нь алдаа биш, хүлээлгэнэ', async (t) => {

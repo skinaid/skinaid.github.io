@@ -14,7 +14,7 @@ import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './con
 import {
   ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterLines, lostErrMsg, noteLines, onHold, openedText,
   openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=721340e3';
+} from './consult-lib.js?v=17d95f17';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
@@ -157,7 +157,7 @@ function detailEl(v) {
     fact(dl, 'Google Meet', line);
   }
   const lines = (texts) => { const box = row('span', 'cs-lines'); box.append(...texts.map((text) => row('span', '', text))); return box; };
-  const letters = letterLines(d, Date.now(), when);
+  const letters = letterLines(d, when);
   fact(dl, 'Урилга', letters.length ? lines(letters) : d.state === 'booked' && !d.sample ? 'Хараахан яваагүй' : '');
   const why = d.error ? googleCodeMsg(d.error) : '';
   if (why) fact(dl, 'Шалтгаан', why);

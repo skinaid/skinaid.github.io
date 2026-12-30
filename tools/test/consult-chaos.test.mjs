@@ -22,7 +22,7 @@ import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { DOCTORS_DOC, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
-import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0 } from './_consult-env.mjs';
+import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, random, SENDER, T0 } from './_consult-env.mjs';
 import { SCOPES } from './_fake-google.mjs';
 
 const FIRST = Number(process.env.CHAOS_FIRST) || 1;
@@ -30,22 +30,16 @@ const RUNS = Number(process.env.CHAOS_RUNS) || 40;
 const OTHER_SERVICE = '11111111-1111-4111-8111-111111111111';
 const ADMIN = { email: 'hello@skinaid.mn' };
 const never = new Promise(() => {});
-/** Seed-тэй санамсаргүй тоо (mulberry32) */
-const random = (a) => () => {
-  a = (a + 0x6D2B79F5) | 0;
-  let t = Math.imul(a ^ (a >>> 15), 1 | a);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
 
 /** Захидал бүрийн хүн → баримтын талбар (өмнөх эмч мөн) */
 const PEOPLE = { ...LETTERS, former: 'letterFormer' };
 /** Энгийн текстээс нь: урилга бол цаг, хэн, холбоос; «энэ үзлэг танд болохгүй» бол `end`, цаг */
 function mailFacts(text) {
   const lines = text.split('\n');
-  const at = lines.findIndex((l) => /^(?:Товлосон|Шинэ|Цуцлагдсан|Өмнө товлосон) цаг: /.test(l));
+  const at = lines.findIndex((l) => /^(?:(?:Товлосон|Шинэ|Цуцлагдсан) цаг|(?:Цуцлагдсан|Шилжсэн) үзлэг): /.test(l));
   const time = lines[at].split(': ')[1];
-  return /^(?:Цуцлагдсан|Өмнө) /.test(lines[at]) ? ['end', time.split(' (')[0]] : [time, lines[at + 1], lines.find((l) => l.startsWith('https://meet.google.com/'))];
+  // Цуцлагдсан, шилжсэнийг хэлэхдээ ХЭНИЙ үзлэг болохыг эмчид нэрлэнэ
+  return /^(?:Цуцлагдсан|Шилжсэн) /.test(lines[at]) ? ['end', time.split(' (')[0], lines.find((l) => l.startsWith('Үйлчлүүлэгч: ')) ?? ''] : [time, lines[at + 1], lines.find((l) => l.startsWith('https://meet.google.com/'))];
 }
 /** Хаяг нь аль эмчийнх вэ (`emch….neg@`, `emch….hoyor@`); '' = үйлчлүүлэгч */
 const doctorOf = (to) => (/neg@/.test(to) ? DOC1.id : /hoyor@/.test(to) ? DOC2.id : '');
@@ -178,7 +172,7 @@ async function world(seed, openMeet) {
     let token = '';
     for (let i = 0; !token; i += 1) {
       faults = i < 4;
-      const got = await site(pick(instances), { action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, email: `zochin${n}@example.com` });
+      const got = await site(pick(instances), { action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, lastName: ['Нэгдүгээр', 'Хоёрдугаар'][n - 1], email: `zochin${n}@example.com` });
       token = (got && got.json && got.json.token) || '';
     }
     visits.push({ id, token, n, paid: false });
@@ -229,7 +223,7 @@ async function world(seed, openMeet) {
       const want = wantedLetter(c, now(), who, e.clock.t);
       if (!want || c[field].sig !== want.sig || c[field].state !== 'sent') continue;
       const got = latest(c.id, who === 'customer' ? who : c[field].doc);
-      const facts = want.end ? mailFacts(noticeMail({ kind: want.end, to: 'doctor', startMs: want.start, nowMs: e.clock.t }).text) : current(c, who);
+      const facts = want.end ? mailFacts(noticeMail({ kind: want.end, to: who === 'customer' ? who : 'doctor', lastName: c.lastName, firstName: c.firstName, startMs: want.start, nowMs: e.clock.t }).text) : current(c, who);
       if (!got || String([got.to, ...got.facts]) !== String([want.to, ...facts])) problems.add(`«илгээсэн» гэсэн захидал очоогүй эсвэл хуучин (${who}${want.end ? ', цуцлалт' : ''})`);
     }
     // Админы жагсаалтад «илгээсэн» / «мэдэгдсэн» гэж харагдаж байгаа бол

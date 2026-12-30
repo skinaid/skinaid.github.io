@@ -611,7 +611,8 @@ test('Google холбогдоогүй / тасарсан: урилга дара�
   assert.equal(e.g.changes.length, 0);
   const token = (await e.post({ action: 'start', key: e.key, id: ids[0], rev: e.rev, agree: true, ...GUEST, email: 'zochin1@example.com' })).json.token;
   assert.equal((await e.status(ids[0], token)).visit.invite.state, 'sending', 'үйлчлүүлэгчид алдаа харагдахгүй');
-  assert.deepEqual((await e.admin.handle({ action: 'visits' }, { email: 'x' }, e.now())).body.visits.map((v) => v.flags), [['invite_failed'], ['invite_failed'], ['invite_failed']]);
+  const rows = (await e.admin.handle({ action: 'visits' }, { email: 'x' }, e.now())).body.visits;
+  assert.deepEqual(rows.map((v) => [v.invite, v.flags]), ids.map(() => ['failed', ['invite_failed']]), 'админд харин «илгээж байна» гэхгүй');
   await e.connect();
   await e.pass(10 * MIN);
   for (const id of ids) assert.equal(e.doc(id).inv.state, 'sent');
@@ -1117,7 +1118,8 @@ test('flow: гэмтсэн баримт аюулгүй уншигдана; ху�
   assert.equal(every({ ...base, doneAt: VISIT_AT + HOUR }, VISIT_AT + 4 * DAY), DAY, 'эмч «хийсэн» гэсэн');
   assert.deepEqual([isOver(base, VISIT_AT + 30 * DAY), isOver(base, VISIT_AT + 31 * DAY)], [false, true]);
   const off = { ...base, state: 'cancelled', cancelledAt: T0, startMs: T0 + 9 * DAY, endMs: T0 + 9 * DAY + 20 * MIN };
-  assert.deepEqual([every(off), every(off, T0 + DAY), every(off, T0 + 8 * DAY), every(off, T0 + 10 * DAY)], [15 * MIN, 2 * HOUR, 15 * MIN, 6 * HOUR], 'цуцлагдсан');
+  assert.deepEqual([every(off), every(off, T0 + DAY), every(off, T0 + 8 * DAY)], [15 * MIN, 2 * HOUR, 15 * MIN], 'цуцлагдсан');
+  assert.deepEqual([every(off, T0 + 9 * DAY + 11 * HOUR), every(off, T0 + 10 * DAY), every(off, T0 + 13 * DAY)], [15 * MIN, 3 * HOUR, DAY], 'цаг нь өнгөрсөн ч сэргээж, тэр өдрийнх нь орой руу зөөж болно');
   assert.equal(every({ ...base, state: 'awaiting' }), 5 * MIN);
   assert.equal(every({ ...base, state: 'awaiting', createdAt: T0 - 2 * HOUR }), 30 * MIN);
   assert.equal(schedule({ ...base, state: 'lapsed', createdAt: T0 - KEEP_UNPAID_MS + MIN }, T0).nextAt, T0 + MIN, 'устгах цаг ойр бол түүгээр');

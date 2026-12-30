@@ -220,7 +220,7 @@ export function decide(c, ub, nowMs) {
   if (ub.error) return { ...c, ub: { ...c.ub, err: ub.error, since: (c.ub.err && c.ub.since) || nowMs } };
   if (!ub.found) return { ...c, missing: true, ub: { ...c.ub, at: nowMs, err: '', since: 0 } };
   const moved = c.startMs > 0 && ub.startMs !== c.startMs;
-  const passed = Boolean(c.doctorId) && ub.doctorId !== c.doctorId;
+  const passed = ub.doctorId !== c.doctorId;
   const out = {
     ...c, ...(moved || passed ? unsettle(c) : {}), ...(passed ? passOn(c, ub.doctorId, nowMs) : {}),
     missing: false, refund: ub.pay === 'refund_required', startMs: ub.startMs, endMs: ub.endMs, doctorId: ub.doctorId, doctorName: ub.doctorName,
@@ -293,22 +293,27 @@ const waits = (c, l, nowMs) => Boolean(l.sig) && l.start + c.endMs - c.startMs >
 /**
  * Урилга авсан хүний үзлэг болохоо больсон уу: `cancelled` — цуцлагдсан, эсвэл өнгөрсөн цаг руу зөөгдсөн; `passed` — өөр эмчид шилжсэн; '' = үгүй.
  * Хүнийг ӨӨРИЙНХ НЬ авсан захидлаар шүүнэ: тэнд бичигдсэн цаг нь аль хэдийн өнгөрсөн бол хэлэх зүйлгүй. Хэлсэн хүнд ч (`gone`) хэвээр гарна.
+ * UB Beauty эмчийг нь нэрлээгүй (`doctorId` хоосон) бол «өөр эмч хийнэ» гэж хэлэхгүй: хэн хийх нь тодорхойгүй.
  */
 function ending(c, who, nowMs) {
   const l = c[PEOPLE[who]];
   if (!waits(c, l, nowMs) || c.doneAt) return '';
   if (c.state === 'cancelled') return 'cancelled';
   if (c.state !== 'booked' || c.missing) return '';
-  return c.endMs <= nowMs ? 'cancelled' : who === 'former' && l.doc !== c.doctorId ? 'passed' : '';
+  return c.endMs <= nowMs ? 'cancelled' : who === 'former' && c.doctorId && l.doc !== c.doctorId ? 'passed' : '';
 }
+/** Түүнийг хэлэх хаяг; '' = эмч нь баталгаажсан хаяггүй */
+const endMail = (c, settings, who) => (who === 'customer' ? c.email : doctorEmail(settings, c[PEOPLE[who]].doc));
+/** Хоёр эмч нэг хаягтай: ЯГ тэр цагийн тухай одоогийн эмчийнх нь захидал («товлогдлоо», «цуцлагдлаа») тэр хаягт өөрөө очно */
+const covered = (c, settings, end, to) => to === doctorEmail(settings, c.doctorId)
+  && c.letterFormer.start === (end === 'passed' ? c.startMs : c.letterDoctor.sig && c.letterDoctor.start);
 /** …түүнийг хэлэх захидал. Шалтгаан нь дараа нь өөр болсон ч (шилжсэн → цуцлагдсан) нэг үзлэгийн тухай НЭГ л удаа хэлнэ: `sig`-д орохгүй */
 function wantedEnd(c, settings, who, nowMs) {
   const end = ending(c, who, nowMs);
   if (!end) return null;
   const l = c[PEOPLE[who]];
-  const to = who === 'customer' ? c.email : doctorEmail(settings, l.doc);
-  // Хоёр эмч нэг хаягтай: одоогийнх нь захидал тэр хаягт өөрөө очно
-  if (!to || (who === 'former' && to === doctorEmail(settings, c.doctorId) && (end === 'passed' || c.letterDoctor.sig))) return null;
+  const to = endMail(c, settings, who);
+  if (!to || (who === 'former' && covered(c, settings, end, to))) return null;
   const addr = mark(['addr', to]);
   // Хаягаа солихоос нь өмнө хэлсэн; тэр захидал нь очсон эсэх тодорхойгүй бол шинэ хаягт нь дахин
   if (l.gone && l.to !== addr && letterState(l, nowMs) === 'sent') return null;
@@ -384,12 +389,15 @@ function noteStuck(c, settings, what, nowMs) {
   const note = wantedNote(c, settings, what, nowMs);
   return Boolean(note) && stuck(c[NOTES[what]], note, nowMs);
 }
-/** Цуцлагдсаныг нь мэдээгүй үлдсэн хүн: захидал нь гацсан, эсвэл явуулах хаяг нь алга болсон (эмчийнхийг тохиргооноос хассан) */
+/**
+ * Үзлэг нь болохоо больсныг (цуцлагдсан, өөр эмчид шилжсэн) мэдээгүй үлдсэн хүн: захидал нь гацсан, эсвэл явуулах хаяг нь алга болсон (эмчийнхийг
+ * тохиргооноос хассан, шинэ хаягаа хараахан баталгаажуулаагүй).
+ */
 function uninformed(c, settings, who, nowMs) {
-  if (ending(c, who, nowMs) !== 'cancelled') return false;
+  if (!ending(c, who, nowMs)) return false;
   const l = c[PEOPLE[who]];
   const want = wantedEnd(c, settings, who, nowMs);
-  return want ? stuck(l, want, nowMs) : !l.gone && who !== 'former';
+  return want ? stuck(l, want, nowMs) : !endMail(c, settings, who) && !(l.gone && letterState(l, nowMs) !== 'unsure');
 }
 /** Мэдэгдлийн байдал админд */
 export function noteView(c, settings, what, nowMs) {
@@ -464,10 +472,22 @@ export function letterRefused(l, err, connection, nowMs) {
 /** Илгээж байсан захидал одоо аль талбарт байна: тэр хооронд эмч нь солигдсон байж болно (`passOn`); '' = хамаагүй болсон */
 export const slotOf = (c, who, sig) => [SLOTS[who], ...Object.values(PEOPLE)].find((key) => c[key].state === 'sending' && c[key].sig === sig) ?? '';
 /** Үйлчлүүлэгч одоогийн хаягтаа урилгатай (цаг, эмч нь хуучин байж болно) */
-const knows = ({ letterCustomer: l, email }) => Boolean(l.sig) && !l.gone && l.to === mark(['addr', email]);
+const knows = (c, l = c.letterCustomer) => Boolean(l.sig) && !l.gone && l.to === mark(['addr', c.email]);
+/**
+ * Өнгөрсөн үзлэг: үйлчлүүлэгч цагаа ТОДОРХОЙ мэдэж байсан уу. Сүүлчийн захидал нь очсон эсэх тодорхойгүй бол түүнээс ӨМНӨХӨӨР нь шүүнэ (яг одоо
+ * илгээж байгааг очно гэж үзнэ: тэмдэг анивчихгүй). Мэддэг цаг нь, эсвэл шинэ цаг нь болохоос ӨМНӨ зөөчхөөд хэлж чадаагүй бол мэдээгүй;
+ * үзлэгийн дараа UB Beauty-д цагийг нь зассан нь үүнд хамаарахгүй.
+ */
+function knewTime(c, nowMs) {
+  const l = c.letterCustomer;
+  const sure = ['sent', 'sending'].includes(letterState(l, nowMs)) ? l : l.back.state === 'sent' ? l.back : null;
+  if (!sure || !knows(c, sure)) return false;
+  return !c.movedAt || sure.start === c.startMs || c.movedAt >= Math.max(c.endMs, sure.start + c.endMs - c.startMs);
+}
 /**
  * Нэг хүний захидал админд. `gone` = урилга биш, «цуцлагдсан / шилжсэн» мэдэгдлийнх нь байдал. `failed`, `waiting` = одоогийн мэдээлэлтэй
- * захидал хараахан яваагүй (өмнөх нь очсон байж болно), эсвэл автоматаар давтагдах гэж байна.
+ * захидал хараахан яваагүй (өмнөх нь очсон байж болно), эсвэл автоматаар давтагдах гэж байна. `untold` = урилга нь очсон ч үзлэг нь болохоо
+ * больсныг хэлэх хаяг алга: юу болсныг нь (`ending`) ажилтан утсаар хэлнэ.
  */
 export function letterView(c, settings, who, nowMs) {
   const l = c[PEOPLE[who]];
@@ -480,11 +500,12 @@ export function letterView(c, settings, who, nowMs) {
   // UB Beauty захиалгыг түр олохгүй байхад (`missing`) юу ч явдаггүй ч засагдсан хаягт «илгээсэн» гэж хэлэхгүй
   const invite = want || who === 'former' ? null : wantedInvite({ ...c, missing: false }, settings, nowMs);
   const to = invite ? guestOf(invite, who) : '';
+  const untold = !want && !gone && uninformed(c, settings, who, nowMs);
   // Хаяггүй эмчид юу ч явахгүй; өмнөх эмчид хэлэх зүйлгүй
-  if (invite ? !to : who === 'former' && !gone) return none;
+  if (invite ? !to : who === 'former' && !gone && !untold) return none;
   // Тэмдэглэл, Meet холбоос нь хараахан бэлэн биш (устсан бол шинэ холбоостой болно): хуучин мэдээлэлтэй захидлыг «илгээсэн» гэхгүй
   if (invite && !(c.inv.sig && l.sig === inviteSig(c, who, to))) return { ...none, state: 'waiting' };
-  return { state: letterState(l, nowMs), at: l.at, err: '', gone };
+  return { state: letterState(l, nowMs), at: l.at, err: '', gone, ...(untold ? { untold: ending(c, who, nowMs) } : {}) };
 }
 /** Үйлчлүүлэгчийн захидал админы жагсаалтад: none · sending · sent · unsure · failed; `end_`-тэй нь урилга биш, цуцлагдсаныг хэлэх захидал */
 export function inviteState(c, settings, nowMs) {
@@ -553,7 +574,8 @@ export function schedule(c, nowMs) {
   else if (c.state === 'lapsed') every = c.refund ? 6 * HOUR : nowMs - c.createdAt < 45 * MIN ? 5 * MIN : HOUR;
   // Ирээгүй хүнийг ихэвчлэн ТЭР ӨДРИЙН өөр цаг руу, хааяа хэд хоногийн дараа зөөнө («хийсэн» гэж тэмдэглээгүй үзлэг); буцаалт тэмдэглэх нь ховор
   else if (past >= 3 * DAY) every = c.state === 'booked' && !c.doneAt ? 3 * HOUR : DAY;
-  else if (past >= 0) every = c.state === 'cancelled' ? 6 * HOUR : past < 12 * HOUR ? 15 * MIN : 2 * HOUR;
+  // Цуцалсныг сэргээж, цагийг нь хойшлуулж болно: тэр өдөртөө бол хэдхэн цагийн дараах үзлэг болно
+  else if (past >= 0) every = past < 12 * HOUR ? 15 * MIN : c.state === 'cancelled' ? 3 * HOUR : 2 * HOUR;
   // Андуурч цуцалсан / үйлчилгээг нь сольсныг ресепшн удалгүй сэргээж болно → шинэ урилга
   else if (c.state === 'cancelled') every = ahead <= 2 * DAY || nowMs - c.cancelledAt < 2 * HOUR ? 15 * MIN : 2 * HOUR;
   // Цаг шилжсэн, цуцлагдсан, эмч солигдсон эсэх: холын үзлэгийг ч ойрын цаг руу зөөж болох тул завсар урт байж болохгүй
@@ -591,16 +613,16 @@ export function flagsOf(c, settings, nowMs) {
     if (!doctorEmail(settings, c.doctorId)) f.push('doctor_email');
     if (ready && !inv.meet && nowMs - inv.sentAt > 10 * MIN) f.push('no_meet');
     if (ready && settings.openMeet && inv.access !== 'open' && inv.accessErr) f.push('meet_closed');
-    // Хэн нэгэнд нь захидал очоогүй / очсон эсэх нь тодорхойгүй: өөр замаар мэдэгдэл очдоггүй тул ажилтан утсаар хэлнэ
-    const letters = Object.keys(PEOPLE).map((who) => ({ l: c[PEOPLE[who]], want: wantedLetter(c, settings, who, nowMs) })).filter((x) => x.want);
+    // Урьсан хоёрын хэн нэгэнд нь захидал очоогүй / очсон эсэх нь тодорхойгүй: өөр замаар мэдэгдэл очдоггүй тул ажилтан дахин илгээнэ, утсаар
+    // хэлнэ. Өмнөх эмчийнх нь `cancel_failed`-д: «Урилга дахин илгээх» түүнд очдоггүй
+    const letters = Object.keys(LETTERS).map((who) => ({ l: c[PEOPLE[who]], want: wantedLetter(c, settings, who, nowMs) })).filter((x) => x.want);
     if (letters.some((x) => refusedOften(x.l, x.want, nowMs))) f.push('letter_failed');
     if (letters.some((x) => inDoubt(x.l, x.want, nowMs))) f.push('letter_unsure');
     if (settings.forms && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
   }
-  // Төлсөн атлаа нэг ч урилга очоогүй, эсвэл цаг нь шилжсэнийг хэлж амжаагүй (Google тасарсан) байхад ТЭР цаг нь өнгөрсөн: хэн нэгэн залгаж,
-  // цаг эсвэл буцаалтыг шийдэх хүртэл мартагдах ёсгүй. Үзлэгийн дараа UB Beauty-д цагийг нь зассан нь үүнд хамаарахгүй
-  const untold = c.movedAt > 0 && c.movedAt < c.endMs && c.letterCustomer.start !== c.startMs;
-  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && (!knows(c) || untold) && c.ub.pay === 'paid') f.push('never_invited');
+  // Төлсөн атлаа урилга, эсвэл цаг нь шилжсэнийг хэлэх захидал очоогүй (очсон нь тодорхойгүй) байхад цаг нь өнгөрсөн: хэн нэгэн залгаж, цаг эсвэл
+  // буцаалтыг шийдэх хүртэл мартагдах ёсгүй
+  if (!ahead && c.state === 'booked' && !c.sample && !c.doneAt && c.ub.pay === 'paid' && !knewTime(c, nowMs)) f.push('never_invited');
   if (c.state === 'booked' && !c.doneAt) {
     if (c.form.urgent) f.push('urgent');
     if (noteStuck(c, settings, 'form', nowMs)) f.push('note_failed');
@@ -657,7 +679,7 @@ export function resendPlan(c, settings, nowMs) {
   const guests = Object.keys(LETTERS).slice(0, want ? want.guests.length : 1);
   if (!want || !c.inv.meet) return { who: guests, again: false };
   // Тэмдэглэл нь хуучирсан ч мэдээлэл нь өөрчлөгдөөгүй хүнд захидал очихгүй (жишээ нь зөвхөн эмчийн хаяг нэмэгдсэн): letterView хүн бүрээр тулгана
-  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView({ ...c, missing: false }, settings, who, nowMs).state));
+  const missing = guests.filter((who) => ['waiting', 'failed', 'unsure'].includes(letterView(c, settings, who, nowMs).state));
   return missing.length ? { who: missing, again: false } : { who: ['customer'], again: true };
 }
 

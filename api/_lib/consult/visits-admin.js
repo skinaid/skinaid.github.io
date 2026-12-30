@@ -29,7 +29,7 @@ import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules
 import { uuid } from './crypto.js';
 import { alertsOf, canRemove, flagsOf, inviteState, LETTERS, letterView, NOTES, noteView, owed, readConsult, resendPlan, schedule, URGENT } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
-import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
+import { account, blockers, cleanSettings, doctorEmail, doctorName, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { formUrl, testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -95,6 +95,7 @@ export function createVisitsAdmin(deps) {
         consent: c.consent, createdAt: c.createdAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, checkedAt: c.ub.at, pay: c.ub.pay, ubError: c.ub.err,
         meet: c.inv.meet, open: c.inv.access === 'open', error: c.inv.err || c.inv.accessErr, fixes: c.fixes, mails: c.mails, mailAt: c.mailAt, purgeAt: c.purgeAt,
         letters: Object.fromEntries(['customer', 'doctor', 'former'].map((who) => [who, letterView(c, settings, who, now())])),
+        formerDoctor: doctorName(settings, c.letterFormer.doc),
         resendTo: resendPlan(c, settings, now()).who,
         notes: Object.fromEntries(Object.keys(NOTES).map((what) => [what, noteView(c, settings, what, now())])),
         wipedAt: c.form.wiped,

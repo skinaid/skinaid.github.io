@@ -135,6 +135,8 @@ export function doctorEmail(settings, doctorId) {
   const d = doctorOf(settings, doctorId);
   return d && d.ok ? d.email : '';
 }
+/** Тохиргоонд хадгалсан нэр нь ('' = тохиргоонд алга) */
+export const doctorName = (settings, doctorId) => doctorOf(settings, doctorId)?.name ?? '';
 /** Бичсэн хаяг нь, баталгаажсан эсэхээс үл хамааран (админы «Тохиргоо»-нд) */
 export const savedDoctor = (settings, doctorId) => { const d = doctorOf(settings, doctorId); return { email: d ? d.email : '', ok: Boolean(d && d.ok) }; };
 

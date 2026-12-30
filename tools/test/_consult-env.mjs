@@ -44,6 +44,13 @@ export const ANSWERS = {
   since: 'week', symptoms: ['itch'], treated: 'no', meds: 'no', allergy: 'no', illness: 'no',
 };
 export const SENDER = CONSULT_SENDER_EMAIL;
+/** Seed-тэй санамсаргүй тоо (mulberry32): санамсаргүй туршилт бүр дахин давтагдана */
+export const random = (a) => () => {
+  a = (a + 0x6D2B79F5) | 0;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 /** UUID хэлбэрийн дугаар: bid(1), bid(2) … */
 export const bid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 

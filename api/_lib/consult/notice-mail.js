@@ -7,17 +7,24 @@
  *   · cancelled — урилга авсан ХОЁУЛАНД (`to`): үзлэг цуцлагдсан. Буцаалтыг амлахгүй: төлбөрийн тухай ресепшн ярина
  *   · passed    — ӨМНӨХ эмчид: үзлэг өөр эмчид шилжсэн
  *
- * Хариулт, зураг, эмчийн бичсэн тайлбар, үйлчлүүлэгчийн нэр (эмчийн захидалд) ОРОХГҮЙ: захидал хувийн шууданд үүрд үлддэг. Тэр бүгд
- * нэвтрэлт, хувийн холбоосын ард — захидалд зөвхөн түүнийг нээх товч байна. Ганц үл хамаарах зүйл: яаралтай шинж тэмдэглэсэн бол
+ * Хариулт, зураг, эмчийн бичсэн тайлбар, асуумж ирснийг хэлэх захидалд үйлчлүүлэгчийн нэр ОРОХГҮЙ: захидал хувийн шууданд үүрд үлддэг. Тэр
+ * бүгд нэвтрэлт, хувийн холбоосын ард — захидалд зөвхөн түүнийг нээх товч байна. Ганц үл хамаарах зүйл: яаралтай шинж тэмдэглэсэн бол
  * эмчид «Анхаар» гэсэн мөр (ямар шинж болохыг бичихгүй). Нууцлалын бодлогод (privacy/index.html) яг ингэж бичсэн.
+ *
+ * «cancelled», «passed» нь НЭГ үзлэгийн тухай. Чөлөөлөгдсөн цагт нь өөр хүн (эсвэл тэр хүн өөрөө дахин) захиалж, шинэ урилга нь энэ захидлаас
+ * ТҮРҮҮЛЖ очсон байж болно: «орох шаардлагагүй» гэдгийг түүнд хамаатуулж уншвал төлсөн үйлчлүүлэгч эмчгүй үлдэнэ. Тиймээс эмчид аль
+ * үйлчлүүлэгчийнх болохыг (урилгад нь байсан нэр) бичиж, хоёуланд нь өөр урилга нь хүчинтэй гэдгийг хэлнэ.
  */
 import { button, C, esc, footRow, frame, headRow, letter, link, markRow, p, pair, prose, row, TEL, timeBlock, whole } from './mail-parts.js';
 import { CLINIC_PHONE, CLINIC_SITE, CONSULT_SENDER_NAME, oneLine, whenLabels } from './texts.js';
 
+/** «Цуцлагдлаа», «шилжлээ» гэсэн захидал авсан эмчид: тэр цагт нь өөр үйлчлүүлэгч байж болно */
+const STANDS = 'Энэ цагт өөр урилга авсан бол тэр нь хүчинтэй хэвээр.';
+
 /**
- * @param {{ kind: 'form'|'photos'|'day'|'soon'|'cancelled'|'passed', to?: 'customer'|'doctor', firstName?: string, doctorName?: string, startMs: number,
- *   endMs?: number, nowMs: number, meet?: string, link?: string, retake?: boolean, more?: boolean, urgent?: boolean, test?: boolean }} v
- *   to, startMs = «cancelled», «passed»: хэнд, түүний урилгад байсан цаг (дуусах цаг хэрэггүй)
+ * @param {{ kind: 'form'|'photos'|'day'|'soon'|'cancelled'|'passed', to?: 'customer'|'doctor', lastName?: string, firstName?: string, doctorName?: string,
+ *   startMs: number, endMs?: number, nowMs: number, meet?: string, link?: string, retake?: boolean, more?: boolean, urgent?: boolean, test?: boolean }} v
+ *   to, startMs = «cancelled», «passed»: хэнд, түүний урилгад байсан цаг (дуусах цаг хэрэггүй); lastName = зөвхөн эдгээрт, эмчид
  *   link = эмчид: үзлэгийн хуудас; үйлчлүүлэгчид: асуумжийн хувийн холбоос ('' = бөглөсөн, хаагдсан)
  *   retake = асуумжаа илгээсэн, эмч зургийг нь дахин хүссэн · more = нэмэлт зураг (асуумж өөрөө өмнө нь ирсэн)
  */
@@ -30,6 +37,8 @@ function content(v) {
   const doctorName = oneLine(v.doctorName, 80);
   const first = oneLine(v.firstName, 60);
   const doctor = v.kind === 'form' || v.kind === 'passed' || v.to === 'doctor';
+  const customer = off && doctor ? oneLine(`${v.lastName ?? ''} ${v.firstName ?? ''}`) : '';
+  const who = customer ? `Үйлчлүүлэгч: ${customer}` : doctor || !doctorName ? '' : `Эмч ${doctorName}`;
   const again = (text) => ({ title: 'Зураг нэмж илгээх', text, button: 'Зураг оруулах', link: link(v.link) });
   const fill = !v.link ? null : v.retake ? again('Эмчийн тайлбарыг энэ товчоор орж уншаарай. Өмнөх хариултаа дахин бичих шаардлагагүй.')
     : { title: 'Үзлэгийн өмнөх асуумж', text: 'Арьсныхаа тод зургийг хамт оруулна уу. 5–10 минут болно.', button: 'Асуумж бөглөх', link: link(v.link) };
@@ -61,14 +70,14 @@ function content(v) {
     }),
     cancelled: () => ({
       title: 'Онлайн үзлэг цуцлагдлаа',
-      ...(doctor ? { lead: ['Энэ цагийн онлайн үзлэг цуцлагдсан.', 'Та орох шаардлагагүй.'], main: null } : {
-        lead: ['Энэ цагийн онлайн үзлэг тань цуцлагдсан.', 'Өмнө илгээсэн урилга хүчингүй болсон.'],
+      ...(doctor ? { lead: ['Энэ онлайн үзлэг цуцлагдсан тул та орох шаардлагагүй.', STANDS], main: null, label: 'ЦУЦЛАГДСАН ҮЗЛЭГ' } : {
+        lead: ['Энэ цагийн онлайн үзлэг тань цуцлагдсан.', 'Өмнө илгээсэн урилга хүчингүй болсон.', 'Дахин цаг захиалсан бол шинэ урилга тань хүчинтэй.'],
         main: { title: 'Шинэ цаг, төлбөр', text: 'Шинэ цаг товлох, төлбөрийн талаар асуух бол доорх дугаарт залгаарай.', button: `${CLINIC_PHONE} руу залгах`, link: TEL, plain: CLINIC_PHONE },
+        label: 'ЦУЦЛАГДСАН ЦАГ',
       }),
-      label: 'ЦУЦЛАГДСАН ЦАГ',
     }),
     passed: () => ({
-      title: 'Үзлэг өөр эмчид шилжлээ', lead: ['Энэ цагийн онлайн үзлэгийг өөр эмч хийхээр болсон.', 'Та орох шаардлагагүй.'], main: null, label: 'ӨМНӨ ТОВЛОСОН ЦАГ',
+      title: 'Үзлэг өөр эмчид шилжлээ', lead: ['Энэ онлайн үзлэгийг өөр эмч хийхээр болсон тул та орох шаардлагагүй.', STANDS], main: null, label: 'ШИЛЖСЭН ҮЗЛЭГ',
     }),
   }[v.kind]();
 
@@ -76,10 +85,11 @@ function content(v) {
     foot: `Энэ захидал зөвхөн танд зориулагдсан.${off ? '' : ' Холбоосыг бусдад бүү дамжуулаарай.'}`, alert: '', second: null, label: 'ҮЗЛЭГИЙН ЦАГ', ...by, off,
     mark: v.test ? 'ЖИШЭЭ ЗАХИДАЛ. Жинхэнэ үзлэг биш, нэр, цаг нь жишээ.' : '',
     subject: `${v.test ? 'ЖИШЭЭ: ' : ''}${by.alert ? 'Анхаар. ' : ''}${by.title}: ${day}, ${w.from}`,
-    pre: `${w.weekday} гараг, ${w.from}${off ? '' : `–${w.to}`}. ${by.lead.at(-1)}`,
+    // Утасны жагсаалтад гарчгийн хажууд харагдах мөр: эмчид ХЭНИЙХ нь цуцлагдсан, шилжсэн нь эхэнд
+    pre: `${customer ? `${who}. ` : ''}${w.weekday} гараг, ${w.from}${off ? '' : `–${w.to}`}. ${off ? by.lead.slice(1).join(' ') : by.lead.at(-1)}`,
     hello: `Сайн байна уу${doctor ? (doctorName ? `, ${doctorName} эмч ээ` : '') : first ? `, ${first}` : ''}?`,
     time: w.from, day, weekday: `${w.weekday} гараг`, range: off ? null : [`${w.from}–${w.to}`, `${Math.round((v.endMs - v.startMs) / 60_000)} минут`],
-    who: doctor || !doctorName ? '' : `Эмч ${doctorName}`,
+    who,
     help: doctor || off ? '' : `Асуух зүйл байвал ${CLINIC_PHONE}`,
   };
 }

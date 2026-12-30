@@ -11,7 +11,7 @@ import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, row, when } from './consult-tools.js?v=fee8ad50';
 import {
   doctorsNote, doctorState, errMsg, letterErrMsg, MODE_NOW, modeDialog, modeNote, openGaps, openMeetNote, readyRows, settingsErrMsg, settingsErrors, settingsField, signinDialog, signinLabel,
-} from './consult-lib.js?v=721340e3';
+} from './consult-lib.js?v=17d95f17';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
 const form = $('#csSettingsForm');

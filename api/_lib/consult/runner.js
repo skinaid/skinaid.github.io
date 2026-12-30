@@ -27,7 +27,7 @@ import { asked, eraseAt, erased, formOpen, hushed, keeps, onlySpare, sentPhotos 
 import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
 import { inviteMail } from './invite-mail.js';
 import { noticeMail } from './notice-mail.js';
-import { doctorEmail, noticesByRev } from './settings.js';
+import { doctorEmail, doctorName, noticesByRev } from './settings.js';
 import { inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, MAX_VERSION } from './tokens.js';
 
@@ -189,18 +189,23 @@ export function createRunner(deps) {
    * @param {{ who: string, want: { to: string, end?: string, start?: number, doc?: string }, kind?: string, was?: number, newDoctor?: boolean }} op who = flow.js SLOTS
    * @returns {Promise<{ letter: object, error?: Error }>}
    */
-  async function post(c, op) {
+  async function post(c, op, settings) {
     const claimed = c[SLOTS[op.who]];
     try {
-      const visit = { firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet };
+      const visit = { lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet };
       const page = `${DOCTOR_PAGE}#${c.id}`;
       const { end, start, doc, to } = op.want;
       const mail = () => {
-        // Үзлэг нь болохоо больсон хүнд ӨӨРИЙНХ НЬ захидалд байсан цагийг хэлнэ (одоогийнх нь өөр эмч, өөр цагтай байж болно)
-        if (end) return noticeMail({ kind: end, to: op.who === 'customer' ? 'customer' : 'doctor', firstName: c.firstName, doctorName: doc === c.doctorId ? c.doctorName : '', startMs: start, nowMs: now() });
+        // Үзлэг нь болохоо больсон хүнд ӨӨРИЙНХ НЬ захидалд байсан цаг, эмчийг хэлнэ (одоогийнх нь өөр байж болно)
+        if (end) {
+          return noticeMail({
+            kind: end, to: op.who === 'customer' ? 'customer' : 'doctor', lastName: c.lastName, firstName: c.firstName,
+            doctorName: doc === c.doctorId ? c.doctorName : doctorName(settings, doc), startMs: start, nowMs: now(),
+          });
+        }
         if (Object.hasOwn(LETTERS, op.who)) {
           return inviteMail({
-            ...visit, to: op.who, kind: op.kind, was: op.was, newDoctor: op.newDoctor, lastName: c.lastName, paid: c.ub.pay === 'paid', notices: agreed(c),
+            ...visit, to: op.who, kind: op.kind, was: op.was, newDoctor: op.newDoctor, paid: c.ub.pay === 'paid', notices: agreed(c),
             // Үйлчлүүлэгчийн хувийн холбоос эмчийн захидалд ХЭЗЭЭ Ч орохгүй
             form: toFill(c) && (op.who === 'doctor' ? page : toFill(c)),
           });
@@ -467,7 +472,7 @@ export function createRunner(deps) {
     let op = plan.op === 'none' || plan.op === 'wait' ? null : plan;
     for (let step = 1; op; step += 1) {
       const { who, want } = op;
-      const did = op.op === 'letter' ? (await post(next, op)).letter : await act(next, op, first, startedAt);
+      const did = op.op === 'letter' ? (await post(next, op, settings)).letter : await act(next, op, first, startedAt);
       const patch = op.op === 'letter' ? (cur) => landed(cur, who, want.sig, did) : () => ({ inv: did });
       // Тэмдэглэл дахин өөрчлөгдөх (шинэ цаг, хаяг) бол шинэ түрээс хэрэгтэй → дараагийн удаа
       const done = await record(id, patch, settings, {
@@ -658,7 +663,7 @@ export function createRunner(deps) {
       return end({ error: 'busy' });
     }
     const after = { ...c, ...claimed };
-    const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' })));
+    const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' }, settings)));
     const done = await record(id, (cur) => Object.assign({}, ...to.map((who, i) => landed(cur, who, want[who].sig, posts[i].letter))), settings, { light: null, more: false });
     const reached = people.filter((who) => went.includes(who) || (to.includes(who) && !posts[to.indexOf(who)].error));
     if (!reached.length) throw posts[0].error;

@@ -546,14 +546,22 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
 
   // «Урилга» мөр: хүн бүрд ямар захидал очсон. Урилга, цуцлалт хоёрыг андуурахгүй; цуцлагдсаныг мэдээгүй үлдсэн хүнийг тэр чигээр нь хэлнэ
   const l = (state, gone = false) => ({ state, at: state === 'waiting' || state === 'none' ? 0 : 5, err: state === 'failed' ? 'timeout' : '', gone });
-  const lines = (more, customer, doctor = l('none'), former = l('none')) => letterLines({ ...v, doneAt: 0, ...more, letters: { customer, doctor, former } }, 1_000, (ms) => `T${ms}`);
+  const lines = (more, customer, doctor = l('none'), former = l('none')) => letterLines({ ...v, ...more, letters: { customer, doctor, former } }, (ms) => `T${ms}`);
   assert.deepEqual(lines({}, l('sent'), l('waiting')), ['Үйлчлүүлэгчид: T5-д илгээсэн', 'Эмчид: удахгүй явна']);
   assert.deepEqual(lines({}, l('sent'), l('sent'), l('sent', true)), ['Үйлчлүүлэгчид: T5-д илгээсэн', 'Эмчид: T5-д илгээсэн', 'Өмнөх эмчид: мэдэгдэл T5-д илгээсэн']);
+  // Өмнөх эмч хэн болох нь өөр хаана ч байхгүй: очоогүй бол хэн рүү залгахаа эндээс мэднэ
+  assert.deepEqual(lines({ formerDoctor: 'Б.Өмнөх' }, l('sent'), l('sent'), l('unsure', true)).at(-1), 'Өмнөх эмчид (Б.Өмнөх): мэдэгдэл T5-д илгээсэн, очсон эсэх тодорхойгүй');
   assert.deepEqual(lines({ state: 'cancelled' }, l('sent', true), l('unsure', true)), ['Үйлчлүүлэгчид: цуцлалтын мэдэгдэл T5-д илгээсэн', 'Эмчид: цуцлалтын мэдэгдэл T5-д илгээсэн, очсон эсэх тодорхойгүй']);
   assert.match(lines({ state: 'cancelled' }, l('failed', true))[0], /^Үйлчлүүлэгчид: цуцлалтын мэдэгдэл яваагүй\. Google.* — систем өөрөө дахин оролдоно\.$/);
-  assert.deepEqual(lines({ state: 'cancelled' }, l('sent', true), l('sent')), ['Үйлчлүүлэгчид: цуцлалтын мэдэгдэл T5-д илгээсэн', 'Эмчид: урилга T5-д илгээсэн. Цуцлагдсаныг МЭДЭГДЭЭГҮЙ'], 'эмчийн хаягийг тохиргооноос хассан');
-  assert.deepEqual([lines({ state: 'cancelled', endMs: 500 }, l('sent')), lines({ state: 'cancelled', doneAt: 9 }, l('sent'))], [['Үйлчлүүлэгчид: T5-д илгээсэн'], ['Үйлчлүүлэгчид: T5-д илгээсэн']], 'болсон үзлэг: хэлэх зүйлгүй');
-  for (const none of [undefined, null, {}]) assert.deepEqual(letterLines({ ...v, letters: none }, 1_000, String), []);
+  // Хаяг нь алга эмч (сервер `untold`-оор хэлнэ): урилга нь очсон, юуг нь мэдээгүйг тэр чигээр нь
+  assert.deepEqual(lines({ state: 'cancelled' }, l('sent', true), { ...l('sent'), untold: 'cancelled' }), ['Үйлчлүүлэгчид: цуцлалтын мэдэгдэл T5-д илгээсэн', 'Эмчид: урилга T5-д илгээсэн. Баталгаажсан хаяггүй тул цуцлагдсаныг МЭДЭГДЭЭГҮЙ']);
+  assert.deepEqual(lines({ formerDoctor: 'Б.Өмнөх' }, l('sent'), l('sent'), { ...l('sent'), untold: 'passed' }).at(-1), 'Өмнөх эмчид (Б.Өмнөх): урилга T5-д илгээсэн. Баталгаажсан хаяггүй тул өөр эмчид шилжсэнийг МЭДЭГДЭЭГҮЙ');
+  assert.match(lines({}, l('sent'), { ...l('sent'), untold: 'constructor' })[1], /цуцлагдсаныг МЭДЭГДЭЭГҮЙ$/, 'танихгүй утга: анхааруулга нь алга болохгүй');
+  // Серверийн (flow.js ending) гаргадаг утга бүр өөрийн үгтэй
+  const ending = flow.slice(flow.indexOf('\nfunction ending('));
+  const ends = new Set([...ending.slice(0, ending.indexOf('\n}\n')).matchAll(/(?:return|\?) '([a-z]+)'/g)].map((m) => m[1]));
+  assert.deepEqual([...ends].map((untold) => / тул (.+) МЭДЭГДЭЭГҮЙ$/.exec(lines({}, l('sent'), { ...l('sent'), untold })[1])[1]), ['цуцлагдсаныг', 'өөр эмчид шилжсэнийг'], [...ends].join());
+  for (const none of [undefined, null, {}]) assert.deepEqual(letterLines({ ...v, letters: none }, String), []);
 
   // «Одоо шалгах»: ногоон «шалгалаа» зөвхөн UB Beauty уншигдаж, урилгын ажил дууссан үед (consult-admin-page.test.mjs дэлгэц дээр шалгана)
   const got = (customer, doctor = l('sent'), former = l('none')) => ({ letters: { customer, doctor, former } });
@@ -568,6 +576,10 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   }
   for (const over of [got(l('waiting')), got(l('sent'), l('sending')), { state: 'cancelled', ...got(l('waiting', true)) }]) assert.match(visitCheckResult({ ...seen, ...over }, 1_000).join('|'), /Захидал явж байна.*\|$/, JSON.stringify(over));
   assert.match(visitCheckResult({ ...seen, ...got(l('sent'), l('unsure')) }, 1_000).join('|'), /очсон эсэх нь тодорхойгүй.*утсаар лавлана уу\.\|err$/);
+  // Хэлэх хаяггүй хүн үлдсэн бол ногоон «шалгалаа» гэхгүй (цаг нь өнгөрсөн рүү зөөгдсөн ч)
+  for (const over of [{ state: 'cancelled', ...got(l('sent', true), { ...l('sent'), untold: 'cancelled' }) }, { endMs: 500, ...got(l('sent', true), { ...l('sent'), untold: 'cancelled' }) }, got(l('sent'), l('sent'), { ...l('sent'), untold: 'passed' })]) {
+    assert.deepEqual(visitCheckResult({ ...seen, ...over }, 1_000), ['UB Beauty, Google-ээс шалгалаа. Мэдэгдэх хаяггүй хүн байна: «Урилга» мөрийг хараад утсаар хэлнэ үү.', 'err']);
+  }
   for (const v of [null, undefined, { ...seen, ubError: 'timeout' }]) assert.match(visitCheckResult(v, 1_000).join('|'), /^UB Beauty-ээс уншиж ЧАДСАНГҮЙ.*дахин дарна уу\.\|err$/);
   for (const ubError of ['key', 'paused']) assert.match(visitCheckResult({ ...seen, ubError }, 1_000)[0], /Хөгжүүлэгчид хэлнэ үү\.$/);
   assert.match(visitCheckResult({ ...seen, invite: 'none', flags: ['missing'] }, 1_000).join('|'), /ОЛДСОНГҮЙ.*\|err$/);
