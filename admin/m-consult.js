@@ -11,12 +11,12 @@ import { anyDirty, busyText, dialog } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, lettersResult, NAV_STUCK, openResult,
+  barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, NAV_STUCK, openResult,
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
-} from './consult-lib.js?v=716f18a8';
-import * as preview from './m-consult-preview.js?v=5cfea725';
-import * as settings from './m-consult-settings.js?v=1a0b88c7';
-import * as visits from './m-consult-visits.js?v=1cad0b1d';
+} from './consult-lib.js?v=17d95f17';
+import * as preview from './m-consult-preview.js?v=e4fa2258';
+import * as settings from './m-consult-settings.js?v=41c33a70';
+import * as visits from './m-consult-visits.js?v=ce987130';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
@@ -331,7 +331,7 @@ el.inviteForm.addEventListener('submit', (e) => {
     }
     const ok = Boolean(j.letters) && Object.values(j.letters).every((x) => x === 'ok') && (j.open === undefined || j.open === 'ok');
     const state = j.test && j.test.state;
-    return { text: inviteResult(state) + lettersResult(j.letters, state) + openResult(j.open), kind: ok ? resultKind(j.test) : 'err' };
+    return { text: inviteResult(j.letters, state) + openResult(j.open), kind: ok ? resultKind(j.test) : 'err' };
   }, el.inviteSend);
 });
 el.tests.addEventListener('click', async (e) => {
@@ -344,7 +344,7 @@ el.tests.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-cancel]');
   if (!b || busy) return;
   const id = b.dataset.cancel;
-  if (!(await dialog({ title: 'Туршилтын урилгыг цуцлах уу?', body: 'Календарийн тэмдэглэл устаж, урилга авсан хаягууд руу «цуцлагдлаа» гэсэн мэдэгдэл очно.', confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх', danger: true }))) return;
+  if (!(await dialog({ title: 'Туршилтын урилгыг цуцлах уу?', body: 'Google Calendar дахь тэмдэглэл устана. Урилга авсан хаягууд руу захидал очихгүй.', confirm: 'Урилгыг цуцлах', cancel: 'Үлдээх', danger: true }))) return;
   run(el.inviteStatus, 'Цуцалж байна…', async () => { const [text, kind] = cancelResult(await api('test-cancel', { id })); return { text, kind }; }, () => rowButton(id));
 });
 el.sampleNew.addEventListener('click', () => run(el.sampleStatus, 'Үүсгэж байна…', async () => {

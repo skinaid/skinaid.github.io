@@ -14,8 +14,8 @@ import { ANSWERS, bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST,
 const ID = bid(1);
 const isMail = (u) => u.includes('gmail');
 const all = (e, from = 0) => e.g.mails.slice(from).map((m) => ({ to: m.to, ...e.g.mailParts(m.mime) }));
-/** Урилгаас бусад захидал: [хаяг, гарчгийн эхний хэсэг, хэзээ биш] */
-const notes = (e) => all(e).map((m) => [m.to, m.subject.split(':')[0]]).filter(([, s]) => !/урилга|товлогдлоо|өөрчлөгдлөө|солигдлоо|шинэчлэгдлээ/.test(s));
+/** Урилга, түүний цуцлалт, шилжилтээс (consult-letters.test.mjs) бусад захидал: [хаяг, гарчгийн эхний хэсэг, хэзээ биш] */
+const notes = (e) => all(e).map((m) => [m.to, m.subject.split(':')[0]]).filter(([, s]) => !/урилга|товлогдлоо|өөрчлөгдлөө|солигдлоо|шинэчлэгдлээ|цуцлагдлаа|шилжлээ/.test(s));
 async function booked(o = {}, booking = {}) {
   const e = await consultEnv({ photos: true, ...o });
   await e.register(ID, {}, booking);
@@ -60,7 +60,7 @@ test('яаралтай шинжтэй асуумж: гарчиг «Анхаар�
   assert.deepEqual(await flags(e), []);
 });
 
-test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг ирлээ»; шинээр хариуцсан эмчид харин «Асуумж ирлээ», өмнөх эмчид юу ч биш', async () => {
+test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг ирлээ»; шинээр хариуцсан эмчид харин «Асуумж ирлээ», өмнөх эмчид зөвхөн «шилжлээ»', async () => {
   const e = await booked();
   await fill(e);
   await e.pass(5 * MIN);
@@ -71,8 +71,10 @@ test('нэмэлт зураг: шинэ захидал «Нэмэлт зураг
   await e.pass(5 * MIN);
   assert.deepEqual(notes(e).at(-1), [DOC1_MAIL, 'Нэмэлт зураг ирлээ']);
   e.fub.set(ID, { doctor: DOC2 });
+  const before = e.g.mails.length;
   await e.pass(20 * MIN);
   assert.deepEqual(notes(e).slice(2), [[DOC2_MAIL, 'Асуумж ирлээ']]);
+  assert.deepEqual(all(e, before).filter((m) => m.to === DOC1_MAIL).map((m) => m.subject.split(':')[0]), ['Үзлэг өөр эмчид шилжлээ']);
   // Цаг шилжсэн нь асуумжийн мэдэгдлийг дахин явуулахгүй
   e.fub.set(ID, { startMs: T0 + 3 * DAY, endMs: T0 + 3 * DAY + 20 * MIN });
   await e.pass(20 * MIN);
@@ -334,11 +336,49 @@ const V = { firstName: 'Сараа', doctorName: 'Б.Зохиомол', startMs:
 const flat = (s) => s.replace(/[\s\u00a0]+/g, ' ').trim();
 function read(m) {
   const d = new JSDOM(m.html).window.document;
-  d.body.querySelector('div[style*="display:none"]').remove();
+  const first = d.body.querySelector('div[style*="display:none"]');
+  first.remove();
   for (const br of d.querySelectorAll('br')) br.replaceWith(' ');
   for (const x of d.querySelectorAll('p,div,h1,h2,td,tr,a')) x.append(' ');
-  return { d, body: flat(d.body.textContent), links: [...d.querySelectorAll('a')].map((a) => a.getAttribute('href')) };
+  return { d, pre: flat(first.textContent), body: flat(d.body.textContent), links: [...d.querySelectorAll('a')].map((a) => a.getAttribute('href')) };
 }
+
+test('цуцлагдсан, өөр эмчид шилжсэн захидал: бичвэр нь ЯГ энэ; цаг нь дарж зурсан, дуусах цаг, Meet холбоос, асуумжгүй; эмчид очихдоо хэнийх нь болохтой, төлбөр, утасны дугааргүй', () => {
+  const foot = ['', 'SkinAid арьсны эмнэлэг · www.skinaid.mn', 'Энэ захидал зөвхөн танд зориулагдсан.'];
+  const time = '1-р сарын 12, Мягмар гараг, 14:00 (Улаанбаатарын цагаар)';
+  const stands = 'Энэ цагт өөр урилга авсан бол тэр нь хүчинтэй хэвээр.';
+  const OFF = 'Онлайн үзлэг цуцлагдлаа';
+  const PASSED = 'Үзлэг өөр эмчид шилжлээ';
+  // Сүүлийнх нь: утасны жагсаалтад гарчгийн хажууд харагдах мөр — эмчид хэнийх нь болох нь эхэнд
+  for (const [over, title, text, tel, listed] of [
+    [{ kind: 'cancelled', to: 'customer' }, OFF, [
+      'Сайн байна уу, Сараа?', 'Энэ цагийн онлайн үзлэг тань цуцлагдсан. Өмнө илгээсэн урилга хүчингүй болсон. Дахин цаг захиалсан бол шинэ урилга тань хүчинтэй.', '',
+      `Цуцлагдсан цаг: ${time}`, 'Эмч Б.Зохиомол', '',
+      'Шинэ цаг, төлбөр', 'Шинэ цаг товлох, төлбөрийн талаар асуух бол доорх дугаарт залгаарай.', '7600-0505',
+    ], ['tel:+97676000505'], 'Мягмар гараг, 14:00. Өмнө илгээсэн урилга хүчингүй болсон. Дахин цаг захиалсан бол шинэ урилга тань хүчинтэй.'],
+    [{ kind: 'cancelled', to: 'doctor' }, OFF, [
+      'Сайн байна уу, Б.Зохиомол эмч ээ?', `Энэ онлайн үзлэг цуцлагдсан тул та орох шаардлагагүй. ${stands}`, '', `Цуцлагдсан үзлэг: ${time}`, 'Үйлчлүүлэгч: Дорж Сараа',
+    ], [], `Үйлчлүүлэгч: Дорж Сараа. Мягмар гараг, 14:00. ${stands}`],
+    // Тохиргоонд нэр нь алга эмч, нэр нь бичигдээгүй үйлчлүүлэгч: хоосон мөр, «undefined» үлдэхгүй
+    [{ kind: 'passed', to: 'doctor', doctorName: '', lastName: undefined, firstName: '' }, PASSED, [
+      'Сайн байна уу?', `Энэ онлайн үзлэгийг өөр эмч хийхээр болсон тул та орох шаардлагагүй. ${stands}`, '', `Шилжсэн үзлэг: ${time}`,
+    ], [], `Мягмар гараг, 14:00. ${stands}`],
+  ]) {
+    const name = `${over.kind}, ${over.to}`;
+    const m = noticeMail({ ...V, lastName: 'Дорж', endMs: 0, ...over });
+    assert.deepEqual([m.subject, m.text.split('\n')], [`${title}: 1-р сарын 12, 14:00`, [title, '', ...text, ...foot]], name);
+    const { d, pre, body, links } = read(m);
+    assert.equal(pre, listed, name);
+    assert.deepEqual(links, [...tel, 'https://www.skinaid.mn/'], name);
+    // Утасны холбоос шинэ цонх нээхгүй (Safari-д хоосон таб үлддэг); сайтынх нээнэ
+    assert.deepEqual([...d.querySelectorAll('a')].map((a) => a.getAttribute('target')), [...tel.map(() => null), '_blank'], name);
+    const cut = d.querySelector('.time s');
+    assert.deepEqual([cut?.textContent.trim(), /line-through/.test(cut?.getAttribute('style'))], ['14:00', true], name);
+    for (const t of [title, ...text.filter((x) => x && !x.includes(': ') && x !== '7600-0505')]) assert.ok(body.includes(t), `${name}: ${t}`);
+    assert.ok(!/14:20|минут|NaN|undefined|Холбоосыг бусдад/.test(body + m.text) && !(m.html + m.text).includes('meet.google.com') && !(m.html + m.text).includes('asuumj'), name);
+    if (over.to === 'doctor') assert.ok(!/төлбөр|7600/iu.test(body + m.text) && !m.subject.includes('Сараа'), name);
+  }
+});
 
 test('бичвэр: хувилбар бүрийн гарчиг, товч; HTML ба энгийн текст ижил мэдээлэлтэй; нэрээр HTML, мөр тарихгүй; гадны эх сурвалж алга', () => {
   const kinds = {
@@ -352,7 +392,7 @@ test('бичвэр: хувилбар бүрийн гарчиг, товч; HTML �
     soon: [{ kind: 'soon', nowMs: START - 3 * HOUR }, 'Асуумжаа бөглөнө үү: 1-р сарын 12, 14:00', ['Таны онлайн үзлэг өнөөдөр 14:00 цагт эхэлнэ.', 'Асуумж бөглөх'], [FORM, MEET, 'tel:+97676000505']],
   };
   for (const [name, [over, subject, texts, links]] of Object.entries(kinds)) {
-    const m = noticeMail({ ...V, ...over });
+    const m = noticeMail({ ...V, lastName: 'Дорж', ...over });
     const { d, body, links: got } = read(m);
     assert.equal(m.subject, subject, name);
     assert.match(d.querySelector('h1').textContent.trim(), /\u00a0\S+$/u, `${name}: гарчгийн сүүлийн хоёр үг салахгүй`);
@@ -364,13 +404,16 @@ test('бичвэр: хувилбар бүрийн гарчиг, товч; HTML �
     for (const img of d.querySelectorAll('img')) assert.match(img.getAttribute('src'), /^cid:/);
     assert.ok(m.text.split('\n').every((l) => l.length < 990) && body.includes('14:00–14:20 (20 минут), Улаанбаатарын цагаар'), name);
     // Эмчийн захидалд үйлчлүүлэгчийн нэр, холбоос; үйлчлүүлэгчийнхэд эмчийн хуудас орохгүй
-    if (over.kind === 'form') assert.ok(!body.includes('Сараа') && !(m.html + m.text).includes('asuumj') && !(m.html + m.text).includes('meet.google.com'));
+    if (over.kind === 'form') assert.ok(!/Дорж|Сараа/.test(m.subject + m.html + m.text) && !(m.html + m.text).includes('asuumj') && !(m.html + m.text).includes('meet.google.com'));
     else assert.ok(!(m.html + m.text).includes(DOCTOR_PAGE));
   }
   const evil = noticeMail({ ...V, kind: 'day', firstName: '<img src=x onerror=1>\r\nBcc: a@b.c', doctorName: '"><script>1</script>' });
   const { d } = read(evil);
   assert.equal(d.querySelectorAll('script, b, img[src="x"]').length, 0);
   assert.ok(!/[\r\n]/.test(evil.subject) && !/\nBcc:/.test(evil.text));
+  const off = noticeMail({ ...V, kind: 'cancelled', to: 'doctor', lastName: '<img src=x onerror=1>\r\nBcc: a@b.c', firstName: '</td><script>1</script>' });
+  assert.equal(read(off).d.querySelectorAll('script, img[src="x"]').length, 0);
+  assert.ok(!/[\r\n]/.test(off.subject) && !/\nBcc:/.test(off.text) && off.text.includes('Үйлчлүүлэгч: <img src=x onerror=1> Bcc: a@b.c'));
   assert.throws(() => noticeMail({ ...V, kind: 'day', link: 'https://www.skinaid.mn/x"><b>' }), TypeError, 'буруу холбоостой захидал огт үүсэхгүй');
   assert.ok(noticeMail({ ...V, kind: 'day', test: true }).subject.startsWith('ЖИШЭЭ: '));
 });

@@ -70,7 +70,7 @@ test('«Туршилтын асуумж»: захиалга, төлбөр, за�
   assert.equal((await act(e, 'visit-email', { id, email: 'a@example.com' })).body.error, 'closed');
   assert.equal((await act(e, 'visit-resend', { id })).body.error, 'closed');
   assert.equal((await act(e, 'visit-check', { id })).body.visit.sample, true);
-  assert.deepEqual([e.g.mails.length, e.g.invitations.length, e.fub.calls.length], [0, 0, 0]);
+  assert.deepEqual([e.g.mails.length, e.g.changes.length, e.fub.calls.length], [0, 0, 0]);
   for (let i = 1; i < MAX_SAMPLES; i += 1) assert.equal((await act(e, 'form-sample')).status, 200);
   assert.deepEqual(await act(e, 'form-sample'), { status: 429, body: { ok: false, error: 'too_many' } });
   await e.pass(23 * HOUR, HOUR);
@@ -103,6 +103,9 @@ test('устгах, ирээдүйн үзлэг: зөвхөн хариулт, з
   assert.equal((await e.see(DOC1_MAIL, 'visit', { id: ID })).json.visit.photos.length, 2);
 });
 
+/** Календарийн жагсаалтын өөрчлөлтүүд (Google хэнд ч бичээгүй: `sendUpdates=none`-гүй хүсэлтийг хуурамч Google буцаадаг) */
+const changes = (e, from = 0) => e.g.changes.slice(from).map((x) => x.kind);
+
 test('устгах, өнгөрсөн үзлэг: манай бүх бичлэг, календарийн тэмдэглэл (мэдэгдэлгүй), зураг; UB Beauty-д юу ч бичихгүй', async () => {
   const e = await booked();
   await fill(e);
@@ -110,35 +113,64 @@ test('устгах, өнгөрсөн үзлэг: манай бүх бичлэг,
   await e.see(DOC1_MAIL, 'visit', { id: ID });
   assert.equal(e.ffs.read(`consult_access_log/${ID}`).log.length, 1);
   const mails = e.g.mails.length;
-  const invitations = e.g.invitations.length;
+  const before = e.g.changes.length;
   assert.equal((await act(e, 'visit', { id: ID })).body.visit.erase, 'all');
   assert.deepEqual(await act(e, 'visit-erase', { id: ID, how: 'all' }), { status: 200, body: { ok: true, how: 'all', left: [] } });
   // Нэр, хаяг, хариулт, нээсэн бүртгэл тэр дороо алга; хэдэн минут зөвхөн хувийн мэдээлэлгүй тэмдэг үлдэнэ
   bare(e);
   assert.deepEqual([e.formDoc(ID), e.ffs.read(`consult_access_log/${ID}`), e.photos.files.size, e.live().length], [null, null, 0, 0]);
-  assert.deepEqual([e.g.mails.length, e.g.invitations.length], [mails, invitations], 'хэнд ч мэдэгдэхгүй');
+  assert.deepEqual([e.g.mails.length, changes(e, before)], [mails, ['cancel']], 'хэнд ч мэдэгдэхгүй');
   assert.ok(e.fub.calls.every((c) => c.method === 'GET'));
   for (const r of [await act(e, 'visit-erase', { id: ID, how: 'all' }), await act(e, 'visit', { id: ID }), await act(e, 'visit-check', { id: ID })]) assert.deepEqual(r, { status: 404, body: { ok: false, error: 'not_found' } });
   assert.deepEqual([(await e.ask('open', ID)).status, (await e.see('hello@skinaid.mn', 'visit', { id: ID })).status, (await e.status(ID, e.token)).ok], [404, 404, false]);
   assert.deepEqual([(await act(e, 'visits', { when: 'past' })).body.visits, (await e.see('hello@skinaid.mn', 'list')).json.past], [[], []]);
   assert.deepEqual(await vanished(e), [null, null, 0, 0]);
-  assert.deepEqual([e.g.mails.length, e.g.invitations.length], [mails, invitations]);
+  assert.deepEqual([e.g.mails.length, changes(e, before)], [mails, ['cancel']]);
   for (const bad of [{ id: 'x', how: 'all' }, { id: ID }, { id: ID, how: 'бүгд' }]) assert.equal((await act(e, 'visit-erase', bad)).status, 400);
 });
 
-test('устгах, цуцлагдсан үзлэг: зочдод мэдэгдэгдсэн бол бүгд; Google хараахан цуцлаагүй бол зөвхөн хариулт, зураг', async () => {
+test('устгах, цуцлагдсан үзлэг: урилга авсан хүн бүр мэдсэн бол бүгд; хэн нэгэнд нь хэлж амжаагүй бол зөвхөн хариулт, зураг', async () => {
+  const refuse = (e, match, n) => e.g.failNext.push(...Array.from({ length: n }, () => ({ match, status: 403, body: { error: { code: 403, status: 'PERMISSION_DENIED' } } })));
+  const toDoctor = (u, init) => u.includes('gmail') && Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8').includes(`To: <${DOC1_MAIL}>`);
   const e = await booked();
   await fill(e);
+  await e.pass(20 * MIN);                                                       // эмчид асуумжийн мэдэгдэл нь очсон
   e.fub.set(ID, { status: 'cancelled' });
-  e.g.failNext.push(...Array.from({ length: 6 }, () => ({ match: (u, init) => u.includes('calendar') && init.method === 'DELETE', status: 403, body: { error: { code: 403, status: 'PERMISSION_DENIED' } } })));
+  refuse(e, toDoctor, 4);
   await e.pass(20 * MIN);
-  assert.equal((await act(e, 'visit-erase', { id: ID, how: 'form' })).body.how, 'form');
-  assert.ok(e.doc(ID), 'цуцлах ажил нь дуусаагүй бичлэг үлдэнэ');
+  assert.deepEqual([e.doc(ID).letterCustomer.gone, e.doc(ID).letterDoctor.gone, (await act(e, 'visit', { id: ID })).body.visit.erase], [true, false, 'form']);
+  assert.deepEqual([(await act(e, 'visit-erase', { id: ID, how: 'all' })).body.how, (await act(e, 'visit-erase', { id: ID, how: 'form' })).body.how], ['changed', 'form']);
+  assert.ok(e.doc(ID), 'эмч цуцлагдсаныг мэдээгүй: хэнд юу хэлэхийг мэддэг бичлэг үлдэнэ');
   await e.pass(3 * HOUR);
-  assert.equal(e.doc(ID).inv.state, 'cancelled');
+  assert.deepEqual([e.doc(ID).inv.state, e.doc(ID).letterDoctor.gone], ['cancelled', true]);
   assert.equal((await act(e, 'visit-erase', { id: ID, how: 'all' })).body.how, 'all');
   bare(e);
   assert.deepEqual(await vanished(e), [null, null, 0, 0]);
+  // Хүн бүр мэдсэн ч календарийн тэмдэглэл нь хараахан устаагүй: бичлэгийг хүлээлгүй устгаж, тэмдэглэлийг шалгагч гүйцээнэ
+  const w = await booked();
+  w.fub.set(ID, { status: 'cancelled' });
+  refuse(w, (u, init) => u.includes('calendar') && init.method === 'DELETE', 99);
+  await w.pass(20 * MIN);
+  assert.deepEqual([w.g.mails.length, w.live().length], [4, 1]);
+  assert.deepEqual((await act(w, 'visit-erase', { id: ID, how: 'all' })).body, { ok: true, how: 'all', left: ['calendar'] });
+  bare(w);
+  await w.pass(2 * HOUR, 5 * MIN);
+  assert.deepEqual([w.live().length, (await act(w, 'settings-get')).body.stuck], [1, 1]);
+  w.g.failNext.length = 0;
+  await w.pass(2 * HOUR, 5 * MIN);
+  assert.deepEqual([w.doc(ID), w.live().length, w.g.mails.length], [null, 0, 4]);
+});
+
+test('устгах, өнгөрсөн цаг руу зөөгдсөн үзлэг: хуучин цагаа хүлээж байгаа хүн бүрд хэлтэл бүх бичлэгийг устгахгүй', async () => {
+  const e = await booked();
+  const erase = async () => (await act(e, 'visit', { id: ID })).body.visit.erase;
+  const { startMs, endMs } = e.fub.rows.get(ID);
+  e.fub.set(ID, { startMs: startMs - 5 * DAY, endMs: endMs - 5 * DAY });
+  e.g.failNext.push(...Array.from({ length: 6 }, () => ({ match: (u) => u.includes('gmail'), status: 403, body: {} })));
+  await e.pass(20 * MIN);
+  assert.deepEqual([e.doc(ID).endMs < e.clock.t, e.g.mails.length, await erase()], [true, 2, ''], 'өнгөрсөн ч хоёул хуучин урилгатайгаа');
+  await e.pass(3 * HOUR);
+  assert.deepEqual([e.g.mails.slice(2).map((m) => m.to), await erase()], [[GUEST.email, DOC1_MAIL], 'all']);
 });
 
 test('админы баталсан ба одоо устах зүйл өөр болсон (хуудас нь нээлттэй байхад үзлэг дууссан, цуцлалт нь буцсан): юу ч устгахгүй, шинэ дэлгэрэнгүйг буцаана', async () => {
@@ -194,10 +226,10 @@ test('Google тасарсан: бичлэг тэр дороо устаж, кал
   assert.deepEqual([e.photos.files.size, e.live().length], [0, 1]);
   await e.pass(3 * DAY, HOUR);
   assert.deepEqual([e.live().length, (await act(e, 'settings-get')).body.stuck], [1, 1]);
-  const invitations = e.g.invitations.length;
+  const [mails, before] = [e.g.mails.length, e.g.changes.length];
   await e.connect();
   await e.pass(DAY, HOUR);
-  assert.deepEqual([e.doc(ID), e.live().length, e.g.invitations.length, (await act(e, 'settings-get')).body.stuck], [null, 0, invitations, 0]);
+  assert.deepEqual([e.doc(ID), e.live().length, e.g.mails.length, changes(e, before), (await act(e, 'settings-get')).body.stuck], [null, 0, mails, ['cancel'], 0]);
 });
 
 test('устгах үед функц дундаа тасарсан: нэр, хариулт аль хэдийн алга, үлдсэнийг шалгагч гүйцээнэ', async () => {
@@ -356,7 +388,7 @@ test('устгахын яг өмнө үзлэг өөрчлөгдсөн (цаг �
   // Админ: ирээдүйн үзлэгийн хариулт ↔ үзлэг нь дууссан («захиалга хэвээр» гэж хэлсэн)
   const w = await booked();
   await fill(w);
-  shift(w, () => ({ startMs: w.clock.t - DAY, endMs: w.clock.t - DAY + 20 * MIN }));
+  shift(w, (c) => { w.clock.t = c.endMs + MIN; return { nextAt: c.nextAt }; });
   assert.deepEqual([(await act(w, 'visit-erase', { id: ID, how: 'form' })).body.error, whole(w)], ['busy', kept]);
   // Шалгагч: цуцлагдсанаас 7 хоног ↔ сэргээсэн
   const c = await booked();

@@ -450,7 +450,7 @@ function setup(form) {
   // хаана; хугацаанаас хожуу бэлэн болбол consultReady
   function loadConsult(known) {
     const load = async () => {
-      const { createConsult } = await import('./booking-consult.js?v=9facb19a');
+      const { createConsult } = await import('./booking-consult.js?v=d6acaedd');
       if (consult) return;                                     // «дахин ачаалах» дарсан: хоёр дахь хувь үүсгэвэл товч хоёр удаа ажиллана
       consult = createConsult({
         form, el, key: consultKey, esc, tel: TEL, phone: PHONE_TXT, sync: syncSubmit, reveal: () => reveal(true),

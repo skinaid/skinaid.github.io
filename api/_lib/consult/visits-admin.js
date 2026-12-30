@@ -10,10 +10,10 @@
  *   · visits         — `{ when, before? }`: жагсаалт (и-мэйл, утасгүй), дээрх хоёр тоотой. ahead = ирэх · past = өнгөрсөн (`before`-оос өмнөх хэсэг;
  *                      `next`-ийг буцааж өгнө) · alert = шийдэх зүйлтэй нь, хэзээнийх нь ч хамаагүй, мөн бүртгэлгүй орсон захиалгууд (`unlinked`,
  *                      unlinked.js): нэр, утсыг нь UB Beauty-ээс тэр дор нь уншина.
- *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, урилга ба хоёр захидлын байдал. УТАСНЫ ДУГААР манай санд байхгүй тул UB Beauty-ээс ТЭР
- *                      ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
+ *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, хэнд ямар захидал очсон (`letters`: үйлчлүүлэгч, эмч, өмнөх эмч). УТАСНЫ ДУГААР манай
+ *                      санд байхгүй тул UB Beauty-ээс ТЭР ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
  *   · visit-check    — UB Beauty, Google-ийг яг одоо шалгаж, хийх ажил байвал хийнэ (урилга явж болно).
- *   · visit-email    — `{ id, email }`: ресепшн и-мэйлийг засна → шинэ хаягт урилга, хуучинд нь цуцалсан мэдэгдэл.
+ *   · visit-email    — `{ id, email }`: ресепшн и-мэйлийг засна → шинэ хаягт урилга; хуучинд нь юу ч очихгүй (runner.js fixEmail).
  *   · visit-resend   — `{ id, to }`: урилгыг дахин илгээнэ (runner.js resend) → `how`, `who`: юуг, хэнд. `to` = цонхонд нэрлэсэн хүмүүс
  *                      (дэлгэрэнгүйн `resendTo`-г буцаана): энэ хооронд өөр болсон бол юу ч илгээхгүй, шинэ дэлгэрэнгүй (`how: 'changed'`).
  *   · visit-ack      — `{ id, codes }` «Шийдсэн»: ажилтны харж байсан зүйлс (`codes`) тоо, жагсаалтаас хасагдана (runner.js acknowledge).
@@ -27,9 +27,9 @@
  */
 import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
 import { uuid } from './crypto.js';
-import { alertsOf, canRemove, flagsOf, inviteCurrent, LETTERS, letterView, NOTES, noteView, owed, readConsult, resendPlan, schedule, URGENT } from './flow.js';
+import { alertsOf, canRemove, flagsOf, inviteState, LETTERS, letterView, NOTES, noteView, owed, readConsult, resendPlan, schedule, URGENT } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
-import { account, blockers, cleanSettings, doctorEmail, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
+import { account, blockers, cleanSettings, doctorEmail, doctorName, MAX_MIN_NOTICE_H, NOTICE_LIMITS, openingGaps, readSettings, savedDoctor, sweepHealth } from './settings.js';
 import { CONSULT_MINUTES } from './texts.js';
 import { formUrl, testKey } from './tokens.js';
 import { isBookingId } from './ub-consult.js';
@@ -72,7 +72,7 @@ export function createVisitsAdmin(deps) {
   function row(c, settings) {
     return {
       id: c.id, test: c.test, state: c.state, why: c.why, name: `${c.lastName} ${c.firstName}`.trim(), doctor: c.doctorName, startMs: c.startMs, endMs: c.endMs,
-      invite: c.inv.state === 'sent' && !inviteCurrent(c, settings, now()) ? 'sending' : c.inv.state, flags: flagsOf(c, settings, now()), acked: c.ack,
+      invite: inviteState(c, settings, now()), flags: flagsOf(c, settings, now()), acked: c.ack,
       sample: c.sample, doneAt: c.doneAt, forms: settings.forms, quiet: hushed(c.form),
       form: c.form.state === 'sent' ? { at: c.form.at, photos: c.form.photos, urgent: c.form.urgent, asked: asked(c.form), oldLink: c.form.via > 0 && c.form.via < c.form.ver } : null,
     };
@@ -93,8 +93,9 @@ export function createVisitsAdmin(deps) {
         // Хаягийг нь бичсэн ч эмч хараахан нэвтэрч баталгаажуулаагүй; эмч хариултыг нээсэн цаг
         doctorWaits: !doctor && Boolean(savedDoctor(settings, c.doctorId).email), openedAt: opened,
         consent: c.consent, createdAt: c.createdAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, checkedAt: c.ub.at, pay: c.ub.pay, ubError: c.ub.err,
-        meet: c.inv.meet, open: c.inv.access === 'open', sentAt: c.inv.sentAt, error: c.inv.err || c.inv.accessErr, fixes: c.fixes, mails: c.mails, mailAt: c.mailAt, purgeAt: c.purgeAt,
-        letters: { customer: letterView(c, settings, 'customer', now()), doctor: letterView(c, settings, 'doctor', now()) },
+        meet: c.inv.meet, open: c.inv.access === 'open', error: c.inv.err || c.inv.accessErr, fixes: c.fixes, mails: c.mails, mailAt: c.mailAt, purgeAt: c.purgeAt,
+        letters: Object.fromEntries(['customer', 'doctor', 'former'].map((who) => [who, letterView(c, settings, who, now())])),
+        formerDoctor: doctorName(settings, c.letterFormer.doc),
         resendTo: resendPlan(c, settings, now()).who,
         notes: Object.fromEntries(Object.keys(NOTES).map((what) => [what, noteView(c, settings, what, now())])),
         wipedAt: c.form.wiped,

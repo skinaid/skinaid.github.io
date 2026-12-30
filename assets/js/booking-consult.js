@@ -333,16 +333,15 @@ export function createConsult(h) {
     // «awaiting» = төлбөрийг хөтөч түрүүлж мэдсэн, сервер хараахан уншиж амжаагүй
     if (!view || view.state === 'booked' || view.state === 'awaiting') {
       const missed = `15 минутын дотор ирэхгүй бол ${call7600} руу ажлын цагаар залгана уу.`;
-      if (view && view.invite.state === 'sent' && MEET.test(view.invite.meet)) {
-        return `${formHtml()}<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас хоёр захидал ирнэ: SkinAid-ийн урилга, Google Calendar-ийн урилга. Холбоос нь ижил. Олдохгүй бол Spam хавтсаа шалгана уу.</p>
-          <p><a class="btn ${toFill() ? 'btn--outline' : 'btn--primary'} btn--sm" href="${esc(view.invite.meet)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>`;
-      }
-      // Google холбоосыг хожимдуулсан: SkinAid-ийн урилга түүнийг хүлээж байна
-      if (view && view.invite.state === 'sent') return `${formHtml()}<p>Google Calendar-ийн урилгыг ${mailText()} хаяг руу илгээлээ. Google Meet-ийн холбоосыг бэлдэж байна: бэлэн болмогц SkinAid-ийн урилга ижил хаягаар очно.${late() ? ` ${missed}` : ''}</p>`;
       // Төлбөргүй баталгаажсан: ажилтан шалгаж байж илгээнэ
       if (view && view.invite.state === 'held') return `<p>Онлайн үзлэгийн урилгыг эмнэлэг захиалгыг тань шалгасны дараа ${mailText()} хаягаар илгээнэ. Асуух зүйл байвал ${call7600} руу залгана уу.</p>`;
-      return `${formHtml()}${late() ? `<p>Онлайн үзлэгийн урилга удахгүй ${mailText()} хаягаар очно. ${missed}</p>`
-        : `<p class="ub__loading">Онлайн үзлэгийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`}`;
+      const mail = view && view.invite.state === 'sent' ? `<p>Урилгыг ${mailText()} хаяг руу илгээлээ. ${SENDER} хаягаас ирнэ. Олдохгүй бол Spam хавтсаа шалгана уу.</p>`
+        : late() ? `<p>Онлайн үзлэгийн урилга удахгүй ${mailText()} хаягаар очно. ${missed}</p>`
+          : `<p class="ub__loading">Онлайн үзлэгийн урилгыг ${mailText()} хаяг руу илгээж байна…</p>`;
+      // Холбоос нь захидлаас түрүүлж бэлэн болдог: захидал саатсан хүн ч эндээс орж чадна
+      const join = view && MEET.test(view.invite.meet) ? `
+          <p><a class="btn ${toFill() ? 'btn--outline' : 'btn--primary'} btn--sm" href="${esc(view.invite.meet)}" target="_blank" rel="noopener">Google Meet-ээр нэгдэх</a></p><p class="ub__hint">Товлосон цагаас 5 минутын өмнө энэ товчоор эсвэл урилгаараа орно уу. Урилга очсон Google хаягаараа нэвтэрсэн байгаарай.</p>` : '';
+      return `${formHtml()}${mail}${join}`;
     }
     return view.refund ? `<p>Захиалга цуцлагдсаны дараа төлбөр орсон байна. Буцаан олголтын талаар ${call7600} утсаар холбогдоно уу.</p>`
       : `<p>Энэ онлайн үзлэг цуцлагдсан байна. ${call7600} дугаараас лавлана уу.</p>`;

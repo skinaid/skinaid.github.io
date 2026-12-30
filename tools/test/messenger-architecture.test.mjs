@@ -649,7 +649,7 @@ test('архитектур (онлайн үзлэг: захиалга): UB Beaut
   const [adv, rec, again] = ['advance', 'record', 'resend'].map(inside);
   const claimedAt = at(adv, /await store\.put\(id, \{ \.\.\.stateFields\(next\), \.\.\.\(opts\.force \? all : claimed\) \}, updateTime\)/);
   assert.ok(at(adv, /claimed\.inv = claim\(next, plan\.op\)/) < claimedAt && at(adv, /claimed\[key\] = claimLetter\(/) < claimedAt);
-  assert.ok(claimedAt < at(adv, /await post\(next, op\)/) && claimedAt < at(adv, /await act\(next, op, /));
+  assert.ok(claimedAt < at(adv, /await post\(next, op, settings\)/) && claimedAt < at(adv, /await act\(next, op, /));
   assert.ok(at(rec, /fields\[key\] = claimLetter\(/) < at(rec, /await store\.put\(id, fields, cur\.updateTime\)/));
   assert.ok(at(again, /const claimed = \{ mails: c\.mails \+ 1, [^\n]*claimLetter\(/) < at(again, /await store\.put\(id, claimed, got\.updateTime\)/));
   assert.ok(at(again, /await store\.put\(id, claimed, got\.updateTime\)/) < at(again, /\bpost\(after, /));
@@ -706,8 +706,10 @@ test('архитектур (онлайн үзлэг: асуумж, зураг): 
   assert.ok(!/AbortSignal\.timeout|getDownloadUrl|downloadUrl/.test(st));
   // Нээлттэй URL, зургийн замыг баримт, хариу, захидалд бичихгүй
   for (const x of all) if (x !== CONSULT_PHOTOS) assert.ok(!/visits\/\$|\bpathname\b|\bblob\b/i.test(src[x]), `${x}: зургийн зам / хаяг`);
-  // Богино захидал: хариулт, эмчийн тайлбар, үйлчлүүлэгчийн овог алга
-  assert.ok(!/answers|rows|ask\b|\.note\b|lastName/.test(src[CONSULT_NOTICE]));
+  // Богино захидал: хариулт, эмчийн тайлбар алга; эмчид үйлчлүүлэгчийн нэр ЗӨВХӨН «цуцлагдлаа», «шилжлээ» гэдэгт (аль үзлэг болохыг хэлэх)
+  assert.ok(!/answers|rows|ask\b|\.note\b/.test(src[CONSULT_NOTICE]));
+  assert.match(src[CONSULT_NOTICE], /const customer = off && doctor \? oneLine\(`\$\{v\.lastName \?\? ''\} \$\{v\.firstName \?\? ''\}`\) : '';/);
+  assert.equal((src[CONSULT_NOTICE].match(/v\.lastName/g) || []).length, 1);
   // Устгал: манай бичлэг ЭХЭНД, гадны үлдэгдэл (зургийн файл, календарийн тэмдэглэл) ДАРАА — сан, Google тасарсан нь хувийн мэдээллийг үлдээхгүй
   const run = src[CONSULT_RUNNER];
   const inside = (name) => { const i = at(run, new RegExp(`\\n  async function ${name}\\(`)); return run.slice(i, run.indexOf('\n  }\n', i)); };

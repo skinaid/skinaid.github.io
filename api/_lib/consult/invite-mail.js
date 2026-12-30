@@ -1,7 +1,7 @@
 /**
- * «Онлайн үзлэг» — УРИЛГЫН ЗАХИДАЛ: төлбөр баталгаажмагц үйлчлүүлэгч, эмч хоёрт илгээх хаягаас тусдаа очно (runner.js, mailer.js).
- * Цэвэр функц. Google Calendar-ийн урилгын хэлбэрийг өөрчлөх боломжгүй тул тэр нь үзлэгийг календарьт оруулах, өөрөө шинэчлэх, цуцлах
- * үүрэгтэй хэвээр (texts.js inviteDescription), уншихад зориулсан урилга нь энэ.
+ * «Онлайн үзлэг» — УРИЛГА: төлбөр баталгаажмагц үйлчлүүлэгч, эмч хоёрт илгээх хаягаас тус тусдаа очно (runner.js, mailer.js). Цэвэр функц.
+ * Хүнд очих ЦОРЫН ГАНЦ урилга нь энэ: Google Calendar-ийнх нь хэлбэрийг өөрчлөх боломжгүй тул эзэмшигчийн үгээр (2026-12-29) тийм захидал
+ * илгээхээ больсон (calendar.js). Цуцлагдсан, өөр эмчид шилжсэнийг notice-mail.js хэлнэ.
  *
  * Загвар = эзэмшигчийн сонгосон «зураггүй» хувилбар (2026-12-27): дээр нь лого, нимгэн зураас, гарчиг, цаг том тоогоор. 2026-12-28:
  * том дэлгэцэнд ӨРГӨН (1080 цэг хүртэл), суурь нь ЦАГААН — шаргал өнгө хэрэглэхгүй; толгой, хөлд нь утасны дугаар ТАВИХГҮЙ (дугаар зөвхөн
@@ -95,7 +95,6 @@ function content(v) {
         'Гэрэлтэй, нам гүм, бусад хүн саад болохгүй өрөө сонгоорой.',
       ],
     },
-    calendar: kind === 'again' ? 'Google Calendar-ийн урилгыг өмнө нь илгээсэн, холбоос нь ижил.' : 'Google Calendar-ийн урилга тусдаа очно, холбоос нь ижил.',
     care: doctor ? [] : [
       { title: 'Цаг өөрчлөх, төлбөр', lines: [oneLine(v.notices?.reschedule, 500) || NOTICE_RESCHEDULE, oneLine(v.notices?.refund, 500) || NOTICE_REFUND] },
       {
@@ -122,7 +121,7 @@ function toText(m) {
     m.who, '',
     m.join.join(' '), m.meet, `Орж чадахгүй бол: ${CLINIC_PHONE}`, '',
     ...(m.form ? [m.form.title, m.form.text, m.form.link, ''] : []),
-    m.how.title, ...m.how.steps.map((s, i) => `${i + 1}. ${s}`), m.calendar, '',
+    m.how.title, ...m.how.steps.map((s, i) => `${i + 1}. ${s}`), '',
     ...m.care.flatMap((c) => [c.title, ...c.lines.map((l) => `• ${l}`), '']),
     `${CONSULT_SENDER_NAME} · ${CLINIC_SITE}`,
     m.foot,
@@ -145,7 +144,7 @@ function toHtml(m) {
 <p style="margin:0;${small}">Орж чадахгүй бол: <a href="${TEL}" class="tap" style="white-space:nowrap;${onBrand}">${CLINIC_PHONE}</a></p>`, '16px'), { bg: C.brand, pad: '24px 22px 14px', cls: ' air' });
 
   const form = m.form ? row(pair(`${h2(m.form.title)}${p(m.form.text, 'margin:0;')}`, button(m.form.link, m.form.button, { bg: C.card, fg: C.brand, line: C.brand }), '18px'), { pad: '28px 22px 30px', cls: ' air' }) : '';
-  const how = `${h2(m.how.title)}<table ${TABLE}>${m.how.steps.map(step).join('')}<tr><td colspan="2" style="border-top:1px solid ${C.line};padding:12px 0 0;font-size:14px;line-height:1.5;color:${C.muted}">${prose(m.calendar)}</td></tr></table>`;
+  const how = `${h2(m.how.title)}<table ${TABLE}>${m.how.steps.map(step).join('')}</table>`;
   const care = m.care.map((c, i) => `<h2 class="h2" style="margin:${i ? '20px' : '0'} 0 6px;font-size:16px;line-height:1.4;font-weight:700;color:${C.ink}">${prose(c.title)}</h2>${c.lines.map((l) => p(l, 'font-size:15px;margin-bottom:8px;').replace(/\b103\b/, `<b style="color:${C.ink}">103</b>`)).join('')}`).join('');
   const info = row(care ? pair(how, care, '30px') : how, { pad: '26px 22px 20px', style: form ? `border-top:1px solid ${C.line};` : '', cls: ' air' });
   return frame(m.subject, m.pre, [markRow(m.mark), headRow(m.title, m.mark), when, join, form, info, footRow(m.foot)]);

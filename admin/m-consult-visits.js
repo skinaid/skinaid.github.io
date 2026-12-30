@@ -12,9 +12,9 @@ import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterText, lostErrMsg, noteLines, onHold, openedText,
+  ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterLines, lostErrMsg, noteLines, onHold, openedText,
   openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=716f18a8';
+} from './consult-lib.js?v=17d95f17';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
@@ -156,18 +156,14 @@ function detailEl(v) {
     if (d.open) line.append(row('small', 'cs-soft', 'холбоостой хүн шууд орно'));
     fact(dl, 'Google Meet', line);
   }
-  fact(dl, 'Google Calendar-ийн урилга', d.sentAt ? `${when(d.sentAt)}-д илгээсэн` : d.state === 'booked' && !d.sample ? 'Хараахан яваагүй' : '');
+  const lines = (texts) => { const box = row('span', 'cs-lines'); box.append(...texts.map((text) => row('span', '', text))); return box; };
+  const letters = letterLines(d, when);
+  fact(dl, 'Урилга', letters.length ? lines(letters) : d.state === 'booked' && !d.sample ? 'Хараахан яваагүй' : '');
   const why = d.error ? googleCodeMsg(d.error) : '';
   if (why) fact(dl, 'Шалтгаан', why);
-  const letters = row('span', 'cs-lines');
-  for (const [who, l] of [['Үйлчлүүлэгчид', d.letters?.customer], ['Эмчид', d.letters?.doctor]]) {
-    const text = letterText(l, when);
-    if (text) letters.append(row('span', '', `${who}: ${text}`));
-  }
-  fact(dl, 'SkinAid-ийн урилга', letters.childElementCount ? letters : d.state === 'booked' && d.invite === 'sent' && !link ? 'Google Meet холбоос үүсмэгц явна' : '');
   if (d.mails) fact(dl, 'Дахин илгээсэн', `${d.mails} удаа, сүүлд ${when(d.mailAt)}`);
   const notes = noteLines(d.notes, when);
-  if (notes.length) { const lines = row('span', 'cs-lines'); lines.append(...notes.map((text) => row('span', '', text))); fact(dl, 'Сануулга, мэдэгдэл', lines); }
+  if (notes.length) fact(dl, 'Сануулга, мэдэгдэл', lines(notes));
   fact(dl, d.sample ? 'Үүсгэсэн' : 'Захиалсан', when(d.createdAt));
   if (!d.sample) fact(dl, 'Баталгаажсан', when(d.bookedAt));
   fact(dl, 'Үзлэг хийсэн', when(d.doneAt));
@@ -191,7 +187,7 @@ function detailEl(v) {
   if (d.sample) return box;
   const tip = row('p', 'hint');
   tip.append('Цаг өөрчлөх, цуцлахыг ', tabLink(OS_BOOKINGS, OS_BOOKINGS, 'UB Beauty OS', ''),
-    ' дээр хийнэ. Цагийг өөрчлөхдөө энэ захиалгыг ЗӨӨНӨ үү: цуцлаад шинээр захиалбал урилга, асуумж очихгүй. Урилга 15–30 минутын дотор (өнгөрсөн үзлэгийнх 3 цагийн дотор) өөрөө шинэчлэгдэнэ; «Одоо шалгах» дарвал тэр дор нь.');
+    ' дээр хийнэ. Цагийг өөрчлөхдөө энэ захиалгыг ЗӨӨНӨ үү: цуцлаад шинээр захиалбал урилга, асуумж очихгүй. Шинэ цагийн урилга, эсвэл «цуцлагдлаа» гэсэн захидал үйлчлүүлэгч, эмчид 15–30 минутын дотор (өнгөрсөн үзлэгийнх 3 цагийн дотор) өөрөө очно; «Одоо шалгах» дарвал тэр дор нь.');
   box.append(tip);
   return box;
 }
@@ -422,7 +418,7 @@ async function saveEmail(v) {
   if (!email) return;
   if (email.toLowerCase() === v.email) { closeEdit('Хаяг өөрчлөгдөөгүй.'); return; }
   const body = v.state !== 'booked' ? [`Төлбөр баталгаажмагц урилга ${email} хаяг руу очно.`, doubt(email)]
-    : [`Урилга ${email} хаяг руу очно.`, v.sentAt ? `Хуучин хаяг (${v.email}) руу «цуцлагдлаа» гэсэн мэдэгдэл очно.` : '', doubt(email)];
+    : [`Урилга ${email} хаяг руу очно.`, v.letters?.customer?.at ? `Хуучин хаяг (${v.email}) дахь урилга хүчингүй болно, тийшээ мэдэгдэл очихгүй.` : '', doubt(email)];
   const yes = await dialog({ title: 'И-мэйл хаягийг солих уу?', body, confirm: 'Солих', cancel: 'Болих' });
   if (!yes || opened !== v.id || !editing) return;
   draft = email;

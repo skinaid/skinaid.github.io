@@ -1,15 +1,15 @@
 /**
- * «Онлайн үзлэг» — ГҮЙЦЭТГЭГЧ: үзлэгийг бүртгэж, UB Beauty-ээс төлөвийг шалгаж, урилгыг илгээх / шинэчлэх / цуцлах. Дүрэм нь flow.js-д
- * (цэвэр), энд зөвхөн дараалал. Гурван дуудагч ижил замаар орно: үйлчлүүлэгчийн хөтөч (public-api.js), 5 минутын шалгагч
- * (sweep.js), админ (visits-admin.js) — тиймээс хөтчөө хаасан хүний урилга ч явна.
+ * «Онлайн үзлэг» — ГҮЙЦЭТГЭГЧ: үзлэгийг бүртгэж, UB Beauty-ээс төлөвийг шалгаж, Google Calendar-ийн тэмдэглэлийг үүсгэх / өөрчлөх / устгах,
+ * захидлуудыг илгээх. Дүрэм нь flow.js-д (цэвэр), энд зөвхөн дараалал. Гурван дуудагч ижил замаар орно: үйлчлүүлэгчийн хөтөч
+ * (public-api.js), 5 минутын шалгагч (sweep.js), админ (visits-admin.js) — тиймээс хөтчөө хаасан хүний урилга ч явна.
  *
- * Нэг үзлэгт НЭГ урилга явахыг юу баталдаг вэ:
- *   1. Илгээхийн ӨМНӨ «түрээс» авна (уншсан хувилбар хэвээр бол л `inv.state = sending`) — зэрэг ирсэн хоёр дахь ажил илгээхгүй.
- *   2. Календарийн тэмдэглэлийн id = захиалгаас тооцсон, тогтмол — давтсан илгээлт шинэ тэмдэглэл үүсгэхгүй.
- *   3. Урьд нэг ч удаа оролдсон бол ЭХЛЭЭД Google-ээс уншина: тэмдэглэл хүссэн баримттай (`sig`) таарвал юу ч илгээхгүй.
+ * Нэг үзлэгт НЭГ тэмдэглэл (нэг Meet өрөө) байхыг юу баталдаг вэ:
+ *   1. Бичихийн ӨМНӨ «түрээс» авна (уншсан хувилбар хэвээр бол л `inv.state = sending`) — зэрэг ирсэн хоёр дахь ажил бичихгүй.
+ *   2. Тэмдэглэлийн id = захиалгаас тооцсон, тогтмол — давтсан хүсэлт шинэ тэмдэглэл үүсгэхгүй.
+ *   3. Урьд нэг ч удаа оролдсон бол ЭХЛЭЭД Google-ээс уншина: тэмдэглэл хүссэн баримттай (`sig`) таарвал юу ч бичихгүй.
  *   4. Үр дүн нь тодорхойгүй (хариу ирээгүй) бол түрээс дуустал хүлээгээд 3-р алхмаар үргэлжилнэ.
- * Урилгын ЗАХИДАЛ (flow.js planLetter) мөн түрээстэй, гэхдээ явсан эсэхийг нь Google-ээс асуух боломжгүй (зөвшөөрөл = зөвхөн илгээх) тул
- * тодорхойгүй үлдсэнийг ганц л удаа давтана. Эмчид өгөх мэдэгдэл, үйлчлүүлэгчийн сануулга (notice-mail.js) яг ижил замаар явна.
+ * ЗАХИДАЛ (flow.js planLetter; урилга, цуцлалт, эмчид өгөх мэдэгдэл, сануулга бүгд нэг замаар) мөн түрээстэй, гэхдээ явсан эсэхийг нь
+ * Google-ээс асуух боломжгүй (зөвшөөрөл = зөвхөн илгээх) тул тодорхойгүй үлдсэнийг ганц л удаа давтана.
  *
  * Хариулт, зургийг УСТГАХ нь мөн энд. ЭХЛЭЭД манай бичлэг (нэр, хариулт — нэг бичилтээр), ДАРАА нь гадны үлдэгдэл (зургийн файл, календарийн
  * тэмдэглэл): зургийн сан, Google тасарсан нь хувийн мэдээллийг үлдээхгүй. Амжаагүй үлдэгдлийн тэмдэг (`left`; бүх бичлэг нь устсан үзлэгт
@@ -21,13 +21,13 @@ import { cleanName, isConsultService } from '../../../assets/js/consult-rules.js
 import { buildConsultChange, buildConsultEvent } from './calendar.js';
 import {
   alertFields, alertsOf, canFix, canRemove, claimLetter, cleanAt, cleanDue, decide, eventId, isOver, LEASE_MS, letterRefused, LETTERS, letterSent, letterUnsure, letterView, MAX_EMAIL_FIXES, MAX_MEET_ASKS,
-  NO_INVITE, onHold, planNext, purgeAt, readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, SLOTS, unsettle, wantedInvite, wantedLetter,
+  NO_INVITE, onHold, planNext, purgeAt, readConsult, resendPlan, retryDelay, schedule, SETTLE_MS, slotOf, SLOTS, unsettle, wantedInvite, wantedLetter,
 } from './flow.js';
 import { asked, eraseAt, erased, formOpen, hushed, keeps, onlySpare, sentPhotos } from './forms.js';
 import { GoogleError, googleCode, notSent, refusedByGoogle } from './google-http.js';
 import { inviteMail } from './invite-mail.js';
 import { noticeMail } from './notice-mail.js';
-import { doctorEmail, noticesByRev } from './settings.js';
+import { doctorEmail, doctorName, noticesByRev } from './settings.js';
 import { inviteDescription, inviteTitle } from './texts.js';
 import { DOCTOR_PAGE, MAX_VERSION } from './tokens.js';
 
@@ -40,7 +40,7 @@ const DAY = 86_400_000;
 /** Үзлэг эхлэхэд үүнээс бага үлдсэн бол Meet өрөөг солихгүй (fixEmail) */
 const KEEP_ROOM_MS = 30 * 60_000;
 /**
- * Урилга явсны дараа НЭГ хүсэлтэд үргэлжлүүлэн хийж болох алхмууд: Meet холбоос, хоёр захидал, нээлттэй болгох. Хүсэлт эхэлснээс хойш энэ
+ * Тэмдэглэл бичигдсэний дараа НЭГ хүсэлтэд үргэлжлүүлэн хийж болох алхмууд: Meet холбоос, захидлууд, нээлттэй болгох. Хүсэлт эхэлснээс хойш энэ
  * хугацаанаас хэтэрсэн бол дараагийн удаа үлдээнэ: Google-ийн нэг хүсэлт 12 с хүртэл үргэлжилж болох бөгөөд үйлчлүүлэгчийн хөтөч Meet
  * холбоосоо 25 с л хүлээдэг (функцийн хугацаа 30 с).
  */
@@ -87,7 +87,7 @@ export function createRunner(deps) {
   const stateFields = (c) => ({
     state: c.state, why: c.why, refund: c.refund, missing: c.missing, startMs: c.startMs, endMs: c.endMs, doctorId: c.doctorId, doctorName: c.doctorName,
     ub: c.ub, doneAt: c.doneAt, bookedAt: c.bookedAt, cancelledAt: c.cancelledAt, movedAt: c.movedAt, fails: c.fails, alert: c.alert, news: c.news, ack: c.ack,
-    told: c.told, nextAt: c.nextAt, purgeAt: c.purgeAt,
+    told: c.told, nextAt: c.nextAt, purgeAt: c.purgeAt, letterDoctor: c.letterDoctor, letterFormer: c.letterFormer,       // эмч солигдвол захидал нь хүнээ дагана
   });
   /** Зөвхөн «хэзээ шалгасан» ялгаатай юу — тэгвэл бичихгүй (хөтөч төлбөр хүлээхдээ хэдэн секунд тутам асуудаг) */
   const facts = (c) => JSON.stringify({ ...stateFields(c), ub: { ...c.ub, at: 0 }, nextAt: 0, purgeAt: 0 });
@@ -100,12 +100,16 @@ export function createRunner(deps) {
   });
   /** Google-ийн холболт өөрөө тасарсан (эзэмшигч дахин холбох ёстой) — тэр хүртэл ойр ойрхон оролдоно */
   const broken = (e) => e instanceof GoogleError && (LINKLESS.has(e.kind) || e.status === 401);
-  /** «Илгээж байна» тэмдэг. Үр дүн нь тодорхойгүй болбол зочдод хуучин, шинэ хоёр цагийн аль нь ч очсон байж болно → хожуу нь `at` */
+  /**
+   * «Бичиж байна» тэмдэг. Үр дүн нь тодорхойгүй болбол Google-д хуучин, шинэ хоёр цагийн аль нь ч байж болно → хожуу нь `at`; устгаж байгаа
+   * бол тэмдэглэл байхгүй ч байж болно → `sig` хоосон
+   */
   const claim = ({ inv, startMs }, op) => ({
-    ...inv, state: 'sending', gen: inv.gen || 1, tries: inv.tries + 1, leaseUntil: now() + LEASE_MS, nextTry: 0, at: op === 'sync' ? Math.max(inv.at, startMs) : inv.at,
+    ...inv, state: 'sending', gen: inv.gen || 1, tries: inv.tries + 1, leaseUntil: now() + LEASE_MS, nextTry: 0,
+    ...(op === 'sync' ? { at: Math.max(inv.at, startMs) } : { sig: '' }),
   });
 
-  /** Урилгыг хүссэн байдалд хүргэнэ: байхгүй бол үүсгэнэ, өөр бол өөрчилнө, таарч байвал юу ч илгээхгүй */
+  /** Тэмдэглэлийг хүссэн байдалд хүргэнэ: байхгүй бол үүсгэнэ, өөр бол өөрчилнө, таарч байвал юу ч бичихгүй */
   async function sync(c, want, first, startedAt) {
     let inv = c.inv;
     const facts = eventFacts(c, want);
@@ -140,7 +144,7 @@ export function createRunner(deps) {
     return { ...NO_INVITE, state: 'sent', gen: inv.gen, sig: want.sig, at: c.startMs, sentAt: now(), madeAt: first ? now() : inv.madeAt, meet: got.link || (same ? c.inv.meet : ''), access: same ? c.inv.access : '' };
   }
 
-  /** Төлөвлөсөн ажлыг хийж, урилгын шинэ төлвийг буцаана. Google-ийн алдаа шидэхгүй (төлөвт бичнэ). */
+  /** Төлөвлөсөн ажлыг хийж, тэмдэглэлийн шинэ төлвийг буцаана. Google-ийн алдаа шидэхгүй (төлөвт бичнэ). */
   async function act(c, plan, first, startedAt) {
     const { inv } = c;
     try {
@@ -182,26 +186,37 @@ export function createRunner(deps) {
 
   /**
    * Түрээслэсэн (claimLetter) захидлыг илгээж, шинэ төлвийг нь буцаана. Google-ийн алдаа шидэхгүй.
-   * @param {{ who: string, want: { to: string }, kind?: string, was?: number, newDoctor?: boolean }} op who = flow.js SLOTS
+   * @param {{ who: string, want: { to: string, end?: string, start?: number, doc?: string }, kind?: string, was?: number, newDoctor?: boolean }} op who = flow.js SLOTS
    * @returns {Promise<{ letter: object, error?: Error }>}
    */
-  async function post(c, op) {
+  async function post(c, op, settings) {
     const claimed = c[SLOTS[op.who]];
     try {
-      const visit = { firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet };
+      const visit = { lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet };
       const page = `${DOCTOR_PAGE}#${c.id}`;
-      const mail = Object.hasOwn(LETTERS, op.who)
-        ? inviteMail({
-          ...visit, to: op.who, kind: op.kind, was: op.was, newDoctor: op.newDoctor, lastName: c.lastName, paid: c.ub.pay === 'paid', notices: agreed(c),
-          // Үйлчлүүлэгчийн хувийн холбоос эмчийн захидалд ХЭЗЭЭ Ч орохгүй
-          form: toFill(c) && (op.who === 'doctor' ? page : toFill(c)),
-        })
-        : noticeMail({
+      const { end, start, doc, to } = op.want;
+      const mail = () => {
+        // Үзлэг нь болохоо больсон хүнд ӨӨРИЙНХ НЬ захидалд байсан цаг, эмчийг хэлнэ (одоогийнх нь өөр байж болно)
+        if (end) {
+          return noticeMail({
+            kind: end, to: op.who === 'customer' ? 'customer' : 'doctor', lastName: c.lastName, firstName: c.firstName,
+            doctorName: doc === c.doctorId ? c.doctorName : doctorName(settings, doc), startMs: start, nowMs: now(),
+          });
+        }
+        if (Object.hasOwn(LETTERS, op.who)) {
+          return inviteMail({
+            ...visit, to: op.who, kind: op.kind, was: op.was, newDoctor: op.newDoctor, paid: c.ub.pay === 'paid', notices: agreed(c),
+            // Үйлчлүүлэгчийн хувийн холбоос эмчийн захидалд ХЭЗЭЭ Ч орохгүй
+            form: toFill(c) && (op.who === 'doctor' ? page : toFill(c)),
+          });
+        }
+        return noticeMail({
           // Шинээр хариуцсан эмчид асуумж өөрөө шинэ: «нэмэлт зураг» гэж хэлэхгүй
           ...visit, kind: op.who, nowMs: now(), more: c.form.round > 1 && claimed.back.doc === c.doctorId, urgent: c.form.urgent,
           link: op.who === 'form' ? page : toRemind(c), retake: asked(c.form),
         });
-      await mailer.send({ to: op.want.to, ...mail });
+      };
+      await mailer.send({ to, ...mail() });
       return { letter: letterSent(claimed, now()) };
     } catch (e) {
       if (!(e instanceof GoogleError) && !notSent(e)) throw e;
@@ -211,9 +226,13 @@ export function createRunner(deps) {
     }
   }
 
+  /** Илгээсэн захидлын үр дүнг хүнийхээ талбарт бичнэ: илгээж байх хооронд үзлэг өөр эмчид шилжсэн бол тэр захидал өмнөх эмчийнх болсон */
+  const landed = (cur, who, sig, letter) => { const key = slotOf(cur, who, sig); return key ? { [key]: letter } : {}; };
+
   /**
-   * Алхмын үр дүнг (`patch` = урилга эсвэл нэг захидлын талбар) бичиж, дараагийнхыг төлөвлөнө — баримтыг ДАХИН уншиж: илгээж байх
-   * хооронд үйлчлүүлэгч и-мэйлээ зассан, цаг шилжсэн байж болно (тэгвэл дараагийн ажил шууд товлогдоно).
+   * Алхмын үр дүнг бичиж, дараагийнхыг төлөвлөнө — баримтыг ДАХИН уншиж: илгээж байх хооронд үйлчлүүлэгч и-мэйлээ зассан, цаг шилжсэн
+   * байж болно (тэгвэл дараагийн ажил шууд товлогдоно).
+   * @param {string} id @param {(c: object) => object} patch уншсан хувилбар → бичих талбарууд (тэмдэглэл эсвэл захидал)
    * @param {{ light: object|null, more: boolean }} o
    *   light = түрээсгүй хөнгөн алхмын (meet, access) эхэлсэн үеийн урилга: энэ хооронд өөр ажил урилгад гар хүрсэн бол үр дүнг ХАЯНА —
    *           түүний «илгээж байна» тэмдгийг дарвал гурав дахь ажил давхар илгээнэ
@@ -225,8 +244,9 @@ export function createRunner(deps) {
       const cur = await store.get(id);
       if (!cur) return null;
       if (light && (cur.c.inv.state !== 'sent' || cur.c.inv.gen !== light.gen || cur.c.inv.sig !== light.sig)) return { c: cur.c, go: null };
-      const fields = { ...patch };
-      let after = { ...cur.c, ...patch };
+      const result = patch(cur.c);
+      const fields = { ...result };
+      let after = { ...cur.c, ...result };
       const then = planNext(after, settings, now());
       const go = more && LIGHT.has(then.op) ? then : null;
       let at = then.op === 'wait' ? then.at : now();
@@ -247,12 +267,12 @@ export function createRunner(deps) {
         if (e && e.isNotFound) return null;
         if (!conflict(e)) throw e;
         // Байнга өөрчлөгдөж байвал (бараг боломжгүй) үр дүнг ямар ч байсан бичээд, шалгагчид шууд дахин өгнө
-        if (i >= 4) { await store.putResult(id, { ...patch, nextAt: now() }); return { c: { ...cur.c, ...patch }, go: null }; }
+        if (i >= 4) { await store.putResult(id, { ...result, nextAt: now() }); return { c: { ...cur.c, ...result }, go: null }; }
       }
     }
   }
 
-  /** Илгээсэн урилга календарьт байхгүй / цуцлагдсан нь ТОДОРХОЙ юу (уншиж чадаагүй бол үгүй) */
+  /** Бичсэн тэмдэглэл календарьт байхгүй / цуцлагдсан нь ТОДОРХОЙ юу (уншиж чадаагүй бол үгүй) */
   async function lost(c) {
     try {
       const cur = await calendar.read(eventId(c.id, c.inv.gen));
@@ -292,8 +312,8 @@ export function createRunner(deps) {
     return null;
   }
   /**
-   * Бичлэг нь устсан үзлэгийн үлдэгдэл: календарийн тэмдэглэл (мэдэгдэлгүй), зургийн файлууд. Устгах мөчид ажиллаж байсан хүсэлт хожуу
-   * нэмсэн байж болох тул SETTLE_MS-ийн дараа дахин нэг цэвэрлэж байж тэмдгийг нь арилгана.
+   * Бичлэг нь устсан үзлэгийн үлдэгдэл: календарийн тэмдэглэл, зургийн файлууд. Устгах мөчид ажиллаж байсан хүсэлт хожуу нэмсэн байж
+   * болох тул SETTLE_MS-ийн дараа дахин нэг цэвэрлэж байж тэмдгийг нь арилгана.
    * @param {boolean} [force] товлосон цагийг нь хүлээхгүй
    * @returns {Promise<('calendar'|'photos')[]>} арилгаж чадаагүй нь (шалгагч дахин оролдоно)
    */
@@ -304,7 +324,7 @@ export function createRunner(deps) {
     const left = [];
     if (c.inv.gen > 0) {
       try {
-        await calendar.cancel(eventId(id, c.inv.gen), { silent: true });
+        await calendar.cancel(eventId(id, c.inv.gen));
       } catch (e) {
         if (!(e instanceof GoogleError)) throw e;
         log(`[consult] хуучин тэмдэглэл арилгаж чадсангүй (${googleCode(e)})`);
@@ -408,7 +428,7 @@ export function createRunner(deps) {
     if (opts.force) {
       const retry = (key) => [key, { ...next[key], fail: { ...next[key].fail, next: 0 } }];
       next = { ...next, inv: { ...next.inv, nextTry: 0, checks: 0, asks: 0 }, ...Object.fromEntries(Object.values(SLOTS).map(retry)) };
-      // Хүн календариас гараар устгасан урилгыг (манай санд «илгээсэн» хэвээр) дахин илгээнэ
+      // Хүн календариас гараар устгасан тэмдэглэлийг (манай санд «бичсэн» хэвээр) дахин үүсгэнэ: шинэ өрөө, шинэ урилга
       if (next.inv.state === 'sent' && wantedInvite(next, settings, now()) && await lost(next)) next.inv = { ...next.inv, sig: '' };
     }
     let plan = planNext(next, settings, now());
@@ -451,8 +471,10 @@ export function createRunner(deps) {
     }
     let op = plan.op === 'none' || plan.op === 'wait' ? null : plan;
     for (let step = 1; op; step += 1) {
-      const patch = op.op === 'letter' ? { [SLOTS[op.who]]: (await post(next, op)).letter } : { inv: await act(next, op, first, startedAt) };
-      // Урилга дахин өөрчлөгдөх (шинэ цаг, хаяг) бол шинэ түрээс хэрэгтэй → дараагийн удаа
+      const { who, want } = op;
+      const did = op.op === 'letter' ? (await post(next, op, settings)).letter : await act(next, op, first, startedAt);
+      const patch = op.op === 'letter' ? (cur) => landed(cur, who, want.sig, did) : () => ({ inv: did });
+      // Тэмдэглэл дахин өөрчлөгдөх (шинэ цаг, хаяг) бол шинэ түрээс хэрэгтэй → дараагийн удаа
       const done = await record(id, patch, settings, {
         light: op.op === 'meet' || op.op === 'access' ? next.inv : null, more: step < MAX_STEPS && now() - startedAt <= LIGHT_BUDGET_MS,
       });
@@ -553,9 +575,9 @@ export function createRunner(deps) {
   }
 
   /**
-   * И-мэйл засах. Урилга явсан байсан бол хуучин хаягт цуцалсан, шинэ хаягт урилга очно (advance → sync). Уулзалт «холбоостой хүн шууд орно»
-   * горимд бол хуучин хаягийн эзэн холбоосоороо орж чадахгүй байх ёстой: шинэ өрөөтэй урилга үүснэ (`renewAt`). Үзлэг эхлэх дөхсөн, явж
-   * байгаа бол үгүй: эмч тэр өрөөндөө орчихсон, шинэ холбоосоо харахгүй хүлээж суух байсан.
+   * И-мэйл засах: шинэ хаягт урилга очно (advance → sync). Хуучин хаяг нь буруу, танихгүй хүнийх байж болох тул тийш юу ч бичихгүй: жагсаалтаас
+   * хасагдаж, Meet-д зөвшөөрөлгүй орж чадахаа болино. Уулзалт «холбоостой хүн шууд орно» горимд бол жагсаалт хамгаалахгүй тул шинэ өрөөтэй
+   * урилга үүснэ (`renewAt`). Үзлэг эхлэх дөхсөн, явж байгаа бол үгүй: эмч тэр өрөөндөө орчихсон, шинэ холбоосоо харахгүй хүлээж суух байсан.
    * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ admin?: boolean, startedAt?: number, ver?: number }} [opts]
    */
   async function fixEmail(id, email, opts = {}) {
@@ -583,11 +605,12 @@ export function createRunner(deps) {
   }
 
   /**
-   * Админ «Дахин илгээх»: хараахан яваагүй / хуучирсан урилга, захидлыг илгээж, очсон эсэх нь тодорхойгүй хүнд захидлыг нь дахин явуулна.
-   * Бүгдэд очсон бол Google ижил урилгыг дахин илгээдэггүй тул үйлчлүүлэгчид захидлыг нь дахин.
+   * Админ «Дахин илгээх»: хараахан яваагүй / хуучирсан урилгыг илгээж, очсон эсэх нь тодорхойгүй хүнд дахин явуулна. Бүгдэд очсон бол
+   * үйлчлүүлэгчид дахин.
    *   who — энэ удаад захидал очсон хүмүүс
-   *   how — invite: дутууг нь илгээв · mail: өмнөхийг нь дахин илгээв · calendar: зөвхөн Google-ийн урилга явав · changed, none: юу ч яваагүй
-   * Захидлыг дахин илгээхэд хэнд ч очоогүй бол Google-ийн алдааг шиднэ.
+   *   how — invite: дутууг нь илгээв · mail: өмнөхийг нь дахин илгээв · soon: Meet холбоос үүсмэгц өөрөө явна · ended: үзлэг нь болохоо больсныг
+   *         ЭНЭ шалгалтаар мэдсэн, явсан нь урилга биш, тэр тухай мэдэгдэл · changed, none: юу ч яваагүй
+   * Дахин илгээхэд хэнд ч очоогүй бол Google-ийн алдааг шиднэ.
    * @param {string} id
    * @param {{ startedAt?: number, to?: string[] }} [opts] to = цонхонд нэрлэсэн хүмүүс. Энэ хооронд өөр болсон бол (хуудас хуучирсан, өөр ажилтан
    *   түрүүлсэн) юу ч хийхгүй (`changed`): нэрлээгүй хүнд захидал очуулахгүй
@@ -614,19 +637,19 @@ export function createRunner(deps) {
     if (!got) return { error: 'not_found' };
     const { c } = got;
     const { settings } = r;
+    if (c.state !== 'booked' || c.endMs <= now()) return { c, settings, how: 'ended', who: [] };
     const people = Object.keys(LETTERS);
     const letter = (who) => c[LETTERS[who]];
     const state = (who) => letterView(c, settings, who, now()).state;
     const leased = (who) => letter(who).leaseUntil > now();
     const went = people.filter((who) => letter(who).state === 'sent' && letter(who).at > before.c[LETTERS[who]].at);
-    const synced = c.inv.sentAt > before.c.inv.sentAt;
     /** Энэ удаад явсан зүйл байвал түүнийг хэлнэ: үлдсэн нь дэлгэрэнгүйд дутуу гэж харагдана */
-    const end = (other) => (went.length || synced ? { c, settings, how: went.length ? 'invite' : 'calendar', who: went } : other);
+    const end = (other) => (went.length ? { c, settings, how: 'invite', who: went } : other);
     const want = Object.fromEntries(people.map((who) => [who, wantedLetter(c, settings, who, now())]));
     const unsure = people.filter((who) => want[who] && state(who) === 'unsure');
     // Хариу нь ирээгүй захидал түрээс дуустал хожуу явж болно: одоо давтвал хоёр очно → хүлээнэ
     const to = unsure.length ? unsure.filter((who) => !leased(who)) : plan.again && want.customer && !went.length ? ['customer'] : [];
-    if (!to.length) return end(plan.who.some((who) => state(who) === 'sending') ? { error: 'busy' } : { c, settings, how: 'none', who: [] });
+    if (!to.length) return end(plan.who.some((who) => state(who) === 'sending') ? { error: 'busy' } : { c, settings, how: c.inv.state === 'sent' && !c.inv.meet ? 'soon' : 'none', who: [] });
     if (c.mails >= MAX_MAILS) return end({ error: 'too_many' });
     if (now() - c.mailAt < MAIL_GAP_MS) return end({ error: 'too_soon' });
     // Өөр ажил илгээж байна, эсвэл дээрх шалгалт удаж, илгээх хугацаа үлдээгүй
@@ -640,17 +663,16 @@ export function createRunner(deps) {
       return end({ error: 'busy' });
     }
     const after = { ...c, ...claimed };
-    const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' })));
-    const result = Object.fromEntries(to.map((who, i) => [LETTERS[who], posts[i].letter]));
-    await store.putResult(id, result);
+    const posts = await Promise.all(to.map((who) => post(after, { who, want: want[who], kind: 'again' }, settings)));
+    const done = await record(id, (cur) => Object.assign({}, ...to.map((who, i) => landed(cur, who, want[who].sig, posts[i].letter))), settings, { light: null, more: false });
     const reached = people.filter((who) => went.includes(who) || (to.includes(who) && !posts[to.indexOf(who)].error));
-    if (!reached.length && !synced) throw posts[0].error;
-    return { c: { ...after, ...result }, settings, how: went.length ? 'invite' : reached.length ? 'mail' : 'calendar', who: reached };
+    if (!reached.length) throw posts[0].error;
+    return done ? { c: done.c, settings, how: went.length ? 'invite' : 'mail', who: reached } : { error: 'not_found' };
   }
 
   /**
    * Админ «Устгах» (үйлчлүүлэгч мэдээллээ устгуулахыг хүссэн). Ирээдүйн үзлэгт — зөвхөн хариулт, зураг: урилга, цаг хэвээр, асуумжаа дахин
-   * бөглөж болно. Өнгөрсөн эсвэл цуцалсан нь зочдод мэдэгдэгдсэн үзлэг — манай бүх бичлэг.
+   * бөглөж болно. Өнгөрсөн, эсвэл цуцалсныг нь урилга авсан хүн бүрд хэлсэн үзлэг — манай бүх бичлэг.
    * @param {string} id @param {'form'|'all'} how админ юу устгахыг БАТАЛСАН: хуудсаа нээснээс хойш үзлэг дуусаж, цуцлагдвал өөр болно → юу ч устгахгүй (`changed`)
    * @returns {Promise<{ how: 'all', left: string[] } | { how: 'form', left: string[], c: object, settings: object } | { how: 'changed', c: object, settings: object } | { error: string }>}
    *   left = бичлэг нь устсан ч зургийн сан / Google-ээс хараахан арилгаж чадаагүй нь (`finish`): шалгагч өөрөө дуусгана

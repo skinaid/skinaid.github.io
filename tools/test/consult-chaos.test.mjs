@@ -5,20 +5,24 @@
 //      хэнд ч давхар захидал очихгүй.
 //   2. Үйлчлүүлэгчид «илгээлээ», «цуцлагдсан» гэж харуулсан бол Google-д үнэхээр тийм байна (цаг, хаяг).
 //   3. Саатал арилмагц урилга UB Beauty-тэй таарна; цуцлагдсан бол тэмдэглэл үлдэхгүй; админд гацсан тэмдэг үлдэхгүй.
-//   4. Загвартай урилга: нэг удаа шийдсэн захидал нэг удаа очно; очсон нь тодорхой БИШ байсан бол л, ганцхан удаа давтагдана (админ «Дахин
-//      илгээх» дарснаас бусад); хүн бүрд хамгийн СҮҮЛД очсон нь одоогийн цаг, холбоостой; «илгээсэн» гэж тэмдэглэсэн бол үнэхээр очсон,
-//      давталтын дараа ч очоогүй байж болзошгүй бол админд тэмдэгтэй.
+//   4. Захидал (урилга, «цуцлагдлаа», «өөр эмчид шилжлээ»): нэг удаа шийдсэн нь нэг удаа очно; очсон нь тодорхой БИШ байсан бол л, ганцхан
+//      удаа давтагдана (админ «Дахин илгээх» дарснаас бусад); «илгээсэн» гэж тэмдэглэсэн бол үнэхээр очсон, давталтын дараа ч очоогүй байж
+//      болзошгүй бол админд тэмдэгтэй.
+//   5. Google өөрөө хэнд ч бичдэггүй тул хүн юу мэдэхийг манай захидал дангаараа шийднэ: эцэст нь хүн бүрд (үйлчлүүлэгч, ХОЁР эмч) хамгийн
+//      сүүлд очсон захидал бодит байдалтай таарна — үзлэгтэй хүн одоогийн цаг, холбоостой урилгатай; болохоо больсон үзлэгийн урилгатайгаа
+//      үлдсэн хүн байхгүй.
 // Дараалал тогтмол (seed): унасан дугаарыг `CHAOS_FIRST=<seed> CHAOS_RUNS=1`, удаан туршилтыг `CHAOS_RUNS=2000` гэж ажиллуулна.
 // Сүлжээгүй. Бүх нэр, утас, хаяг ЗОХИОМОЛ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { eventId, flagsOf, LETTERS, letterState, publicView, readConsult, wantedLetter } from '../../api/_lib/consult/flow.js';
+import { eventId, flagsOf, inviteState, LETTERS, letterState, publicView, readConsult, wantedLetter } from '../../api/_lib/consult/flow.js';
 import { inviteMail } from '../../api/_lib/consult/invite-mail.js';
+import { noticeMail } from '../../api/_lib/consult/notice-mail.js';
 import { readSettings } from '../../api/_lib/consult/settings.js';
 import { DOCTORS_DOC, SETTINGS_DOC } from '../../api/_lib/consult/store.js';
 import { CONSULT_SERVICE_ID } from '../../assets/js/consult-rules.js';
-import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, SENDER, T0 } from './_consult-env.mjs';
+import { bid, consultEnv, DAY, DOC1, DOC1_MAIL, DOC2, DOC2_MAIL, GUEST, HOUR, MIN, random, SENDER, T0 } from './_consult-env.mjs';
 import { SCOPES } from './_fake-google.mjs';
 
 const FIRST = Number(process.env.CHAOS_FIRST) || 1;
@@ -26,22 +30,21 @@ const RUNS = Number(process.env.CHAOS_RUNS) || 40;
 const OTHER_SERVICE = '11111111-1111-4111-8111-111111111111';
 const ADMIN = { email: 'hello@skinaid.mn' };
 const never = new Promise(() => {});
-/** Seed-тэй санамсаргүй тоо (mulberry32) */
-const random = (a) => () => {
-  a = (a + 0x6D2B79F5) | 0;
-  let t = Math.imul(a ^ (a >>> 15), 1 | a);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
 
-/** Загвартай урилгын баримт: цаг, хэн, холбоос (энгийн текстээс нь) */
+/** Захидал бүрийн хүн → баримтын талбар (өмнөх эмч мөн) */
+const PEOPLE = { ...LETTERS, former: 'letterFormer' };
+/** Энгийн текстээс нь: урилга бол цаг, хэн, холбоос; «энэ үзлэг танд болохгүй» бол `end`, цаг */
 function mailFacts(text) {
   const lines = text.split('\n');
-  const at = lines.findIndex((l) => /^(?:Товлосон|Шинэ) цаг: /.test(l));
-  return [lines[at].split(': ')[1], lines[at + 1], lines.find((l) => l.startsWith('https://meet.google.com/'))];
+  const at = lines.findIndex((l) => /^(?:(?:Товлосон|Шинэ|Цуцлагдсан) цаг|(?:Цуцлагдсан|Шилжсэн) үзлэг): /.test(l));
+  const time = lines[at].split(': ')[1];
+  // Цуцлагдсан, шилжсэнийг хэлэхдээ ХЭНИЙ үзлэг болохыг эмчид нэрлэнэ
+  return /^(?:Цуцлагдсан|Шилжсэн) /.test(lines[at]) ? ['end', time.split(' (')[0], lines.find((l) => l.startsWith('Үйлчлүүлэгч: ')) ?? ''] : [time, lines[at + 1], lines.find((l) => l.startsWith('https://meet.google.com/'))];
 }
+/** Хаяг нь аль эмчийнх вэ (`emch….neg@`, `emch….hoyor@`); '' = үйлчлүүлэгч */
+const doctorOf = (to) => (/neg@/.test(to) ? DOC1.id : /hoyor@/.test(to) ? DOC2.id : '');
 
-/** Нэг зохиомол «өдөр». @returns {Promise<{ problems: string[], sent: number, letters: number, repeated: number, killed: number }>} */
+/** Нэг зохиомол «өдөр». @returns {Promise<{ problems: string[], sent: number, letters: number, ended: number, repeated: number, killed: number }>} */
 async function world(seed, openMeet) {
   const R = random(seed);
   const int = (n) => Math.floor(R() * n);
@@ -53,18 +56,19 @@ async function world(seed, openMeet) {
   let killed = 0;
   const visits = [];
   /**
-   * Үзлэг, хүн бүрийн захидлын «ээлж»: ӨӨР захидал (`sig`) илгээхээр тэмдэглэх («sending») бүрд нэмэгдэнэ — цаг шилжээд буцсан бол дахин
-   * мэдэгдэх нь зөв. Татгалзагдаад өмнөх рүүгээ буцсан нь шинэ ээлж БИШ: дараа нь ижил захидал очвол давхардсан гэсэн үг. `known` = энэ
-   * ээлжийн захидал очсон нь санд тэмдэглэгдсэн.
+   * Үзлэг, хүн бүрийн (үйлчлүүлэгч, эмч тус бүр: эмч солигдоход талбар нь өөр болдог) захидлын «ээлж»: ӨӨР захидал (`sig`) илгээхээр тэмдэглэх
+   * («sending») бүрд нэмэгдэнэ — цаг шилжээд буцсан бол дахин мэдэгдэх нь зөв. Татгалзагдаад өмнөх рүүгээ буцсан нь шинэ ээлж БИШ: дараа нь
+   * ижил захидал очвол давхардсан гэсэн үг. `known` = энэ ээлжийн захидал очсон нь санд тэмдэглэгдсэн.
    */
   const claims = new Map();
   const turns = [];                          // Gmail хүлээж авсан захидал бүрийн мөчид claims-ийн ээлж
   function watchClaims() {
     for (const { id } of visits) {
-      for (const [who, field] of Object.entries(LETTERS)) {
-        const { state, sig } = e.doc(id)?.[field] ?? {};
-        const last = claims.get(`${id} ${who}`) ?? { sig: '', turn: 0 };
-        if (state === 'sending' && sig !== last.sig) claims.set(`${id} ${who}`, { sig, turn: last.turn + 1, known: false });
+      for (const [who, field] of Object.entries(PEOPLE)) {
+        const { state, sig, doc } = e.doc(id)?.[field] ?? {};
+        const key = `${id} ${who === 'customer' ? who : doc}`;
+        const last = claims.get(key) ?? { sig: '', turn: 0 };
+        if (state === 'sending' && sig !== last.sig) claims.set(key, { sig, turn: last.turn + 1, known: false });
         else if (state === 'sent' && sig === last.sig) last.known = true;
       }
     }
@@ -160,13 +164,15 @@ async function world(seed, openMeet) {
   }
   const sweep = () => job(60_000, () => e.sweep(pick(instances).cron));
 
+  /** Минут нь үзлэгийн дугаар: захидал алинынх болохыг цагаас нь мэднэ */
+  const time = (n) => T0 + 3 * DAY + int(120) * HOUR + n * MIN;
   for (let n = 1 + int(2); n > 0; n -= 1) {
     const id = bid(n);
-    e.fub.book(id, { startMs: T0 + 3 * DAY + int(120) * HOUR, doctor: pick([DOC1, DOC2]) });
+    e.fub.book(id, { startMs: time(n), doctor: pick([DOC1, DOC2]) });
     let token = '';
     for (let i = 0; !token; i += 1) {
       faults = i < 4;
-      const got = await site(pick(instances), { action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, email: `zochin${n}@example.com` });
+      const got = await site(pick(instances), { action: 'start', key: e.key, id, rev: e.rev, agree: true, ...GUEST, lastName: ['Нэгдүгээр', 'Хоёрдугаар'][n - 1], email: `zochin${n}@example.com` });
       token = (got && got.json && got.json.token) || '';
     }
     visits.push({ id, token, n, paid: false });
@@ -177,37 +183,54 @@ async function world(seed, openMeet) {
   const ids = new Map();
   const mine = (id) => { if (!ids.has(id)) ids.set(id, new Set(Array.from({ length: 40 }, (_, k) => eventId(id, k + 1)))); return ids.get(id); };
   const now = () => readSettings(e.ffs.read(SETTINGS_DOC), e.ffs.read(DOCTORS_DOC).seen);
-  /** Gmail-ийн ҮНЭХЭЭР хүлээж авсан захидлууд, үзлэг, хүнээр нь (холбоос → календарийн тэмдэглэл → үзлэг) */
+  /** Gmail-ийн ҮНЭХЭЭР хүлээж авсан захидлууд: үзлэг, хүнээр нь (үйлчлүүлэгч, эмч бүр) */
   const posted = new Map();
+  /** Энэ хүнд хамгийн сүүлд очсон нь */
+  const latest = (id, person) => posted.get(`${id} ${person}`)?.at(-1);
   let counted = 0;
   let repeated = 0;
+  let ended = 0;
   function collect() {
     for (; counted < e.g.mails.length; counted += 1) {
       const m = e.g.mails[counted];
       const text = e.g.mailParts(m.mime)['text/plain'];
       const facts = mailFacts(text);
-      const owner = visits.find(({ id }) => [...e.g.events.values()].some((ev) => ev.hangoutLink === facts[2] && mine(id).has(ev.id)));
-      const key = `${owner.id} ${facts[1].startsWith('Үйлчлүүлэгч: ') ? 'doctor' : 'customer'}`;
+      const end = facts[0] === 'end';
+      const doctor = doctorOf(m.to);
+      const owner = visits.find(({ n }) => n === Number(/ \d\d:(\d\d)/.exec(facts[end ? 1 : 0])[1]));
+      if (end) ended += 1;
+      else {
+        if (![...e.g.events.values()].some((ev) => ev.hangoutLink === facts[2] && mine(owner.id).has(ev.id))) problems.add('өөр үзлэгийн Meet холбоостой урилга');
+        if (facts[1].startsWith('Үйлчлүүлэгч: ') !== Boolean(doctor)) problems.add('урилга өөр хүнд очсон');
+      }
+      const key = `${owner.id} ${doctor || 'customer'}`;
       const list = posted.get(key) ?? [];
       posted.set(key, list);
       const { turn, known } = turns[counted].get(key);
       const byHand = text.includes('дахин илгээж байна');
       const same = list.filter((x) => x.turn === turn && !x.byHand).length;
-      if (!byHand && same > 1) problems.add('нэг хүнд ижил урилгын захидал хоёроос олон удаа');
+      if (!byHand && same > 1) problems.add('нэг хүнд ижил захидал хоёроос олон удаа');
       if (!byHand && same && known) problems.add('очсон нь тодорхой захидлыг давтсан');
       if (!byHand && same) repeated += 1;
-      list.push({ to: m.to, facts, turn, byHand });
+      list.push({ to: m.to, facts, end, turn, byHand });
     }
   }
+  /** Одоогийн мэдээлэлтэй урилга */
+  const current = (c, to) => mailFacts(inviteMail({ to, lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet }).text);
   /** «Илгээсэн» гэж тэмдэглэсэн захидал үнэхээр, одоогийн мэдээллээр, СҮҮЛД нь очсон байх ёстой */
   function lookLetters(c) {
-    for (const [who, field] of Object.entries(LETTERS)) {
+    for (const [who, field] of Object.entries(PEOPLE)) {
       const want = wantedLetter(c, now(), who, e.clock.t);
       if (!want || c[field].sig !== want.sig || c[field].state !== 'sent') continue;
-      const got = posted.get(`${c.id} ${who}`)?.at(-1);
-      const facts = mailFacts(inviteMail({ to: who, lastName: c.lastName, firstName: c.firstName, doctorName: c.doctorName, startMs: c.startMs, endMs: c.endMs, meet: c.inv.meet }).text);
-      if (!got || String([got.to, ...got.facts]) !== String([want.to, ...facts])) problems.add(`«илгээсэн» гэсэн захидал очоогүй эсвэл хуучин (${who})`);
+      const got = latest(c.id, who === 'customer' ? who : c[field].doc);
+      const facts = want.end ? mailFacts(noticeMail({ kind: want.end, to: who === 'customer' ? who : 'doctor', lastName: c.lastName, firstName: c.firstName, startMs: want.start, nowMs: e.clock.t }).text) : current(c, who);
+      if (!got || String([got.to, ...got.facts]) !== String([want.to, ...facts])) problems.add(`«илгээсэн» гэсэн захидал очоогүй эсвэл хуучин (${who}${want.end ? ', цуцлалт' : ''})`);
     }
+    // Админы жагсаалтад «илгээсэн» / «мэдэгдсэн» гэж харагдаж байгаа бол
+    const last = latest(c.id, 'customer');
+    const shown = inviteState(c, now(), e.clock.t);
+    if (shown === 'sent' && (!last || last.end || last.to !== c.email)) problems.add('админд «илгээсэн» гэсэн ч үйлчлүүлэгчийн хаягт урилга очоогүй');
+    if (shown === 'end_sent' && !(last && last.end)) problems.add('админд «мэдэгдсэн» гэсэн ч үйлчлүүлэгч цуцлагдсаныг мэдэхгүй');
   }
   function look() {
     collect();
@@ -219,8 +242,9 @@ async function world(seed, openMeet) {
       const c = readConsult(id, doc);
       lookLetters(c);
       const told = publicView(c, now(), e.clock.t);
-      if (told.invite.state === 'cancelled' && events.length) problems.add('«цуцлагдсан» гэсэн ч урилга идэвхтэй');
       if (told.state !== 'booked' || told.invite.state !== 'sent' || c.endMs <= e.clock.t) continue;
+      const last = latest(id, 'customer');
+      if (letterState(c.letterCustomer, e.clock.t) !== 'unsure' && (!last || last.to !== c.email || last.facts[0] !== current(c, 'customer')[0])) problems.add('сайтад «илгээлээ» гэсэн ч одоогийн цагтай урилга очоогүй');
       if (events.length !== 1) problems.add('«илгээлээ» гэсэн ч урилга алга');
       else if (Date.parse(events[0].start.dateTime) !== c.startMs) problems.add('«илгээлээ» гэсэн ч цаг нь өөр');
       else if (!events[0].attendees.some((a) => a.email === c.email)) problems.add('«илгээлээ» гэсэн ч хаяг нь өөр');
@@ -234,7 +258,7 @@ async function world(seed, openMeet) {
     if (row.status === 'pending_payment') {
       if (x < 0.75) { e.fub.pay(v.id); v.paid = true; } else if (x < 0.85) e.fub.set(v.id, { status: 'cancelled', pay: 'expired' });
     } else if (row.status === 'confirmed') {
-      if (x < 0.25) { const startMs = T0 + 3 * DAY + int(120) * HOUR; e.fub.set(v.id, { startMs, endMs: startMs + 20 * MIN }); }
+      if (x < 0.25) { const startMs = time(v.n); e.fub.set(v.id, { startMs, endMs: startMs + 20 * MIN }); }
       else if (x < 0.4) e.fub.set(v.id, { doctor: row.doctor.id === DOC1.id ? DOC2 : DOC1 });
       else if (x < 0.55) e.fub.set(v.id, { status: 'cancelled', pay: pick(['paid', 'refund_required', 'cancelled']) });
       else if (x < 0.58) e.fub.set(v.id, { service: OTHER_SERVICE });
@@ -255,7 +279,7 @@ async function world(seed, openMeet) {
     }
     if (!revoked && chance(0.04)) { e.g.revokeAll(SENDER); revoked = true; }
     else if (revoked && chance(0.4)) { faults = false; await e.connect(); faults = true; revoked = false; }
-    if (chance(0.05)) { mails[pick([DOC1, DOC2]).id] = `emch${int(9)}@example.org`; saveSettings(); }
+    if (chance(0.05)) { const d = pick([DOC1, DOC2]); mails[d.id] = `emch${int(9)}.${d === DOC1 ? 'neg' : 'hoyor'}@example.org`; saveSettings(); }
     const work = [];
     for (let n = 1 + int(4); n > 0; n -= 1) {
       const at = pick(instances);
@@ -292,29 +316,41 @@ async function world(seed, openMeet) {
     } else if (events.length) problems.add('эцэст: байх ёсгүй урилга үлдсэн');
     if (!doc) continue;
     const c = readConsult(id, doc);
-    // Загвартай урилга: хоёуланд нь одоогийн мэдээллээр явсан, эсвэл давтсан нь ч тодорхойгүй (цаашид явуулахгүй, админд тэмдэгтэй)
-    let unsure = false;
-    for (const [who, field] of Object.entries(LETTERS)) {
+    // Захидал: хүн бүрд одоогийн мэдээллээр явсан, эсвэл давтсан нь ч тодорхойгүй (цаашид явуулахгүй, админд тэмдэгтэй)
+    const unsure = [];
+    for (const [who, field] of Object.entries(PEOPLE)) {
       const want = wantedLetter(c, now(), who, e.clock.t);
       if (!want) continue;
       const state = letterState(c[field], e.clock.t);
-      if (c[field].sig !== want.sig || !['sent', 'unsure'].includes(state)) problems.add(`эцэст: урилгын захидал дутуу (${who}: ${state})`);
-      if (state === 'unsure') unsure = true;
+      if (c[field].sig !== want.sig || !['sent', 'unsure'].includes(state)) problems.add(`эцэст: захидал дутуу (${who}: ${state})`);
+      if (state === 'unsure') unsure.push(who === 'customer' ? who : c[field].doc);
+    }
+    // Дүрмийн функцээс ҮЛ ХАМААРАН: хүн бүр хамгийн сүүлд юу уншсан бэ
+    const on = row.status === 'confirmed' && row.service === CONSULT_SERVICE_ID;
+    for (const person of ['customer', DOC1.id, DOC2.id]) {
+      if (unsure.includes(person)) continue;
+      const last = latest(id, person);
+      const [to, side] = person === 'customer' ? [doc.email, person] : [mails[person], 'doctor'];
+      if (on && (person === 'customer' || person === row.doctor.id)) {
+        if (!last || String([last.to, ...last.facts]) !== String([to, ...current(c, side)])) problems.add(`эцэст: үзлэгтэй хүн одоогийн урилгагүй (${side})`);
+      } else if (last && !last.end) problems.add(`эцэст: болохоо больсон үзлэгийн урилгатайгаа үлдсэн (${side})`);
     }
     // Буцаалтын тэмдэг бодит; хуурамч UB Beauty хугацаа дууссан захиалгыг өөрөө цуцалдаггүй тул `stuck` мөн
-    const expected = ['refund', 'paid_cancelled', ...(row.status === 'pending_payment' ? ['stuck'] : []), ...(unsure ? ['letter_unsure'] : [])];
+    const doubt = ['letter_unsure', 'cancel_failed'];
+    const expected = ['refund', 'paid_cancelled', ...(row.status === 'pending_payment' ? ['stuck'] : []), ...(unsure.length ? doubt : [])];
     const all = flagsOf(c, now(), e.clock.t);
     const flags = all.filter((f) => !expected.includes(f));
     if (flags.length) problems.add(`эцэст: админд гацсан тэмдэг (${flags})`);
-    if (unsure && !all.includes('letter_unsure')) problems.add('эцэст: очсон эсэх тодорхойгүй захидал админд тэмдэггүй');
+    if (unsure.length && !doubt.some((f) => all.includes(f))) problems.add('эцэст: очсон эсэх тодорхойгүй захидал админд тэмдэггүй');
   }
-  return { problems: [...problems], sent: e.g.invitations.filter((x) => x.kind === 'invite').length, letters: counted, repeated, killed };
+  return { problems: [...problems], sent: e.g.changes.filter((x) => x.kind === 'invite').length, letters: counted, ended, repeated, killed };
 }
 
 test(`санамсаргүй саатал × ${RUNS}: урилга давхардахгүй, худал «илгээлээ» гэхгүй, эцэст нь UB Beauty-тэй таарна`, async () => {
   const bad = [];
   let sent = 0;
   let letters = 0;
+  let ended = 0;
   let repeated = 0;
   let killed = 0;
   for (let seed = FIRST; seed < FIRST + RUNS; seed += 1) {
@@ -322,9 +358,10 @@ test(`санамсаргүй саатал × ${RUNS}: урилга давхар�
     if (r.problems.length) bad.push({ seed, problems: r.problems });
     sent += r.sent;
     letters += r.letters;
+    ended += r.ended;
     repeated += r.repeated;
     killed += r.killed;
   }
   assert.deepEqual(bad, []);
-  if (RUNS >= 40) assert.ok(sent > RUNS && letters > 2 * RUNS && repeated > RUNS / 10 && killed > RUNS, `туршилт өөрөө ажилласан байх ёстой: ${sent} урилга, ${letters} захидал (${repeated} давтагдсан), ${killed} унтарсан ажил`);
+  if (RUNS >= 40) assert.ok(sent > RUNS && letters > 2 * RUNS && ended > RUNS && repeated > RUNS / 10 && killed > RUNS, `туршилт өөрөө ажилласан байх ёстой: ${sent} тэмдэглэл, ${letters} захидал (${ended} цуцлалт, шилжилт, ${repeated} давтагдсан), ${killed} унтарсан ажил`);
 });

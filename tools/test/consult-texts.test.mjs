@@ -47,7 +47,7 @@ test('oneLine: мөр таслах, удирдах тэмдэгтийг зай �
   assert.equal(oneLine('x'.repeat(300), 10).length, 10);
 });
 
-test('календарийн урилга: гарчиг; тайлбарт нэр, эмч, цаг, хэрхэн орох, хоёр мэдэгдэл, 103, утас, загвартай урилга хаанаас очих — өвчний мэдээлэлгүй', () => {
+test('календарийн тэмдэглэл: гарчиг; тайлбарт нэр, эмч, цаг, хэрхэн орох, хоёр мэдэгдэл, 103, утас, урилга хаанаас очсон — өвчний мэдээлэлгүй', () => {
   assert.equal(inviteTitle(), 'SkinAid — Онлайн үзлэг');
   assert.equal(inviteTitle({ test: true }), 'ТУРШИЛТ — SkinAid — Онлайн үзлэг');
   const d = inviteDescription({ customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END });
@@ -56,21 +56,22 @@ test('календарийн урилга: гарчиг; тайлбарт нэр
   assert.ok(lines.includes('Үйлчлүүлэгч: Зохиомол Болд'));
   assert.ok(lines.includes('Эмч: Зохиомол эмч'));
   assert.ok(lines.includes('Хугацаа: 2027-01-12, Мягмар 14:00–14:20 (Улаанбаатарын цагаар)'));
-  assert.ok(lines.includes(`• ${NOTICE_RESCHEDULE}`) && lines.includes(`• ${NOTICE_REFUND}`), 'хоёр мэдэгдэл хоёулаа урилгад');
+  assert.ok(lines.includes(`• ${NOTICE_RESCHEDULE}`) && lines.includes(`• ${NOTICE_REFUND}`), 'хоёр мэдэгдэл хоёулаа');
   assert.ok(d.includes('103 руу залгана уу') && d.includes('яаралтай тусламж биш'));
   assert.ok(d.includes('Google Meet') && d.includes('7600-0505') && d.includes('www.skinaid.mn'));
-  assert.ok(d.includes(`Дэлгэрэнгүй заавартай урилга ${CONSULT_SENDER_EMAIL} хаягаас тусдаа захидлаар очно.`));
-  assert.ok(!/асуумж/i.test(d), 'илгээдэггүй захидлыг амлахгүй');
-  // Google энэ бичвэрийг өөрийн захидалд бүтнээр нь, хэлбэргүй харуулдаг тул БОГИНО байна
+  // Энэ бичвэр захидлаар очихгүй: өөрийгөө «урилга» гэхгүй, жинхэнэ урилга хаанаас очсоныг хэлнэ
+  assert.ok(d.includes(`Дэлгэрэнгүй заавар нь ${CONSULT_SENDER_EMAIL} хаягаас очсон урилгын захидалд бий.`));
+  assert.ok(!/энэ урилг|асуумж/i.test(d));
+  // Google энэ бичвэрийг өөрийн хэлбэрээр, утсан дээр бүтнээр нь харуулдаг тул БОГИНО байна
   assert.ok(lines.length <= 16 && d.length < 900, `${lines.length} мөр, ${d.length} тэмдэгт`);
   assert.ok(!d.includes('ТУРШИЛТ'));
   assert.ok(!/<[a-z/]/i.test(d), 'энгийн текст (HTML биш)');
-  // Өвчин, зовиурын мэдээлэл: функц ийм талбар хүлээж авдаггүй — дуудагч андуурч дамжуулсан ч урилгад орохгүй (зочдын шуудан,
-  // календарьт үүрд үлдэх текст)
+  // Өвчин, зовиурын мэдээлэл: функц ийм талбар хүлээж авдаггүй — дуудагч андуурч дамжуулсан ч орохгүй (зочдын календарьт үүрд
+  // үлдэх текст)
   const withHealth = inviteDescription({ customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END, complaint: 'ЗОВИУР-ТЭМДЭГ', answers: { allergy: 'ХАРШИЛ-ТЭМДЭГ' }, note: 'ЭМ-ТЭМДЭГ', diagnosis: 'ОНОШ-ТЭМДЭГ' });
   assert.equal(withHealth, d);
   assert.ok(!/ТЭМДЭГ/.test(withHealth));
-  // Туршилтын урилга: эхний мөрөнд тод анхааруулга
+  // Туршилт: эхний мөрөнд тод анхааруулга
   const t = inviteDescription({ customerName: 'А', doctorName: 'Б', startMs: START, endMs: END, test: true });
   assert.match(t.split('\n')[0], /^ЭНЭ БОЛ ТУРШИЛТЫН УРИЛГА — жинхэнэ үзлэг биш\./);
   // Нэрэнд мөр таслах тэмдэгт орсон ч тайлбарт шинэ мөр, хуурамч хэсэг нэмж чадахгүй
@@ -88,7 +89,7 @@ test('календарийн урилга: гарчиг; тайлбарт нэр
   assert.equal(noName, lines.filter((l) => !l.startsWith('Эмч: ')).join('\n'));
 });
 
-test('календарийн урилгын тайлбар: үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр орно (админ сүүлд нь өөрчилсөн ч)', () => {
+test('календарийн тайлбар: үйлчлүүлэгчийн ЧАГТАЛСАН бичвэр орно (админ сүүлд нь өөрчилсөн ч)', () => {
   const base = { customerName: 'Зохиомол Болд', doctorName: 'Зохиомол эмч', startMs: START, endMs: END };
   const plain = inviteDescription(base);
   const notices = { refund: 'Төлбөрийг зөвхөн эмнэлгийн шалтгаанаар буцаана.', reschedule: 'Цагаа шилжүүлэх бол 2 өдрийн өмнө 7600-0505 руу залгана уу.' };

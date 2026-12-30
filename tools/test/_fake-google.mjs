@@ -4,12 +4,12 @@
 // Бодит Google-ийн зан төлөвөөс тест хийхэд хэрэгтэйг нь дуурайна:
 //   · revoke нь тухайн ХАЯГИЙН энэ апп-д өгсөн зөвшөөрлийг БҮХЭЛД нь цуцална (тэр хаягийн бүх token хүчингүй болно);
 //   · ижил id-тай тэмдэглэл дахин үүсгэхэд 409; устгасныг дахин устгахад 410;
-//   · тэмдэглэл өөрчлөхөд (patch) зочдын жагсаалт БҮТНЭЭРЭЭ солигдоно: нэмэгдсэнд урилга, хасагдсанд цуцалсан мэдэгдэл, цаг
-//     өөрчлөгдвөл үлдсэнд нь шинэчилсэн мэдэгдэл; Meet холбоос хэвээр;
+//   · тэмдэглэл өөрчлөхөд (patch) зочдын жагсаалт БҮТНЭЭРЭЭ солигдоно; Meet холбоос хэвээр;
 //   · зөвшөөрөл (scope) дутуу token-д 403 insufficientPermissions; хүчингүй token-д 401.
 // Хүсэлтийн ХЭЛБЭРИЙГ жинхэнэ Google-ээс ХАТУУ шалгана (манай илгээдэг хэлбэрээс гажвал тест унана): token / revoke = form
 // толгойтой; Calendar / Gmail = JSON толгойтой; тэмдэглэл = зөв id ([a-v0-9]{5,}), эхлэх < дуусах, зөв зочид, Meet хүсэлт бол
-// requestId + hangoutsMeet; захидал = base64url, нэг To, From = token-ий хаяг.
+// requestId + hangoutsMeet; захидал = base64url, нэг To, From = token-ий хаяг. Тэмдэглэлд хүрэх хүсэлт бүр `sendUpdates=none`: үгүй бол
+// (дутуу бол ч) жинхэнэ Google зочдод өөрийн энгийн захидлаа илгээнэ — энд 400 `mailsGuests`.
 // Бүх хаяг, нэр, token ЗОХИОМОЛ. Сүлжээгүй.
 import './_no-network.mjs';
 
@@ -30,7 +30,7 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
   const events = new Map();     // id → тэмдэглэл (status: confirmed | cancelled)
   const spaces = new Map();     // Meet-ийн код → { name, accessType }
   const calls = [];             // { url, method, headers, body }
-  const invitations = [];       // { id, to: [...], kind: 'invite' | 'update' | 'cancel' } — Google-ийн зочдод явуулсан захидал
+  const changes = [];           // { id, to: [...], kind: 'invite' | 'update' | 'cancel' } — календарьт хэнийг нэмж, хасаж, цагийг нь зөөсөн
   const mails = [];             // { to, subject, mime }
   const failNext = [];          // { match(url, init), status, body } | { match, throw }
   // meet: ready | pending | failure | refused | none; meetApi: true | false («Google Meet API» идэвхжүүлээгүй төсөл)
@@ -58,8 +58,7 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
     }
     return '';
   };
-  const badQuery = (u) => (u.searchParams.has('sendUpdates') && !['all', 'externalOnly', 'none'].includes(u.searchParams.get('sendUpdates')))
-    || (u.searchParams.has('conferenceDataVersion') && !['0', '1'].includes(u.searchParams.get('conferenceDataVersion')));
+  const badQuery = (u) => u.searchParams.has('conferenceDataVersion') && !['0', '1'].includes(u.searchParams.get('conferenceDataVersion'));
   const bearer = (init) => {
     const m = /^Bearer (.+)$/.exec(init.headers?.Authorization ?? '');
     const t = m && access.get(m[1]);
@@ -136,6 +135,7 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
       if (!t.scopes.includes('https://www.googleapis.com/auth/calendar.events')) return apiErr(403, 'insufficientPermissions', 'PERMISSION_DENIED');
       const id = base === CAL ? '' : decodeURIComponent(base.slice(CAL.length + 1));
       if (badQuery(u)) return apiErr(400, 'invalid', 'INVALID_ARGUMENT');
+      if (method !== 'GET' && u.searchParams.get('sendUpdates') !== 'none') return apiErr(400, 'mailsGuests', 'INVALID_ARGUMENT');
       if (!id && method === 'POST') {
         const body = isJson(init) ? parse(init) : null;
         if (!body) return apiErr(400, 'parseError', 'INVALID_ARGUMENT');
@@ -149,7 +149,7 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
           ...body, attendees: (body.attendees ?? []).map(guest), ...(withMeet ? meetOf(body.id, opts.meet) : { conferenceData: undefined }), reads: 0,
         };
         events.set(body.id, ev);
-        if (u.searchParams.get('sendUpdates') === 'all') invitations.push({ id: body.id, kind: 'invite', from: t.email, to: (body.attendees ?? []).map((a) => a.email) });
+        changes.push({ id: body.id, kind: 'invite', from: t.email, to: (body.attendees ?? []).map((a) => a.email) });
         return reply(200, { ...ev, reads: undefined });
       }
       const ev = events.get(id);
@@ -183,19 +183,17 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
         const after = next.attendees.map((a) => a.email);
         const moved = next.start.dateTime !== ev.start.dateTime || next.end.dateTime !== ev.end.dateTime;
         Object.assign(ev, next);
-        if (u.searchParams.get('sendUpdates') === 'all') {
-          const tell = (kind, to) => { if (to.length) invitations.push({ id, kind, from: t.email, to }); };
-          tell('cancel', before.filter((e) => !after.includes(e)));
-          tell('invite', after.filter((e) => !before.includes(e)));
-          if (moved) tell('update', after.filter((e) => before.includes(e)));
-        }
+        const note = (kind, to) => { if (to.length) changes.push({ id, kind, from: t.email, to }); };
+        note('cancel', before.filter((e) => !after.includes(e)));
+        note('invite', after.filter((e) => !before.includes(e)));
+        if (moved) note('update', after.filter((e) => before.includes(e)));
         return reply(200, { ...ev, reads: undefined });
       }
       if (method === 'DELETE') {
         if (!ev) return apiErr(404, 'notFound', 'NOT_FOUND');
         if (ev.status === 'cancelled') return apiErr(410, 'deleted', 'GONE');
         ev.status = 'cancelled';
-        if (u.searchParams.get('sendUpdates') === 'all') invitations.push({ id, kind: 'cancel', from: t.email, to: (ev.attendees ?? []).map((a) => a.email) });
+        changes.push({ id, kind: 'cancel', from: t.email, to: (ev.attendees ?? []).map((a) => a.email) });
         return reply(204);
       }
     }
@@ -244,12 +242,12 @@ export function createFakeGoogle({ clientId = FAKE_CLIENT_ID, clientSecret = FAK
   }
 
   return {
-    fetchImpl, calls, events, spaces, invitations, mails, failNext, opts, refresh, access,
-    /** Хүн календариас гараар устгасныг дуурайна (зочдод Google өөрөө мэдэгдэнэ) */
+    fetchImpl, calls, events, spaces, changes, mails, failNext, opts, refresh, access,
+    /** Хүн календариас гараар устгасныг дуурайна */
     dropByHand(id) {
       const ev = events.get(id);
       ev.status = 'cancelled';
-      invitations.push({ id, kind: 'cancel', from: ev.organizer.email, to: ev.attendees.map((a) => a.email) });
+      changes.push({ id, kind: 'cancel', from: ev.organizer.email, to: ev.attendees.map((a) => a.email) });
     },
     /** Зөвшөөрлийн дэлгэц дээр «Зөвшөөрөх» дарсныг дуурайна → буцах хаягт ирэх `code` */
     issueCode({ email, verified = true, scopes = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.send'], refresh: r, idToken, aud, refreshExpiresIn } = {}) {

@@ -1,14 +1,21 @@
 /**
- * «Онлайн үзлэг» — Google Calendar-ийн урилга (илгээх хаягийн ҮНДСЭН календарьт; өөр календарь бол «хэнээс» өөрчлөгдөнө).
+ * «Онлайн үзлэг» — Google Calendar-ийн тэмдэглэл, илгээх хаягийн ҮНДСЭН календарьт: Meet өрөө ба түүнд орох хүмүүсийн жагсаалт.
  *
- * `events.insert` (conferenceDataVersion=1 → Google Meet холбоосыг Google өөрөө үүсгэнэ; sendUpdates=all → зочин бүрт
- * урилгын захидлыг Google өөрөө илгээнэ). Тэмдэглэлийн `id`-г БИД өгнө: ижил id-аар дахин илгээхэд Google 409 буцаана →
- * байгаа тэмдэглэлийг уншиж буцаана. АНХААР: Google id-ийн давхцлыг ЗААВАЛ илрүүлнэ гэж баталдаггүй (тархсан систем) — 409 бол
- * нэмэлт хамгаалалт л. Үр дүн нь тодорхойгүй илгээлтийг дахин оролдохын ӨМНӨ read()-ээр шалгана (admin-api.js → test-check,
- * runner.js).
+ * Google ХЭНД Ч ЗАХИДАЛ ИЛГЭЭХГҮЙ (`QUIET`). Эзэмшигчийн шийдвэр (2026-12-29): хүнд зөвхөн манай загвартай захидал очно — урилга
+ * (invite-mail.js), цуцлагдсан, өөр эмчид шилжсэн мэдэгдэл (notice-mail.js). Тэмдэглэл өөрөө гурван зүйлд хэрэгтэй:
+ *   · Google Meet холбоосыг Google үүсгэнэ (conferenceDataVersion=1);
+ *   · жагсаалтад байгаа Google хаяг зөвшөөрөл хүлээлгүй орно. Амьд туршилт (2026-12-29): захидалгүй нэмсэн зочин шууд орсон, жагсаалтаас
+ *     хасмагц «Ask to join» болсон;
+ *   · бүх үзлэг илгээх хаягийн календарьт нэг дор харагдана.
+ * Зочны ӨӨРИЙНХ нь календарьт харагдах эсэхэд найдахгүй: тэр хүний тохиргооноос хамаарна, `none` үед зарим хүнд огт харагдахгүй байж болохыг
+ * Google өөрөө анхааруулдаг.
+ *
+ * Тэмдэглэлийн `id`-г БИД өгнө: ижил id-аар дахин үүсгэхэд Google 409 буцаана → байгаа тэмдэглэлийг уншиж буцаана. АНХААР: Google
+ * id-ийн давхцлыг ЗААВАЛ илрүүлнэ гэж баталдаггүй (тархсан систем) — 409 бол нэмэлт хамгаалалт л. Үр дүн нь тодорхойгүй хүсэлтийг
+ * дахин оролдохын ӨМНӨ read()-ээр шалгана (admin-api.js → test-check, runner.js).
  *
  * Гарын үсэг (`sig`): тэмдэглэл ямар БАРИМТААР (цаг, эмч, зочид) үүссэнийг тэмдэглэлийн өөрийнх нь далд талбарт (зөвхөн энэ апп
- * уншина) үлдээнэ. Үр дүн нь тодорхойгүй болсон илгээлтийг дараа уншихад «хүссэнээр болсон уу» гэдгийг үүгээр мэднэ.
+ * уншина) үлдээнэ. Үр дүн нь тодорхойгүй болсон хүсэлтийг дараа уншихад «хүссэнээр болсон уу» гэдгийг үүгээр мэднэ.
  *
  * Зочид бие биеийнхээ хаягийг харахгүй, өөр хүн урьж, тэмдэглэлийг өөрчилж чадахгүй. Тайлбарт өвчний мэдээлэл орохгүй
  * (texts.js). Token-ийг дуудагч (google-oauth.js getAccessToken) өгнө; энд юу ч логлохгүй, юу ч хадгалахгүй.
@@ -17,6 +24,8 @@ import { bearerJson, GoogleError, googleFetch, withToken } from './google-http.j
 import { CONSULT_TZ } from './texts.js';
 
 export const CALENDAR_EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+/** Үүсгэх, өөрчлөх, цуцлах хүсэлт БҮРД: Google зочдод захидал илгээхгүй (өгөхгүй бол өөрийнхөөрөө илгээж болно) */
+const QUIET = 'sendUpdates=none';
 /** Google-ийн шаардлага: base32hex (a–v, 0–9), 5–1024 тэмдэгт. Бид 5–64-т барина */
 export const EVENT_ID = /^[a-v0-9]{5,64}$/;
 /** Мөр биш утгыг (undefined → «undefined» гэх мэт) regex өөрөө мөр болгож тааруулчихдаг тул төрлийг эхэлж шалгана */
@@ -28,10 +37,10 @@ export const MEET_POLL_MS = 1000;
  * insert(): эхэлснээс (дуудагч `startedAt`-аар хүсэлтийнхээ эхлэлийг өгвөл тэрнээс) хойш энэ хугацаа өнгөрвөл Meet холбоосыг
  * хүлээж дахин УНШИХГҮЙ — «pending» гэж буцааж, дуудагч дараа read()-ээр уншина. Зорилго: функцийн 30 секундэд ИХЭВЧЛЭН багтах.
  * Бүрэн баталгаа биш (token авах, үүсгэх хүсэлт тус бүр 12 с хүртэл хүлээж болно): багтаагүй бол функц тасарч, дуудагчийн
- * урьдчилж бүртгэсэн мөр «илгээсэн эсэх тодорхойгүй» хэвээр үлдэнэ — аюулгүй тал.
+ * урьдчилж бүртгэсэн мөр «үүссэн эсэх тодорхойгүй» хэвээр үлдэнэ — аюулгүй тал.
  */
 export const INSERT_BUDGET_MS = 15_000;
-/** Meet холбоосыг дахин унших НЭГ хүсэлтийн хугацаа (үндсэн хүсэлтийнхээс богино: урилга аль хэдийн явсан) */
+/** Meet холбоосыг дахин унших НЭГ хүсэлтийн хугацаа (үндсэн хүсэлтийнхээс богино: тэмдэглэл аль хэдийн үүссэн) */
 export const MEET_POLL_TIMEOUT_MS = 4_000;
 const MEET_LINK = /^https:\/\/meet\.google\.com\/[a-z0-9-]{6,40}$/;
 
@@ -77,7 +86,7 @@ export function buildConsultEvent(v) {
 /**
  * Байгаа тэмдэглэлийг өөрчлөх бие (цаг шилжсэн, эмч / хаяг солигдсон). Meet холбоос ХЭВЭЭР үлдэнэ (conferenceData өгөхгүй).
  * Google зочдын жагсаалтыг БҮТНЭЭР нь сольдог тул одоогийнхоос нь: хэвээр үлдэх зочин = байгаа бичлэгээрээ («ирнэ» гэсэн хариу нь
- * алга болохгүй), хасагдсан зочинд Google цуцалсан мэдэгдэл, шинэ зочинд урилга илгээнэ.
+ * алга болохгүй). Хасагдсан хүн уулзалтад зөвшөөрөлгүй орж чадахаа болино.
  * @param {{ title: string, description: string, startMs: number, endMs: number, guests: string[], sig: string }} v
  * @param {object[]} attendees тэмдэглэл дэх одоогийн зочид (read() → attendees)
  */
@@ -135,7 +144,7 @@ export function createCalendar(deps) {
     get,
 
     /**
-     * Тэмдэглэлийн одоогийн байдал (Meet холбоос хожуу үүссэн эсэх, өмнөх илгээлт биелсэн эсэх). Байхгүй (404) бол `found: false`.
+     * Тэмдэглэлийн одоогийн байдал (Meet холбоос хожуу үүссэн эсэх, өмнөх хүсэлт биелсэн эсэх). Байхгүй (404) бол `found: false`.
      * @returns {Promise<{ found: boolean, cancelled: boolean, meet: { link: string, state: string }, sig: string, attendees: object[] }>}
      */
     async read(id) {
@@ -152,36 +161,36 @@ export function createCalendar(deps) {
     },
 
     /**
-     * Байгаа тэмдэглэлийг өөрчилнө (buildConsultChange) — Google зочдод өөрчлөлтийн захидал илгээнэ, Meet холбоос хэвээр.
+     * Байгаа тэмдэглэлийг өөрчилнө (buildConsultChange) — Meet холбоос хэвээр.
      * Алдааны утга insert()-тэй ижил: 4xx = өөрчлөгдөөгүй нь тодорхой, бусад = тодорхойгүй (дуудагч read()-ээр шалгана).
      * @returns {Promise<{ meet: { link: string, state: string } }>}
      */
     async patch(id, change) {
-      const saved = (await call(`${one(id)}?sendUpdates=all`, 'PATCH', change)).json;
+      const saved = (await call(`${one(id)}?${QUIET}`, 'PATCH', change)).json;
       if (!saved || typeof saved !== 'object' || saved.id !== id || saved.status === 'cancelled') throw new GoogleError('bad_response');
       return { meet: meetOf(saved) };
     },
 
     /**
-     * Meet холбоосгүй үлдсэн тэмдэглэлд холбоосыг Google-ээс ДАХИН хүснэ (зочдод шинэчилсэн урилга очно). `requestId` нь өмнөхөөс өөр байх
-     * ёстой: ижил дугаартай хүсэлтийг Google үл тооно.
+     * Meet холбоосгүй үлдсэн тэмдэглэлд холбоосыг Google-ээс ДАХИН хүснэ. `requestId` нь өмнөхөөс өөр байх ёстой: ижил дугаартай
+     * хүсэлтийг Google үл тооно.
      * @returns {Promise<{ meet: { link: string, state: string } }>}
      */
     async askMeet(id, requestId) {
       if (!isEventId(requestId)) throw new TypeError('consult: буруу хүсэлтийн дугаар');
       const change = { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } };
-      const saved = (await call(`${one(id)}?conferenceDataVersion=1&sendUpdates=all`, 'PATCH', change)).json;
+      const saved = (await call(`${one(id)}?conferenceDataVersion=1&${QUIET}`, 'PATCH', change)).json;
       if (!saved || typeof saved !== 'object' || saved.id !== id || saved.status === 'cancelled') throw new GoogleError('bad_response');
       return { meet: meetOf(saved) };
     },
 
     /**
-     * Тэмдэглэл үүсгэж, зочдод урилга илгээнэ. Ижил id байвал (409) байгааг нь буцаана — `created: false`.
+     * Тэмдэглэл үүсгэнэ. Ижил id байвал (409) байгааг нь буцаана — `created: false`.
      * Meet холбоос «pending» бол хэдэн удаа дахин уншина (уншилт бүтэлгүйтвэл «pending» хэвээр буцна — алдаа шидэхгүй;
      * эхэлснээс INSERT_BUDGET_MS өнгөрсөн бол уншихгүй).
-     * Алдаа шидсэн бол: GoogleError http 4xx, not_configured / not_connected / reconnect = юу ч ИЛГЭЭГДЭЭГҮЙ нь тодорхой (Google
-     * татгалзсан эсвэл хүсэлт гараагүй); бусад (timeout, network, 5xx, bad_response) = илгээгдсэн эсэх ТОДОРХОЙГҮЙ — дуудагч
-     * ЭХЛЭЭД read()-ээр шалгана (шууд дахин илгээхгүй: 409 баталгаа биш). 409-ийн дараах уншилтын алдаа ҮРГЭЛЖ «тодорхойгүй».
+     * Алдаа шидсэн бол: GoogleError http 4xx, not_configured / not_connected / reconnect = юу ч ҮҮСЭЭГҮЙ нь тодорхой (Google
+     * татгалзсан эсвэл хүсэлт гараагүй); бусад (timeout, network, 5xx, bad_response) = үүссэн эсэх ТОДОРХОЙГҮЙ — дуудагч
+     * ЭХЛЭЭД read()-ээр шалгана (шууд дахин үүсгэхгүй: 409 баталгаа биш). 409-ийн дараах уншилтын алдаа ҮРГЭЛЖ «тодорхойгүй».
      * @param {ReturnType<typeof buildConsultEvent>} event
      * @param {{ startedAt?: number }} [opts] startedAt = дуудагчийн хүсэлт эхэлсэн цаг (мс) — хугацааны төсвийг тэрнээс тоолно
      * @returns {Promise<{ created: boolean, cancelled: boolean, id: string, meet: { link: string, state: string }, htmlLink: string, sig: string }>}
@@ -193,14 +202,14 @@ export function createCalendar(deps) {
       let created = true;
       let saved;
       try {
-        saved = (await call(`${CALENDAR_EVENTS_URL}?conferenceDataVersion=1&sendUpdates=all`, 'POST', event)).json;
+        saved = (await call(`${CALENDAR_EVENTS_URL}?conferenceDataVersion=1&${QUIET}`, 'POST', event)).json;
       } catch (e) {
         if (!(e instanceof GoogleError && e.kind === 'http' && e.status === 409)) throw e;
         created = false;
         try {
           saved = await get(event.id);
         } catch (e2) {
-          // 409 = тэмдэглэл БИЙ (урилга өмнөх оролдлогоор явсан байж болно). Түүнийг уншиж чадаагүйг «юу ч илгээгдээгүй» гэж
+          // 409 = тэмдэглэл БИЙ (өмнөх оролдлогоор үүссэн байж болно). Түүнийг уншиж чадаагүйг «юу ч үүсээгүй» гэж
           // ойлгогдох алдаагаар (4xx, холболт тасарсан / холбогдоогүй, өөр төрлийн алдаа) мэдээлж болохгүй → «тодорхойгүй»
           const unsure = e2 instanceof GoogleError
             && (e2.kind === 'timeout' || e2.kind === 'network' || e2.kind === 'bad_response' || (e2.kind === 'http' && e2.status >= 500));
@@ -216,7 +225,7 @@ export function createCalendar(deps) {
         try {
           again = await get(event.id, pollTimeoutMs);
         } catch {
-          // Тэмдэглэл аль хэдийн үүсэж, урилга явсан — дахин уншиж чадаагүйг «илгээгдээгүй» гэж ХЭЗЭЭ Ч мэдээлэхгүй.
+          // Тэмдэглэл аль хэдийн үүссэн — дахин уншиж чадаагүйг «үүсээгүй» гэж ХЭЗЭЭ Ч мэдээлэхгүй.
           // Meet холбоос «pending» хэвээр буцна; дуудагч дараа read()-ээр дахин уншина.
           break;
         }
@@ -228,16 +237,16 @@ export function createCalendar(deps) {
     },
 
     /**
-     * Тэмдэглэлийг цуцална (зочдод цуцалсан мэдэгдэл очно; `silent` = мэдэгдэлгүй — хадгалах хугацаа дууссан хуучин тэмдэглэлд).
+     * Тэмдэглэлийг устгана: зочдын календариас ч алга болно (хүнд хэлэх нь манай захидлын үүрэг).
      *   · `gone` (410) = аль хэдийн устсан — цуцлагдсан гэж үзнэ.
      *   · `missing` (404) = Google-д ийм тэмдэглэл АЛГА: хэзээ ч үүсээгүй ЭСВЭЛ хараахан харагдаагүй (хугацаа нь хэтэрсэн
-     *     илгээлт Google талд хожуу биелж болно). Дуудагч «цуцалсан» гэж БҮҮ тэмдэглэ — хожуу үүссэн урилгыг цуцлах зам хаагдана.
-     * @param {string} id @param {{ silent?: boolean }} [opts]
+     *     хүсэлт Google талд хожуу биелж болно). Дуудагч «цуцалсан» гэж БҮҮ тэмдэглэ — хожуу үүссэн тэмдэглэлийг цуцлах зам хаагдана.
+     * @param {string} id
      * @returns {Promise<{ gone: boolean, missing: boolean }>}
      */
-    async cancel(id, opts = {}) {
+    async cancel(id) {
       try {
-        await call(`${one(id)}?sendUpdates=${opts.silent === true ? 'none' : 'all'}`, 'DELETE');
+        await call(`${one(id)}?${QUIET}`, 'DELETE');
         return { gone: false, missing: false };
       } catch (e) {
         if (e instanceof GoogleError && e.kind === 'http' && e.status === 410) return { gone: true, missing: false };
