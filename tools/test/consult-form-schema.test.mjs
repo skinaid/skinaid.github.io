@@ -9,12 +9,12 @@ import {
 
 /** Бүрэн зөв бөглөсөн, тууралттай эрэгтэй */
 const MAN = {
-  terms: true, consent: true, who: 'self', age: '34', sex: 'male', signs: ['none'], complaint: 'rash', story: 'Гарт улаан тууралт гарсан.', where: ['arm'],
+  terms: true, consent: true, who: 'self', age: '34', sex: 'male', signs: ['none'], complaint: ['rash'], story: 'Гарт улаан тууралт гарсан.', where: ['arm'],
   since: 'week', symptoms: ['itch'], treated: 'no', meds: 'no', allergy: 'no', illness: 'no',
 };
 /** Батгатай эмэгтэй */
 const WOMAN = {
-  ...MAN, age: 24, sex: 'female', pregnant: 'no', nursing: 'no', complaint: 'acne', where: ['face'], acneSevere: 'no', acneMarks: ['spot'],
+  ...MAN, age: 24, sex: 'female', pregnant: 'no', nursing: 'no', complaint: ['acne'], where: ['face'], acneSevere: 'no', acneMarks: ['spot'],
   careMorning: 'Угаалгын хөөс, нарны тос', careEvening: 'үгүй',
 };
 const ids = (r) => r.errors.map((e) => e.id);
@@ -28,13 +28,15 @@ test('бүтэц: асуултын код давтагдахгүй, сонгол
   for (const q of QUESTIONS) {
     assert.ok(['check', 'one', 'many', 'text', 'name', 'age'].includes(q.type), q.id);
     assert.ok(q.label.length > 2 && q.label === q.label.trim(), q.id);
+    // Дээд тоо: зөвхөн хэд хэдийг сонгодог асуултад, хүрэхэд нь хэлэх үгтэй
+    if (q.most !== undefined) assert.ok(q.type === 'many' && Number.isInteger(q.most) && q.most >= 2 && q.most < q.opts.length && q.full.length > 10, q.id);
     if (q.type !== 'one' && q.type !== 'many') { assert.equal(q.opts, undefined, q.id); continue; }
     assert.equal(new Set(q.opts.map((o) => o[0])).size, q.opts.length, q.id);
     for (const opt of q.opts) {
       const [id, text, more] = opt;
       assert.match(id, /^[a-z][A-Za-z]*$/, q.id);
       assert.ok(text.length > 1, `${q.id}.${id}`);
-      const keys = ['acne', 'mole', 'rash'].map((complaint) => alertOf(opt, { complaint })).filter(Boolean);
+      const keys = ['acne', 'mole', 'rash'].map((complaint) => alertOf(opt, { complaint: [complaint] })).filter(Boolean);
       if (more && more.alert) assert.ok(keys.length && keys.every((k) => ALERTS[k]), `${q.id}.${id}`); else assert.deepEqual(keys, []);
       if (more && more.alone) assert.equal(q.type, 'many', `${q.id}.${id}`);
     }
@@ -66,17 +68,18 @@ test('хоосон, буруу хэлбэрийн өгөгдөл: шидэхгү
 test('«Юу зовоож байна вэ?»: арьсны энгийн асуултаар эхэлж, яаралтай шинжийн шалгалт алхмын төгсгөлд; мөр нь нэмэгдээгүй', () => {
   const skin = STEPS.find((s) => s.id === 'skin');
   const order = skin.ask.map((q) => q.id);
-  assert.deepEqual(order, ['complaint', 'symptoms', 'where', 'since', 'story', 'trigger', 'trend', 'impact', 'question', 'signs']);
+  assert.deepEqual(order, ['complaint', 'complaintOther', 'symptoms', 'where', 'since', 'story', 'trigger', 'trend', 'impact', 'question', 'signs']);
   // `alert` функц зөвхөн ӨМНӨХ хариултад тулгуурлана: мэнгэний анхааруулга зовиураас хамаардаг
   assert.ok(order.indexOf('complaint') < order.indexOf('symptoms') && order.indexOf('complaint') < order.indexOf('trend'));
   const signs = skin.ask.at(-1);
   assert.deepEqual(signs.opts.map((o) => o[0]), ['swelling', 'peeling', 'fever', 'mole', 'none']);
   assert.ok(signs.req && signs.hint.includes('«Аль нь ч үгүй»'));
   // Хөнгөн шинжээс нь эхэлнэ; шинэ хоёр сонголт хүчинтэй хариулт, анхааруулга төрүүлэхгүй
-  assert.deepEqual(skin.ask[1].opts.map((o) => o[0]), ['itch', 'red', 'flake', 'burn', 'pain', 'swell', 'blister', 'ooze', 'bleed', 'none']);
+  const symptoms = skin.ask.find((q) => q.id === 'symptoms');
+  assert.deepEqual(symptoms.opts.map((o) => o[0]), ['itch', 'red', 'flake', 'burn', 'pain', 'swell', 'blister', 'ooze', 'bleed', 'none']);
   const r = readAnswers({ ...MAN, symptoms: ['red', 'swell'] });
   assert.deepEqual([r.errors, r.answers.symptoms, isUrgent(r.answers)], [[], ['red', 'swell'], false]);
-  assert.deepEqual(rowsOf(r.answers).find((s) => s.title === skin.title).rows.find((x) => x.q === skin.ask[1].label).a, ['Улайна', 'Хавдана']);
+  assert.deepEqual(rowsOf(r.answers).find((s) => s.title === skin.title).rows.find((x) => x.q === symptoms.label).a, ['Улайна', 'Хавдана']);
 });
 
 test('нас: бүхэл, 0–110', () => {
@@ -110,10 +113,34 @@ test('жирэмслэлтийн асуулт: зөвхөн 12–55 насны �
 
 test('батганы алхам зөвхөн батгатай хүнд; өөрчилбөл хариулт нь хаягдана', () => {
   assert.ok(readAnswers(WOMAN).steps.includes('acne') && !asked(WOMAN).includes('care'));
-  const r = readAnswers({ ...WOMAN, complaint: 'rash' });
+  const r = readAnswers({ ...WOMAN, complaint: ['rash'] });
   assert.ok(!r.steps.includes('acne') && r.answers.acneMarks === undefined && r.answers.careMorning === undefined);
   assert.deepEqual(r.errors, []);
-  assert.ok(asked({ ...WOMAN, complaint: 'rash' }).includes('care'));
+  assert.ok(asked({ ...WOMAN, complaint: ['rash'] }).includes('care'));
+});
+
+test('гол зовиур: хоёр хүртэл; аль нэг нь батга бол батганы алхам, аль нэг нь мэнгэ бол анхааруулга; «Бусад» гэвэл юу болохыг бичнэ', () => {
+  const q = QUESTIONS.find((x) => x.id === 'complaint');
+  assert.deepEqual([q.type, q.most, q.req, q.opts.length, q.hint], ['many', 2, true, 9, 'Хоёр хүртэлийг сонгож болно.']);
+  // Хоёр зовиур: жагсаалтын дарааллаар, давхардал, үл мэдэгдэх код хаягдана; батганы алхам гарна
+  const two = readAnswers({ ...WOMAN, complaint: ['scar', 'acne', 'acne', 'zzz'] });
+  assert.deepEqual([two.errors, two.answers.complaint, two.steps.includes('acne'), asked({ ...WOMAN, complaint: ['scar', 'acne'] }).includes('care')], [[], ['acne', 'scar'], true, false]);
+  assert.deepEqual(rowsOf(two.answers).flatMap((s) => s.rows).find((r) => r.q === q.label).a, ['Батга', 'Сорви']);
+  // Гурав: аль хоёрыг нь гэдгийг таахгүй, асууна. Өмнөх хувилбарын хэлбэр (нэг мөр) хүчингүй
+  const three = readAnswers({ ...WOMAN, complaint: ['acne', 'scar', 'mole'] });
+  assert.deepEqual([ids(three), three.answers.complaint, three.steps.includes('acne')], [['complaint'], undefined, false]);
+  assert.match(three.errors[0].text, /хамгийн ихдээ 2/);
+  assert.deepEqual(ids(readAnswers({ ...MAN, complaint: 'rash' })), ['complaint']);
+  // Хоёрын нэг нь мэнгэ: цус гарахад анхааруулна
+  assert.deepEqual(urgentAlerts(readAnswers({ ...WOMAN, complaint: ['acne', 'mole'], symptoms: ['bleed'] }).answers), ['mole']);
+  // «Бусад»: юу болохыг заавал бичнэ; «Бусад» биш бол бичсэн нь хаягдана
+  assert.deepEqual(ids(readAnswers({ ...MAN, complaint: ['other'] })), ['complaintOther']);
+  const other = readAnswers({ ...MAN, complaint: ['rash', 'other'], complaintOther: '  Үү  ' });
+  assert.deepEqual([other.errors, other.answers.complaintOther], [[], 'Үү']);
+  const rows = rowsOf(other.answers).find((s) => s.title === 'Юу зовоож байна вэ?').rows.slice(0, 2);
+  assert.deepEqual(rows.map((r) => [r.q, r.a]), [[q.label, ['Тууралт, харшил', 'Бусад']], ['Бусад зовиураа бичнэ үү', ['Үү']]]);
+  assert.equal(readAnswers({ ...MAN, complaintOther: 'Үү' }).answers.complaintOther, undefined);
+  assert.ok(!asked(MAN).includes('complaintOther') && asked({ ...MAN, complaint: ['other'] }).includes('complaintOther'));
 });
 
 test('үргэлжлэл асуулт: «Тийм» гэвэл заавал, «Үгүй» болговол хаягдана', () => {
@@ -144,16 +171,16 @@ test('мэнгээр хандсан хүний цус гарах, тархах �
   const bleed = { signs: ['none'], symptoms: ['itch', 'bleed'] };
   const worse = { signs: ['none'], symptoms: ['none'], trend: 'worse' };
   for (const more of [bleed, worse]) {
-    const { answers } = readAnswers({ ...MAN, complaint: 'mole', ...more });
+    const { answers } = readAnswers({ ...MAN, complaint: ['mole'], ...more });
     assert.deepEqual(urgentAlerts(answers), ['mole'], JSON.stringify(more));
     const mark = rowsOf(answers).flatMap((s) => s.rows).filter((r) => r.mark).map((r) => r.q);
     assert.ok(mark.includes(q(more.trend ? 'trend' : 'symptoms').label), JSON.stringify(mark));
-    const other = readAnswers({ ...MAN, complaint: 'rash', ...more }).answers;
+    const other = readAnswers({ ...MAN, complaint: ['rash'], ...more }).answers;
     assert.ok(!isUrgent(other) && !rowsOf(other).flatMap((s) => s.rows).some((r) => r.mark && r.q === q('symptoms').label));
   }
-  const same = readAnswers({ ...MAN, complaint: 'mole', signs: ['none'], symptoms: ['none'], trend: 'same' }).answers;
+  const same = readAnswers({ ...MAN, complaint: ['mole'], signs: ['none'], symptoms: ['none'], trend: 'same' }).answers;
   assert.ok(!isUrgent(same));
-  assert.deepEqual(urgentAlerts(readAnswers({ ...MAN, complaint: 'mole', signs: ['mole'], symptoms: ['bleed'], trend: 'worse' }).answers), ['mole'], 'нэг л удаа');
+  assert.deepEqual(urgentAlerts(readAnswers({ ...MAN, complaint: ['mole'], signs: ['mole'], symptoms: ['bleed'], trend: 'worse' }).answers), ['mole'], 'нэг л удаа');
 });
 
 test('бичвэр: зай, мөр, үл харагдах тэмдэгт цэвэрлэгдэнэ; хэт урт бол алдаа (таслахгүй)', () => {

@@ -40,7 +40,7 @@ export const DOC2_MAIL = 'emch.hoyor@example.org';
 export const GUEST = { lastName: 'Бат', firstName: 'Болд', email: 'bold@example.com', phone: '99112233' };
 /** Асуумжийн бүрэн зөв хариулт: тууралттай эрэгтэй, яаралтай шинжгүй */
 export const ANSWERS = {
-  terms: true, consent: true, who: 'self', age: '34', sex: 'male', signs: ['none'], complaint: 'rash', story: 'Гарт улаан тууралт гарсан.', where: ['arm'],
+  terms: true, consent: true, who: 'self', age: '34', sex: 'male', signs: ['none'], complaint: ['rash'], story: 'Гарт улаан тууралт гарсан.', where: ['arm'],
   since: 'week', symptoms: ['itch'], treated: 'no', meds: 'no', allergy: 'no', illness: 'no',
 };
 export const SENDER = CONSULT_SENDER_EMAIL;

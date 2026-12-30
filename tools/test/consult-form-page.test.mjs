@@ -35,8 +35,9 @@ async function booked(o = {}, booking = {}, id = ID) {
 
 /**
  * Хуудсыг нээнэ. `e` = серверийн орчин (_consult-env.mjs).
- * @param {{ hash?: string, tab?: object, disk?: object, noStorage?: string[], prepare?: Function, wait?: number, seen?: (w: any) => void }} [o]
- *   tab, disk = өмнөх хуудаснаас үлдсэн sessionStorage, localStorage; noStorage = хөтөч эдгээрт хадгалахыг хориглосон; wait = богино хүлээлтийн мс
+ * @param {{ hash?: string, tab?: object, disk?: object, noStorage?: string[], prepare?: Function, wait?: number, seen?: (w: any) => void, code?: string }} [o]
+ *   tab, disk = өмнөх хуудаснаас үлдсэн sessionStorage, localStorage; noStorage = хөтөч эдгээрт хадгалахыг хориглосон; wait = богино хүлээлтийн мс;
+ *   code = хуудасны өөр (өмнөх хувилбарын) код
  */
 async function page(t, e, o = {}) {
   const dom = new JSDOM(HTML, { url: `https://www.skinaid.mn/online-uzleg/asuumj${o.hash ?? `#${ID}.${e.link(ID)}`}`, runScripts: 'outside-only', pretendToBeVisual: true });
@@ -99,7 +100,7 @@ async function page(t, e, o = {}) {
   /** Хуудсаа дахин ачаалах: түлхүүр хаягийн мөрөнд байхгүй, энэ табын санах ойд бий */
   p.again = (more = {}) => page(t, e, { hash: '', ...p.kept(), ...more });
   o.seen?.(w);
-  w.eval(CODE);
+  w.eval(o.code ?? CODE);
   await p.until(() => p.$('h1'), 'эхний дэлгэц');
   return p;
 }
@@ -543,8 +544,91 @@ test('мэнгээр хандсан хүн «Цус гарна», «Тархаж
   assert.deepEqual(boxes(), [['trend', 'worse', 'mole']]);
   p.tick('trend', 'same');
   assert.deepEqual(boxes(), [['signs', 'mole', 'mole']]);
-  p.tick('signs', 'none'); p.tick('complaint', 'pigment');
+  p.tick('signs', 'none');
   assert.deepEqual(boxes(), []);
+  // Хоёр зовиурын нэг нь мэнгэ байхад ч анхааруулна; мэнгийг болиулмагц арилна
+  p.tick('trend', 'worse'); p.tick('complaint', 'pigment');
+  assert.deepEqual(boxes(), [['trend', 'worse', 'mole']]);
+  p.tick('complaint', 'mole');
+  assert.deepEqual(boxes(), []);
+});
+
+test('гол зовиур: хоёр хүртэл сонгоно, хоёр болмогц үлдсэн нь идэвхгүй болж яаж солихыг хэлнэ; «Бусад» гэвэл бичих талбар гарч, эмчид хоёулаа очно', async (t) => {
+  const e = await booked();
+  const p = await page(t, e);
+  p.tick('terms'); p.tick('consent'); p.next();
+  await p.h1('Үзлэгт орох хүн');
+  p.tick('who', 'self'); p.write('age', '30'); p.tick('sex', 'male'); p.next();
+  await p.h1('Юу зовоож байна вэ?');
+  const all = () => p.$$('[data-q=complaint] input');
+  const picked = () => all().filter((x) => x.checked).map((x) => x.value);
+  const off = () => all().filter((x) => x.disabled).map((x) => x.value);
+  const note = () => p.text('[data-q=complaint] .full');
+  assert.deepEqual([all().map((x) => x.type).join(' '), p.text('[data-q=complaint] .hint')], [Array(9).fill('checkbox').join(' '), 'Хоёр хүртэлийг сонгож болно.']);
+  p.scrolled = null;
+  p.tick('complaint', 'acne');
+  assert.deepEqual([p.text('.count'), off(), note(), p.scrolled], ['3 / 6', [], '', null]);
+  p.tick('complaint', 'scar');
+  assert.deepEqual([off(), p.$$('[data-q=complaint] .opt.is-off').length, note(), p.$('[data-q=complaint] .full').getAttribute('role')],
+    [['pigment', 'rash', 'itch', 'mole', 'hair', 'nail', 'other'], 7, 'Хоёрыг сонголоо. Солих бол сонгосныхоо нэгийг дахин дарж арилгана.', 'status']);
+  assert.equal(p.scrolled, p.$('[data-q=complaint] .full'), 'шинээр гарсан мөр дэлгэцээс гадуур үлдэхгүй');
+  // Гурав дахь нь дарагдахгүй (идэвхгүйг тойрсон ч), өмнөх хоёр нь хэвээр
+  p.tick('complaint', 'pigment');
+  assert.deepEqual(picked(), ['acne', 'scar']);
+  all()[1].disabled = false; p.tick('complaint', 'pigment');
+  assert.deepEqual([picked(), off().length], [['acne', 'scar'], 7]);
+  // Нэгийг нь болиулмагц бусад нь дахин сонгогдоно; батга биш болсон тул батганы алхам хасагдана
+  p.tick('complaint', 'acne');
+  assert.deepEqual([picked(), off(), p.$$('[data-q=complaint] .opt.is-off').length, note(), p.text('.count')], [['scar'], [], 0, '', '3 / 5']);
+  // «Бусад»: бичих талбар зовиурын яг доор гарч, заавал; болиулбал алга болно
+  assert.equal(p.$('[data-q=complaintOther]'), null);
+  p.scrolled = null;
+  p.tick('complaint', 'other');
+  assert.deepEqual([p.$('[data-q=complaint]').nextElementSibling.dataset.q, p.text('[data-q=complaintOther] .q__label'), p.$('#q-complaintOther').tagName],
+    ['complaintOther', 'Бусад зовиураа бичнэ үү', 'TEXTAREA']);
+  assert.deepEqual([p.scrolled, p.d.activeElement.id], [p.$('[data-q=complaintOther]'), ''], 'шинээр гарсан талбар дэлгэцэнд орно; гар (keyboard) өөрөө нээгдэхгүй');
+  p.scrolled = null;
+  p.tick('complaint', 'other');
+  assert.deepEqual([p.$('[data-q=complaintOther]'), p.scrolled], [null, null], 'арилахад хуудас хөдлөхгүй');
+  p.tick('complaint', 'other');
+  p.write('story', 'Хөлийн уланд хатуурсан зүйл гарсан.'); p.tick('where', 'leg'); p.tick('since', 'month'); p.tick('symptoms', 'pain'); p.tick('signs', 'none'); p.next();
+  assert.deepEqual([p.text('h1'), p.$$('.q--bad').map((x) => x.dataset.q), p.d.activeElement.id], ['Юу зовоож байна вэ?', ['complaintOther'], 'q-complaintOther']);
+  p.write('complaintOther', ' Үү '); p.next();
+  await p.h1('Эмчилгээ, эм, харшил');
+  // Буцаж ирэхэд: сонгосон хоёр, идэвхгүй долоо, бичсэн нь хэвээр
+  p.$('.back').click();
+  await p.h1('Юу зовоож байна вэ?');
+  assert.deepEqual([picked(), off().length, note().length > 0, p.$('#q-complaintOther').value], [['scar', 'other'], 7, true, ' Үү ']);
+  p.next();
+  await p.h1('Эмчилгээ, эм, харшил');
+  for (const q of ['treated', 'meds', 'allergy', 'illness']) p.tick(q, 'no');
+  p.next();
+  await p.h1('Зураг');
+  p.pick(['a.jpg', 'bb.jpg']); await p.in(2); p.next();
+  await p.h1(SENT);
+  const { answers, rows } = e.formDoc(ID);
+  assert.deepEqual([answers.complaint, answers.complaintOther], [['scar', 'other'], 'Үү']);
+  assert.deepEqual(rows.find((s) => s.title === 'Юу зовоож байна вэ?').rows.slice(0, 2).map((r) => [r.q, r.a]),
+    [['Гол зовиур аль нь вэ?', ['Сорви', 'Бусад']], ['Бусад зовиураа бичнэ үү', ['Үү']]]);
+});
+
+test('өмнөх хувилбарт нэгийг сонгосон гол зовиур ноорогт үлдсэн бол шинэ хуудсанд сонгогдсон хэвээр нээгдэнэ', async (t) => {
+  // Өмнөх хувилбарын хуудас: гол зовиурт нэгийг л сонгодог, хариулт нь нэг мөр
+  const OLD = CODE.replace("id: 'complaint', type: 'many', most: 2,", "id: 'complaint', type: 'one',");
+  assert.notEqual(OLD, CODE);
+  const p = await page(t, await booked(), { code: OLD });
+  p.tick('terms'); p.tick('consent'); p.next();
+  await p.h1('Үзлэгт орох хүн');
+  p.tick('who', 'self'); p.write('age', '30'); p.tick('sex', 'male'); p.next();
+  await p.h1('Юу зовоож байна вэ?');
+  assert.equal(p.$('[data-q=complaint] input[value=acne]').type, 'radio');
+  p.tick('complaint', 'acne');
+  let q = null;
+  await p.until(async () => { q = await p.again(); return q.text('h1') === 'Юу зовоож байна вэ?' && q.$('[data-q=complaint] input[value=acne]').checked; }, 'ноорогийн зовиур шинэ хуудсанд сонгогдсон');
+  const box = q.$('[data-q=complaint] input[value=acne]');
+  assert.deepEqual([box.type, q.$$('[data-q=complaint] input:checked').length, q.text('.count')], ['checkbox', 1, '3 / 6'], 'батганы алхам ч хэвээр');
+  q.tick('complaint', 'scar');
+  assert.deepEqual(q.$$('[data-q=complaint] input:checked').map((x) => x.value), ['acne', 'scar']);
 });
 
 test('«Юу зовоож байна вэ?» хуудас арьсны энгийн асуултаар эхэлж, яаралтай шинжийн асуулт тайлбартайгаа төгсгөлд нь байна', async (t) => {
