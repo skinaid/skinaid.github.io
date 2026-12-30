@@ -7,7 +7,7 @@
    Эмнэлгийн агуулга нь ТӨСӨЛ — эмнэлгийн эмч хянаж батална. Тест: tools/test/consult-form-schema.test.mjs
    ========================================================================== */
 
-export const FORM_VERSION = '2026-12-30a';
+export const FORM_VERSION = '2026-12-30b';
 
 /** Зураг: арьсны зураг заавал (min), хэрэглэж буй бүтээгдэхүүний шошго сонголтоор. Хэмжээг хөтөч багасгаж, сервер дахин шалгана */
 export const PHOTO = Object.freeze({
@@ -58,7 +58,7 @@ export const PRIVACY = Object.freeze({
 
 /* ---------- Асуулт ---------- */
 /**
- * type: check (чагт) · one (нэгийг) · many (хэд хэдийг) · text · name · age
+ * type: check (чагт) · one (нэгийг) · many (хэд хэдийг; most = хамгийн ихдээ хэдийг, full = тэр тоонд хүрэхэд хэлэх үг) · text · name · age
  * req  = заавал; when(a) = зөвхөн энэ үед гарна (a = ӨМНӨХ асуултуудын шалгагдсан хариулт); sub = өмнөх асуултынхаа үргэлжлэл
  * opts = [код, бичвэр, { alert, mark, alone }]: mark = эмчид тодруулна (асуултынх = ямар ч хариулт), alone = бусадтай хамт сонгогдохгүй («Үгүй»);
  *   alert = анхааруулгын код, эсвэл өмнөх хариултаас хамаарвал (a) => код | ''
@@ -70,8 +70,10 @@ const UNKNOWN = ['unknown', 'Мэдэхгүй'];
 const fertile = (a) => a.sex === 'female' && a.age >= PREGNANCY_AGE[0] && a.age <= PREGNANCY_AGE[1];
 /** Жирэмсэн гэж хариулсан хүнээс жирэмслэх төлөвлөгөө, сарын тэмдгийг асуухгүй */
 const cycling = (a) => fertile(a) && a.pregnant !== 'yes';
+/** Гол зовиурын (хоёр хүртэл сонгоно) аль нэг нь энэ мөн үү */
+const complains = (a, code) => Array.isArray(a.complaint) && a.complaint.includes(code);
 /** Мэнгэ, ургацгаар хандсан хүний цус гарах, тархах шинж: яаралтай шинжийн асуултад «Аль нь ч үгүй» гэсэн ч анхааруулна */
-const moleSign = (a) => (a.complaint === 'mole' ? 'mole' : '');
+const moleSign = (a) => (complains(a, 'mole') ? 'mole' : '');
 /** Асуудал ЗӨВХӨН нууц эрхтэн орчимд: арьсны зураг огт асуухгүй, өмнө нь оруулсан ч эмчид очихгүй (form-api.js submit) */
 export const privateOnly = (a) => Array.isArray(a.where) && a.where.length > 0 && a.where.every((x) => x === 'private');
 
@@ -105,9 +107,13 @@ export const STEPS = Object.freeze([
     title: 'Юу зовоож байна вэ?',
     ask: [
       {
-        id: 'complaint', type: 'one', req: true, label: 'Гол зовиур аль нь вэ?',
+        // Хоёр хүртэл (эзэмшигч 2026-12-30): хоёр зовиуртай хүн нэгийг нь орхихгүй. Аль нэг нь «Батга» бол батганы алхам гарна, аль нэг нь
+        // «Мэнгэ, ургацаг» бол цус гарах, тархах шинжид анхааруулна. «Бусад» гэвэл юу болохыг нь бичүүлнэ.
+        id: 'complaint', type: 'many', most: 2, req: true, label: 'Гол зовиур аль нь вэ?', hint: 'Хоёр хүртэлийг сонгож болно.',
+        full: 'Хоёрыг сонголоо. Солих бол сонгосныхоо нэгийг дахин дарж арилгана.',
         opts: [['acne', 'Батга'], ['pigment', 'Нөсөө, толбо'], ['rash', 'Тууралт, харшил'], ['itch', 'Загатнаа, хуурайшилт'], ['mole', 'Мэнгэ, ургацаг'], ['hair', 'Үс, хуйх'], ['nail', 'Хумс'], ['scar', 'Сорви'], ['other', 'Бусад']],
       },
+      { id: 'complaintOther', type: 'text', req: true, sub: true, when: (a) => complains(a, 'other'), label: 'Бусад зовиураа бичнэ үү' },
       {
         id: 'symptoms', type: 'many', req: true, label: 'Одоо ямар шинж тэмдэг байна вэ?',
         // Хөнгөн шинжээс нь эхэлнэ
@@ -153,13 +159,13 @@ export const STEPS = Object.freeze([
       { id: 'illness', type: 'one', req: true, label: 'Архаг өвчин эсвэл урьд өвчилж байсан арьсны өвчин байна уу?', hint: 'Жишээ нь ходоод, элэг, бамбай булчирхай, чихрийн шижин.', opts: HAVE },
       { id: 'illnessWhat', type: 'text', req: true, sub: true, when: (a) => a.illness === 'yes', label: 'Ямар өвчин вэ? Сүүлийн үеийн шинжилгээний хариу байвал мөн бичнэ үү', hint: 'Жишээ нь хеликобактерийн шинжилгээ.' },
       { id: 'family', type: 'one', label: 'Гэр бүлд тань ижил төстэй арьсны өвчин, харшил байдаг уу?', opts: [...YES_NO, UNKNOWN] },
-      { id: 'care', type: 'text', when: (a) => a.complaint !== 'acne', label: 'Өдөр тутам арьсаа хэрхэн арчилдаг вэ?' },
+      { id: 'care', type: 'text', when: (a) => !complains(a, 'acne'), label: 'Өдөр тутам арьсаа хэрхэн арчилдаг вэ?' },
     ],
   },
   {
     id: 'acne',
     title: 'Батганы тухай',
-    when: (a) => a.complaint === 'acne',
+    when: (a) => complains(a, 'acne'),
     ask: [
       { id: 'acneSevere', type: 'one', req: true, label: 'Цээж, нуруунд гэнэт олон том, өвдөлттэй, шархалсан батга гарч, халуурах, үе мөч өвдөх шинж байна уу?', opts: [['yes', 'Тийм', { alert: 'acne' }], ['no', 'Үгүй']] },
       { id: 'acneKind', type: 'many', label: 'Ямар батга зонхилж байна вэ?', opts: [['comedo', 'Хар, цагаан цэг'], ['papule', 'Улаан гүвдрүү'], ['pustule', 'Идээт'], ['nodule', 'Гүн, өвдөлттэй зангилаа'], ['unknown', 'Мэдэхгүй', { alone: true }]] },
@@ -228,7 +234,10 @@ function read(q, raw) {
     if (!picked.length) return none('Дор хаяж нэгийг сонгоно уу.');
     // «Үгүй» гэсэн хариулт бусадтай хамт ирвэл шинж тэмдгийг нь үлдээнэ: анхааруулга алдагдахгүй
     const real = picked.filter((o) => !(o[2] && o[2].alone));
-    return { value: (real.length ? real : picked.slice(0, 1)).map((o) => o[0]), error: '' };
+    const value = (real.length ? real : picked.slice(0, 1)).map((o) => o[0]);
+    // Хуудас дээд тооноос илүүг сонгуулдаггүй; өөр замаар ирсэн бол аль хоёрыг нь гэдгийг таахгүй, асууна
+    if (q.most && value.length > q.most) return { value: undefined, error: `Сонголт хэт олон байна: хамгийн ихдээ ${q.most}.` };
+    return { value, error: '' };
   }
   if (q.type === 'age') {
     const n = typeof raw === 'string' && /^\s*\d{1,3}\s*$/.test(raw) ? Number(raw) : raw;

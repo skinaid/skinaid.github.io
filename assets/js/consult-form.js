@@ -10,9 +10,9 @@
    - Хуудсанд гадны юм (фонт, хэмжилт, скрипт) байхгүй: vercel.json-ийн CSP хориглоно. Бичвэр зөвхөн textContent-оор орно.
    Тест: tools/test/consult-form-page.test.mjs
    ========================================================================== */
-import { alertOf, ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=69da9aca';
+import { alertOf, ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=1443c54a';
 import { openDraft } from './consult-draft.js?v=46e36c68';
-import { preparePhoto } from './consult-photo.js?v=9e270732';
+import { preparePhoto } from './consult-photo.js?v=b4615698';
 
 const API = '/api/consult-form';
 const CALL_MS = 25000;
@@ -258,7 +258,8 @@ function questionNode(q) {
       input.checked = q.type === 'one' ? given === code : Array.isArray(given) && given.includes(code);
       return el('label', { class: text.length > 24 ? 'opt opt--long' : 'opt' }, input, el('span', {}, text));
     });
-    return el('fieldset', { class: q.sub ? 'q q--sub' : 'q', 'data-q': q.id }, el('legend', { class: 'q__label' }, label), hint, el('div', { class: optsClass(q.opts) }, opts), err);
+    const full = q.most && el('p', { class: 'hint full', role: 'status' });
+    return el('fieldset', { class: q.sub ? 'q q--sub' : 'q', 'data-q': q.id }, el('legend', { class: 'q__label' }, label), hint, el('div', { class: optsClass(q.opts) }, opts), full, err);
   }
   // Уртын хязгаар `maxlength`-гүй: хуулж тавьсан бичвэр чимээгүй таслагдахгүй, алдаа нь хэлнэ (readAnswers)
   const field = q.type === 'text'
@@ -276,7 +277,20 @@ function readInput(q, node, input) {
   const alone = q.opts.filter((o) => o[2]?.alone).map((o) => o[0]);
   const boxes = [...node.querySelectorAll('input')];
   if (input.checked) for (const b of boxes) if (b !== input && (alone.includes(input.value) || alone.includes(b.value))) b.checked = false;
+  if (q.most && input.checked && boxes.filter((b) => b.checked).length > q.most) input.checked = false;
   return boxes.filter((b) => b.checked).map((b) => b.value);
+}
+/**
+ * Дээд тоотой (`most`) асуулт: тэр тоонд хүрмэгц үлдсэн сонголт идэвхгүй болж, яаж солихыг хэлнэ. Дараагийнхыг дарахад өмнөх сонголт
+ * чимээгүй арилахгүй.
+ */
+function capPicks(q, node) {
+  const boxes = [...node.querySelectorAll('.opts input')];
+  const full = boxes.filter((b) => b.checked).length >= q.most;
+  for (const b of boxes) { b.disabled = full && !b.checked; b.parentElement.classList.toggle('is-off', b.disabled); }
+  const note = node.querySelector('.full');
+  const text = full ? q.full : '';
+  if (note.textContent !== text) note.textContent = text;
 }
 /** Бичвэрийн талбар бичихийн хэрээр өндөрсөнө (field-sizing-гүй хөтөчид) */
 function grow(field) {
@@ -361,6 +375,7 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
       }
       if (n === at) at = n.nextElementSibling; else list.insertBefore(n, at);
       if (q.opts) fresh.push(...placeAlerts(q, n, r.answers, seen));
+      if (q.most) capPicks(q, n);
       // `noPhoto`: чагтлах, эсвэл зургаа оруулах хоёрын аль нэгээр алдаа нь арилна
       if (q.id === 'noPhoto' ? !lacking(r.answers) : !r.errors.some((e) => e.id === q.id)) S.errors.delete(q.id);
       const err = n.querySelector('.err');
@@ -380,6 +395,9 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
     return { ...r, fresh };
   }
   const say = (text, about = '') => { sum.textContent = text; sum.dataset.for = about; };
+  /** Асуултын яг дараах үргэлжлэл асуултууд (`sub`) */
+  const followers = (q) => { const list = []; for (let i = step.ask.indexOf(q) + 1; i < step.ask.length && step.ask[i].sub; i += 1) list.push(nodes.get(step.ask[i].id)); return list; };
+  const shown = (x) => x.isConnected && x.textContent !== '';
   const label = (text = last ? 'Асуумж илгээх' : 'Үргэлжлүүлэх', off = false) => { next.replaceChildren(text); next.disabled = off; next.toggleAttribute('data-busy', off); };
   /** Алдааг тэмдэглээд эхнийх рүү нь аваачна. @returns {boolean} алдаагүй бол true */
   function check(errors) {
@@ -402,8 +420,12 @@ function stepScreen({ focus = true, errors = [], note = '' } = {}) {
     keep();
     clearTimeout(ageTimer);
     if (q.type === 'age' && /^\s*\d\s*$/.test(e.target.value)) { ageTimer = setTimeout(refresh, AGE_MS); return; }
+    // Сонголтоос болж яг доор нь шинээр гарах зүйл (үргэлжлэл асуулт, дээд тоонд хүрснийг хэлэх мөр): утасны дэлгэцээс гадуур үлдэхгүй
+    const below = q.opts ? [...followers(q), n.querySelector('.full')].filter(Boolean) : [];
+    const before = below.map(shown);
+    const { fresh } = refresh();
     // Өмнөх хариултаа өөрчлөхөд доорх асуултад гарсан анхааруулга руу хуудсыг үсэргэхгүй: доош уншихад нь замд нь байна
-    refresh().fresh.find((a) => n.contains(a))?.scrollIntoView({ block: 'nearest' });
+    (fresh.find((a) => n.contains(a)) ?? below.find((x, i) => !before[i] && shown(x)))?.scrollIntoView({ block: 'nearest' });
   });
   form.addEventListener('change', (e) => { if (e.target.id === 'q-age') { clearTimeout(ageTimer); refresh(); } });
   form.addEventListener('submit', (e) => {
@@ -871,6 +893,8 @@ async function open() {
   if (r.form.state === 'sent') { forget(); sentScreen(); return; }
   if (r.form.state === 'closed') { forget(); stopScreen(CLOSED[r.form.why] ?? CLOSED.over); return; }
   if (saved.answers) S.answers = saved.answers;
+  // Нэгийг сонгодог байсан асуулт хэд хэдийг сонгодог болсон бол (гол зовиур) өмнөх хувилбарт бичсэн ноорогийн хариулт алга болохгүй
+  for (const q of STEPS.flatMap((s) => s.ask)) if (q.type === 'many' && typeof S.answers[q.id] === 'string') S.answers[q.id] = [S.answers[q.id]];
   // Дутуу алхмаас цааш үсрэхгүй
   const { steps, errors } = readAnswers(S.answers);
   const far = errors.length ? steps.indexOf(errors[0].step) : steps.length - 1;

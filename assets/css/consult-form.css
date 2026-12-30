@@ -123,6 +123,11 @@ main { flex: 1; padding-block: 8px 28px; }
 .opt--check { align-items: flex-start; padding-block: 14px; font-weight: 600; }
 .opt--check input { margin-top: 0; }
 @media (hover: hover) { .opt:hover { border-color: #b59ccf; } }
+/* Дээд тоонд хүрсэн асуултын үлдсэн сонголт (consult-form.js capPicks) */
+.opt.is-off { border-color: var(--line); opacity: .5; cursor: default; }
+.opt.is-off input { cursor: default; }
+.q .hint.full { margin-top: 9px; }
+.q .hint.full:empty { margin-top: 0; }
 textarea, input[type=text] { display: block; width: 100%; margin-top: 10px; padding: 12px 14px; border: 1.5px solid #b9aac9; border-radius: var(--r); background: #fff; font-size: 17px; line-height: 1.45; color: var(--ink); -webkit-appearance: none; appearance: none; }
 textarea { max-width: 100%; min-height: 78px; resize: vertical; field-sizing: content; }
 input.short { width: 108px; }
