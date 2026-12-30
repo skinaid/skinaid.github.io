@@ -5,7 +5,7 @@
    хасдаг — api/_lib/consult/jpeg.js). Автомат шалгалт зөвхөн илэрхий муу зургийг барьж АНХААРУУЛНА, хориглохгүй: эцсийн үгийг эмч хэлнэ.
    Тест: tools/test/consult-photo-page.test.mjs
    ========================================================================== */
-import { PHOTO } from './consult-form-schema.js?v=dcb8c08e';
+import { PHOTO } from './consult-form-schema.js?v=69da9aca';
 
 /** Хүлээж авахгүй шалтгаан → consult-form.js бичвэр болгоно: open = нээгдээгүй (HEIC, эвдэрсэн, зураг биш) · small = хэт жижиг · narrow = хэт урт, нарийн (панорам) */
 export class PhotoError extends Error {
