@@ -92,7 +92,7 @@ test('хариулт, зураг: бүрэн мөрүүд, зөвхөн илгэ
   assert.deepEqual(visit.photos.map((p) => [p.id, p.kind, p.round]), [[e.ids[0], 'skin', 1], [e.ids[1], 'skin', 1], [e.ids[2], 'label', 1]]);
   assert.deepEqual([visit.sentAt, visit.state, visit.ask, visit.can], [e.clock.t, 'booked', null, { ask: true, done: false }]);
   const rows = visit.rows.flatMap((s) => s.rows);
-  assert.deepEqual(rows.find((x) => x.q === 'Юу болсныг өөрийн үгээр бичнэ үү').a, ['Гарт улаан тууралт гарсан.']);
+  assert.deepEqual(rows.find((x) => x.q === 'Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү').a, ['Гарт улаан тууралт гарсан.']);
   assert.deepEqual(rows.filter((x) => x.mark).length, 1);
   assert.equal(r.headers.get('cache-control'), 'no-store');
   for (const s of [GUEST.email, GUEST.phone, DOC1_MAIL, draft, fileOf(e, e.ids[0]), 'log', 'token']) assert.ok(!JSON.stringify(r.json).includes(s), s);

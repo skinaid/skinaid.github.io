@@ -301,8 +301,8 @@ test('хуудсанд харагдаж байгаа зураг л илгээг�
 
 test('илгээх: дутуу хариулт, зураггүй, хуучин хувилбартай хуудас — алдааг нь хэлнэ, юу ч хадгалагдахгүй; яаралтай шинж тэмдэглэгдэнэ', async () => {
   const e = await booked();
-  let r = await submit(e, { ...ANSWERS, age: '', story: ' ' });
-  assert.deepEqual([r.status, r.json.error, r.json.errors.map((x) => x.id)], [422, 'answers', ['age', 'story']]);
+  let r = await submit(e, { ...ANSWERS, age: '', complaint: ['other'], complaintOther: ' ' });
+  assert.deepEqual([r.status, r.json.error, r.json.errors.map((x) => x.id)], [422, 'answers', ['age', 'complaintOther']]);
   assert.ok(r.json.errors.every((x) => x.text && x.step));
   for (const answers of [undefined, null, 'x', [], {}]) assert.equal((await submit(e, answers)).status, 422);
   r = await submit(e);

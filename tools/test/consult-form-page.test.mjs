@@ -240,7 +240,7 @@ test('ноорог: дахин ачаалах, өөр табд, хаягаа з�
   // Өмнөх алхмын хариултаа арилгаад утасны «буцах»-аар урагш гарсан: дараагийн удаа дутуу алхам дээр нь нээгдэнэ
   q.$('.back').click();
   await q.h1('Юу зовоож байна вэ?');
-  q.write('story', '');
+  q.tick('where', 'arm');
   await q.rest();
   const had = q.kept().disk[name];
   q.w.history.back();
@@ -288,12 +288,12 @@ test('утасны «буцах»: алхам алхмаар буцна; хуу�
   await p.h1('Юу зовоож байна вэ?');
   assert.equal(p.w.history.length, deep);
   // Дутуу алхмыг хөтчийн «урагш» товчоор алгассан: илгээхийн оронд тэр алхам руу нь аваачна
-  p.write('story', '');
+  p.tick('where', 'arm');
   p.w.history.go(2); await p.h1('Зураг');
   p.pick(['a.jpg', 'bb.jpg']); await p.in(2); p.next();
   await p.h1('Юу зовоож байна вэ?');
-  assert.deepEqual([p.$$('.q--bad').map((x) => x.dataset.q), p.names()], [['story'], 'open photo photo']);
-  p.write('story', 'Гарт улаан тууралт гарсан.');
+  assert.deepEqual([p.$$('.q--bad').map((x) => x.dataset.q), p.names()], [['where'], 'open photo photo']);
+  p.tick('where', 'arm');
   p.next(); await p.h1('Эмчилгээ, эм, харшил');
   p.next(); await p.h1('Зураг');
   p.next();
@@ -629,6 +629,35 @@ test('өмнөх хувилбарт нэгийг сонгосон гол зов�
   assert.deepEqual([box.type, q.$$('[data-q=complaint] input:checked').length, q.text('.count')], ['checkbox', 1, '3 / 6'], 'батганы алхам ч хэвээр');
   q.tick('complaint', 'scar');
   assert.deepEqual(q.$$('[data-q=complaint] input:checked').map((x) => x.value), ['acne', 'scar']);
+});
+
+test('арьсны асуудлаа бичих асуулт заавал биш: тэмдэгтэй, хоосон орхиод үргэлжлүүлж, илгээж болно; эмчид «хариулаагүй» мөр болж очно', async (t) => {
+  const e = await booked();
+  const p = await page(t, e);
+  p.tick('terms'); p.tick('consent'); p.next();
+  await p.h1('Үзлэгт орох хүн');
+  p.tick('who', 'self'); p.write('age', '34'); p.tick('sex', 'male'); p.next();
+  await p.h1('Юу зовоож байна вэ?');
+  assert.equal(p.text('[data-q=story] .q__label'), 'Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү заавал биш');
+  assert.deepEqual([p.text('[data-q=story] .free'), p.$('#q-story').required, p.$('#q-story').rows], ['заавал биш', false, 4]);
+  assert.match(p.text('[data-q=story] .hint'), /^Анх юу гарсан, хэрхэн өөрчлөгдсөн/);
+  // Заавал асуултууд хэвээр: тэдгээрийг бөглөөгүй бол энэ алхмаас гарахгүй, харин бичих талбар улаанаар тэмдэглэгдэхгүй
+  p.next();
+  await p.rest();
+  const bad = p.$$('.q--bad').map((x) => x.dataset.q);
+  assert.deepEqual([p.text('h1'), bad.includes('complaint'), bad.includes('story')], ['Юу зовоож байна вэ?', true, false]);
+  // Юу ч бичээгүй (зай л дарсан): алдаагүй, дараагийн алхам руу гарна
+  p.tick('complaint', 'rash'); p.tick('where', 'arm'); p.tick('since', 'week'); p.tick('symptoms', 'itch'); p.tick('signs', 'none');
+  p.write('story', '   '); p.next();
+  await p.h1('Эмчилгээ, эм, харшил');
+  for (const q of ['treated', 'meds', 'allergy', 'illness']) p.tick(q, 'no');
+  p.next();
+  await p.h1('Зураг');
+  p.pick(['a.jpg', 'bb.jpg']); await p.in(2); p.next();
+  await p.h1(SENT);
+  const { answers, rows } = e.formDoc(ID);
+  assert.equal('story' in answers, false);
+  assert.deepEqual(rows.find((s) => s.title === 'Юу зовоож байна вэ?').rows.find((r) => r.q === 'Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү'), { q: 'Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү', a: [], mark: false });
 });
 
 test('«Юу зовоож байна вэ?» хуудас арьсны энгийн асуултаар эхэлж, яаралтай шинжийн асуулт тайлбартайгаа төгсгөлд нь байна', async (t) => {
