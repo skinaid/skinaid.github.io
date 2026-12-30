@@ -59,8 +59,24 @@ test('хоосон, буруу хэлбэрийн өгөгдөл: шидэхгү
     assert.deepEqual(ids(r).slice(0, 5), ['terms', 'consent', 'who', 'age', 'sex']);
   }
   const bad = readAnswers({ ...MAN, terms: 'true', who: ['self'], age: {}, sex: 'male ', signs: 'none', complaint: 5, story: { a: 1 }, where: [], symptoms: ['zzz'], treated: '__proto__' });
-  assert.deepEqual(ids(bad), ['terms', 'who', 'age', 'sex', 'signs', 'complaint', 'story', 'where', 'symptoms', 'treated']);
+  assert.deepEqual(ids(bad), ['terms', 'who', 'age', 'sex', 'complaint', 'symptoms', 'where', 'story', 'signs', 'treated']);
   assert.deepEqual(ids(readAnswers(JSON.parse('{"__proto__":{"terms":true}}'))).slice(0, 1), ['terms']);
+});
+
+test('«Юу зовоож байна вэ?»: арьсны энгийн асуултаар эхэлж, яаралтай шинжийн шалгалт алхмын төгсгөлд; мөр нь нэмэгдээгүй', () => {
+  const skin = STEPS.find((s) => s.id === 'skin');
+  const order = skin.ask.map((q) => q.id);
+  assert.deepEqual(order, ['complaint', 'symptoms', 'where', 'since', 'story', 'trigger', 'trend', 'impact', 'question', 'signs']);
+  // `alert` функц зөвхөн ӨМНӨХ хариултад тулгуурлана: мэнгэний анхааруулга зовиураас хамаардаг
+  assert.ok(order.indexOf('complaint') < order.indexOf('symptoms') && order.indexOf('complaint') < order.indexOf('trend'));
+  const signs = skin.ask.at(-1);
+  assert.deepEqual(signs.opts.map((o) => o[0]), ['swelling', 'peeling', 'fever', 'mole', 'none']);
+  assert.ok(signs.req && signs.hint.includes('«Аль нь ч үгүй»'));
+  // Хөнгөн шинжээс нь эхэлнэ; шинэ хоёр сонголт хүчинтэй хариулт, анхааруулга төрүүлэхгүй
+  assert.deepEqual(skin.ask[1].opts.map((o) => o[0]), ['itch', 'red', 'flake', 'burn', 'pain', 'swell', 'blister', 'ooze', 'bleed', 'none']);
+  const r = readAnswers({ ...MAN, symptoms: ['red', 'swell'] });
+  assert.deepEqual([r.errors, r.answers.symptoms, isUrgent(r.answers)], [[], ['red', 'swell'], false]);
+  assert.deepEqual(rowsOf(r.answers).find((s) => s.title === skin.title).rows.find((x) => x.q === skin.ask[1].label).a, ['Улайна', 'Хавдана']);
 });
 
 test('нас: бүхэл, 0–110', () => {

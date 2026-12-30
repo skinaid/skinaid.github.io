@@ -10,9 +10,9 @@
    - Хуудсанд гадны юм (фонт, хэмжилт, скрипт) байхгүй: vercel.json-ийн CSP хориглоно. Бичвэр зөвхөн textContent-оор орно.
    Тест: tools/test/consult-form-page.test.mjs
    ========================================================================== */
-import { alertOf, ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=dcb8c08e';
+import { alertOf, ALERTS, alertsFor, FACE_SET, FORM_VERSION, NAME_MAX, NO_PRIVATE, NOT_EMERGENCY, PHOTO, PHOTO_GUIDE, PHOTO_KINDS, PHOTO_SETS, photoProblem, PRIVACY, privateOnly, readAnswers, shows, STEPS, TERMS, urgentAlerts } from './consult-form-schema.js?v=69da9aca';
 import { openDraft } from './consult-draft.js?v=46e36c68';
-import { preparePhoto } from './consult-photo.js?v=5e8c6d49';
+import { preparePhoto } from './consult-photo.js?v=9e270732';
 
 const API = '/api/consult-form';
 const CALL_MS = 25000;

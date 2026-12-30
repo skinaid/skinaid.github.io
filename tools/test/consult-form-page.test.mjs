@@ -538,10 +538,28 @@ test('мэнгээр хандсан хүн «Цус гарна», «Тархаж
   p.tick('trend', 'worse'); p.tick('trend', 'same'); p.tick('symptoms', 'bleed');
   assert.equal(p.scrolled, p.$('[data-q=symptoms] .alerts'), 'хариулсан асуултад нь гарсан бол харагдуулна');
   p.tick('symptoms', 'bleed'); p.tick('trend', 'worse');
+  // Яаралтай шинжийн асуулт алхмын төгсгөлд: дээр аль хэдийн гарсан анхааруулга доор давтагдахгүй, дээрх нь арилбал л энд гарна
   p.tick('signs', 'mole');
+  assert.deepEqual(boxes(), [['trend', 'worse', 'mole']]);
+  p.tick('trend', 'same');
   assert.deepEqual(boxes(), [['signs', 'mole', 'mole']]);
   p.tick('signs', 'none'); p.tick('complaint', 'pigment');
   assert.deepEqual(boxes(), []);
+});
+
+test('«Юу зовоож байна вэ?» хуудас арьсны энгийн асуултаар эхэлж, яаралтай шинжийн асуулт тайлбартайгаа төгсгөлд нь байна', async (t) => {
+  const p = await page(t, await booked());
+  p.tick('terms'); p.tick('consent'); p.next();
+  await p.h1('Үзлэгт орох хүн');
+  p.tick('who', 'self'); p.write('age', '30'); p.tick('sex', 'male'); p.next();
+  await p.h1('Юу зовоож байна вэ?');
+  const order = p.$$('.qs [data-q]').map((n) => n.dataset.q);
+  assert.deepEqual([order[0], order[1], order.at(-1)], ['complaint', 'symptoms', 'signs']);
+  assert.match(p.text('[data-q=signs] .hint'), /Ховор тохиолддог хүнд шинжүүд\. Байхгүй бол «Аль нь ч үгүй»-г сонгоно\./);
+  assert.equal(p.$$('[data-q=signs] input').length, 5, 'мөр нэмэгдээгүй');
+  // Төгсгөлд байсан ч яаралтай шинж сонгомогц 103-ын анхааруулга тэр дор нь гарна
+  p.tick('signs', 'swelling');
+  assert.match(p.text('[data-q=signs] .alerts'), /103 руу залгах/);
 });
 
 test('хоёр товшилт: шинэ дэлгэцийн яг тэнд байгаа зүйлийг дарахгүй; гар, дэлгэц уншигчийн даралт хэвээр', async (t) => {
