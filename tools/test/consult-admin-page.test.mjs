@@ -653,6 +653,70 @@ test('бүртгэлгүй орсон үзлэг: «Шийдэх»-д нэр, у
   assert.deepEqual(await e.unlinked.list(), [], 'дахин гарч ирэхгүй');
 });
 
+test('«Туршилт» горим: хуучин журмаар захиалсан үзлэг «Ирэх»-ийн эхэнд — улаан биш, тоонд орохгүй; цонх нь хэнд юу очихыг нэрлэнэ; бүртгэхэд зөвхөн урилга явж ердийн үзлэг болно; хасахад юу ч явахгүй', async (t) => {
+  const e = await world({ photos: true, seen: [DOC1_MAIL] });                  // хоёр дахь эмч хаягаа баталгаажуулаагүй
+  e.stray(bid(5), { startMs: T0 + 2 * DAY + HOUR, phone: '77001122' });
+  e.stray(bid(6), { startMs: T0 + 4 * DAY, phone: '77001133', doctor: DOC2 });
+  await e.pass(30 * MIN);
+  const p = await admin(t, e, { rows: 4 });
+  assert.deepEqual([p.sum(), p.rows(), p.badges(5), p.text(p.row(5).querySelector('.cs-visit__who'))], [[0, 'Шийдэх'], [bid(5), bid(6), bid(1), bid(2)], ['Урилга яваагүй'], `Б.Болд${DOC1.name}`]);
+  assert.match(p.text(p.row(5).querySelector('.cs-flags li')), /^Сайтаас захиалж төлсөн онлайн үзлэг\. И-мэйл хаяг нь манайд алга тул урилга яваагүй\./);
+  assert.deepEqual([p.row(5).classList.contains('is-urgent'), p.row(5).querySelector('.is-urgent'), p.$('.badge[data-ub="err"]')], [false, null, null]);
+  await p.open(5);
+  assert.deepEqual([p.count('visit'), p.fact('Утас'), p.fact('Эмч')], [0, '77001122', `${DOC1.name} · урилга эмчид мөн очно`]);
+  assert.match(p.text('#csVisitDetail .hint'), /Бүртгэмэгц Google Meet холбоостой урилга өөрөө очно\. Асуумж явахгүй\.$/);
+  assert.equal(p.text('#csVisitDetail [data-act="lost-done"]'), 'Жагсаалтаас хасах');
+  // Цонх: хэнд юу очихыг нэрлэнэ. «Болих»: юу ч явахгүй
+  p.type('#cs-visit-email', 'shine@example.org');
+  await p.submit('.cs-edit');
+  assert.deepEqual([p.dialog(), p.$$('#dlgBody p').map((x) => p.text(x))], ['Бүртгэж, урилга илгээх үү?', ['Google Meet холбоостой урилга shine@example.org хаяг руу очно. Асуумж явахгүй.', `Эмчид (${DOC1.name}) мөн урилга очно.`]]);
+  await p.answer('cancel');
+  assert.deepEqual([p.count('unlinked-adopt'), e.g.mails.filter((m) => m.to === 'shine@example.org').length], [0, 0]);
+  await p.submit('.cs-edit');
+  await p.answer('ok');
+  assert.deepEqual([p.note(), p.focus()], [['Бүртгэлээ. Урилгыг shine@example.org хаяг руу илгээлээ.', 'ok'], 'check']);
+  assert.deepEqual(p.calls.find((c) => c.action === 'unlinked-adopt'), { action: 'unlinked-adopt', id: bid(5), email: 'shine@example.org', plain: true }, 'цонхонд амласнаа (асуумж явахгүй) хамт илгээнэ');
+  // Ердийн үзлэг болсон: асуумжийн тэмдэг, холбоосгүй; жинхэнэ үзлэг тул «Туршилт» гэсэн тэмдэггүй
+  assert.deepEqual([p.badges(5), p.fact('И-мэйл'), p.fact('Асуумж'), p.sum()], [['Баталгаажсан', 'Урилга илгээсэн'], 'shine@example.org', 'Явуулаагүй (онлайн үзлэг нээгдээгүй үед гараар бүртгэсэн)', [0, 'Шийдэх']]);
+  const sent = e.g.mails.filter((m) => m.to === 'shine@example.org').map((m) => e.g.mailParts(m.mime)['text/plain']);
+  assert.deepEqual([sent.length, /асуумж/i.test(sent[0]), sent[0].includes('meet.google.com'), e.g.mails.filter((m) => m.to === DOC1_MAIL).length], [1, false, true, 2]);
+  // Эмч нь хаягаа баталгаажуулаагүй: мөр, цонх хоёулаа урьдчилж хэлнэ
+  await p.open(6);
+  assert.equal(p.fact('Эмч'), `${DOC2.name} · хаягаа баталгаажуулаагүй тул урилга ЭМЧИД ОЧИХГҮЙ`);
+  p.type('#cs-visit-email', 'oor@example.org');
+  await p.submit('.cs-edit');
+  assert.match(p.text(p.$$('#dlgBody p')[1]), /^АНХААР: эмч \(Зохиомол эмч Хоёр\) хаягаа баталгаажуулаагүй тул урилга ЭМЧИД ОЧИХГҮЙ\./);
+  await p.answer('cancel');
+  // Хасах: асууж байж; хэнд ч юу ч явахгүй, дахин гарч ирэхгүй
+  const all = e.g.mails.length;
+  await p.act('lost-done');
+  assert.deepEqual([p.dialog(), p.$$('#dlgBody p').map((x) => p.text(x))], ['Жагсаалтаас хасах уу?', ['Хасвал энэ үзлэг энд дахин гарахгүй, буцааж гаргах боломжгүй. Систем урилга илгээхгүй.', 'UB Beauty дахь захиалга, төлбөр хэвээр үлдэнэ.']]);
+  await p.answer('ok');
+  assert.deepEqual(p.calls.find((c) => c.action === 'unlinked-done'), { action: 'unlinked-done', id: bid(6), pilot: true });
+  assert.deepEqual([p.rows(), p.said(), p.sum(), e.g.mails.length, e.doc(bid(6))], [[bid(1), bid(5), bid(2)], 'Жагсаалтаас хаслаа.', [0, 'Шийдэх'], all, null]);
+  await e.pass(2 * HOUR);
+  await p.click('#csReload');
+  assert.deepEqual([p.rows(), await e.pilot.list()], [[bid(1), bid(5), bid(2)], []]);
+  // UB Beauty уншигдахгүй үеийн мөр: хэн болох нь, урилга хэнд очих нь мэдэгдэхгүй → бүртгэх маягт, хасах товчгүй; уншигдмагц буцаж гарна
+  e.stray(bid(8), { startMs: e.now() + 72 * HOUR, phone: '77001188' });
+  await e.pass(HOUR);
+  e.fub.state.fail = { status: 500, body: 'x' };
+  await p.click('#csReload');
+  await p.open(8);
+  assert.deepEqual([p.badges(8), p.$('#cs-visit-email'), p.$('#csVisitDetail [data-act="lost-done"]'), p.text('#csVisitDetail .hint')],
+    [['Урилга яваагүй'], null, null, 'UB Beauty-ээс уншиж чадсангүй. Түр хүлээгээд хуудасны дээд талын «Дахин ачаалах» дарна уу.']);
+  e.fub.state.fail = null;
+  await p.click('#csReload');
+  assert.deepEqual([p.fact('Утас'), Boolean(p.$('#cs-visit-email'))], ['77001188', true]);
+  // Горим энэ хооронд солигдсон (өөр цонхноос «Нээлттэй» болгосон): цонхонд «Асуумж явахгүй» гэж амласан тул сервер юу ч бүртгэхгүй
+  e.setSettings({ mode: 'on', alertEmail: 'resepshn@example.org' });
+  p.type('#cs-visit-email', 'shine2@example.org');
+  await p.submit('.cs-edit');
+  await p.answer('ok');
+  assert.match(p.said(), /^Энэ хооронд «Онлайн үзлэг»-ийн горим өөрчлөгдсөн тул юу ч бүртгээгүй, илгээгээгүй\./);
+  assert.deepEqual([e.doc(bid(8)), e.g.mails.filter((m) => m.to === 'shine2@example.org').length], [null, 0]);
+});
+
 test('бүртгэлгүй үзлэг: цаг нь өнгөрсөн бол бүртгэх маягтгүй; өөр цонхноос шийдсэн, UB Beauty-д цуцлагдсан, UB Beauty уншигдахгүй үед үнэнээр нь хэлнэ', async (t) => {
   const e = await world({ photos: true, settings: { mode: 'on' } });
   for (const [n, hours] of [[5, 2], [6, 30], [7, 40]]) e.stray(bid(n), { startMs: T0 + hours * HOUR, phone: `7700110${n}` });

@@ -111,7 +111,7 @@ export function createStaffAlerts(deps) {
     if (info.day === day || local % DAY < MORNING_H * HOUR) return;
     const [today, open, missing] = await Promise.all([store.ahead(DAY_LIMIT, (day + 1) * DAY - ZONE), store.alerts(DAY_LIMIT), unlinked.list()]);
     if (!(await mark(() => store.takeDay(day), async () => (await store.sweepInfo()).day === day))) return;
-    const items = today.filter(({ c }) => c.state === 'booked' && !c.sample).map(({ c }) => ({ startMs: c.startMs, doctor: c.doctorName, form: settings.forms ? c.form.state === 'sent' : null }));
+    const items = today.filter(({ c }) => c.state === 'booked' && !c.sample).map(({ c }) => ({ startMs: c.startMs, doctor: c.doctorName, form: settings.forms && !c.form.off ? c.form.state === 'sent' : null }));
     const left = open.length + missing.length;
     if (items.length || left) await post(run, settings.alertEmail, { kind: 'day', items, open: left }, [() => store.saveSweep({ day: num(info.day) })]);
   }

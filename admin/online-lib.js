@@ -2,7 +2,7 @@
    SKIN AID — эмчийн «Онлайн үзлэг» хуудас (online.js): цэвэр хэсэг. DOM, сүлжээгүй — tools/test/consult-doctor-page.test.mjs шууд ачаална.
    Өгөгдөл = api/_lib/consult/doctor-api.js-ийн хариу.
    ========================================================================== */
-import { dayMark, errMsg, maybeSent } from './consult-lib.js?v=17d95f17';
+import { dayMark, errMsg, maybeSent } from './consult-lib.js?v=982a09c5';
 
 const own = (map, key) => (typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : '');
 
@@ -16,7 +16,7 @@ export const dayText = (ms) => { const d = local(ms); return `${d.getUTCMonth() 
 
 /* ---------- Жагсаалт ---------- */
 /** Дэлгэрэнгүй → жагсаалтын мөр (серверийн doctor-api.js `row`-той ижил талбарууд) */
-export const rowOf = ({ id, state, name, startMs, endMs, doctor, meet, sample, doneAt, quiet, form }) => ({ id, state, name, startMs, endMs, doctor, meet, sample, doneAt, quiet, form });
+export const rowOf = ({ id, state, name, startMs, endMs, doctor, meet, sample, doneAt, quiet, noForm, form }) => ({ id, state, name, startMs, endMs, doctor, meet, sample, doneAt, quiet, noForm, form });
 /** Дараагийн хуудасны мөрүүдийг залгана: зааг дээрх ижил цагтай үзлэг хоёр хуудсанд хоюуланд нь ирдэг */
 export const append = (rows, more) => [...rows, ...more.filter((r) => !rows.some((x) => x.id === r.id))];
 /** Шинэ эхний хуудас + өмнө нь нээсэн хуучин хуудсууд: жагсаалт шинэчлэгдэхэд үзэж байсан мөр алга болохгүй */
@@ -45,7 +45,8 @@ export function tags(v) {
     if (f && f.urgent) out.push(['Яаралтай шинж', 'err']);
     // Мөрийн нэр = цаг захиалсан хүн. Үзлэгт өөр хүн орох бол эмч нээхээсээ өмнө мэднэ
     if (f && (f.child || f.other)) out.push([f.child ? 'Хүүхэд' : 'Өөр хүн орно', 'off']);
-    if (!f) out.push(v.quiet ? ['Асуумж устгасан', 'off'] : ['Асуумж ирээгүй', 'wait']);
+    // noForm = асуумж явуулаагүй үзлэг («Туршилт»-ын үед гараар бүртгэсэн): хүлээх зүйлгүй
+    if (!f) out.push(v.quiet ? ['Асуумж устгасан', 'off'] : v.noForm ? ['Асуумжгүй', 'off'] : ['Асуумж ирээгүй', 'wait']);
     else if (f.asked) out.push(['Зураг дахин хүссэн', 'wait']);
     else out.push([`Асуумж ирсэн · ${f.photos ? `${f.photos} зураг` : 'зураггүй'}`, 'ok']);
   }

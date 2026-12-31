@@ -59,7 +59,7 @@ export function createDoctorHandler(deps) {
 
   const row = (c) => ({
     id: c.id, state: c.state, name: `${c.lastName} ${c.firstName}`.trim(), startMs: c.startMs, endMs: c.endMs, doctor: c.doctorName, meet: c.inv.meet, sample: c.sample, doneAt: c.doneAt,
-    quiet: hushed(c.form),
+    quiet: hushed(c.form), noForm: c.form.off,
     form: c.form.state === 'sent' ? {
       at: c.form.at, photos: c.form.photos, urgent: c.form.urgent, asked: asked(c.form), other: c.form.other, child: c.form.child, oldLink: c.form.via > 0 && c.form.via < c.form.ver,
     } : null,

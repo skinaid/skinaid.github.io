@@ -342,7 +342,7 @@ export function wantedNote(c, settings, what, nowMs) {
   // Үзлэг дуустал хүчинтэй (эмч солигдвол шинэ эмчид нь очно). Дууссан үзлэгийнхийг эмчийн хаяг өөрчлөгдсөнөөс болж дахин явуулахгүй
   const last = f.roundAt > c.endMs ? f.roundAt + NOTE_LATE_MS : Math.max(c.endMs, f.roundAt + DAY);
   if (what === 'form') return f.state === 'sent' && f.roundAt > c.doneAt && nowMs <= last ? note(c.doctorId, f.roundAt) : null;
-  if (!settings.forms && what !== 'day') return null;
+  if ((!settings.forms || f.off) && what !== 'day') return null;
   if (what === 'photos') return asked(f) && formOpen(c, nowMs) ? note(f.ask, f.ver) : null;
   // Бөглөсөн хүнд, эсвэл хариултаа устгуулсан хүнд дахин бүү сануул
   if (what === 'soon' && (f.state === 'sent' || hushed(f))) return null;
@@ -618,7 +618,7 @@ export function flagsOf(c, settings, nowMs) {
     const letters = Object.keys(LETTERS).map((who) => ({ l: c[PEOPLE[who]], want: wantedLetter(c, settings, who, nowMs) })).filter((x) => x.want);
     if (letters.some((x) => refusedOften(x.l, x.want, nowMs))) f.push('letter_failed');
     if (letters.some((x) => inDoubt(x.l, x.want, nowMs))) f.push('letter_unsure');
-    if (settings.forms && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
+    if (settings.forms && !c.form.off && c.form.state !== 'sent' && !hushed(c.form) && c.startMs - nowMs <= FORM_LATE_MS) f.push('no_form');
   }
   // Төлсөн атлаа урилга, эсвэл цаг нь шилжсэнийг хэлэх захидал очоогүй (очсон нь тодорхойгүй) байхад цаг нь өнгөрсөн: хэн нэгэн залгаж, цаг эсвэл
   // буцаалтыг шийдэх хүртэл мартагдах ёсгүй

@@ -5,6 +5,8 @@
    Асуумжийн хариулт, зураг эмчийн хуудсанд л (DOCTOR_PAGE): хэн нээснийг бүртгэдэг.
    Цаг шилжүүлэх, цуцлах = UB Beauty OS; урилгыг сервер өөрөө тааруулна.
    «Шийдэх» жагсаалтад бүртгэлгүй орсон захиалга мөн гарна (`lost`): манай санд үзлэг нь байхгүй, зөвхөн UB Beauty-д бий.
+   «Туршилт» горимд «Ирэх» жагсаалтын эхэнд хуучин журмаар захиалсан үзлэгүүд гарна (`lost` + `pilot`): шийдэх зүйл биш, хүсвэл
+   и-мэйлийг нь бичиж бүртгээд урилга явуулна (асуумж явахгүй).
    Жагсаалт бүр шийдэх зүйлийн тоотой ирнэ → m-consult.js (`consult-sum`); үйлдлийн дараа дахин тоолуулна (`consult-recount`).
    ========================================================================== */
 import { $, $$, session, setStatus } from './core.js?v=2c361933';
@@ -12,9 +14,9 @@ import { announce, dialog } from './ui.js?v=c5fa361e';
 import { api, say } from './consult-api.js?v=ee2d04c4';
 import { copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } from './consult-tools.js?v=fee8ad50';
 import {
-  ackResult, addresses, adoptResult, dayMark, doctorMail, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterLines, lostErrMsg, noteLines, onHold, openedText,
-  openFlags, payText, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
-} from './consult-lib.js?v=17d95f17';
+  ackResult, addresses, adoptDialog, adoptResult, dayMark, doctorMail, dropDialog, eraseErrMsg, eraseResult, ERR, errMsg, flagRows, formText, googleCodeMsg, letterLines, lostErrMsg, lostHint,
+  noteLines, onHold, openedText, openFlags, payText, pilotBlind, pilotDoctor, resendResult, VISIT_WHY, visitActions, visitBadges, visitCheckResult, visitErrMsg, visitsMeta,
+} from './consult-lib.js?v=982a09c5';
 import { telHref } from './lib.js?v=ed36d419';
 import { emailHint } from '../assets/js/consult-rules.js?v=6385fbb0';
 
@@ -42,6 +44,7 @@ const el = { list: $('#csVisits'), meta: $('#csVisitsMeta'), tabs: $$('[data-cs-
 
 let rows = null;       // null = уншаагүй
 let more = false;      // эхний хэсэг нь л ирсэн, үргэлжлэлийг нь авах боломжгүй
+let extra = '';        // «Туршилт»-ын жагсаалтын харуулаагүй үлдэгдэл (өгүүлбэр)
 let next = 0;          // өнгөрсөн жагсаалтын үргэлжлэл эхлэх цаг (0 = төгссөн)
 let paged = false;     // үргэлжлэлийг нь ачаалсан
 let stopped = false;   // сайт захиалга авахаа түр зогсоосон (шалтгаан нь хуудасны дээд мөрөнд: m-consult.js)
@@ -106,15 +109,20 @@ function actions(...buttons) {
   box.append(...buttons, status);
   return box;
 }
-/** Бүртгэлгүй орсон захиалга: и-мэйлийг нь утсаар асууж бүртгэнэ, эсвэл утсаар шийдээд жагсаалтаас хасна (цаг нь өнгөрсөн, чөлөөлөгдсөний дараа төлсөн) */
+/**
+ * Бүртгэлгүй орсон захиалга: и-мэйлийг нь утсаар асууж бүртгэнэ, эсвэл утсаар шийдээд жагсаалтаас хасна (цаг нь өнгөрсөн, чөлөөлөгдсөний дараа төлсөн).
+ * «Туршилт»-ын мөр (`pilot`) мөн адил, зөвхөн үүрэг биш: урилга эмчид нь очих эсэхийг урьдчилж хэлнэ
+ */
 function lostEl(v, box) {
   const dl = row('dl', 'bk__facts');
   fact(dl, 'Утас', phoneLink(v.phone));
+  // Бүртгэж болох мөрд л (цаг нь өнгөрсөн, мөнгөний маргаантайд урилга явахгүй). Урилга эмчид ОЧИХГҮЙ бол бүдэг биш, тод
+  if (v.plain && !v.over && !v.why && (v.pilot || pilotDoctor(v))) fact(dl, 'Эмч', v.doctor || '—', pilotDoctor(v) ? row(v.toDoctor ? 'small' : 'strong', v.toDoctor ? 'cs-soft' : '', ` · ${pilotDoctor(v)}`) : '');
   box.append(dl);
-  if (!v.why) box.append(row('p', 'hint', v.over ? 'Цаг нь өнгөрсөн тул урилга илгээх боломжгүй. Үйлчлүүлэгч рүү залгаж, өөр цаг эсвэл буцаалтыг шийднэ үү.'
-    : 'Үйлчлүүлэгч рүү залгаж, и-мэйлийг нь асуугаад энд бичнэ үү. Бүртгэмэгц урилга, асуумж өөрөө очно.'));
+  if (!v.why) box.append(row('p', 'hint', lostHint(v)));
+  if (pilotBlind(v)) return box;                                               // хэн болох нь мэдэгдэхгүй: бүртгүүлэхгүй, хасуулахгүй
   if (!v.over && !v.why) box.append(mailForm('Үйлчлүүлэгчийн и-мэйл хаяг', 'Бүртгэх'));
-  box.append(actions(button('btn--outline', 'Шийдсэн, жагсаалтаас хасах', 'lost-done', busy)));
+  box.append(actions(button('btn--outline', v.pilot ? 'Жагсаалтаас хасах' : 'Шийдсэн, жагсаалтаас хасах', 'lost-done', busy)));
   return box;
 }
 function detailEl(v) {
@@ -224,7 +232,7 @@ function paint() {
   const a = document.activeElement;
   const mine = a && el.list.contains(a) ? { id: a.closest('[data-id]')?.dataset.id, act: a.dataset.act, input: a.id === 'cs-visit-email' } : null;
   for (const t of el.tabs) { const on = t.dataset.csWhen === tab; t.classList.toggle('is-active', on); t.setAttribute('aria-pressed', String(on)); }
-  el.meta.textContent = error || (rows ? `${visitsMeta(rows, tab, more || next > 0, stopped)} Шинэчилсэн ${when(readAt).slice(11)}.` : session.user ? 'Ачаалж байна…' : '');
+  el.meta.textContent = error || (rows ? `${visitsMeta(rows, tab, more || next > 0, stopped)}${extra} Шинэчилсэн ${when(readAt).slice(11)}.` : session.user ? 'Ачаалж байна…' : '');
   el.meta.classList.toggle('is-err', Boolean(error));
   el.more.hidden = !next;
   el.more.disabled = busy || Boolean(loading);
@@ -243,9 +251,15 @@ function accept(v) {
 function close() { opened = ''; detail = null; editing = false; draft = ''; }
 /** Жагсаалтын хариу → мөрүүд. Нээсэн үзлэг нь жагсаалтаас гарсан бол хаагдана */
 function take(j) {
-  rows = [...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: [x.why || 'unlinked'] })), ...(Array.isArray(j.visits) ? j.visits : [])];
+  rows = [
+    // «Туршилт»-ын жагсаалт («Ирэх»-д): бүртгэвэл зөвхөн урилга явна
+    ...(Array.isArray(j.pilot) ? j.pilot : []).map((x) => ({ ...x, lost: true, pilot: true, plain: true, flags: ['pilot'] })),
+    ...(Array.isArray(j.unlinked) ? j.unlinked : []).map((x) => ({ ...x, lost: true, flags: [x.why || 'unlinked'] })),
+    ...(Array.isArray(j.visits) ? j.visits : []),
+  ];
   more = j.more === true;
   next = Number(j.next) || 0;
+  extra = Number(j.pilotMore) > 0 ? ` Урилга яваагүй өөр ${Number(j.pilotMore)} үзлэг бий: дээрхийг бүртгэж эсвэл хасмагц гарна.` : '';
   paged = false;
   told(j);
   const still = rows.find((r) => r.id === opened);
@@ -318,6 +332,12 @@ export function refresh() {
   load();
   return true;
 }
+/** Тохиргоо (горим) хадгалагдсан: мөрүүдийн амлалт (асуумж явах эсэх) хуучирсан байж болно → дахин уншина (бичиж буйг хөндөхгүй) */
+export function recheck() {
+  if (!rows) return false;
+  readAt = 0;
+  return refresh();
+}
 async function open(id) {
   const mine = ++openGen;
   close();
@@ -338,7 +358,7 @@ async function open(id) {
 }
 export function teardown() {
   gen += 1; openGen += 1;
-  rows = null; more = false; next = 0; paged = false; stopped = false; tab = 'ahead'; error = ''; readAt = 0; detailError = ''; note = ['', ''];
+  rows = null; more = false; extra = ''; next = 0; paged = false; stopped = false; tab = 'ahead'; error = ''; readAt = 0; detailError = ''; note = ['', ''];
   busy = false; loading = ''; again = false;
   close();
   paint();
@@ -434,24 +454,26 @@ async function saveEmail(v) {
 async function adopt(v) {
   const email = typed();
   if (!email) return;
-  const yes = await dialog({ title: 'Энэ үзлэгийг бүртгэх үү?', body: [`Урилга, асуумж ${email} хаяг руу очно.`, doubt(email)], confirm: 'Бүртгэх', cancel: 'Болих' });
+  const yes = await dialog(adoptDialog(v, email, doubt(email)));
   if (!yes || opened !== v.id) return;
   draft = email;
   run('Бүртгэж байна…', async () => {
     let j;
-    try { j = await api('unlinked-adopt', { id: v.id, email }); } catch (e) { return [lostErrMsg(e), 'err']; }
+    // plain = цонхонд амласан нь (асуумж явах эсэх): сервер одоогийн горимтой тулгана. Зөрвөл (горим солигдсон) жагсаалтыг дахин уншина
+    try { j = await api('unlinked-adopt', { id: v.id, email, plain: v.plain === true }); } catch (e) {
+      if (e && e.apiCode === 'changed') again = true;
+      return [lostErrMsg(e), 'err'];
+    }
     draft = '';
     accept(j.visit);
-    return adoptResult(j.visit);
+    return adoptResult(j.visit, j.already === true, email);
   }, 'check');
 }
 async function drop(v) {
-  const body = v.why ? ['Үйлчлүүлэгчтэй холбогдож, төлбөрийг нь шийдсэн бол л хасна уу.']
-    : ['Энэ үзлэгт систем урилга, асуумж илгээхгүй.', 'Үйлчлүүлэгч, эмчтэй утсаар тохирсон бол л хасна уу.'];
-  const yes = await dialog({ title: 'Жагсаалтаас хасах уу?', body, confirm: 'Хасах', cancel: 'Болих' });
+  const yes = await dialog(dropDialog(v));
   if (!yes || opened !== v.id) return;
   run('Хасаж байна…', async () => {
-    try { take(await api('unlinked-done', { id: v.id })); } catch (e) { return [lostErrMsg(e), 'err']; }
+    try { take(await api('unlinked-done', { id: v.id, ...(v.pilot ? { pilot: true } : {}) })); } catch (e) { return [lostErrMsg(e), 'err']; }
     return ['Жагсаалтаас хаслаа.', 'ok'];
   }, 'lost-done');
 }

@@ -63,6 +63,7 @@ export function readForm(v) {
     gen: num(d.gen),            // зургийн файлын үе (цэвэрлэгээ бүрт нэмэгдэнэ)
     wiped: num(d.wiped),        // хариултыг нь устгасан цаг
     quiet: d.quiet === true,    // үйлчлүүлэгч өөрөө устгуулсан (`hushed`)
+    off: d.off === true,        // асуумжгүй үзлэг: «Туршилт»-ын үед ажилтан гараар бүртгэсэн (runner.js adopt) — холбоос, сануулга, «бөглөөгүй» гэх тэмдэг байхгүй
   };
 }
 
@@ -99,10 +100,10 @@ export const asked = (f) => f.state === 'sent' && f.ask > f.roundAt;
 export const hushed = (f) => f.quiet && !f.state;
 
 /**
- * Үйлчлүүлэгч асуумж бөглөж, зураг нэмж болох уу. UB Beauty захиалгыг түр олохгүй байх (`missing`) нь хаахгүй.
+ * Үйлчлүүлэгч асуумж бөглөж, зураг нэмж болох уу. UB Beauty захиалгыг түр олохгүй байх (`missing`) нь хаахгүй. Асуумжгүй үзлэгт (`off`) хэзээ ч үгүй.
  * @returns {boolean}
  */
-export const formOpen = (c, nowMs) => c.state === 'booked' && (nowMs <= c.endMs + OPEN_AFTER_MS || (asked(c.form) && nowMs <= c.form.ask + OPEN_ASKED_MS));
+export const formOpen = (c, nowMs) => !c.form.off && c.state === 'booked' && (nowMs <= c.endMs + OPEN_AFTER_MS || (asked(c.form) && nowMs <= c.form.ask + OPEN_ASKED_MS));
 
 export const sentPhotos = (doc) => doc.photos.filter((p) => p.round > 0);
 export const countKinds = (photos) => Object.fromEntries(PHOTO_KINDS.map((k) => [k, photos.filter((p) => p.kind === k).length]));
@@ -147,7 +148,7 @@ export function keeps(c, doc) {
  * @param {boolean} [byRequest] үйлчлүүлэгчийн хүсэлтээр (админ «Устгах»); хугацаа нь дууссан ноорог өөрөө устсан бол үгүй
  */
 export const erased = (c, nowMs, byRequest = false) => ({
-  ...readForm({ ver: c.form.ver, used: c.form.used, tidy: true, gen: c.form.gen + 1, quiet: byRequest || c.form.quiet }), wiped: c.form.state || byRequest ? nowMs : c.form.wiped,
+  ...readForm({ ver: c.form.ver, used: c.form.used, tidy: true, gen: c.form.gen + 1, quiet: byRequest || c.form.quiet, off: c.form.off }), wiped: c.form.state || byRequest ? nowMs : c.form.wiped,
 });
 
 /** Эмч «Үзлэг хийсэн» гэж тэмдэглэж болох уу (зураг дахин хүсэх = flow.js canAsk) */

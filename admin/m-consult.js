@@ -13,10 +13,10 @@ import { codeErr, copyText, EMAIL_RE, meetLink, refocus, row, tabLink, when } fr
 import {
   barText, cancelResult, checkResult, configRows, ERR, errMsg, expiring, gates, googleInfo, googleResult, inviteResult, LEAVE_FIRST, NAV_STUCK, openResult,
   resultKind, sampleErrMsg, sampleGate, sendErrMsg, testLabel,
-} from './consult-lib.js?v=17d95f17';
-import * as preview from './m-consult-preview.js?v=e4fa2258';
-import * as settings from './m-consult-settings.js?v=41c33a70';
-import * as visits from './m-consult-visits.js?v=ce987130';
+} from './consult-lib.js?v=982a09c5';
+import * as preview from './m-consult-preview.js?v=9c4c04fd';
+import * as settings from './m-consult-settings.js?v=494a8677';
+import * as visits from './m-consult-visits.js?v=d7098a4b';
 
 /** Зөвшөөрлийн хаяг ЗӨВХӨН Google-ийнх байвал л шилжинэ (серверийн хариунд итгэж дурын хаяг руу явахгүй) */
 const GOOGLE_AUTH_PREFIX = 'https://accounts.google.com/o/oauth2/';
@@ -358,6 +358,7 @@ el.sampleOut.addEventListener('click', async (e) => {
 });
 window.addEventListener('consult-sum', (e) => takeSum(e.detail));       // жагсаалттай хамт ирсэн тоо
 for (const name of ['consult-recount', 'consult-settings']) window.addEventListener(name, readSum);
+window.addEventListener('consult-settings', () => { if (started) visits.recheck(); });   // горим солигдвол мөрүүдийн тайлбар, цонхны амлалт шинэчлэгдэнэ
 /** Харагдаж байгаа табд л уншина */
 const watching = () => Boolean(session.user) && document.visibilityState === 'visible';
 setInterval(() => { if (watching()) readSum(); }, SUM_EVERY_MS);

@@ -1086,7 +1086,7 @@ test('жинхэнэ холболт: оролтын файл, wiring.js логи
   for (const [file, n] of Object.entries(files)) assert.equal(check(file, read(file), { rt, visits: {}, createConsultRuntime: () => rt, consultStatus: () => ({}) }), n, file);
   // Шалгагчийн нэмэлт ажлууд заавал биш хамаарал тул дээрхэд баригдахгүй: мартвал бүртгэлгүй үзлэг, ажилтны захидал чимээгүй зогсоно
   assert.equal(given(read('api/cron/consult.js'), 'createConsultCron', { rt }).jobs, rt.jobs);
-  assert.deepEqual(Object.entries(rt.jobs).map(([k, v]) => [k, typeof v]), [['unlinked', 'function'], ['alerts', 'function']]);
+  assert.deepEqual(Object.entries(rt.jobs).map(([k, v]) => [k, typeof v]), [['unlinked', 'function'], ['alerts', 'function'], ['pilot', 'function']], 'ажилтны мэдэгдэл «Туршилт»-ын жагсаалтаас түрүүлнэ');
   // wiring.js дотор: түрүүлж үүсгэснийг нь дараагийнх нь авна → нэр бүр байгаа эсэх
   const any = new Proxy(function f() {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 'x' : any), apply: () => any });
   assert.equal(check('api/_lib/consult/wiring.js', read('api/_lib/consult/wiring.js'), new Proxy({}, { has: (_, k) => typeof k === 'string', get: (_, k) => (k === Symbol.unscopables ? undefined : any) })), 10);
