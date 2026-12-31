@@ -61,7 +61,8 @@ test('хоосон, буруу хэлбэрийн өгөгдөл: шидэхгү
     assert.deepEqual(ids(r).slice(0, 5), ['terms', 'consent', 'who', 'age', 'sex']);
   }
   const bad = readAnswers({ ...MAN, terms: 'true', who: ['self'], age: {}, sex: 'male ', signs: 'none', complaint: 5, story: { a: 1 }, where: [], symptoms: ['zzz'], treated: '__proto__' });
-  assert.deepEqual(ids(bad), ['terms', 'who', 'age', 'sex', 'complaint', 'symptoms', 'where', 'story', 'signs', 'treated']);
+  assert.deepEqual(ids(bad), ['terms', 'who', 'age', 'sex', 'complaint', 'symptoms', 'where', 'signs', 'treated']);
+  assert.equal('story' in bad.answers, false, 'заавал биш асуултын буруу хэлбэрийн хариулт алдаа биш, хадгалагдахгүй');
   assert.deepEqual(ids(readAnswers(JSON.parse('{"__proto__":{"terms":true}}'))).slice(0, 1), ['terms']);
 });
 
@@ -183,13 +184,27 @@ test('мэнгээр хандсан хүний цус гарах, тархах �
   assert.deepEqual(urgentAlerts(readAnswers({ ...MAN, complaint: ['mole'], signs: ['mole'], symptoms: ['bleed'], trend: 'worse' }).answers), ['mole'], 'нэг л удаа');
 });
 
+test('арьсны асуудлаа бичих асуулт: эзэмшигчийн үгээр, заавал биш; бичээгүй бол алдаагүй, эмчид «хариулаагүй» мөр болж очно', () => {
+  const q = QUESTIONS.find((x) => x.id === 'story');
+  assert.deepEqual([Boolean(q.req), q.label, q.max], [false, 'Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү', 1500]);
+  const { story: _, ...silent } = MAN;
+  const r = readAnswers(silent);
+  assert.deepEqual([r.errors, 'story' in r.answers], [[], false]);
+  const row = (answers) => rowsOf(answers).flatMap((s) => s.rows).find((x) => x.q === q.label);
+  assert.deepEqual(row(r.answers), { q: q.label, a: [], mark: false });
+  assert.deepEqual(row(readAnswers(MAN).answers).a, [MAN.story]);
+});
+
 test('бичвэр: зай, мөр, үл харагдах тэмдэгт цэвэрлэгдэнэ; хэт урт бол алдаа (таслахгүй)', () => {
   const story = (s) => readAnswers({ ...MAN, story: s });
   assert.equal(story('  Нэг\t\tхоёр \r\n\r\n\r\n\r\n гурав\u0000 ').answers.story, 'Нэг хоёр\n\nгурав');
   assert.equal(story('а\u202eб\u200bв\ufeffг\u2066д').answers.story, 'абвгд');
   assert.equal(story('тал нь \ud83d тасарсан').answers.story, 'тал нь тасарсан');
   assert.equal(story('бүтэн 👍 зураг').answers.story, 'бүтэн 👍 зураг');
-  for (const empty of ['', '   ', '...', '-', '\u200b', '👍']) assert.deepEqual(ids(story(empty)), ['story'], JSON.stringify(empty));
+  // Заавал биш асуулт (эзэмшигч 2026-12-30): хоосон, утгагүй бичвэр алдаа биш, хариулт болж хадгалагдахгүй
+  for (const empty of ['', '   ', '...', '-', '\u200b', '👍']) { const r = story(empty); assert.deepEqual([ids(r), 'story' in r.answers], [[], false], JSON.stringify(empty)); }
+  // Заавал асуултад («Бусад» гэсэн хүний бичих талбар) хоосон, утгагүй бичвэр алдаа хэвээр
+  for (const empty of ['', '   ', '...', '-', '\u200b', '👍']) assert.deepEqual(ids(readAnswers({ ...MAN, complaint: ['other'], complaintOther: empty })), ['complaintOther'], JSON.stringify(empty));
   assert.deepEqual(story('а'.repeat(1500)).errors, []);
   assert.equal(story('а'.repeat(1720)).errors[0].text, 'Хариулт хэт урт байна (1720 тэмдэгт). 1500 тэмдэгтэд багтаана уу.');
   // Заавал биш асуултад ч хэт урт бичвэр чимээгүй алга болохгүй

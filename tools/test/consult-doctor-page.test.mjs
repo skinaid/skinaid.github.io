@@ -293,7 +293,7 @@ test('үзлэг: хэн орох, анхаарах хариулт, бүх ха�
   assert.deepEqual(p.$$('#olMarkList strong').map((n) => n.textContent), ['Уруул, нүүр, хэл, хоолой хавагнах эсвэл амьсгалахад хэцүү', 'Тийм', 'Пенициллин']);
   // Хариулт: анхны асуултын бичвэрээр; олон сонголт тус тусдаа мөр; зөвшөөрөл хамгийн сүүлд
   const answer = (q) => { const dt = p.$$('.qa dt').find((n) => n.textContent === q); return dt && [...(dt.nextSibling.querySelector('ul')?.children ?? [dt.nextSibling])].map((n) => n.textContent); };
-  assert.deepEqual([answer('Биеийн аль хэсэгт вэ?'), answer('Юу болсныг өөрийн үгээр бичнэ үү')], [['Гар', 'Хөл'], ['<img src=x onerror=alert(1)>\nХоёр дахь мөр']]);
+  assert.deepEqual([answer('Биеийн аль хэсэгт вэ?'), answer('Арьсны асуудлынхаа талаар дэлгэрэнгүй бичнэ үү')], [['Гар', 'Хөл'], ['<img src=x onerror=alert(1)>\nХоёр дахь мөр']]);
   assert.equal(p.$$('#olAnswers img').length, 0);
   assert.deepEqual([p.$$('#olAnswers h2').at(0).textContent, p.$$('#olAnswers h2').at(-1).textContent], ['Үзлэгт орох хүн', 'Эхлэхийн өмнө']);
   assert.match(p.text('.skipped'), /^Хариулаагүй: Юунаас болж эхэлсэн/);
