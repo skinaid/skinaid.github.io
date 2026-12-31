@@ -33,13 +33,15 @@ export function createConsultRuntime(env = process.env) {
   const photos = createPhotoStore({ env });
   const runner = createRunner({ store, ub, calendar, meet, mailer, photos, formUrl: config.tokenKey ? (c) => formUrl(config.tokenKey, c.id, c.form.ver) : null });
   const unlinked = createUnlinked({ store, ub });
+  /** «Туршилт»-ын үед: хуучин журмаар захиалсан, гараар бүртгэж урилга явуулж болох үзлэгүүд */
+  const pilot = createUnlinked({ store, ub, pilot: true });
   /** Асуумж, эмчийн хуудас: түлхүүр, сан, зургийн сан гурвуулаа бэлэн */
   const formsReady = () => Boolean(config.tokenKey && consultStatus(env).serverAuth && photos.configured());
   const alerts = createStaffAlerts({ store, unlinked, google, mailer, formsReady });
   return {
-    fs, google, calendar, mailer, meet, ub, store, photos, runner, unlinked, formsReady, tokenKey: config.tokenKey, cronSecret: cronSecret(env),
-    /** Шалгагчийн нэмэлт ажлууд (sweep.js), дарааллаараа */
-    jobs: { unlinked: unlinked.run, alerts: alerts.run },
+    fs, google, calendar, mailer, meet, ub, store, photos, runner, unlinked, pilot, formsReady, tokenKey: config.tokenKey, cronSecret: cronSecret(env),
+    /** Шалгагчийн нэмэлт ажлууд (sweep.js), дарааллаараа: ажилтны мэдэгдэл «Туршилт»-ын жагсаалтаас түрүүлнэ */
+    jobs: { unlinked: unlinked.run, alerts: alerts.run, pilot: pilot.run },
     /** Захиалга бүртгэх, төлбөр шалгах боломжтой юу (Google холбогдсон эсэх ХАМААРАХГҮЙ — урилга дараалалд хүлээнэ) */
     ready: () => Boolean(config.tokenKey && consultStatus(env).serverAuth && ub.configured()),
     /** Автомат шалгагчид сан л хэрэгтэй: UB Beauty-ийн түлхүүр алга болсон ч үзлэг бүрт тэмдэглэгдэж, хадгалах хугацаа дууссан нь устна */

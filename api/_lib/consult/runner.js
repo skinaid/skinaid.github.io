@@ -530,7 +530,8 @@ export function createRunner(deps) {
   /**
    * Манайд бүртгэлгүй орсон захиалгыг (unlinked.js) ажилтан утсаар асуусан и-мэйлээр нь бүртгэнэ: урилга, асуумж ердийнхөөрөө явна. Нэр нь
    * UB Beauty-д бичигдсэнээрээ; мэдэгдлийг чагтлаагүй тул `consent.at` хоосон.
-   * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ startedAt?: number }} [opts]
+   * @param {string} id @param {string} email цэвэрлэсэн хаяг @param {{ startedAt?: number, plain?: boolean }} [opts]
+   *   plain = асуумжгүй (forms.js `off`): зөвхөн урилга, өмнөх өдрийн сануулга явна — «Туршилт»-ын үед бүртгэсэн үзлэгт (visits-admin.js)
    */
   async function adopt(id, email, opts = {}) {
     const [b, settings] = await Promise.all([readUb(id), store.settings()]);
@@ -541,7 +542,7 @@ export function createRunner(deps) {
     // Ресепшний бичсэн нэрэнд утас, тайлбар орсон байж болно («Болд 99112233», «Болд (ээж нь)»): урилгад нэрийг нь л
     const words = b.name.replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{M} .'’-]/gu, ' ').trim().split(/\s+/);
     const person = { firstName: cleanName(words.pop()), lastName: cleanName(words.join(' ')), email, consent: { at: 0, ...settings.notices } };
-    const c = decide(readConsult(id, { ...person, token: 1, createdAt: t }), b, t);
+    const c = decide(readConsult(id, { ...person, token: 1, createdAt: t, ...(opts.plain ? { form: { off: true } } : {}) }), b, t);
     const { id: _, ...data } = { ...c, ...schedule(c, t), nextAt: t };
     try {
       await store.create(id, data);

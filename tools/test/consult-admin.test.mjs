@@ -434,7 +434,7 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   const body = flow.slice(flow.indexOf('export function flagsOf'));
   const flags = [...new Set([...body.slice(0, body.indexOf('\n}')).matchAll(/push\(([^;]+)\);/g)].flatMap((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1])))].sort();
   assert.ok(flags.length >= 10, flags.join());
-  assert.deepEqual(Object.keys(FLAGS).sort(), [...flags, 'unlinked'].sort(), '`unlinked` = бүртгэлгүй орсон захиалга: үзлэг биш, жагсаалтын өөрийнх нь мөр');
+  assert.deepEqual(Object.keys(FLAGS).sort(), [...flags, 'unlinked', 'pilot'].sort(), '`unlinked` = бүртгэлгүй орсон захиалга, `pilot` = «Туршилт»-ын жагсаалтын мөр: үзлэг биш, жагсаалтын өөрийнх нь мөр');
   assert.deepEqual(URGENT, [...SERVER_URGENT, 'unlinked'], 'улаан мөр = серверийн тоолдог зүйл');
   for (const map of [VISIT_STATE, INVITE_STATE]) for (const [k, [label, kind]] of Object.entries(map)) { assert.match(label, MONGOLIAN, k); assert.ok(['ok', 'wait', 'off', 'err'].includes(kind), k); }
   for (const map of [FLAGS, VISIT_WHY, PAY]) for (const [k, v] of Object.entries(map)) assert.match(v, MONGOLIAN, k);
@@ -589,7 +589,16 @@ test('захиалгын жагсаалт: төлөв, урилга, анхаа�
   assert.match(visitCheckResult(held, 1_000).join('|'), /төлбөр бүртгэгдээгүй хэвээр.*\|$/);
   assert.match(adoptResult(held).join('|'), /^Бүртгэлээ\. Төлбөр бүртгэгдээгүй.*«Урилга илгээх» дарна уу\.\|$/);
   assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'sent' }), ['Бүртгэлээ. Урилгыг a@example.com хаяг руу илгээлээ.', 'ok']);
-  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'failed' }), ['Бүртгэлээ. Урилга удахгүй очно.', '']);
+  // Амжилт гэж зөвхөн урилга хоёуланд нь хүрсэн үед: явсангүй, тодорхойгүй, эмчид очоогүй, өөр цонх түрүүлснийг нуухгүй
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'failed' }), ['Бүртгэлээ. Харин урилга ЯВСАНГҮЙ: шалтгааныг доорх улаан мөрөөс харна уу. Систем өөрөө дахин оролдоно.', 'err']);
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'unsure' }), ['Бүртгэлээ. Урилга очсон эсэх тодорхойгүй: «Урилга» мөрийг харна уу.', '']);
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'none' }), ['Бүртгэлээ. Урилга удахгүй очно.', '']);
+  assert.deepEqual(adoptResult({ ...held, flags: ['doctor_email'], invite: 'sent' }), ['Бүртгэлээ. Урилгыг a@example.com хаяг руу илгээлээ. ЭМЧИД ОЧООГҮЙ: цагийг нь эмчид утсаар хэлнэ үү.', '']);
+  assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'sent' }, true, 'b@example.com'), ['Энэ үзлэгийг өөр цонхноос a@example.com хаягаар аль хэдийн бүртгэсэн байна. Таны бичсэн хаяг руу юу ч очоогүй.', '']);
+  assert.deepEqual([adoptResult({ ...held, flags: [], invite: 'sent' }, true, 'a@example.com')[1], adoptResult({ ...held, flags: [], invite: 'sent' }, true, ' A@Example.com ')[1]], ['ok', 'ok']);
+  // Эмчийн хаяг баталгаатай ч захидал нь хараахан яваагүй: ногоон биш
+  for (const state of ['waiting', 'failed']) assert.deepEqual(adoptResult({ ...held, flags: [], invite: 'sent', letters: { doctor: { state } } }), ['Бүртгэлээ. Урилгыг a@example.com хаяг руу илгээлээ. Эмчид хараахан очоогүй: систем өөрөө дахин илгээнэ, «Урилга» мөрийг харна уу.', '']);
+  assert.equal(adoptResult({ ...held, flags: [], invite: 'sent', letters: { doctor: { state: 'sent' } } })[1], 'ok');
 
   const day = 86_400_000;
   const noon = Date.parse('2027-01-12T04:00:00Z');   // Улаанбаатарт 12:00

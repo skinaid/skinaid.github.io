@@ -7,7 +7,7 @@
 import { $, $$, session, setStatus } from './core.js?v=2c361933';
 import { api } from './consult-api.js?v=ee2d04c4';
 import { refocus } from './consult-tools.js?v=fee8ad50';
-import { errMsg, letterErrMsg } from './consult-lib.js?v=17d95f17';
+import { errMsg, letterErrMsg } from './consult-lib.js?v=982a09c5';
 
 const el = {
   box: $('#csPreview'), load: $('#csPreviewLoad'), loadMsg: $('#csPreviewLoadMsg'), msg: $('#csPreviewMsg'), body: $('#csPreviewBody'),

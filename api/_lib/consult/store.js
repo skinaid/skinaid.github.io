@@ -26,6 +26,8 @@ export const SETTINGS_DOC = 'consult_settings/main';
 export const DOCTORS_DOC = 'consult_settings/doctors';
 export const SWEEP_DOC = 'consult_settings/sweep';
 export const UNLINKED_DOC = 'consult_settings/unlinked';
+/** «Туршилт»-ын үед: хуучин журмаар захиалсан, гараар бүртгэж болох үзлэгүүд (unlinked.js `pilot`) — дээрхтэй ижил хэлбэр, тусдаа баримт */
+export const PILOT_DOC = 'consult_settings/pilot';
 /** Сайтын онлайн захиалгын хуулбар (assets/js/booking-record.js, firestore.rules `match /bookings`) — эндээс зөвхөн уншина (`copies`) */
 export const BOOKINGS = 'bookings';
 export const CONSULTS = 'consults';
@@ -251,14 +253,14 @@ export function createConsultStore(deps) {
       const docs = await fs.batchGet(ids.map(path));
       return new Set(ids.filter((id) => docs.get(path(id))));
     },
-    /** @returns {Promise<{ data: object, stamp: string }>} */
-    async unlinked() {
-      const doc = await fs.get(UNLINKED_DOC);
+    /** @param {boolean} [pilot] «Туршилт»-ын жагсаалт (PILOT_DOC) @returns {Promise<{ data: object, stamp: string }>} */
+    async unlinked(pilot = false) {
+      const doc = await fs.get(pilot ? PILOT_DOC : UNLINKED_DOC);
       return { data: (doc && doc.data) || {}, stamp: doc ? doc.updateTime : '' };
     },
     /** Уншсан хувилбар хэвээр бол л (шалгагч, админ зэрэг өөрчлөхөд) */
-    async saveUnlinked(data, stamp) {
-      await fs.commit([setWrite(UNLINKED_DOC, data, stamp ? { updateTime: stamp } : { exists: false })]);
+    async saveUnlinked(data, stamp, pilot = false) {
+      await fs.commit([setWrite(pilot ? PILOT_DOC : UNLINKED_DOC, data, stamp ? { updateTime: stamp } : { exists: false })]);
     },
   };
 }

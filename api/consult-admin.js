@@ -10,7 +10,7 @@ import { createConsultRuntime } from './_lib/consult/wiring.js';
 
 const rt = createConsultRuntime();
 const visits = createVisitsAdmin({
-  store: rt.store, runner: rt.runner, unlinked: rt.unlinked, ub: rt.ub, google: rt.google, tokenKey: rt.tokenKey, cronReady: () => Boolean(rt.cronSecret), formsReady: rt.formsReady,
+  store: rt.store, runner: rt.runner, unlinked: rt.unlinked, pilot: rt.pilot, ub: rt.ub, google: rt.google, tokenKey: rt.tokenKey, cronReady: () => Boolean(rt.cronSecret), formsReady: rt.formsReady,
 });
 const handler = createConsultAdminHandler({
   google: rt.google, calendar: rt.calendar, meet: rt.meet, mailer: rt.mailer, fs: rt.fs, visits, status: () => consultStatus(), formsReady: rt.formsReady,

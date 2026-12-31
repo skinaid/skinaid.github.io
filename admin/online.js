@@ -8,7 +8,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.16.0/fireba
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import { firebaseConfig } from '../assets/js/firebase-config.js?v=feaeafa8';
 import { caller, copyText, meetLink, refocus, row, when } from './consult-tools.js?v=fee8ad50';
-import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=b01c226b';
+import { actErr, addHint, append, askDone, ASK_HINTS, askText, dayText, groups, marked, ordered, patientText, photoSets, readErr, renew, rowOf, signInErr, stateNote, tags, timeText } from './online-lib.js?v=4bf3a606';
 
 /** Үүнээс хуучирсан бол хуудас руу буцаж ирэхэд өөрөө шинэчилнэ (үзлэг: Meet-ээс буцаж ирэхэд «Үзлэг хийсэн» нүд гарсан байна) */
 const LIST_STALE_MS = 60_000;
@@ -253,7 +253,7 @@ function paintVisit(error = '') {
   const got = Boolean(v && v.form);
   el.print.hidden = !got;
   el.body.hidden = !got;
-  put(el.note, !v ? '' : stateNote(v) || (got ? '' : v.quiet ? 'Үйлчлүүлэгчийн хариулт, зургийг устгасан байна.' : v.endMs < Date.now() ? 'Энэ үзлэгт асуумж ирээгүй.' : `Асуумж хараахан ирээгүй байна.${v.sample ? '' : ' Ирмэгц эмчид и-мэйлээр мэдэгдэнэ.'}`));
+  put(el.note, !v ? '' : stateNote(v) || (got ? '' : v.quiet ? 'Үйлчлүүлэгчийн хариулт, зургийг устгасан байна.' : v.noForm ? 'Энэ үзлэгт асуумж явуулаагүй.' : v.endMs < Date.now() ? 'Энэ үзлэгт асуумж ирээгүй.' : `Асуумж хараахан ирээгүй байна.${v.sample ? '' : ' Ирмэгц эмчид и-мэйлээр мэдэгдэнэ.'}`));
   el.log.hidden = !(got && v.log && v.log.length);
   paintActs();
   if (!got) { wipeAnswers(); return; }   // хариулт нь энэ хооронд устсан: далдлахын оронд арилгана

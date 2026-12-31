@@ -164,14 +164,15 @@ export async function consultEnv(o = {}) {
     const runner = createRunner({ store, ub, calendar, meet, mailer, photos, formUrl: (c) => formUrl(TOKEN_KEY, c.id, c.form.ver), now, log });
     const formsReady = () => photos.configured();
     const unlinked = createUnlinked({ store, ub, now });
+    const pilot = createUnlinked({ store, ub, now, pilot: true });
     const alerts = createStaffAlerts({ store, unlinked, google, mailer, formsReady, now, log });
     return {
-      google, calendar, mailer, meet, ub, store, runner, unlinked, alerts,
+      google, calendar, mailer, meet, ub, store, runner, unlinked, pilot, alerts,
       form: createFormHandler({ store, photos, tokenKey: TOKEN_KEY, ready: formsReady, now, log }),
       doctor: createDoctorHandler({ store, runner, photos, ready: formsReady, verifyIdToken: signIn(store), now, log }),
       site: createConsultPublicHandler({ store, runner, google, tokenKey: TOKEN_KEY, ready: () => true, formsReady, now, log }),
-      cron: createConsultCron({ store, runner, google, ub, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run }, now, log }),
-      admin: createVisitsAdmin({ store, runner, unlinked, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
+      cron: createConsultCron({ store, runner, google, ub, secret: CRON_SECRET, ready: () => true, jobs: { unlinked: unlinked.run, alerts: alerts.run, pilot: pilot.run }, now, log }),
+      admin: createVisitsAdmin({ store, runner, unlinked, pilot, ub, google, tokenKey: TOKEN_KEY, cronReady: () => true, formsReady, now }),
     };
   };
   const e = { clock, now, ffs, fs, g, fub, photos, logs, hooks, instance, ...instance() };

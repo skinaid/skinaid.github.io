@@ -38,7 +38,7 @@ test('эмч зөвхөн өөрийнхөө үзлэгийг харна: өөр
   assert.deepEqual([r.json.who, r.json.ahead.map((v) => v.id), r.json.past], [{ email: DOC1_MAIL, admin: false }, [ID], []]);
   const { startMs, endMs } = e.fub.rows.get(ID);
   assert.deepEqual(r.json.ahead[0], {
-    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false, other: false, child: false, oldLink: false },
+    id: ID, state: 'booked', name: 'Бат Болд', startMs, endMs, doctor: DOC1.name, meet: e.doc(ID).inv.meet, sample: false, doneAt: 0, quiet: false, noForm: false, form: { at: e.clock.t, photos: 3, urgent: true, asked: false, other: false, child: false, oldLink: false },
   });
   assert.deepEqual((await e.see(DOC2_MAIL, 'list')).json.ahead, [], 'төлөгдөөгүй');
   e.fub.pay(ID2);

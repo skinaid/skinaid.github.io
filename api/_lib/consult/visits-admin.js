@@ -9,7 +9,8 @@
  *                      авахаа түр зогсоосон шалтгаан (settings.js blockers): энэ нь өөрөө нэг шийдэх зүйл.
  *   · visits         — `{ when, before? }`: жагсаалт (и-мэйл, утасгүй), дээрх хоёр тоотой. ahead = ирэх · past = өнгөрсөн (`before`-оос өмнөх хэсэг;
  *                      `next`-ийг буцааж өгнө) · alert = шийдэх зүйлтэй нь, хэзээнийх нь ч хамаагүй, мөн бүртгэлгүй орсон захиалгууд (`unlinked`,
- *                      unlinked.js): нэр, утсыг нь UB Beauty-ээс тэр дор нь уншина.
+ *                      unlinked.js): нэр, утсыг нь UB Beauty-ээс тэр дор нь уншина. «Туршилт» горимд `ahead` нь хуучин журмаар захиалсан,
+ *                      гараар бүртгэж болох үзлэгүүдийг мөн өгнө (`pilot`): шийдэх зүйл биш, тоонд орохгүй.
  *   · visit          — нэг үзлэг: и-мэйл, чагталсан бичвэр, хэнд ямар захидал очсон (`letters`: үйлчлүүлэгч, эмч, өмнөх эмч). УТАСНЫ ДУГААР манай
  *                      санд байхгүй тул UB Beauty-ээс ТЭР ДОР НЬ уншиж харуулна (уншигдахгүй бол хоосон).
  *   · visit-check    — UB Beauty, Google-ийг яг одоо шалгаж, хийх ажил байвал хийнэ (урилга явж болно).
@@ -17,15 +18,17 @@
  *   · visit-resend   — `{ id, to }`: урилгыг дахин илгээнэ (runner.js resend) → `how`, `who`: юуг, хэнд. `to` = цонхонд нэрлэсэн хүмүүс
  *                      (дэлгэрэнгүйн `resendTo`-г буцаана): энэ хооронд өөр болсон бол юу ч илгээхгүй, шинэ дэлгэрэнгүй (`how: 'changed'`).
  *   · visit-ack      — `{ id, codes }` «Шийдсэн»: ажилтны харж байсан зүйлс (`codes`) тоо, жагсаалтаас хасагдана (runner.js acknowledge).
- *   · unlinked-adopt — `{ id, email }`: бүртгэлгүй орсон захиалгыг бүртгэнэ → урилга, асуумж явна (runner.js adopt).
- *   · unlinked-done  — `{ id }`: бүртгэлгүйгээр шийдсэн, жагсаалтаас хасна.
+ *   · unlinked-adopt — `{ id, email, plain? }`: бүртгэлгүй орсон захиалгыг бүртгэнэ → урилга, асуумж явна (runner.js adopt). «Туршилт» горимд (аль ч
+ *                      жагсаалтаас) ЗӨВХӨН урилга: асуумжийг эмч, хуульч хянаж дуустал жинхэнэ үйлчлүүлэгчид явуулахгүй.
+ *   · unlinked-done  — `{ id, pilot? }`: бүртгэлгүйгээр шийдсэн, жагсаалтаас хасна («Туршилт»-ын үед хоёр жагсаалтаас хоёулангаас). `pilot` =
+ *                      зөвхөн «Туршилт»-ын жагсаалтаас (хариу нь «Ирэх»).
  *   · visit-erase    — үйлчлүүлэгчийн мэдээллийг устгана (runner.js erase). `how` = дэлгэрэнгүйн `erase`: form = хариулт, зураг · all = үзлэгийн бүх
  *                      бичлэг. Энэ хооронд өөр болсон бол юу ч устгахгүй, шинэ дэлгэрэнгүй (`how: 'changed'`). `left` = бичлэг нь устсан ч
  *                      зургийн сан / Google-ээс хараахан арилгаж чадаагүй нь (шалгагч өөрөө дуусгана).
  *   · form-sample    — «Туршилтын асуумж»: захиалга, төлбөр, захидалгүй зохиомол үзлэг, асуумжийн холбоостойгоо. 24 цагийн дараа устна.
  * Хариулт, зураг ЭНД ГАРАХГҮЙ — зөвхөн ирсэн эсэх, тоо нь. Уншуулах нь doctor-api.js (хэн нээснийг бүртгэдэг).
  */
-import { cleanEmail, CONSULT_SERVICE_ID } from '../../../assets/js/consult-rules.js';
+import { cleanEmail, CONSULT_SERVICE_ID, isConsultService } from '../../../assets/js/consult-rules.js';
 import { uuid } from './crypto.js';
 import { alertsOf, canRemove, flagsOf, inviteState, LETTERS, letterView, NOTES, noteView, owed, readConsult, resendPlan, schedule, URGENT } from './flow.js';
 import { asked, holds, hushed } from './forms.js';
@@ -54,17 +57,18 @@ const STUCK_LIMIT = 20;
 /** Туршилтын холбоос: `#`-ийн дараах хэсэг сервер, статистик руу явдаггүй. Хөтчид: assets/js/booking.js */
 export const TEST_LINK = 'https://www.skinaid.mn/#onlain-uzleg=';
 
-const STATUS = { not_found: 404, closed: 409, busy: 409, not_open: 409, too_many: 429, too_soon: 429, not_ready: 503 };
+const STATUS = { not_found: 404, closed: 409, busy: 409, changed: 409, not_open: 409, too_many: 429, too_soon: 429, not_ready: 503 };
 const ok = (body) => ({ status: 200, body: { ok: true, ...body } });
 const no = (error, more = {}, status = STATUS[error] ?? 400) => ({ status, body: { ok: false, error, ...more } });
 
 /**
  * @param {{ store: any, runner: any, unlinked: { list(): Promise<any[]>, drop(ids: string[]): Promise<void> },
+ *   pilot: { list(): Promise<any[]>, drop(ids: string[]): Promise<void> },
  *   ub: { configured(): boolean, read(id: string): Promise<any>, doctors(serviceId: string): Promise<any> }, google: { status(): Promise<any> },
  *   tokenKey: string, cronReady: () => boolean, formsReady: () => boolean, now?: () => number }} deps
  */
 export function createVisitsAdmin(deps) {
-  const { store, runner, ub, unlinked, tokenKey } = deps;
+  const { store, runner, ub, unlinked, pilot, tokenKey } = deps;
   const now = deps.now ?? Date.now;
   const rules = async () => ({ ...(await store.settings()), forms: deps.formsReady() });
 
@@ -73,7 +77,7 @@ export function createVisitsAdmin(deps) {
     return {
       id: c.id, test: c.test, state: c.state, why: c.why, name: `${c.lastName} ${c.firstName}`.trim(), doctor: c.doctorName, startMs: c.startMs, endMs: c.endMs,
       invite: inviteState(c, settings, now()), flags: flagsOf(c, settings, now()), acked: c.ack,
-      sample: c.sample, doneAt: c.doneAt, forms: settings.forms, quiet: hushed(c.form),
+      sample: c.sample, doneAt: c.doneAt, forms: settings.forms && !c.form.off, noForm: c.form.off, quiet: hushed(c.form),
       form: c.form.state === 'sent' ? { at: c.form.at, photos: c.form.photos, urgent: c.form.urgent, asked: asked(c.form), oldLink: c.form.via > 0 && c.form.via < c.form.ver } : null,
     };
   }
@@ -183,6 +187,9 @@ export function createVisitsAdmin(deps) {
     const stopped = ready ? blockers(ready, now()) : [];
     return { list, missing, more: rows.length === ALERT_LIMIT, sum: { count: list.length + missing.length + (stopped.length ? 1 : 0), stopped } };
   }
+  /** Урилга эмчид нь очих уу (хаягаа баталгаажуулсан), хаяг нь «Тохиргоо»-нд бий юу. b = UB Beauty-ийн шинэ уншилт (байхгүй бол мэдэгдэхгүй: null) */
+  const reach = (settings, b) => (b && b.found
+    ? { toDoctor: Boolean(doctorEmail(settings, b.doctorId)), doctorSaved: Boolean(savedDoctor(settings, b.doctorId).email) } : { toDoctor: null, doctorSaved: false });
   async function alertList(settings) {
     const { list, missing, more, sum } = await toSettle(settings);
     const t = now();
@@ -196,9 +203,40 @@ export function createVisitsAdmin(deps) {
     if (gone.length) await unlinked.drop(gone);
     return ok({
       when: 'alert', visits: [...ahead, ...past].map((c) => row(c, settings)), more, next: 0, ...sum, count: sum.count - gone.length,
-      unlinked: missing.map((x, i) => ({ id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t, why: why(x, i) }))
-        .filter((x) => !gone.includes(x.id)),
+      // `plain` = одоо бүртгэвэл асуумж явахгүй (нээлттэй биш үед: adopt); тэр үед цонх нь урилга эмчид очих эсэхийг ч нэрлэнэ (`reach`)
+      unlinked: missing.map((x, i) => ({
+        id: x.id, startMs: x.startMs, endMs: x.endMs, doctor: x.doctor, name: live[i]?.name ?? '', phone: live[i]?.phone ?? '', over: x.endMs <= t, why: why(x, i),
+        ...(settings.mode !== 'on' ? { plain: true, ...reach(settings, live[i]) } : {}),
+      })).filter((x) => !gone.includes(x.id)),
     });
+  }
+
+  /**
+   * «Туршилт»-ын үед: сайтаас ХУУЧИН журмаар захиалж төлсөн, цаг нь болоогүй үзлэгүүд (unlinked.js `pilot`). Шийдэх зүйл биш: ажилтан хүсвэл
+   * и-мэйлийг нь асууж бүртгэнэ → урилга явна. Нэр, утас санд байхгүй — UB Beauty-ээс тэр дор нь; бүртгэх боломжгүй болсныг (runner.js adopt
+   * татгалзах нь: цуцлагдсан, дууссан, устсан, өөр үйлчилгээ болсон, мөнгөний маргаантай) харуулахгүй — шалгагч удахгүй баримтаас хасна.
+   * Зөвхөн UB Beauty-д БАТАЛГААЖСАН, ТӨЛСӨН нь: бүртгэмэгц урилга шууд явах нь л (цонхонд амласан нь биелнэ). `reach` = урилга эмчид нь очих уу.
+   * UB Beauty уншигдаагүй мөр нэр, утасгүй, `toDoctor: null`-тэй гарна (клиент бүртгүүлэхгүй). UNLINKED_READS мөр гартал (эртнээс нь, дээд тал
+   * нь 3 хэсэг) уншина: уншаагүй үлдсэн нь `pilotMore` тоогоор.
+   */
+  async function trial(settings) {
+    if (settings.mode !== 'test') return {};
+    const t = now();
+    const all = (await pilot.list()).filter((x) => x.endMs > t);
+    const fits = (b) => b.found && isConsultService(b.serviceId) && b.status === 'confirmed' && b.pay === 'paid' && !owed(b) && b.endMs > t;
+    const shown = [];
+    let read = 0;
+    // Харуулах боломжгүй болсон мөр (төлбөр нь буцсан г.м.) дараагийнхаа байрыг эзлэхгүй: дутвал дараагийн хэсгийг уншина (дээд тал нь 3 хэсэг)
+    while (read < all.length && shown.length < UNLINKED_READS && read < 3 * UNLINKED_READS) {
+      const rows = all.slice(read, read + UNLINKED_READS);
+      read += rows.length;
+      const live = await Promise.all(rows.map((x) => readLive(x.id)));
+      shown.push(...rows.map((x, i) => ({ x, r: live[i] })).filter(({ r }) => r.error || fits(r)).map(({ x, r }) => {
+        const b = r.error ? null : r;
+        return { id: x.id, startMs: (b ?? x).startMs, endMs: (b ?? x).endMs, doctor: b ? b.doctorName : x.doctor, name: b ? b.name : '', phone: b ? b.phone : '', ...reach(settings, b) };
+      }));
+    }
+    return { pilot: shown.sort((a, b) => a.startMs - b.startMs), ...(all.length > read ? { pilotMore: all.length - read } : {}) };
   }
 
   async function visits(body) {
@@ -206,21 +244,33 @@ export function createVisitsAdmin(deps) {
     if (body.when === 'alert') return alertList(settings);
     const past = body.when === 'past';
     const before = past && Number.isSafeInteger(body.before) && body.before > 0 ? body.before : 0;
-    const [rows, { sum }] = await Promise.all([past ? store.past(PAST_LIMIT, before || undefined) : store.ahead(AHEAD_LIMIT), toSettle(settings)]);
+    const [rows, { sum, missing }, extra] = await Promise.all([past ? store.past(PAST_LIMIT, before || undefined) : store.ahead(AHEAD_LIMIT), toSettle(settings), past ? {} : trial(settings)]);
     const last = past && rows.length === PAST_LIMIT ? rows.at(-1).c.endMs : 0;
-    return ok({ when: past ? 'past' : 'ahead', visits: rows.map((r) => row(r.c, settings)), more: !past && rows.length === AHEAD_LIMIT, next: last === before ? 0 : last, ...sum });
+    // Нээлттэй үеэс «Шийдэх»-д үлдсэн бүртгэлгүй үзлэгийг энд давхар харуулахгүй: тэндээсээ бүртгэнэ
+    const also = extra.pilot ? { ...extra, pilot: extra.pilot.filter((x) => !missing.some((m) => m.id === x.id)) } : {};
+    return ok({ when: past ? 'past' : 'ahead', visits: rows.map((r) => row(r.c, settings)), more: !past && rows.length === AHEAD_LIMIT, next: last === before ? 0 : last, ...sum, ...also });
   }
 
-  /** Бүртгэлгүй орсон захиалга: зөвхөн жагсаалтад байгаа нь */
+  /**
+   * Бүртгэлгүй орсон захиалга: зөвхөн жагсаалтад байгаа нь. «Туршилт» горимд «Туршилт»-ын жагсаалтаас ч болно. Модуль НЭЭЛТТЭЙ биш үед аль ч
+   * жагсаалтаас бүртгэсэнд асуумж явахгүй (`plain`): асуумжийг эмч, хуульч хянаж дуусаагүй байхад жинхэнэ үйлчлүүлэгчээс эрүүл мэндийн мэдээлэл
+   * авахгүй. Горимыг кэшээс биш, сангаас уншина (дөнгөж солигдсон байж болно). Ажилтны цонх юу амласныг (`body.plain`) хамт илгээдэг: тэр нь
+   * одоогийнхоос зөрвөл юу ч бүртгэхгүй (`changed`) — хуучирсан хуудаснаас «Асуумж явахгүй» гэж уншаад асуумжтай бүртгэхгүй.
+   */
   async function adopt(body, startedAt) {
     const email = cleanEmail(body.email);
     if (!email) return no('bad_email');
-    if (!(await unlinked.list()).some((x) => x.id === body.id)) return no('not_found');
-    const r = await runner.adopt(body.id, email, { startedAt });
+    const { mode } = await store.settings(true);
+    const plain = mode !== 'on';
+    if (typeof body.plain === 'boolean' && body.plain !== plain) return no('changed');
+    const lists = mode === 'test' ? [unlinked, pilot] : [unlinked];
+    const has = await Promise.all(lists.map(async (l) => (await l.list()).some((x) => x.id === body.id)));
+    if (!has.includes(true)) return no('not_found');
+    const r = await runner.adopt(body.id, email, { startedAt, plain });
     if (r.error && r.error !== 'exists') return no(r.error);
-    await unlinked.drop([body.id]);
+    await Promise.all(lists.filter((_, i) => has[i]).map((l) => l.drop([body.id])));
     const got = r.error ? await store.get(body.id) : r;                          // өөр ажилтан түрүүлсэн: түүний бүртгэл
-    return got ? detail(got.c, r.settings ?? await rules()) : no('not_found');
+    return got ? detail(got.c, r.settings ?? await rules(), r.error ? { already: true } : {}) : no('not_found');   // already = энэ дуудлага юу ч илгээгээгүй
   }
 
   return {
@@ -249,8 +299,14 @@ export function createVisitsAdmin(deps) {
       }
       if (body.action === 'unlinked-adopt') return adopt(body, startedAt);
       if (body.action === 'unlinked-done') {
-        await unlinked.drop([body.id]);
-        return alertList(await rules());
+        if (body.pilot === true) {
+          await pilot.drop([body.id]);
+          return visits({ when: 'ahead' });
+        }
+        const settings = await rules();
+        // «Туршилт»-ын үед: тэр жагсаалтад нь ч байвал хамт хасна (эс бөгөөс «Ирэх»-д шар мөрөөр дахин гарна). Нээлттэй үед хөндөхгүй
+        await Promise.all([unlinked.drop([body.id]), ...(settings.mode === 'test' ? [pilot.drop([body.id])] : [])]);
+        return alertList(settings);
       }
       if (body.action === 'visit-erase') {
         if (body.how !== 'form' && body.how !== 'all') return no('bad_request');
